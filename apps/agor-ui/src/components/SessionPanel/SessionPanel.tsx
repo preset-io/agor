@@ -16,6 +16,7 @@ import type {
 } from '@agor-live/client';
 import {
   getDefaultPermissionMode,
+  getTeammateConfig,
   hasFullSessionDetails,
   hasMinimumRole,
   isAgenticToolName,
@@ -425,8 +426,6 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
   const readingWidth = boardView?.readingWidth ?? undefined;
   // Where Close and Escape in the preview return focus after "Branch details".
   const moreActionsButtonRef = React.useRef<HTMLButtonElement>(null);
-  const composerPlaceholder =
-    inChat && branch && isTeammate(branch) ? `Message ${teammateLabel(branch)}…` : undefined;
 
   // Subscribe only to the entity families this panel needs via narrow store
   // selectors. SessionPanel intentionally does NOT subscribe to live (sessions
@@ -924,6 +923,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
         ? session
         : null;
   const sessionCustomContext = fullSession?.custom_context as Record<string, unknown> | undefined;
+  const teammateName = branch ? getTeammateConfig(branch)?.displayName?.trim() : undefined;
   const promptInputSlot = React.useMemo(() => {
     if (!session) return null;
     return (
@@ -954,15 +954,13 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
           inputValueRef={inputValueRef}
           onSubmit={stableFooterHandlers.onSendPrompt}
           hasExternalInput={hasComposerAttachments}
-          placeholder={
-            isMobileShell
-              ? isRunning
-                ? 'Queue here…'
-                : (composerPlaceholder ?? 'Prompt here…')
-              : isRunning
-                ? 'Queue here… @ for mentions, : for emoji'
-                : (composerPlaceholder ?? 'Prompt here… @ for mentions, : for emoji')
-          }
+          placeholder={`${
+            isRunning
+              ? 'Queue a follow-up'
+              : teammateName
+                ? `Message ${teammateName}…`
+                : 'Prompt here…'
+          }${isMobileShell ? '' : ' @ to mention, / for commands'}`}
           autoSize={{ minRows: 1, maxRows: isMobileShell ? 5 : 10 }}
           client={client}
           userById={userById}
@@ -1003,6 +1001,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
     hasComposerAttachments,
     isMobileShell,
     isRunning,
+    teammateName,
     client,
     userById,
     addComposerAttachments,
@@ -1015,7 +1014,6 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
     handleHasInputChange,
     stableFooterHandlers,
     token.borderRadius,
-    composerPlaceholder,
   ]);
 
   // When there's no session, render nothing (panel is collapsed to zero).
