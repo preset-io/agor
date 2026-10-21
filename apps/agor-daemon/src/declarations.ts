@@ -340,6 +340,11 @@ export interface BoardsServiceImpl extends Service<Board, Partial<Board>, Feathe
     positions: Record<string, { x: number; y: number }>,
     params?: FeathersParams
   ): Promise<{ board: Board; moved: import('@agor/core/types').BoardEntityObject[] }>;
+  setTabOrder(
+    boardId: string,
+    order: import('@agor/core/types').BoardView[],
+    params?: FeathersParams
+  ): Promise<Board>;
   deleteZone(
     boardId: string,
     zoneId: string,
