@@ -1,3 +1,4 @@
+import { SAFE_ZERO_TURN_PROVIDER_RESULT_MESSAGE } from '@agor/core';
 import type { SDKMessage } from '@agor/core/sdk';
 import type { SessionID } from '@agor/core/types';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -304,6 +305,89 @@ describe('ClaudePromptService background task query lifetime', () => {
     } finally {
       error.mockRestore();
     }
+  });
+
+  describe('orphaned background task notice on resume', () => {
+    // Replays the CLI resume sequence: a shell orphaned by the previous process
+    // is reported as stopped, and its transcript-only notice gets a zero-turn
+    // result before the human prompt's turn starts.
+    const orphanNotice: SDKMessage[] = [
+      {
+        type: 'system',
+        subtype: 'task_notification',
+        task_id: 'bxx67vcyd',
+        status: 'stopped',
+        output_file: '',
+        summary: "Background shell command didn't finish before the previous session ended",
+        uuid: 'orphan-notification',
+        session_id: 'sdk-session',
+      },
+      {
+        type: 'user',
+        message: { role: 'user', content: '<task-notification>…</task-notification>' },
+        parent_tool_use_id: null,
+        origin: { kind: 'task-notification' },
+        shouldQuery: false,
+        uuid: 'orphan-user',
+        session_id: 'sdk-session',
+      } as SDKMessage,
+      { ...sdkResult('orphan-result'), num_turns: 0, duration_ms: 108 },
+    ];
+    const assistant = {
+      type: 'assistant',
+      message: { role: 'assistant', content: [{ type: 'text', text: 'done' }] },
+      parent_tool_use_id: null,
+      uuid: 'assistant',
+      session_id: 'sdk-session',
+    } as unknown as SDKMessage;
+
+    async function run(messages: SDKMessage[]) {
+      const query = fakeQuery(messages);
+      vi.mocked(setupQuery).mockResolvedValue({
+        query: query as never,
+        resolvedModel: 'claude-sonnet-4-6',
+        getStderrMetadata: () => ({ hasStderr: false, byteLength: 0 }),
+      });
+      const events = [];
+      for await (const event of service().promptSessionStreaming(sessionId, 'prompt'))
+        events.push(event);
+      return { events, query };
+    }
+
+    it("skips the notice's zero-turn result and settles on the prompt's real result", async () => {
+      const { events, query } = await run([...orphanNotice, assistant, sdkResult('real-result')]);
+      const results = events.filter((event) => event.type === 'result');
+      expect(results.map((event) => event.raw_sdk_message.uuid)).toEqual(['real-result']);
+      expect(results[0]?.failure).toBeUndefined();
+      expect(JSON.stringify(events)).not.toContain(SAFE_ZERO_TURN_PROVIDER_RESULT_MESSAGE);
+      expect(query.releaseInput).toHaveBeenCalledOnce();
+    });
+
+    it('still fails a genuine zero-turn result for the prompt after the notice', async () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        const { events } = await run([
+          ...orphanNotice,
+          { ...sdkResult('empty-result'), num_turns: 0 },
+        ]);
+        const results = events.filter((event) => event.type === 'result');
+        expect(results.map((event) => event.raw_sdk_message.uuid)).toEqual(['empty-result']);
+        expect(JSON.stringify(events)).toContain(SAFE_ZERO_TURN_PROVIDER_RESULT_MESSAGE);
+      } finally {
+        error.mockRestore();
+      }
+    });
+
+    it('does not skip a zero-turn result without an orphan notice', async () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        const { events } = await run([{ ...sdkResult('empty-result'), num_turns: 0 }]);
+        expect(events.filter((event) => event.type === 'result')).toHaveLength(1);
+        expect(JSON.stringify(events)).toContain(SAFE_ZERO_TURN_PROVIDER_RESULT_MESSAGE);
+      } finally {
+        error.mockRestore();
+      }
+    });
   });
 
   it('retains the parent result and releases input only after the continuation result', async () => {

@@ -349,6 +349,7 @@ If you continue to see authentication errors, please contact your Agor administr
     // finalization `for await` did on break (see the `finally` below).
     const iterator = result[Symbol.asyncIterator]();
     let awaitingPostResultContinuation = false;
+    let pendingOrphanedTaskNotice = false;
     const readNext = async () => {
       try {
         return await iterator.next();
@@ -457,6 +458,32 @@ If you continue to see authentication errors, please contact your Agor administr
 
         const msg = iteration.value;
         reportSdkActivity(onActivity, 'claude-code', msg.type);
+        // On resume the CLI reports background tasks orphaned by the previous
+        // process (e.g. a shell stopped by Agor's background-task timeout) as a
+        // task notification, then emits a zero-turn `result` for that
+        // transcript-only notice BEFORE starting our prompt's turn. Nothing of
+        // ours can have started a task before the first assistant message, so a
+        // notification there is the orphan notice; skip its zero-turn result and
+        // keep reading for our prompt's real result. A zero-turn result with no
+        // such notice still fails below as an empty provider response.
+        if (processor.getState().assistantMessageCount === 0) {
+          if (
+            (msg.type === 'system' && msg.subtype === 'task_notification') ||
+            (msg.type === 'user' && msg.origin?.kind === 'task-notification')
+          ) {
+            pendingOrphanedTaskNotice = true;
+          } else if (
+            pendingOrphanedTaskNotice &&
+            msg.type === 'result' &&
+            msg.subtype === 'success' &&
+            msg.is_error !== true &&
+            msg.num_turns === 0
+          ) {
+            pendingOrphanedTaskNotice = false;
+            console.log('⏭️  Skipping zero-turn result for orphaned background task notice');
+            continue;
+          }
+        }
         const lifecycleTransition = backgroundTasks.observe(msg);
         const { resultDisposition } = lifecycleTransition;
         if (
