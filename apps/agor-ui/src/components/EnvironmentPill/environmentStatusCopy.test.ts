@@ -63,6 +63,16 @@ describe('environment status copy', () => {
       },
     },
     {
+      env: settled('sync', 'failed'),
+      label: 'Sync failed',
+      line: "The source didn't sync. Check the logs.",
+      notice: {
+        type: 'error',
+        message: "The source didn't sync.",
+        details: [{ label: 'Result', value: 'exit 1', code: true }],
+      },
+    },
+    {
       env: settled('start', 'unknown', 'Launch handoff failed or timed out.'),
       label: 'Not confirmed',
       line: "Agor couldn't confirm the last start. Check the logs before you try again.",
@@ -91,6 +101,17 @@ describe('environment status copy', () => {
       notice: {
         type: 'warning',
         message: "Agor couldn't confirm the last nuke. Check the logs before you try again.",
+        details: [{ label: 'Result', value: 'No result', code: true }],
+      },
+    },
+    {
+      env: settled('sync', 'unknown', 'No result'),
+      label: 'Not confirmed',
+      line: "Agor couldn't confirm the last sync. Check the logs before you try again.",
+      notice: {
+        type: 'warning',
+        message:
+          "Agor couldn't confirm the environment synced. Check the logs before you try again.",
         details: [{ label: 'Result', value: 'No result', code: true }],
       },
     },

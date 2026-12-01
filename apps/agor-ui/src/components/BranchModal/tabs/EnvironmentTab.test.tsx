@@ -49,6 +49,15 @@ const repo: Repo = {
 };
 
 describe('EnvironmentTab diagnostics', () => {
+  const problemNotices = () =>
+    screen.queryAllByRole('alert').filter((alert) => alert.hasAttribute('data-notice-type'));
+
+  const problemNotice = () => {
+    const notices = problemNotices();
+    expect(notices).toHaveLength(1);
+    return notices[0]!;
+  };
+
   afterEach(() => {
     cleanup();
     permissions.isAdmin = true;
@@ -87,11 +96,9 @@ describe('EnvironmentTab diagnostics', () => {
 
   it('shows one compact failure, collapses guidance, and opens the actionable output in Logs', async () => {
     setup(true);
-    expect(screen.getAllByRole('alert')).toHaveLength(1);
-    expect(screen.getByRole('alert')).toHaveAttribute('data-notice-type', 'error');
-    expect(
-      within(screen.getByRole('alert')).getByText("The environment didn't start.")
-    ).toBeInTheDocument();
+    const notice = problemNotice();
+    expect(notice).toHaveAttribute('data-notice-type', 'error');
+    expect(within(notice).getByText("The environment didn't start.")).toBeInTheDocument();
     expect(screen.queryByText(/Cannot resolve the pushed/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Retry Stop to request cleanup/)).not.toBeInTheDocument();
     expect(screen.queryByText(/No health check configured/)).not.toBeInTheDocument();
@@ -151,11 +158,11 @@ describe('EnvironmentTab diagnostics', () => {
   }>)('shows the right banner for $shape', ({ environment, notice }) => {
     setup(true, { ...branch, environment_instance: environment });
     if (!notice) {
-      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(problemNotices()).toHaveLength(0);
       return;
     }
-    expect(screen.getByRole('alert')).toHaveAttribute('data-notice-type', notice.type);
-    expect(within(screen.getByRole('alert')).getByText(notice.message)).toBeInTheDocument();
+    expect(problemNotice()).toHaveAttribute('data-notice-type', notice.type);
+    expect(within(problemNotice()).getByText(notice.message)).toBeInTheDocument();
   });
 
   it('keeps status and command logs synchronized with same-branch patches only', async () => {
@@ -174,10 +181,10 @@ describe('EnvironmentTab diagnostics', () => {
       },
     };
     act(() => update({ ...patched, branch_id: 'branch-b' }));
-    expect(screen.getByRole('alert')).toHaveTextContent("The environment didn't start.");
+    expect(problemNotice()).toHaveTextContent("The environment didn't start.");
     act(() => update(patched));
-    expect(screen.getByRole('alert')).toHaveAttribute('data-notice-type', 'warning');
-    expect(screen.getByRole('alert')).toHaveTextContent(
+    expect(problemNotice()).toHaveAttribute('data-notice-type', 'warning');
+    expect(problemNotice()).toHaveTextContent(
       "Agor couldn't confirm the environment stopped. Check the logs before you try again."
     );
     fireEvent.click(screen.getByText('View Logs').closest('button')!);
