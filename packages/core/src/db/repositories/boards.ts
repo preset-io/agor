@@ -20,6 +20,7 @@ import type {
   EffectiveCapabilityPolicyAccess,
   UserID,
   UUID,
+  ZoneLayout,
 } from '@agor/core/types';
 import { isTeammate } from '@agor/core/types';
 import {
@@ -39,8 +40,10 @@ import * as yaml from 'js-yaml';
 import { getBaseUrl } from '../../config/config-manager';
 import { generateId, isValidUUID } from '../../lib/ids';
 import { generateSlug } from '../../lib/slugs';
+import { boardObjectStyleError } from '../../utils/board-object-style';
 import { normalizeExactEmojiShortcode } from '../../utils/emoji-shortcodes';
 import { getBoardUrl } from '../../utils/url';
+import { sanitizeZoneOrder, ZONE_LAYOUTS } from '../../utils/zone-layout';
 import type { Database } from '../client';
 import {
   deleteFrom,
@@ -87,6 +90,26 @@ function validateBoardPermissionDefaults(board: Partial<Board>): void {
       `Invalid board default_others_fs_access: ${board.default_others_fs_access}`
     );
   }
+}
+
+/** A board object whose style fields are not plain values. */
+export class BoardObjectValidationError extends RepositoryError {}
+
+/** Reject written objects with unusable style fields; fields unchanged from `previous` pass. */
+function assertBoardObjectStyles(
+  objects: Record<string, unknown> | undefined,
+  previous?: Record<string, unknown>
+): void {
+  for (const [objectId, object] of Object.entries(objects ?? {})) {
+    const reason = boardObjectStyleError(object, previous?.[objectId]);
+    if (reason) throw new BoardObjectValidationError(`Board object ${objectId}: ${reason}`);
+  }
+}
+
+/** Without an explicit access_mode, a board is shared only when Others were given branch access. */
+function boardSharedOnCreate(board: Partial<Board>): boolean {
+  if (board.access_mode !== undefined) return board.access_mode === 'shared';
+  return board.default_others_can !== undefined && board.default_others_can !== 'none';
 }
 
 const isFiniteNumber = (value: unknown): boolean =>
@@ -157,9 +180,9 @@ export function sanitizeImportedBoardObjects(objects: Record<string, unknown>): 
       });
       continue;
     }
-    const reason = BOARD_OBJECT_IMPORT_RULES[type as BoardObjectType](
-      object as Record<string, unknown>
-    );
+    const reason =
+      BOARD_OBJECT_IMPORT_RULES[type as BoardObjectType](object as Record<string, unknown>) ??
+      boardObjectStyleError(object);
     if (reason) {
       skipped.push({ object_id: id, type, reason: 'invalid', detail: reason });
       continue;
@@ -196,6 +219,26 @@ export function mapBoardExportBlobToCreateData(
 /**
  * Board repository implementation
  */
+/**
+ * A zone written without a layout or order keeps the ones it has, so an agent
+ * editing a zone's label or colour doesn't reset how its cards are arranged.
+ */
+function keepZoneArrangement(
+  existing: BoardObject | undefined,
+  incoming: BoardObject
+): BoardObject {
+  if (existing?.type !== 'zone' || incoming?.type !== 'zone') return incoming;
+  return {
+    ...incoming,
+    ...(incoming.layout === undefined && existing.layout !== undefined
+      ? { layout: existing.layout }
+      : {}),
+    ...(incoming.order === undefined && existing.order !== undefined
+      ? { order: existing.order }
+      : {}),
+  };
+}
+
 export class BoardRepository implements BaseRepository<Board, Partial<Board>> {
   constructor(private db: Database) {}
 
@@ -241,8 +284,15 @@ export class BoardRepository implements BaseRepository<Board, Partial<Board>> {
     // Lean projection drops the two heavy JSON fields nested in `data` (zones /
     // text / markdown annotations + per-board CSS). A client `$select` can't do
     // this — they live inside the `data` column, not as top-level columns.
-    const { objects: _objects, custom_css: _customCss, ...leanData } = data;
-    const effectiveData = options?.lean ? leanData : data;
+    // Stored legacy permission fields are migration tombstones, not policy: never return them.
+    const {
+      access_mode: _accessMode,
+      default_others_can: _defaultOthersCan,
+      default_others_fs_access: _defaultOthersFsAccess,
+      ...fullData
+    } = data;
+    const { objects: _objects, custom_css: _customCss, ...leanData } = fullData;
+    const effectiveData = options?.lean ? leanData : fullData;
 
     return attachHiddenTenant(
       {
@@ -264,11 +314,6 @@ export class BoardRepository implements BaseRepository<Board, Partial<Board>> {
         archived_by: row.archived_by ?? undefined,
         ...effectiveData,
         icon: normalizeExactEmojiShortcode(data.icon),
-        // Legacy fields are a fail-closed compatibility view. Callers that
-        // need current permissions use boards/:id/permissions.
-        access_mode: data.access_mode ?? 'private',
-        default_others_can: data.default_others_can ?? 'none',
-        default_others_fs_access: data.default_others_fs_access ?? 'none',
       },
       row
     );
@@ -395,6 +440,7 @@ export class BoardRepository implements BaseRepository<Board, Partial<Board>> {
         }
       }
 
+      assertBoardObjectStyles(data.objects);
       const insertData = this.boardToInsert({
         ...data,
         board_id: boardId,
@@ -419,7 +465,7 @@ export class BoardRepository implements BaseRepository<Board, Partial<Board>> {
             boardId as BoardID,
             insertData.primary_owner_user_id as UserID,
             {
-              shared: (data.access_mode ?? 'shared') === 'shared',
+              shared: boardSharedOnCreate(data),
               defaultOthersCan: data.default_others_can,
               defaultOthersFsAccess: data.default_others_fs_access,
             }
@@ -492,8 +538,9 @@ export class BoardRepository implements BaseRepository<Board, Partial<Board>> {
    * and handles edge cases like hex-looking slugs (e.g., board named "deadbeef")
    */
   async findBySlugOrId(param: string): Promise<Board | null> {
-    // Always try slug lookup first, regardless of what the param looks like
-    // This handles edge cases where a board name looks like a hex ID (e.g., "deadbeef")
+    // A canonical UUID is always an ID, so a board slugged with another board's ID cannot shadow it.
+    if (isValidUUID(param)) return this.findById(param);
+    // Otherwise try slug first; this handles hex-looking slugs (e.g., "deadbeef").
     const bySlug = await this.findBySlug(param);
     if (bySlug) return bySlug;
 
@@ -788,6 +835,7 @@ export class BoardRepository implements BaseRepository<Board, Partial<Board>> {
       if (!current) {
         throw new EntityNotFoundError('Board', id);
       }
+      assertBoardObjectStyles(updates.objects, current.objects);
 
       const slugUpdateProvided = Object.hasOwn(updates, 'slug');
       let nextSlug: string | undefined = current.slug;
@@ -1190,11 +1238,18 @@ export class BoardRepository implements BaseRepository<Board, Partial<Board>> {
     objects: Record<string, BoardObject>
   ): Promise<Board> {
     try {
+      const fullId = await this.resolveId(boardId);
+      const current = await this.findById(fullId);
+      // Check the whole batch first: objects are written one at a time.
+      assertBoardObjectStyles(objects, current?.objects);
       for (const [objectId, objectData] of Object.entries(objects)) {
-        await this.upsertBoardObject(boardId, objectId, objectData);
+        await this.upsertBoardObject(
+          boardId,
+          objectId,
+          keepZoneArrangement(current?.objects?.[objectId], objectData)
+        );
       }
 
-      const fullId = await this.resolveId(boardId);
       const updated = await this.findById(fullId);
       if (!updated) {
         throw new RepositoryError('Failed to retrieve updated board');
@@ -1225,9 +1280,10 @@ export class BoardRepository implements BaseRepository<Board, Partial<Board>> {
    * Objects that no longer exist are SKIPPED, never re-created — so a swap can't
    * resurrect a neighbor deleted between the client's read and this write.
    *
-   * Only an explicit allowlist of fields can be merged (currently just `zIndex`,
-   * which is also clamped into the board-object band [1, 499] so it can never be
-   * pushed onto the card (500) / comment (1000) layers). Any other key in a
+   * Only an explicit allowlist of fields can be merged: `zIndex`, clamped into
+   * the board-object band [1, 499] so it can never be pushed onto the card
+   * (500) / comment (1000) layers, and a zone's `layout` (a known layout) and
+   * `order` (a list of ids). Any other key in a
    * patch is ignored, so this narrow action cannot reshape an object (e.g. flip
    * its `type`) the way a full upsert could.
    *
@@ -1257,13 +1313,28 @@ export class BoardRepository implements BaseRepository<Board, Partial<Board>> {
         const existing = updatedObjects[objectId];
         if (!existing) continue; // never resurrect a concurrently-deleted object
 
-        // Allowlist: only `zIndex` is mergeable, and it is clamped server-side.
-        // Everything else in the patch is ignored so this action can't reshape
-        // an object's persisted fields.
-        const { zIndex } = fields as { zIndex?: unknown };
-        if (typeof zIndex !== 'number' || !Number.isFinite(zIndex)) continue;
-        const safeZIndex = Math.min(Z_MAX, Math.max(Z_MIN, zIndex));
-        updatedObjects[objectId] = { ...existing, zIndex: safeZIndex } as BoardObject;
+        // Allowlist: everything else in the patch is ignored so this action
+        // can't reshape an object's persisted fields.
+        const { zIndex, layout, order, width } = fields as {
+          zIndex?: unknown;
+          layout?: unknown;
+          order?: unknown;
+          width?: unknown;
+        };
+        const merged: Partial<BoardObject> & { layout?: ZoneLayout; order?: string[] } = {};
+        if (typeof zIndex === 'number' && Number.isFinite(zIndex)) {
+          merged.zIndex = Math.min(Z_MAX, Math.max(Z_MIN, zIndex));
+        }
+        if (existing.type === 'zone' && ZONE_LAYOUTS.includes(layout as ZoneLayout)) {
+          merged.layout = layout as ZoneLayout;
+        }
+        const zoneOrder = existing.type === 'zone' ? sanitizeZoneOrder(order) : undefined;
+        if (zoneOrder) merged.order = zoneOrder;
+        if (existing.type === 'zone' && typeof width === 'number' && Number.isFinite(width)) {
+          (merged as { width?: number }).width = Math.max(1, width);
+        }
+        if (Object.keys(merged).length === 0) continue;
+        updatedObjects[objectId] = { ...existing, ...merged } as BoardObject;
       }
 
       return this.update(fullId, { objects: updatedObjects });
@@ -1332,7 +1403,12 @@ export class BoardRepository implements BaseRepository<Board, Partial<Board>> {
       // users, groups, and primary ownership are
       // intentionally tenant-local security state and never leave with a
       // board template.
-      access_mode: permissions.board_access.sharing_mode,
+      // A board Others cannot see exports as private, which deliberately drops its branch defaults.
+      access_mode:
+        permissions.board_access.sharing_mode === 'private' ||
+        permissions.board_access.others.preset === 'none'
+          ? 'private'
+          : 'shared',
       default_others_can: defaultOthersCan,
       default_others_fs_access: templateOthers.fs_access,
       objects: board.objects,

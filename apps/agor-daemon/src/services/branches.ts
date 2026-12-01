@@ -18,6 +18,7 @@ import {
   branchMaintenanceCapabilities,
   createUserProcessEnvironment,
   ENVIRONMENT,
+  enforcesPublicHealthEgress,
   ensureBranchCloneDepthAllowed,
   ensureBranchStorageModeAllowed,
   environmentCommandCapabilities,
@@ -125,8 +126,8 @@ import {
   TEAMMATE_FRAMEWORK_REPO_URL,
 } from '@agor/core/types';
 import { resolveHostIpAddress } from '@agor/core/utils/host-ip';
-import { createPinnedFetch } from '@agor/core/utils/pinned-fetch';
-import { isAllowedHealthCheckUrl } from '@agor/core/utils/url';
+import { createPinnedFetch, isOutboundRefusal } from '@agor/core/utils/pinned-fetch';
+import { isAllowedHealthCheckUrl, isPublicHttpUrl } from '@agor/core/utils/url';
 import { DrizzleService, type Query } from '../adapters/drizzle';
 import { matchesExecutorCommandRuntimeScope } from '../auth/executor-runtime-scope.js';
 import {
@@ -138,6 +139,7 @@ import {
   verifyRecordedProcessGroupAbsent,
 } from '../executor-tracking.js';
 import { buildBranchCreatedAnalyticsProperties } from '../utils/analytics-payloads.js';
+import { authorizeCallerBoard } from '../utils/board-route-authorization.js';
 import { consumeBranchArchiveDeleteAuthorization } from '../utils/branch-archive-delete-authorization.js';
 import {
   ensureCanControlBranchEnvironment,
@@ -145,6 +147,7 @@ import {
   isSuperAdmin,
   withoutPrefetchedRecord,
 } from '../utils/branch-authorization.js';
+import { markBranchBoardChanged } from '../utils/branch-board-move-invalidation.js';
 import { ensureBranchWorkspaceAccess } from '../utils/branch-workspace-path.js';
 import { verifyBranchWorkspacePreflight } from '../utils/branch-workspace-preflight.js';
 import { emitServiceEvent } from '../utils/emit-service-event.js';
@@ -153,6 +156,7 @@ import {
   ExecutorLaunchRefusedError,
 } from '../utils/environment-command-dispatch.js';
 import { resolveDelegatedExecutionHomeKey } from '../utils/executor-delegated-home.js';
+import { assertManagedBranchPath, removalBranchesRoot } from '../utils/managed-branch-path.js';
 import { parseLastMessageTruncationLength } from '../utils/query-params.js';
 import { resolveOwnerHomeStore, resolveSandboxStoragePaths } from '../utils/sandbox-context.js';
 import { getDaemonUrl, requestExecutor, spawnExecutor } from '../utils/spawn-executor.js';
@@ -285,19 +289,58 @@ export type EnvironmentHealthCheckOptions =
 /**
  * Extended branches service with custom methods
  */
+/** Canvas fields follow board visibility for external non-admin callers; others see them all. */
+function canvasViewer(params?: BranchParams): { visibleToUserId?: UUID } | undefined {
+  const user = params?.user;
+  if (
+    !params?.provider ||
+    !user ||
+    user._isServiceAccount ||
+    hasMinimumRole(user.role, ROLES.ADMIN)
+  ) {
+    return undefined;
+  }
+  return { visibleToUserId: user.user_id as UUID };
+}
+
 export class BranchesService extends DrizzleService<Branch, Partial<Branch>, BranchParams> {
   private branchRepo: BranchRepository;
   private boardRepo: BoardRepository;
   private db: TenantScopeAwareDatabase;
   private app: Application;
   private processes = new Map<BranchID, ManagedProcess>();
-  private readonly fetchDynamicEnvironmentHealth = createPinnedFetch({
-    timeoutMs: ENVIRONMENT.HEALTH_CHECK_TIMEOUT_MS,
+  // Pinned, public-only health fetch: used for dynamic (provider-reported)
+  // health always, and for static (branch-configured) health on
+  // isolated/multi-tenant deployments. It resolves the name and refuses any
+  // private/loopback/link-local/metadata answer at connect time, defeating the
+  // wildcard-DNS and DNS-rebinding SSRF oracle, and never follows redirects. A
+  // trusted-local single-tenant install instead probes a loopback/private dev
+  // server through a plain fetch (see fetchEnvironmentHealthObservation).
+  private readonly fetchEnvironmentHealth = createPinnedFetch({
+    // Backstop only: fetchEnvironmentHealthObservation's AbortController trips at
+    // HEALTH_CHECK_TIMEOUT_MS and carries the "Timeout" message, so this stays
+    // longer to stay the authoritative-timeout's backstop rather than racing it.
+    timeoutMs: ENVIRONMENT.HEALTH_CHECK_TIMEOUT_MS + 5_000,
     maxBytes: 64 * 1024,
     // Health only needs the status. Stop consuming a streaming response after
     // its first body chunk; an empty response still completes on `end`.
     isBodyComplete: () => true,
   });
+  // Builds a pinned, public-only fetch for a managed-environment webhook
+  // (logs/start/stop/nuke) sized to the caller's byte cap — same SSRF posture as
+  // fetchEnvironmentHealth. isBodyComplete stops reading once the body passes
+  // maxBytes, and readLimitedWebhookBody then trims to exactly maxBytes and flags
+  // truncation, so a large body is truncated, not refused. The hard ceiling
+  // (maxBytes plus generous slack) only guards a single pathological chunk, and
+  // executeEnvironmentWebhook's AbortController trips at LOGS_TIMEOUT_MS and owns
+  // the user-facing timeout message. Sizing per call (rather than a shared field)
+  // keeps truncation correct for any cap; it is a field so tests can stub it.
+  private readonly createWebhookFetch = (maxBytes: number) =>
+    createPinnedFetch({
+      timeoutMs: ENVIRONMENT.LOGS_TIMEOUT_MS + 5_000,
+      maxBytes: maxBytes + 2 * 1024 * 1024,
+      isBodyComplete: (text) => Buffer.byteLength(text, 'utf8') > maxBytes,
+    });
   // Cache board-objects service reference (lazy-loaded to avoid circular deps)
   private boardObjectsService?: {
     find: (params?: unknown) => Promise<unknown>;
@@ -394,6 +437,9 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
           : branch.nuke_command;
     if (!command) throw new BadRequest(`No ${action} command configured`);
     const execution = await this.resolveEnvironmentCommand(command, action);
+    // Refuse an uncontained row before admission so no attempt is recorded.
+    const managedPath =
+      execution.kind === 'command' ? this.managedBranchPath(branch, params) : undefined;
     const context =
       execution.kind === 'command'
         ? await this.resolveEnvironmentExecutorContext(branch, params)
@@ -495,8 +541,8 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
           env: context!.env,
           params: {
             branchId: branch.branch_id,
-            branchPath: branch.path,
-            cwd: branch.path,
+            branchPath: managedPath,
+            cwd: managedPath,
             principalBranchAccess: context!.branchFsAccess,
             ...context!.sandboxMounts,
             action,
@@ -603,13 +649,23 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
       })}`
     );
 
+    // The webhook URL is attacker-controllable branch configuration fetched from
+    // the daemon's privileged network position, so it goes through the pinned
+    // fetch: it refuses non-public URLs, resolves the name and refuses any
+    // private/loopback/link-local/metadata answer at connect time (defeating
+    // wildcard-DNS and DNS rebinding), and never follows redirects, so a 3xx is
+    // reported as a failure rather than chased.
+    const webhookFetch = this.createWebhookFetch(maxBytes);
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), ENVIRONMENT.LOGS_TIMEOUT_MS);
+    let timedOut = false;
+    const timeout = setTimeout(() => {
+      timedOut = true;
+      controller.abort(new Error('Environment webhook timed out'));
+    }, ENVIRONMENT.LOGS_TIMEOUT_MS);
 
     try {
-      const response = await fetch(url, {
+      const response = await webhookFetch(url, {
         method: 'GET',
-        redirect: 'manual',
         signal: controller.signal,
         headers: {
           'User-Agent': 'Agor managed-environment webhook',
@@ -629,10 +685,18 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
         contentType: response.headers.get('content-type'),
       };
     } catch (error) {
-      if (error instanceof Error && error.name === 'AbortError') {
+      if (timedOut) {
         throw new Error(
           `Environment ${commandType} webhook timed out after ${ENVIRONMENT.LOGS_TIMEOUT_MS / 1000}s`
         );
+      }
+      // The pinned fetch's refusal names the resolved internal IP (e.g.
+      // "...resolves to 169.254.169.254"); getLogs surfaces this error to the
+      // caller, so genericize it here at the single privileged-fetch boundary to
+      // avoid handing back a DNS/SSRF oracle. Other errors (HTTP status, a public
+      // host's network error) carry no internal detail and are kept for debugging.
+      if (isOutboundRefusal(error)) {
+        throw new Error(`Environment ${commandType} webhook destination is not permitted`);
       }
       throw error;
     } finally {
@@ -767,6 +831,11 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
     });
   }
 
+  /** Revalidate a stored branch path against the caller tenant's branch root. */
+  private managedBranchPath(branch: Branch, params?: BranchParams): string {
+    return assertManagedBranchPath(branch.path, params?.tenant?.tenant_id ?? getCurrentTenantId());
+  }
+
   private async fetchEnvironmentLogsViaExecutor(
     branch: Branch,
     logsCommand: string,
@@ -779,6 +848,7 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
     const sessionToken = await this.withTenantDatabase(params, () =>
       issueExecutorCommandToken(this.app, 'environment-logs', executionUserId, branch.branch_id)
     );
+    const managedPath = this.managedBranchPath(branch, params);
     const result = await requestExecutor(
       {
         command: 'environment.logs',
@@ -787,8 +857,8 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
         env,
         params: {
           branchId: branch.branch_id,
-          branchPath: branch.path,
-          cwd: branch.path,
+          branchPath: managedPath,
+          cwd: managedPath,
           principalBranchAccess: branchFsAccess,
           // Sandbox mount inputs consumed by spawn-executor → buildSandboxWrap.
           ...sandboxMounts,
@@ -1001,6 +1071,11 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
     data: Partial<Branch> | Partial<Branch>[],
     params?: BranchParams
   ): Promise<Branch | Branch[]> {
+    // Branch rows own filesystem workspaces. External callers must go through
+    // repos.createBranch, which checks name collisions and materializes files.
+    if (params?.provider && !params[BRANCH_MATERIALIZATION_INTENT]) {
+      throw new BadRequest('Create branches through repos.createBranch.');
+    }
     const assertHasBoard = (item: Partial<Branch>) => {
       if (!item.board_id) {
         throw new BadRequest('board_id is required when creating a branch');
@@ -1452,7 +1527,10 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
         this.app.get('config').execution?.allow_superadmin === true
       );
       const saved = await this.branchRepo.recordProvisioningProvenance(id, provenance, attemptId);
-      return (await this.branchRepo.enrichWithZoneInfo(saved)) as BranchWithZoneAndSessions;
+      return (await this.branchRepo.enrichWithZoneInfo(
+        saved,
+        canvasViewer(params)
+      )) as BranchWithZoneAndSessions;
     }
     if (params?.provider && Object.hasOwn(data, 'provisioning_operation'))
       throw new BadRequest('Provisioning ownership is server-managed.');
@@ -1480,6 +1558,9 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
     if (Object.hasOwn(data, 'base_remote_url')) {
       throw new BadRequest('base_remote_url is immutable after branch creation.');
     }
+    if (Object.hasOwn(data, 'path')) {
+      throw new BadRequest('path is server-managed and cannot be changed through the Branch API.');
+    }
     // Get current branch to check type/board changes
     const currentBranch = await super.get(id, params);
     await this.validateCleanupProtectionWrite(currentBranch, data, params);
@@ -1506,13 +1587,17 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
           `[branch-provisioning ${shortId(id)}] discarded terminal acknowledgement for a stale or inactive attempt`
         );
       }
-      return (await this.branchRepo.enrichWithZoneInfo(result.branch)) as BranchWithZoneAndSessions;
+      return (await this.branchRepo.enrichWithZoneInfo(
+        result.branch,
+        canvasViewer(params)
+      )) as BranchWithZoneAndSessions;
     }
 
     const oldBoardId = currentBranch.board_id;
     const boardIdProvided = Object.hasOwn(data, 'board_id');
     const newBoardId = data.board_id;
     const boardChanged = boardIdProvided && oldBoardId !== newBoardId;
+    if (boardIdProvided) markBranchBoardChanged(params, boardChanged);
 
     if (boardChanged) {
       if (!newBoardId && currentBranch.permission_binding === 'inherit') {
@@ -1565,7 +1650,10 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
 
     // Handle board_objects changes if board_id changed
     if (!boardIdProvided) {
-      const withZone = await this.branchRepo.enrichWithZoneInfo(updatedBranch);
+      const withZone = await this.branchRepo.enrichWithZoneInfo(
+        updatedBranch,
+        canvasViewer(params)
+      );
 
       // Only enrich with session activity if explicitly requested
       if (params?.query?.include_sessions === true || params?.query?.include_sessions === 'true') {
@@ -1623,7 +1711,7 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
       }
     }
 
-    const withZone = await this.branchRepo.enrichWithZoneInfo(updatedBranch);
+    const withZone = await this.branchRepo.enrichWithZoneInfo(updatedBranch, canvasViewer(params));
 
     // Only enrich with session activity if explicitly requested
     if (params?.query?.include_sessions === true || params?.query?.include_sessions === 'true') {
@@ -1658,7 +1746,10 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
     const includeSessions = includeSessionsRoot ?? includeSessionsQuery;
 
     const branch = await super.get(id, params);
-    const withZone = await this.branchRepo.enrichWithZoneInfo(branch as Branch);
+    const withZone = await this.branchRepo.enrichWithZoneInfo(
+      branch as Branch,
+      canvasViewer(params)
+    );
 
     // A missing runtime config is unknown, never an implicit local capability.
     const config = this.app.get('config');
@@ -1806,7 +1897,10 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
           (query?.$sort as Record<string, 1 | -1> | undefined) ??
           (teammate ? { branch_id: -1 } : undefined),
       });
-      const enriched = await this.branchRepo.enrichManyWithZoneInfo(page.data);
+      const enriched = await this.branchRepo.enrichManyWithZoneInfo(
+        page.data,
+        canvasViewer(params)
+      );
       return {
         total: page.total,
         limit,
@@ -1824,9 +1918,12 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
 
     // Handle both paginated and non-paginated results
     if (Array.isArray(result)) {
-      return this.branchRepo.enrichManyWithZoneInfo(result as Branch[]);
+      return this.branchRepo.enrichManyWithZoneInfo(result as Branch[], canvasViewer(params));
     } else {
-      const enriched = await this.branchRepo.enrichManyWithZoneInfo(result.data as Branch[]);
+      const enriched = await this.branchRepo.enrichManyWithZoneInfo(
+        result.data as Branch[],
+        canvasViewer(params)
+      );
       return {
         ...result,
         data: enriched,
@@ -1956,6 +2053,9 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
       const reason = getBranchCleanupBlockReason(policy, branch.cleanup_protected ?? false);
       if (reason) throw new Conflict(reason);
     }
+    // Refuse an uncontained row before the claim; a post-dispatch throw would strand it.
+    const cleanCwd =
+      filesystemAction === 'cleaned' ? this.managedBranchPath(branch, params) : undefined;
     const admission = retireTeammate
       ? await runWithTenantDatabaseTransaction(this.db, tenantId, async (db) => {
           // Retirement clears User preferences under reference/Branch locks.
@@ -2098,13 +2198,13 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
                     removal: {
                       branchPath: branch.path,
                       repoPath: repo.local_path!,
-                      branchesRoot: getBranchesDir(tenantId),
+                      branchesRoot: removalBranchesRoot(branch.path, tenantId),
                       storageMode: branch.storage_mode ?? 'worktree',
                     },
                   }
                 : {
                     filesystemAction: 'cleaned' as const,
-                    cwd: branch.path,
+                    cwd: cleanCwd!,
                     principalBranchAccess: 'write' as const,
                     ...context!.sandboxMounts,
                     cleanup: { command: policy!.command },
@@ -2229,7 +2329,10 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
               generation: admission.claim.generation,
               executionId,
               branchPath: branch.path,
-              branchesRoot: getBranchesDir(tenantId),
+              // Delegated mounts are verified at the exact tenant root.
+              branchesRoot: externalExecutor
+                ? getBranchesDir(tenantId)
+                : removalBranchesRoot(branch.path, tenantId),
               repoPath: repo.local_path,
               branchHome: getBranchHomePath(branch.branch_id, tenantId),
               tenantDataRoot: getTenantDataRoot(tenantId),
@@ -2427,7 +2530,8 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
           // Use the same lock order as board movement before reading placement.
           // A preflight comparison can race a move and silently ignore the
           // requested destination. Real moves still use patch's authorization,
-          // commit-deferred events and eviction; refused admission rolls it back.
+          // commit-deferred events and branch-scoped revocation; refused
+          // admission rolls it back.
           await lockTenantAuthorizationFence(db, params);
           await lockBranchReferenceMutation(db);
           // Committed placement under the locks, not the request's cached row.
@@ -2456,6 +2560,14 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
             object_id: string;
           } | null;
           if (!existingObject) {
+            // Restoring the canvas card is a board edit; a denied caller still gets the branch back.
+            await authorizeCallerBoard(
+              this.boardRepo,
+              params,
+              targetBoardId,
+              'mutate',
+              'restore this branch on its board'
+            );
             const position = await this.computeDefaultBoardPositionForBranch(
               targetBoardId,
               id,
@@ -2926,11 +3038,19 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
       };
     }
     const isDynamicHealth = dynamicHealthUrl !== undefined;
-    if (
-      isDynamicHealth
-        ? !isAllowedDynamicEnvironmentHealthUrl(healthUrl)
-        : !isAllowedHealthCheckUrl(healthUrl)
-    ) {
+    // Dynamic (provider-reported) health is always public-only. Static
+    // (branch-configured) health is public-only on isolated/multi-tenant
+    // deployments — where it is an attacker-controllable SSRF/port-scan oracle —
+    // but keeps probing loopback/private dev servers on a trusted-local
+    // single-tenant install, the documented use where no tenant boundary exists.
+    const requirePublicEgress =
+      isDynamicHealth || enforcesPublicHealthEgress(this.app.get('config'));
+    const urlAllowed = isDynamicHealth
+      ? isAllowedDynamicEnvironmentHealthUrl(healthUrl)
+      : requirePublicEgress
+        ? isPublicHttpUrl(healthUrl)
+        : isAllowedHealthCheckUrl(healthUrl);
+    if (!urlAllowed) {
       return {
         status: 'unhealthy',
         message: 'Health check URL blocked by security policy',
@@ -2950,32 +3070,41 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
     }, ENVIRONMENT.HEALTH_CHECK_TIMEOUT_MS);
     timeout.unref?.();
     try {
-      const response = await (isDynamicHealth ? this.fetchDynamicEnvironmentHealth : fetch)(
-        healthUrl,
-        {
-          signal: controller.signal,
-          method: 'GET',
-          // Do not follow redirects: an otherwise-allowed health URL could 302 to
-          // a link-local metadata endpoint (169.254.169.254), bypassing
-          // isAllowedHealthCheckUrl. A 3xx returns not-ok and is reported
-          // unhealthy. Mirrors the managed-env webhook fetch.
-          redirect: 'manual',
-        }
-      );
+      // On isolated/multi-tenant deployments the pinned, public-only fetch
+      // resolves the name and refuses any private/loopback/link-local/metadata
+      // answer at connect time (defeating wildcard-DNS and DNS rebinding) and
+      // never follows redirects. On a trusted-local single-tenant install a plain
+      // fetch reaches the branch's loopback/private dev server; redirects are
+      // still not followed, so a 302 to a metadata endpoint is reported unhealthy.
+      const response = requirePublicEgress
+        ? await this.fetchEnvironmentHealth(healthUrl, {
+            signal: controller.signal,
+            method: 'GET',
+          })
+        : await fetch(healthUrl, {
+            signal: controller.signal,
+            method: 'GET',
+            redirect: 'manual',
+          });
       return {
         status: response.ok ? 'healthy' : 'unhealthy',
         message: response.ok
           ? `HTTP ${response.status}`
-          : `HTTP ${response.status} ${response.statusText}`,
+          : `HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ''}`,
         recordWhileStarting: true,
       };
     } catch (error) {
       if (cancellationSignal?.aborted) return null;
       return {
         status: 'unhealthy',
+        // On public-egress paths the pinned fetch's refusal names the resolved
+        // address (e.g. "...resolves to 169.254.169.254"); surfacing it would
+        // hand an attacker the DNS/SSRF oracle this guard exists to close, so
+        // report a generic failure. Only a trusted-local probe (plain fetch, own
+        // network) surfaces the underlying error.
         message: timedOut
           ? 'Timeout'
-          : isDynamicHealth
+          : requirePublicEgress
             ? 'Health endpoint unreachable'
             : error instanceof Error
               ? error.message

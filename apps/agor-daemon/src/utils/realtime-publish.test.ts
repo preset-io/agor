@@ -464,8 +464,55 @@ describe('HA Feathers publication relay', () => {
 
     expect(app.emit).toHaveBeenCalledOnce();
     const channel = app.emit.mock.calls[0]?.[2] as FakeChannel;
-    expect(channel.connections).toEqual([member, admin]);
+    expect(new Set(channel.connections)).toEqual(new Set([member, admin]));
     expect(channel.connections).not.toContain(viewer);
+  });
+
+  it('keeps relayed user profiles inside the tenant and re-projects them per reader', async () => {
+    const member = { user: user('member', ROLES.MEMBER) };
+    const admin = { user: user('admin', ROLES.ADMIN) };
+    const otherTenantAdmin = { user: user('other-admin', ROLES.ADMIN) };
+    let remoteHandler: ((envelope: any) => Promise<void> | void) | undefined;
+    const app = makeApp(
+      [member, admin, otherTenantAdmin],
+      {},
+      { 'tenant:tenant-a': [member, admin], 'tenant:tenant-b': [otherTenantAdmin] }
+    );
+    configureRealtimePublish({
+      app,
+      branchRepository: {} as never,
+      sessionsRepository: {} as never,
+      multiTenancy: {
+        mode: 'required_from_auth',
+        static_tenant_id: 'unused' as never,
+        auth_claim: 'tenant_id',
+      },
+      realtimeRelay: {
+        relay: vi.fn(),
+        setRelayHandler: vi.fn((handler) => {
+          remoteHandler = handler;
+        }),
+      },
+    });
+
+    await remoteHandler?.({
+      version: REALTIME_RELAY_VERSION,
+      tenantId: 'tenant-a',
+      path: 'users',
+      event: 'patched',
+      method: 'patch',
+      id: 'changed-user',
+      data: { user_id: 'changed-user', name: 'Changed', env_vars: { NOTION_API_KEY: {} } },
+    });
+
+    const combined = app.emit.mock.calls[0]?.[2] as {
+      connections: unknown[];
+      dataFor: (connection: unknown) => unknown;
+    };
+    expect(combined.connections).toEqual([admin, member]);
+    expect(combined.connections).not.toContain(otherTenantAdmin);
+    expect(combined.dataFor(admin)).toBeUndefined();
+    expect(combined.dataFor(member)).toEqual({ user_id: 'changed-user', name: 'Changed' });
   });
 
   it('relays a branch tombstone snapshot and re-applies tenant/RBAC containment on the receiving replica', async () => {
@@ -2835,8 +2882,42 @@ describe('configureRealtimePublish default-deny allowlist', () => {
         { path: 'users', method: 'patch', event: 'patched', params: {} }
       );
 
-      expect(delivered(result)).toEqual([member, admin, service]);
+      expect(new Set(delivered(result))).toEqual(new Set([member, admin, service]));
       expect(delivered(result)).not.toContain(viewer);
+    });
+
+    it('sends the full user row only to its owner, admins and services', async () => {
+      const owner = { user: user('changed-user', ROLES.MEMBER) };
+      const member = { user: user('member', ROLES.MEMBER) };
+      const admin = { user: user('admin', ROLES.ADMIN) };
+      // Superadmins outrank admins whether or not the superadmin bypass is enabled, as in UsersService.
+      const superadmin = { user: user('superadmin', ROLES.SUPERADMIN) };
+      const service = { user: { _isServiceAccount: true, role: 'service' } };
+      const app = allowlistApp([owner, member, admin, superadmin, service]);
+      configureRealtimePublish({
+        app,
+        allowSuperadmin: false,
+        ...repos({ branch: branch('b1'), permissions: {} }),
+      });
+
+      const row = {
+        user_id: 'changed-user',
+        name: 'Changed',
+        role: ROLES.MEMBER,
+        env_vars: { HUBSPOT_ACCESS_TOKEN: { set: true, scope: 'global', resource_id: null } },
+        avatar_source_id: 'U0SLACKID',
+      };
+      const channels = (await app.runPublish(row, {
+        path: 'users',
+        method: 'patch',
+        event: 'patched',
+        params: {},
+      })) as unknown as FakeChannel[];
+
+      expect(channels[0]?.connections).toEqual([owner, admin, superadmin, service]);
+      expect(channels[0]?.data).toBeUndefined();
+      expect(channels[1]?.connections).toEqual([member]);
+      expect(channels[1]?.data).toEqual({ user_id: 'changed-user', name: 'Changed' });
     });
 
     it('enforces the board-object read-role floor after branch visibility admits a viewer', async () => {
@@ -2852,12 +2933,75 @@ describe('configureRealtimePublish default-deny allowlist', () => {
       configureRealtimePublish({ app, ...allowed });
 
       const result = await app.runPublish(
-        { board_object_id: 'o1', branch_id: 'b1' },
+        { board_object_id: 'o1', board_id: 'board-1', branch_id: 'b1' },
         { path: 'board-objects', method: 'patch', event: 'patched', params: {} }
       );
 
       expect(delivered(result)).toEqual([member, admin, service]);
       expect(delivered(result)).not.toContain(viewer);
+    });
+
+    it('publishes a branch placement only to users who can view both the branch and the board', async () => {
+      const both = { user: user('both') };
+      const branchOnly = { user: user('branch-only') };
+      const boardOnly = { user: user('board-only') };
+      const service = { user: { _isServiceAccount: true, role: 'service' } };
+      const app = allowlistApp([both, branchOnly, boardOnly, service]);
+      configureRealtimePublish({
+        app,
+        ...repos({
+          branch: branch('b1', 'none'),
+          permissions: { both: 'view', 'branch-only': 'view', 'board-only': 'none' },
+          boardPermissions: { both: true, 'branch-only': false, 'board-only': true },
+        }),
+      });
+
+      const result = await app.runPublish(
+        { object_id: 'o1', board_id: 'private-board', branch_id: 'b1', zone_id: 'z1' },
+        { path: 'board-objects', method: 'patch', event: 'patched', params: {} }
+      );
+
+      expect(delivered(result)).toEqual([both, service]);
+    });
+
+    it('strips canvas fields from branch events for branch viewers who cannot view the board', async () => {
+      const both = { user: user('both') };
+      const branchOnly = { user: user('branch-only') };
+      const app = allowlistApp([both, branchOnly]);
+      configureRealtimePublish({
+        app,
+        ...repos({
+          branch: branch('b1', 'none'),
+          permissions: { both: 'view', 'branch-only': 'view' },
+          boardPermissions: { both: true, 'branch-only': false },
+        }),
+      });
+      const row = {
+        branch_id: 'b1',
+        name: 'feature',
+        board_id: 'private-board',
+        board_object_id: 'o1',
+        position: { x: 1, y: 2 },
+        zone_id: 'z1',
+        zone_label: 'Secret zone',
+      };
+
+      const result = (await app.runPublish(row, {
+        path: 'branches',
+        method: 'patch',
+        event: 'patched',
+        params: {},
+      })) as unknown as FakeChannel[];
+
+      expect(delivered(result)).toEqual([both, branchOnly]);
+      const dataFor = (connection: unknown) =>
+        result.find((channel) => channel.connections.includes(connection))?.data;
+      expect(dataFor(both) ?? row).toEqual(row);
+      expect(dataFor(branchOnly)).toEqual({
+        branch_id: 'b1',
+        name: 'feature',
+        board_id: 'private-board',
+      });
     });
 
     it.each([

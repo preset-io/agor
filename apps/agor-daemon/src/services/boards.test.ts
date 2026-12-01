@@ -10,11 +10,15 @@ import {
   BoardObjectRepository,
   BoardRepository,
   BranchRepository,
+  boards,
   CapabilityPolicyRepository,
   type Database,
+  eq,
   generateId,
   RepoRepository,
+  select,
   UsersRepository,
+  update,
 } from '@agor/core/db';
 import { BadRequest } from '@agor/core/feathers';
 import type { Board, BoardID, BranchID, UUID } from '@agor/core/types';
@@ -65,6 +69,69 @@ function createBranchData(overrides?: { branch_id?: BranchID; repo_id?: UUID; na
 }
 
 describe('BoardsService - Custom Methods', () => {
+  dbTest(
+    'placeZoneEntities saves every position and the zone in one call, then announces the moves',
+    async ({ db }) => {
+      await ensureTestUser(db);
+      const emitBoardObjectPatched = vi.fn();
+      const service = new BoardsService(db, { emitBoardObjectPatched });
+      const repo = await new RepoRepository(db).create(createRepoData());
+      const branchRepo = new BranchRepository(db);
+      const boardObjectRepo = new BoardObjectRepository(db);
+      const zone = {
+        type: 'zone' as const,
+        x: 0,
+        y: 0,
+        width: 1060,
+        height: 400,
+        label: 'Review',
+        layout: 'grid' as const,
+        order: ['b', 'a'],
+      };
+      const board = (await service.create({
+        name: 'Zone Free Switch',
+        slug: `zone-free-${generateId()}`,
+        created_by: TEST_USER,
+        objects: { 'zone-review': zone },
+      })) as Board;
+      const objects = [];
+      for (const name of ['a', 'b']) {
+        const branch = await branchRepo.create(createBranchData({ repo_id: repo.repo_id }));
+        objects.push(
+          await boardObjectRepo.create({
+            board_id: board.board_id,
+            branch_id: branch.branch_id,
+            position: { x: 20, y: 80 + name.length },
+            zone_id: 'zone-review',
+          })
+        );
+      }
+
+      const { board: saved, moved } = await service.placeZoneEntities(
+        board.board_id,
+        'zone-review',
+        { width: 1060, height: 520 },
+        {
+          [objects[0].object_id]: { x: 540, y: 80 },
+          [objects[1].object_id]: { x: 20, y: 80 },
+        },
+        TEST_PARAMS
+      );
+
+      expect(saved.objects?.['zone-review']).toMatchObject({
+        label: 'Review',
+        layout: 'free',
+        order: [],
+        height: 520,
+      });
+      expect(moved.map((row) => [row.position, row.zone_id])).toEqual([
+        [{ x: 540, y: 80 }, 'zone-review'],
+        [{ x: 20, y: 80 }, 'zone-review'],
+      ]);
+      expect(emitBoardObjectPatched).toHaveBeenCalledTimes(2);
+    }
+  );
+
   dbTest('rejects a client-supplied board id that is not UUIDv7', async ({ db }) => {
     const service = new BoardsService(db);
 
@@ -323,6 +390,26 @@ describe('BoardsService - Custom Methods', () => {
     expect(clonedPolicy.board_access.sharing_mode).toBe('private');
     expect(clonedPolicy.branch_template.access.sharing_mode).toBe('private');
   });
+
+  dbTest(
+    'clone leaves out stored objects whose style fields a write would reject',
+    async ({ db }) => {
+      await ensureTestUser(db);
+      const service = new BoardsService(db);
+      const original = (await service.create({ name: 'Legacy', created_by: TEST_USER })) as Board;
+      const zone = { type: 'zone', x: 0, y: 0, width: 400, height: 300, label: 'Z' } as const;
+      const legacy = { type: 'text', x: 0, y: 0, content: 'Hi', color: 'var(--legacy)' };
+      const row = await select(db).from(boards).where(eq(boards.board_id, original.board_id)).one();
+      await update(db, boards)
+        .set({ data: { ...(row?.data as Record<string, unknown>), objects: { zone, legacy } } })
+        .where(eq(boards.board_id, original.board_id))
+        .run();
+
+      const cloned = await service.clone(original.board_id, 'Legacy copy', TEST_PARAMS);
+
+      expect(Object.keys(cloned.objects ?? {})).toEqual(['zone']);
+    }
+  );
 
   dbTest('clone should accept slug identifiers', async ({ db }) => {
     await ensureTestUser(db);
