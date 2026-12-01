@@ -13,17 +13,26 @@ import {
 } from '@agor/core/gateway/discord-setup';
 import {
   buildSlackManifest,
+  normalizeAllowedChannelIds,
   requiredBotEvents,
   requiredBotScopes,
   SLACK_APPS_URL,
+  SLACK_SETUP_DEFAULTS,
   type SlackWizardOptions,
   slackAppManifestUrl,
 } from '@agor/core/gateway/slack-manifest';
 import {
+  buildTeamsSetupManifest,
+  teamsGatewayCallbackUrl,
+} from '@agor/core/gateway/teams-manifest';
+import {
   DEFAULT_DISCORD_CATCH_UP,
+  DEFAULT_TEAMS_CATCH_UP,
+  type DiscordResponseMode,
   MAX_DISCORD_CATCH_UP,
   MIN_DISCORD_CATCH_UP,
   validateDiscordConfig,
+  validateTeamsUserMap,
 } from '@agor/core/types';
 import type {
   AgenticToolName,
@@ -31,6 +40,7 @@ import type {
   Branch,
   ChannelType,
   DefaultModelConfig,
+  DirectoryUser,
   EffortLevel,
   GatewayAgenticConfig,
   GatewayChannel,
@@ -51,6 +61,7 @@ import {
   ROLES,
   resolveDiscordAgentTools,
   resolveSlackAgentTools,
+  resolveTeamsAgentTools,
   SLACK_AGENT_TOOL_DEFAULTS,
 } from '@agor-live/client';
 import {
@@ -60,6 +71,7 @@ import {
   EditOutlined,
   ExclamationCircleOutlined,
   GithubOutlined,
+  InboxOutlined,
   KeyOutlined,
   LoadingOutlined,
   LockOutlined,
@@ -100,11 +112,19 @@ import {
   useAuthenticatedAuthorityScope,
   useAuthorityOperationGuard,
 } from '@/hooks/useAuthorityOperationGuard';
+import {
+  type ActionErrorCopy,
+  describeActionError,
+  formatActionError,
+  isInFlightConnectionLossError,
+  notConnectedMessage,
+} from '@/utils/connectionErrors';
 import { mapToSortedArray } from '@/utils/mapHelpers';
 import { useThemedMessage } from '@/utils/message';
 import { sanitizeSecretValue } from '@/utils/sanitizeSecret';
 import { filterBySettingsSearch } from '@/utils/settingsSearch';
 import { ACCESS_TOKEN_KEY } from '@/utils/tokenRefresh';
+import { useEnsureBranches } from '../../hooks/useEnsureRows';
 import { buildModelConfigFromFormValues, getFormValuesFromConfig } from '../AgenticToolConfigForm';
 import {
   AgenticToolConfigurationPicker,
@@ -113,20 +133,38 @@ import {
 import { getUserDefaultConfigurationSource } from '../AgenticToolConfigurationPicker/useAgenticConfigurationSources';
 import { AgentSelectionGrid } from '../AgentSelectionGrid';
 import { AVAILABLE_AGENTS } from '../AgentSelectionGrid/availableAgents';
+import { ActionErrorNotice, CompactNotice } from '../CompactNotice';
 import { JSONEditor, validateJSON } from '../JSONEditor';
-import { AdaptiveSettingsModal } from './AdaptiveSettingsModal';
 import { BranchSelect } from './BranchSelect';
+import { GatewayTargetFields } from './GatewayTargetFields';
+import { FIELD_WIDTHS } from './panelPrimitives';
 import { ResponsiveSettingsHeader } from './ResponsiveSettingsHeader';
 import { ResponsiveTable } from './ResponsiveTable';
 import { SettingsActionGroup } from './SettingsActionGroup';
+import { DrillInFrame, useDrillFormDraft, useSettingsDrill } from './SettingsDrill';
 import { SettingsIdentity } from './SettingsIdentity';
 import { UserSelect } from './UserSelect';
+
+const validateTeamsUserMapField = (_: unknown, value: unknown) => {
+  if (typeof value !== 'string' || !value.trim()) return Promise.resolve();
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    return Promise.reject(new Error('Enter a valid JSON object.'));
+  }
+  const validation = validateTeamsUserMap(parsed);
+  return validation.ok
+    ? Promise.resolve()
+    : Promise.reject(new Error(validation.errors[0] ?? 'Invalid Teams user map.'));
+};
 
 interface GatewayChannelsTableProps {
   client: AgorClient | null;
   gatewayChannelById: Map<string, GatewayChannel>;
+  /** The store's branches (targets ensured by id); only match a search against a target name. */
   branchById: Map<string, Branch>;
-  userById: Map<string, User>;
+  userById: Map<string, DirectoryUser>;
   mcpServerById: Map<string, MCPServer>;
   currentUser?: User | null;
   onCreate?: (data: GatewayChannelCreateData) => void;
@@ -196,14 +234,24 @@ const PlatformIdentityFields: React.FC<{
   alignDescription: string;
   alignUsers: boolean;
   alignedContent: React.ReactNode;
-  userById: Map<string, User>;
-}> = ({ alignFieldName, alignLabel, alignDescription, alignUsers, alignedContent, userById }) => (
+  userById: Map<string, DirectoryUser>;
+  /** Initial choice on create; aligned identity is the safer default where supported. */
+  defaultAligned?: boolean;
+}> = ({
+  alignFieldName,
+  alignLabel,
+  alignDescription,
+  alignUsers,
+  alignedContent,
+  userById,
+  defaultAligned = false,
+}) => (
   <>
     <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 12 }}>
       Choose which Agor user identity gateway-created sessions run as.
     </Typography.Text>
 
-    <Form.Item name={alignFieldName} initialValue={false}>
+    <Form.Item name={alignFieldName} initialValue={defaultAligned}>
       <Radio.Group style={{ width: '100%' }}>
         <Space orientation="vertical" style={{ width: '100%' }}>
           <Radio value={true}>
@@ -383,7 +431,7 @@ function createStepsForType(type: ChannelType): { title: string }[] {
         { title: 'Configure' },
       ];
     case 'teams':
-      return [{ title: 'Channel' }, { title: 'Setup' }];
+      return [{ title: 'Channel' }, { title: 'Access' }, { title: 'Credentials & test' }];
     case 'shortcut':
       return [{ title: 'Channel' }, { title: 'Setup' }];
     case 'discord':
@@ -406,20 +454,38 @@ function createStepFields(
   type: ChannelType,
   step: number,
   alignSlackUsers: boolean,
-  alignDiscordUsers: boolean
+  alignDiscordUsers: boolean,
+  alignTeamsUsers = true,
+  limitSlackChannels = false
 ): string[] {
   if (step === 0) {
     const fields = ['name', 'target_branch_id', 'channel_type'];
     // Slack and GitHub pick identity inside their platform steps; everyone else
     // chooses it on the universal Channel step.
-    if (type !== 'slack' && type !== 'github' && type !== 'shortcut' && type !== 'discord') {
+    if (
+      type !== 'slack' &&
+      type !== 'github' &&
+      type !== 'shortcut' &&
+      type !== 'discord' &&
+      type !== 'teams'
+    ) {
       fields.push('agor_user_id');
     }
     return fields;
   }
+  if (type === 'teams' && step === 1) {
+    return [
+      'teams_align_users',
+      ...(alignTeamsUsers ? ['teams_user_map'] : ['agor_user_id']),
+      'teams_allowed_team_ids',
+      'teams_allowed_channel_ids',
+      'teams_allowed_user_aad_object_ids',
+    ];
+  }
   if (type === 'slack' && step === 1) {
     const fields = ['slack_app_name'];
     if (!alignSlackUsers) fields.push('agor_user_id');
+    if (limitSlackChannels) fields.push('allowed_channel_ids');
     return fields;
   }
   if (type === 'github' && step === 2) {
@@ -436,7 +502,12 @@ function createStepFields(
   if (type === 'discord' && step === 2) {
     return [
       'discord_allowed_channel_ids',
+      'discord_allow_all_public_channels',
+      'discord_denied_channel_ids',
+      'discord_respond_starters_channel_ids',
+      'discord_respond_all_channel_ids',
       'discord_files',
+      'discord_direct_messages_enabled',
       'discord_channel_history',
       'discord_align_users',
       ...(alignDiscordUsers ? ['discord_user_map'] : ['agor_user_id']),
@@ -467,12 +538,13 @@ const CONNECTION_PROBE_FIELDS = new Set<string>([
   'align_slack_users',
   'outbound_enabled',
   'ingest_files',
+  'inbound_reactions',
   'agent_thread_history',
   'agent_channel_history',
   'agent_reactions',
   'agent_file_upload',
   'agent_file_download',
-  'slack_public_scope',
+  'slack_limit_channels',
   'allowed_channel_ids',
   // Shortcut probe inputs
   'shortcut_api_token',
@@ -482,11 +554,16 @@ const CONNECTION_PROBE_FIELDS = new Set<string>([
   'discord_application_id',
   'discord_guild_id',
   'discord_allowed_channel_ids',
+  'discord_allow_all_public_channels',
+  'discord_denied_channel_ids',
   'discord_allowed_user_ids',
   'discord_allowed_role_ids',
+  'discord_respond_starters_channel_ids',
+  'discord_respond_all_channel_ids',
   'discord_message_content_enabled',
   'discord_thread_mode',
   'discord_files',
+  'discord_direct_messages_enabled',
   'discord_channel_history',
   'discord_thread_auto_archive_minutes',
   'discord_align_users',
@@ -499,6 +576,9 @@ const CONNECTION_PROBE_FIELDS = new Set<string>([
   'discord_catch_up_rate_limit_max_total_delay_ms',
   'discord_outbound_enabled',
   'discord_default_outbound_target',
+  'teams_app_id',
+  'teams_app_password',
+  'teams_tenant_id',
 ]);
 
 /**
@@ -531,6 +611,29 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
   }
 }
 
+const DISCORD_ID_FIELD_LABELS: Record<string, string> = {
+  application_id: 'Application ID',
+  guild_id: 'Guild ID',
+};
+
+/** Banner for a Discord config the browser rejected; the first explainable error gives the reason. */
+function discordConfigError(action: string, prefix: string, errors: string[]): ActionErrorCopy {
+  const raw = `${prefix}: ${errors.join('; ')}`;
+  for (const error of errors) {
+    const label =
+      DISCORD_ID_FIELD_LABELS[/^(\w+) must be a Discord snowflake$/.exec(error)?.[1] ?? ''];
+    if (label)
+      return { message: `Couldn't ${action}. Use the numeric Discord ID for ${label}.`, raw };
+    if (error === 'allowed_channel_ids must contain one or more Discord snowflakes') {
+      return {
+        message: `Couldn't ${action}. Add at least one Discord channel ID, or allow all public channels.`,
+        raw,
+      };
+    }
+  }
+  return { message: `Couldn't ${action}.`, raw };
+}
+
 /**
  * Compact inline alert — the seed of a future shared `AgorAlert`. Keeps antd
  * `Alert`'s type semantics + icon, but demotes the heading out of the large
@@ -559,6 +662,7 @@ const CompactAlert: React.FC<{
   style,
 }) => {
   const { token } = theme.useToken();
+  const headingLineHeight = Math.round(token.fontSizeSM * 1.4);
   const body =
     description == null ? undefined : expandable ? (
       <Typography.Paragraph
@@ -578,20 +682,76 @@ const CompactAlert: React.FC<{
       type={type}
       showIcon={showIcon}
       icon={icon}
-      title={
-        heading == null ? undefined : (
-          <span style={{ fontSize: token.fontSizeSM, fontWeight: 600, lineHeight: 1.4 }}>
-            {heading}
-          </span>
-        )
-      }
+      title={heading}
       description={body}
       style={style}
       styles={{
         root: { padding: '6px 10px', alignItems: heading == null ? 'center' : 'flex-start' },
-        icon: { fontSize: token.fontSizeSM, marginInlineEnd: 8 },
-        title: { marginBottom: body == null ? 0 : 2 },
+        // Center the icon on the first heading line instead of the alert's default line box.
+        icon: {
+          fontSize: token.fontSizeSM,
+          marginInlineEnd: 8,
+          ...(heading == null
+            ? {}
+            : { display: 'flex', alignItems: 'center', height: headingLineHeight }),
+        },
+        title: {
+          fontSize: token.fontSizeSM,
+          fontWeight: 600,
+          lineHeight: `${headingLineHeight}px`,
+          marginBottom: body == null ? 0 : 2,
+        },
       }}
+    />
+  );
+};
+
+const TeamsManifestPanel: React.FC<{
+  appId: string;
+  gatewayChannelId: string;
+  files: boolean;
+}> = ({ appId, gatewayChannelId, files }) => {
+  const { token } = theme.useToken();
+  // Non-HTTPS origins (local dev) fall back to the documented placeholder host.
+  const callbackOrigin =
+    typeof window !== 'undefined' && window.location.protocol === 'https:'
+      ? window.location.origin
+      : undefined;
+  const callbackUrl = teamsGatewayCallbackUrl({ appId, gatewayChannelId, callbackOrigin });
+  const manifest = useMemo(
+    () =>
+      JSON.stringify(
+        buildTeamsSetupManifest({ appId, gatewayChannelId, callbackOrigin, files }),
+        null,
+        2
+      ),
+    [appId, gatewayChannelId, callbackOrigin, files]
+  );
+  return (
+    <CompactAlert
+      type="info"
+      heading="Messaging endpoint and app manifest"
+      expandable
+      description={
+        <>
+          Set the Azure Bot messaging endpoint to{' '}
+          <Typography.Text code copyable>
+            {callbackUrl}
+          </Typography.Text>
+          , then paste this manifest into the Developer Portal for Teams.
+          <pre
+            style={{
+              maxHeight: 180,
+              overflow: 'auto',
+              marginTop: token.marginXS,
+              whiteSpace: 'pre-wrap',
+            }}
+          >
+            {manifest}
+          </pre>
+        </>
+      }
+      style={{ marginTop: token.marginSM }}
     />
   );
 };
@@ -645,6 +805,11 @@ const ConnectionTestResultView: React.FC<{ result: GatewayConnectionTestResult }
                 <strong>{result.appTokenValid ? 'valid' : 'not verified'}</strong>
               </div>
             )}
+            {result.directMessages && (
+              <Typography.Text>
+                Direct messages: {result.directMessages.enabled ? 'On' : 'Off'}
+              </Typography.Text>
+            )}
             {result.channelAccess && result.channelAccess.length > 0 && (
               <Typography.Paragraph
                 type="secondary"
@@ -655,9 +820,12 @@ const ConnectionTestResultView: React.FC<{ result: GatewayConnectionTestResult }
                 {result.channelAccess.map((c, i) => (
                   <span key={c.channelId}>
                     {i > 0 ? ', ' : ''}
-                    <code>{c.channelId}</code>:{' '}
+                    <code>{c.channelId}</code>
+                    {c.kind ? ` (${c.kind})` : ''}:{' '}
                     {c.permissions
-                      ? `view ${c.permissions.view ? 'ok' : 'no'}, send ${c.permissions.send ? 'ok' : 'no'}, history ${c.permissions.readHistory ? 'ok' : 'no'}, public threads ${c.permissions.createPublicThreads ? 'ok' : 'no'}, thread replies ${c.permissions.sendInThreads ? 'ok' : 'no'}`
+                      ? c.kind === 'forum'
+                        ? `view ${c.permissions.view ? 'ok' : 'no'}, history ${c.permissions.readHistory ? 'ok' : 'no'}, post replies ${c.permissions.sendInThreads ? 'ok' : 'no'}`
+                        : `view ${c.permissions.view ? 'ok' : 'no'}, send ${c.permissions.send ? 'ok' : 'no'}, history ${c.permissions.readHistory ? 'ok' : 'no'}, public threads ${c.permissions.createPublicThreads ? 'ok' : 'no'}, thread replies ${c.permissions.sendInThreads ? 'ok' : 'no'}`
                       : c.ok
                         ? 'ok'
                         : 'no access'}
@@ -701,7 +869,7 @@ const ConnectionTestResultView: React.FC<{ result: GatewayConnectionTestResult }
           expandable
           description={
             <>
-              A green result does not guarantee these — confirm them on the platform:
+              A green result does not guarantee these; confirm them on the platform:
               <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
                 {result.notVerifiable.map((n) => (
                   <li key={n}>{n}</li>
@@ -763,7 +931,7 @@ const SlackScopeChangeWarning: React.FC<{
     if (ok) {
       setCopied(true);
     } else {
-      showError('Copy failed — copy the manifest from the App Manifest section.');
+      showError("Couldn't copy. Copy the manifest from the App manifest section.");
     }
   };
 
@@ -786,8 +954,8 @@ const SlackScopeChangeWarning: React.FC<{
       description={
         <>
           <div style={{ marginBottom: 6 }}>
-            Saving here does not change the Slack app — update its manifest and reinstall the app
-            for the new scope{addedScopes.length > 1 ? 's' : ''} to take effect.
+            Saving here does not change the Slack app; update its manifest and reinstall the app for
+            the new scope{addedScopes.length > 1 ? 's' : ''} to take effect.
           </div>
           <Space size="small" wrap>
             <SlackAppManifestLink appInfo={appInfo} />
@@ -838,7 +1006,7 @@ const SlackManifestPanel: React.FC<{
     if (ok) {
       setCopied(true);
     } else {
-      showError('Copy failed — select the manifest text and copy it manually.');
+      showError("Couldn't copy. Select the manifest text and copy it manually.");
     }
   };
 
@@ -848,7 +1016,7 @@ const SlackManifestPanel: React.FC<{
         type="secondary"
         style={{ fontSize: 12, display: 'block', marginBottom: 12 }}
       >
-        The recommended manifest for this channel&apos;s current options — the desired Slack app
+        The recommended manifest for this channel&apos;s current options; the desired Slack app
         configuration, not a readout of your app&apos;s live settings. Paste it into{' '}
         <strong>App Manifest</strong> in your Slack app to align its scopes and events.
       </Typography.Text>
@@ -908,7 +1076,7 @@ const SecretStatusTag: React.FC<{ stored: boolean }> = ({ stored }) =>
 const GatewayAgentConfigurationFields: React.FC<{
   client: AgorClient | null;
   currentUser: User | null | undefined;
-  userById: Map<string, User>;
+  userById: Map<string, DirectoryUser>;
   mcpServerById: Map<string, MCPServer>;
   selectedAgent: AgenticToolName | null;
   onAgentChange: (agent: AgenticToolName) => void;
@@ -937,8 +1105,15 @@ const GatewayAgentConfigurationFields: React.FC<{
   const alignDiscordUsers =
     (Form.useWatch('discord_align_users', form) as boolean | undefined) ??
     (form.getFieldValue('discord_align_users') as boolean | undefined);
+  const alignTeamsUsers =
+    (Form.useWatch('teams_align_users', form) as boolean | undefined) ??
+    (form.getFieldValue('teams_align_users') as boolean | undefined);
   const usesAlignedExecutionOwner = Boolean(
-    alignSlackUsers || alignGithubUsers || alignShortcutUsers || alignDiscordUsers
+    alignSlackUsers ||
+      alignGithubUsers ||
+      alignShortcutUsers ||
+      alignDiscordUsers ||
+      alignTeamsUsers
   );
   const resolvedExecutionOwnerId =
     executionOwnerId ?? (form.getFieldValue('agor_user_id') as string | undefined);
@@ -959,8 +1134,7 @@ const GatewayAgentConfigurationFields: React.FC<{
         <Alert
           type="warning"
           showIcon
-          title="This channel uses a removed agentic tool"
-          description="Its saved configuration is preserved, but it cannot create or resume sessions. Choose a supported tool to migrate the channel explicitly."
+          title="This channel's agent is no longer available. Its settings are kept, so choose another agent to use it again."
         />
       )}
       <AgentSelectionGrid
@@ -986,6 +1160,330 @@ const GatewayAgentConfigurationFields: React.FC<{
   );
 };
 
+// ============================================================================
+// Slack options (shared by the create wizard and the edit form)
+// ============================================================================
+
+/** Section titles shared by create and edit so the two screens can't drift apart. */
+const SLACK_SECTION_TITLES = {
+  listening: 'Where it listens',
+  inputs: 'What it receives',
+  agentActions: 'What agents can do',
+} as const;
+
+type SlackFormDefaults = Partial<Record<string, boolean>>;
+
+/** Create-only initial values; edit hydrates every Slack field from stored config in handleEdit. */
+const SLACK_CREATE_FORM_DEFAULTS: SlackFormDefaults = {
+  enable_channels: SLACK_SETUP_DEFAULTS.publicChannels,
+  enable_groups: SLACK_SETUP_DEFAULTS.privateChannels,
+  enable_mpim: SLACK_SETUP_DEFAULTS.groupDms,
+  slack_limit_channels: false,
+  ingest_files: SLACK_SETUP_DEFAULTS.ingestFiles,
+  inbound_reactions: SLACK_SETUP_DEFAULTS.inboundReactions,
+  agent_thread_history: SLACK_AGENT_TOOL_DEFAULTS.thread_history,
+  agent_channel_history: SLACK_AGENT_TOOL_DEFAULTS.channel_history,
+  agent_reactions: SLACK_AGENT_TOOL_DEFAULTS.reactions,
+  agent_file_upload: SLACK_AGENT_TOOL_DEFAULTS.file_upload,
+  agent_file_download: SLACK_AGENT_TOOL_DEFAULTS.file_download,
+  outbound_enabled: SLACK_SETUP_DEFAULTS.outbound,
+};
+
+/** The whitelist applies only while "Limit to specific channels" is checked. */
+function slackAllowedChannelIds(values: Record<string, unknown>): string[] {
+  if (values.slack_limit_channels === false) return [];
+  return (values.allowed_channel_ids as string[] | undefined) ?? [];
+}
+
+/** One-line summary of the Slack surfaces a channel listens on. */
+function slackListeningSummary(
+  surfaces: { publicChannels: boolean; privateChannels: boolean; groupDms: boolean },
+  limitedChannelCount: number
+): string {
+  const parts = ['DMs'];
+  if (surfaces.publicChannels) parts.push('public');
+  if (surfaces.privateChannels) parts.push('private');
+  if (surfaces.groupDms) parts.push('group DMs');
+  const summary = parts.join(', ');
+  if (limitedChannelCount === 0) return summary;
+  return `${summary} · ${limitedChannelCount} channel${limitedChannelCount === 1 ? '' : 's'} only`;
+}
+
+const SlackOptionGrid: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <div
+    style={{
+      display: 'grid',
+      gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
+      gap: '10px 16px',
+    }}
+  >
+    {children}
+  </div>
+);
+
+const SlackOptionLabel: React.FC<{ label: string; caption: string }> = ({ label, caption }) => (
+  <span style={{ display: 'inline-flex', flexDirection: 'column' }}>
+    <span>{label}</span>
+    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+      {caption}
+    </Typography.Text>
+  </span>
+);
+
+const SlackOptionCheckbox: React.FC<{
+  name: string;
+  label: string;
+  caption: string;
+  defaults?: SlackFormDefaults;
+}> = ({ name, label, caption, defaults }) => (
+  <Form.Item
+    name={name}
+    valuePropName="checked"
+    initialValue={defaults?.[name]}
+    style={{ marginBottom: 0 }}
+  >
+    <Checkbox>
+      <SlackOptionLabel label={label} caption={caption} />
+    </Checkbox>
+  </Form.Item>
+);
+
+const SlackSectionCaption: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 12 }}>
+    {children}
+  </Typography.Text>
+);
+
+/** Where the bot listens, plus the channel whitelist that applies to every non-DM surface. */
+const SlackListeningFields: React.FC<{ defaults?: SlackFormDefaults }> = ({ defaults }) => {
+  const form = Form.useFormInstance();
+  const publicChannels = Boolean(
+    Form.useWatch('enable_channels', form) ?? defaults?.enable_channels
+  );
+  const privateChannels = Boolean(Form.useWatch('enable_groups', form) ?? defaults?.enable_groups);
+  const groupDms = Boolean(Form.useWatch('enable_mpim', form) ?? defaults?.enable_mpim);
+  const limitChannels = Boolean(
+    Form.useWatch('slack_limit_channels', form) ?? defaults?.slack_limit_channels
+  );
+
+  return (
+    <>
+      <SlackSectionCaption>
+        The bot only hears conversations it has been added to. In channels and group DMs, people
+        @mention it.
+      </SlackSectionCaption>
+      <SlackOptionGrid>
+        <Checkbox checked disabled>
+          <SlackOptionLabel label="Direct messages" caption="Always on" />
+        </Checkbox>
+        <SlackOptionCheckbox
+          name="enable_channels"
+          label="Public channels"
+          caption="Channels the bot is added to"
+          defaults={defaults}
+        />
+        <SlackOptionCheckbox
+          name="enable_groups"
+          label="Private channels"
+          caption="After someone invites the bot"
+          defaults={defaults}
+        />
+        <SlackOptionCheckbox
+          name="enable_mpim"
+          label="Group DMs"
+          caption="When someone adds the bot"
+          defaults={defaults}
+        />
+      </SlackOptionGrid>
+
+      <div style={{ marginTop: 16 }}>
+        <SlackOptionCheckbox
+          name="slack_limit_channels"
+          label="Limit to specific channels"
+          caption="Applies to channels, group DMs, outbound sends, agent posts, file downloads, and whole-conversation history reads. DMs are exempt everywhere except whole-conversation history reads."
+          defaults={defaults}
+        />
+        {limitChannels && (
+          <Form.Item
+            name="allowed_channel_ids"
+            style={{ margin: '8px 0 0 24px' }}
+            rules={[
+              {
+                required: true,
+                type: 'array',
+                min: 1,
+                message: 'Add at least one Slack channel ID, or turn off the limit.',
+              },
+            ]}
+            extra="Find a channel ID in Slack: channel details, then scroll to the bottom."
+          >
+            <Select
+              mode="tags"
+              placeholder="C01ABC123XY"
+              style={{ width: '100%' }}
+              tokenSeparators={[',', ' ']}
+            />
+          </Form.Item>
+        )}
+      </div>
+
+      {(publicChannels || privateChannels || groupDms) && (
+        <CompactAlert
+          type="info"
+          heading="Prompts and commands in channels need an @mention"
+          expandable
+          description="In channels, threads, and group DMs, mention the bot for prompts and commands such as !help. Direct messages need no mention. Earlier replies in the thread are read as context on the next mention."
+          style={{ marginTop: 16 }}
+        />
+      )}
+    </>
+  );
+};
+
+/** What arrives with an inbound message besides its text. */
+const SlackInputFields: React.FC<{ defaults?: SlackFormDefaults }> = ({ defaults }) => (
+  <SlackOptionGrid>
+    <SlackOptionCheckbox
+      name="ingest_files"
+      label="Attached files"
+      caption="Images and text files on incoming messages"
+      defaults={defaults}
+    />
+    <SlackOptionCheckbox
+      name="inbound_reactions"
+      label="Reactions in session threads"
+      caption="Emoji reactions become short prompts"
+      defaults={defaults}
+    />
+  </SlackOptionGrid>
+);
+
+/** Gateway MCP tools agents may call, plus proactive outbound sends. */
+const SlackAgentActionFields: React.FC<{ defaults?: SlackFormDefaults }> = ({ defaults }) => {
+  const form = Form.useFormInstance();
+  const outbound = Boolean(
+    (Form.useWatch('outbound_enabled', form) as boolean | undefined) ?? defaults?.outbound_enabled
+  );
+
+  return (
+    <>
+      <SlackOptionGrid>
+        <SlackOptionCheckbox
+          name="agent_thread_history"
+          label="Read thread history"
+          caption="The session's own Slack thread"
+          defaults={defaults}
+        />
+        <SlackOptionCheckbox
+          name="agent_channel_history"
+          label="Read channel history"
+          caption="Recent messages in the whole channel"
+          defaults={defaults}
+        />
+        <SlackOptionCheckbox
+          name="agent_reactions"
+          label="Add and remove reactions"
+          caption="Emoji on Slack messages"
+          defaults={defaults}
+        />
+        <SlackOptionCheckbox
+          name="agent_file_upload"
+          label="Upload files"
+          caption="Files and images into a channel or thread"
+          defaults={defaults}
+        />
+        <SlackOptionCheckbox
+          name="agent_file_download"
+          label="Download files"
+          caption="Files referenced in Slack history"
+          defaults={defaults}
+        />
+        <SlackOptionCheckbox
+          name="outbound_enabled"
+          label="Send proactive messages"
+          caption="Post to channels and DM people by email"
+          defaults={defaults}
+        />
+      </SlackOptionGrid>
+      {outbound && (
+        <Form.Item
+          label="Default outbound target"
+          name="default_outbound_target"
+          style={{ marginTop: 16, marginBottom: 0 }}
+          tooltip="Optional. Used when the agent omits a target. Examples: #project-updates, channel:C01ABC123, user@example.com."
+        >
+          <Input placeholder="#project-updates, channel:C01ABC123, or user@example.com" />
+        </Form.Item>
+      )}
+    </>
+  );
+};
+
+/** Derived bot scopes and events, folded so the option list stays short. */
+const SlackScopeSummary: React.FC<{
+  scopes: string[];
+  events: string[];
+  style?: React.CSSProperties;
+}> = ({ scopes, events, style }) => (
+  <CompactAlert
+    type="info"
+    heading={`Required Slack scopes and events (${scopes.length} scopes, ${events.length} events)`}
+    expandable
+    expandRows={1}
+    style={style}
+    description={
+      <div>
+        <Typography.Text type="secondary" style={{ fontSize: 'inherit' }}>
+          Derived from the options above. Channels and group DMs trigger on <code>app_mention</code>
+          , without subscribing to all channel messages.
+        </Typography.Text>
+        <div style={{ marginTop: 8 }}>
+          <Typography.Text strong style={{ fontSize: 'inherit' }}>
+            Bot scopes ({scopes.length})
+          </Typography.Text>
+          <div style={{ marginTop: 6 }}>
+            {scopes.map((s) => (
+              <Tag key={s} style={{ marginBottom: 4, fontFamily: 'monospace', fontSize: 11 }}>
+                {s}
+              </Tag>
+            ))}
+          </div>
+        </div>
+        <div style={{ marginTop: 8 }}>
+          <Typography.Text strong style={{ fontSize: 'inherit' }}>
+            Event subscriptions ({events.length})
+          </Typography.Text>
+          <div style={{ marginTop: 6 }}>
+            {events.map((e) => (
+              <Tag
+                key={e}
+                color="blue"
+                style={{ marginBottom: 4, fontFamily: 'monospace', fontSize: 11 }}
+              >
+                {e}
+              </Tag>
+            ))}
+          </div>
+        </div>
+      </div>
+    }
+  />
+);
+
+/** Plain section heading for the create wizard; edit uses collapsible panels instead. */
+const SlackOptionSection: React.FC<{
+  icon: React.ReactNode;
+  title: string;
+  children: React.ReactNode;
+}> = ({ icon, title, children }) => (
+  <div style={{ marginBottom: 24 }}>
+    <div style={{ marginBottom: 8 }}>
+      <SectionLabel icon={icon} title={title} />
+    </div>
+    {children}
+  </div>
+);
+
 /**
  * Guided Slack setup wizard shown on create. Step state is lifted to the parent
  * and navigation lives in the unified modal footer. Selections drive the derived
@@ -997,7 +1495,7 @@ const SlackSetupWizard: React.FC<{
   client: AgorClient | null;
   currentUser: User | null | undefined;
   form: FormInstance;
-  userById: Map<string, User>;
+  userById: Map<string, DirectoryUser>;
   mcpServerById: Map<string, MCPServer>;
   selectedAgent: AgenticToolName | null;
   onAgentChange: (agent: AgenticToolName) => void;
@@ -1028,12 +1526,15 @@ const SlackSetupWizard: React.FC<{
   const [copied, setCopied] = useState(false);
 
   const appName = (Form.useWatch('slack_app_name', form) as string) ?? '';
-  const enableChannels = Form.useWatch('enable_channels', form) ?? false;
-  const enableGroups = Form.useWatch('enable_groups', form) ?? false;
-  const enableMpim = Form.useWatch('enable_mpim', form) ?? false;
-  const alignUsers = Form.useWatch('align_slack_users', form) ?? true;
-  const outbound = Form.useWatch('outbound_enabled', form) ?? false;
-  const ingestFiles = Form.useWatch('ingest_files', form) ?? false;
+  const enableChannels =
+    Form.useWatch('enable_channels', form) ?? SLACK_SETUP_DEFAULTS.publicChannels;
+  const enableGroups = Form.useWatch('enable_groups', form) ?? SLACK_SETUP_DEFAULTS.privateChannels;
+  const enableMpim = Form.useWatch('enable_mpim', form) ?? SLACK_SETUP_DEFAULTS.groupDms;
+  const alignUsers = Form.useWatch('align_slack_users', form) ?? SLACK_SETUP_DEFAULTS.alignUsers;
+  const outbound = Form.useWatch('outbound_enabled', form) ?? SLACK_SETUP_DEFAULTS.outbound;
+  const ingestFiles = Form.useWatch('ingest_files', form) ?? SLACK_SETUP_DEFAULTS.ingestFiles;
+  const inboundReactions =
+    Form.useWatch('inbound_reactions', form) ?? SLACK_SETUP_DEFAULTS.inboundReactions;
   const agentThreadHistory =
     Form.useWatch('agent_thread_history', form) ?? SLACK_AGENT_TOOL_DEFAULTS.thread_history;
   const agentChannelHistory =
@@ -1044,7 +1545,6 @@ const SlackSetupWizard: React.FC<{
     Form.useWatch('agent_file_upload', form) ?? SLACK_AGENT_TOOL_DEFAULTS.file_upload;
   const agentFileDownload =
     Form.useWatch('agent_file_download', form) ?? SLACK_AGENT_TOOL_DEFAULTS.file_download;
-  const publicScope = (Form.useWatch('slack_public_scope', form) as string) ?? 'all';
 
   const wizardOptions: SlackWizardOptions = useMemo(
     () => ({
@@ -1055,6 +1555,7 @@ const SlackSetupWizard: React.FC<{
       alignUsers,
       outbound,
       ingestFiles,
+      inboundReactions,
       agentTools: {
         thread_history: agentThreadHistory,
         channel_history: agentChannelHistory,
@@ -1071,6 +1572,7 @@ const SlackSetupWizard: React.FC<{
       alignUsers,
       outbound,
       ingestFiles,
+      inboundReactions,
       agentThreadHistory,
       agentChannelHistory,
       agentReactions,
@@ -1113,35 +1615,6 @@ const SlackSetupWizard: React.FC<{
     </pre>
   );
 
-  const scopeList = (
-    <div style={{ marginBottom: 16 }}>
-      <Typography.Text strong style={{ fontSize: 12 }}>
-        Bot scopes ({scopes.length})
-      </Typography.Text>
-      <div style={{ marginTop: 6 }}>
-        {scopes.map((s) => (
-          <Tag key={s} style={{ marginBottom: 4, fontFamily: 'monospace', fontSize: 11 }}>
-            {s}
-          </Tag>
-        ))}
-      </div>
-      <Typography.Text strong style={{ fontSize: 12, display: 'block', marginTop: 8 }}>
-        Event subscriptions ({events.length})
-      </Typography.Text>
-      <div style={{ marginTop: 6 }}>
-        {events.map((e) => (
-          <Tag
-            key={e}
-            color="blue"
-            style={{ marginBottom: 4, fontFamily: 'monospace', fontSize: 11 }}
-          >
-            {e}
-          </Tag>
-        ))}
-      </div>
-    </div>
-  );
-
   const handleCopy = async () => {
     const operation = authorityGuard.begin();
     if (!operation.isCurrent()) return;
@@ -1150,7 +1623,7 @@ const SlackSetupWizard: React.FC<{
     if (ok) {
       setCopied(true);
     } else {
-      showError('Copy failed — select the manifest text and copy it manually.');
+      showError("Couldn't copy. Select the manifest text and copy it manually.");
     }
   };
 
@@ -1185,189 +1658,44 @@ const SlackSetupWizard: React.FC<{
           <Input placeholder="Agor" />
         </Form.Item>
 
-        <div style={{ marginBottom: 16 }}>
-          <Typography.Text strong style={{ fontSize: 13 }}>
-            Surfaces
-          </Typography.Text>
-          <Typography.Paragraph type="secondary" style={{ fontSize: 12, margin: '4px 0 12px' }}>
-            Where the bot listens for messages.
-          </Typography.Paragraph>
+        <SlackOptionSection icon={<MessageOutlined />} title={SLACK_SECTION_TITLES.listening}>
+          <SlackListeningFields defaults={SLACK_CREATE_FORM_DEFAULTS} />
+        </SlackOptionSection>
 
-          <div style={{ marginBottom: 8 }}>
-            <Checkbox checked disabled>
-              Direct messages
-            </Checkbox>
-            <Typography.Text type="secondary" style={{ fontSize: 12, marginLeft: 8 }}>
-              always on
-            </Typography.Text>
-          </div>
-
-          <div style={{ marginBottom: 8 }}>
-            <Form.Item name="enable_channels" valuePropName="checked" initialValue={false} noStyle>
-              <Checkbox>Public channels</Checkbox>
-            </Form.Item>
-          </div>
-          {enableChannels && (
-            <div style={{ margin: '0 0 8px 24px' }}>
-              <Form.Item name="slack_public_scope" initialValue="all" noStyle>
-                <Radio.Group>
-                  <Space orientation="vertical" size={4}>
-                    <Radio value="all">All public channels the bot is added to</Radio>
-                    <Radio value="specific">Specific channels only</Radio>
-                  </Space>
-                </Radio.Group>
-              </Form.Item>
-              {publicScope === 'specific' && (
-                <Form.Item
-                  name="allowed_channel_ids"
-                  style={{ marginTop: 8, marginBottom: 0 }}
-                  tooltip="Slack channel IDs (e.g., C01ABC123XY). Press Enter to add each ID."
-                >
-                  <Select
-                    mode="tags"
-                    placeholder="C01ABC123XY"
-                    style={{ width: '100%' }}
-                    tokenSeparators={[',', ' ']}
-                  />
-                </Form.Item>
-              )}
-            </div>
-          )}
-
-          <div style={{ marginBottom: 8 }}>
-            <Form.Item name="enable_groups" valuePropName="checked" initialValue={false} noStyle>
-              <Checkbox>Private channels</Checkbox>
-            </Form.Item>
-          </div>
-          <div>
-            <Form.Item name="enable_mpim" valuePropName="checked" initialValue={false} noStyle>
-              <Checkbox>Group DMs</Checkbox>
-            </Form.Item>
-          </div>
-        </div>
-
-        <Form.Item
-          label="Align Slack users"
-          name="align_slack_users"
-          valuePropName="checked"
-          initialValue={true}
-          tooltip="Match each Slack profile email to an Agor user. Unmatched users are rejected."
-        >
-          <Switch />
-        </Form.Item>
-        {alignUsers ? (
-          <CompactAlert
-            type="info"
-            heading="Requires users:read.email scope"
-            description="Added to the manifest automatically so Agor can match Slack profiles by email."
-            style={{ marginBottom: 16 }}
+        <SlackOptionSection icon={<TeamOutlined />} title="Identity">
+          <PlatformIdentityFields
+            alignFieldName="align_slack_users"
+            alignLabel="Align Slack users"
+            alignDescription="Match each Slack profile email to an Agor user. Unmatched users are rejected."
+            alignUsers={alignUsers}
+            userById={userById}
+            defaultAligned={SLACK_SETUP_DEFAULTS.alignUsers}
+            alignedContent={
+              <CompactAlert
+                type="info"
+                heading="Requires users:read.email scope"
+                description="Added to the manifest automatically so Agor can match Slack profiles by email."
+              />
+            }
           />
-        ) : (
-          <Form.Item
-            label="Run as"
-            name="agor_user_id"
-            rules={[{ required: true, message: 'Please select a user' }]}
-            tooltip="All sessions from this channel run as this Agor user"
-          >
-            <UserSelect userById={userById} />
-          </Form.Item>
-        )}
+        </SlackOptionSection>
 
-        <Form.Item
-          label="Ingest attached files"
-          name="ingest_files"
-          valuePropName="checked"
-          initialValue={false}
-          tooltip="Download images and text files (screenshots, logs, CSV, JSON) attached to inbound messages so session agents can read them. Adds the files:read scope."
-        >
-          <Switch />
-        </Form.Item>
+        <SlackOptionSection icon={<InboxOutlined />} title={SLACK_SECTION_TITLES.inputs}>
+          <SlackInputFields defaults={SLACK_CREATE_FORM_DEFAULTS} />
+        </SlackOptionSection>
 
-        <Form.Item
-          label="Agents can read thread history"
-          name="agent_thread_history"
-          valuePropName="checked"
-          initialValue={SLACK_AGENT_TOOL_DEFAULTS.thread_history}
-          tooltip="Let session agents fetch their own Slack thread's history through the gateway MCP tool. No extra scopes."
-        >
-          <Switch />
-        </Form.Item>
+        <SlackOptionSection icon={<ToolOutlined />} title={SLACK_SECTION_TITLES.agentActions}>
+          <SlackAgentActionFields defaults={SLACK_CREATE_FORM_DEFAULTS} />
+        </SlackOptionSection>
 
-        <Form.Item
-          label="Agents can read channel history"
-          name="agent_channel_history"
-          valuePropName="checked"
-          initialValue={SLACK_AGENT_TOOL_DEFAULTS.channel_history}
-          tooltip="Let session agents fetch recent whole-channel history through the gateway MCP tool. Adds the channels:history, groups:history, and mpim:history scopes."
-        >
-          <Switch />
-        </Form.Item>
-
-        <Form.Item
-          label="Agents can add/remove reactions"
-          name="agent_reactions"
-          valuePropName="checked"
-          initialValue={false}
-          tooltip="Let session agents add/remove emoji reactions on Slack messages through the gateway MCP tools. Adds the reactions:write scope."
-        >
-          <Switch />
-        </Form.Item>
-
-        <Form.Item
-          label="Agents can upload files"
-          name="agent_file_upload"
-          valuePropName="checked"
-          initialValue={false}
-          tooltip="Let session agents upload files/images to a channel or thread through the gateway MCP tool. Adds the files:write scope."
-        >
-          <Switch />
-        </Form.Item>
-
-        <Form.Item
-          label="Agents can download files"
-          name="agent_file_download"
-          valuePropName="checked"
-          initialValue={false}
-          tooltip="Let session agents download image/text files referenced in Slack history through the gateway MCP tool. Adds the files:read scope."
-        >
-          <Switch />
-        </Form.Item>
-
-        <Form.Item
-          label="Enable outbound sends"
-          name="outbound_enabled"
-          valuePropName="checked"
-          initialValue={false}
-          tooltip="Allow authorized agents to send proactive Slack messages through this gateway."
-        >
-          <Switch />
-        </Form.Item>
-        {outbound && (
-          <Form.Item
-            label="Default outbound target"
-            name="default_outbound_target"
-            tooltip="Optional. Used when the agent omits a target. Examples: #project-updates, channel:C01ABC123, user@example.com."
-          >
-            <Input placeholder="#project-updates, channel:C01ABC123, or user@example.com" />
-          </Form.Item>
-        )}
-
-        <Typography.Text strong style={{ fontSize: 13 }}>
-          {`Required Slack Scopes & Events (${scopes.length} scopes, ${events.length} events)`}
-        </Typography.Text>
-        <Typography.Paragraph type="secondary" style={{ fontSize: 12, margin: '4px 0 12px' }}>
-          Derived from the selected surfaces — channel-like surfaces trigger on{' '}
-          <code>app_mention</code>, not <code>message.*</code> channel events. You copy the full
-          manifest on the next step.
-        </Typography.Paragraph>
-        {scopeList}
+        <SlackScopeSummary scopes={scopes} events={events} />
       </div>
 
       {/* Step 1: Create app from manifest */}
       <div style={{ display: step === 1 ? undefined : 'none' }}>
         <Typography.Paragraph type="secondary" style={{ fontSize: 13 }}>
           Create the Slack app from this manifest. Slack preconfigures every scope and event for you
-          — no manual scope entry needed.
+          with no manual scope entry needed.
         </Typography.Paragraph>
 
         <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 8 }}>
@@ -1401,7 +1729,7 @@ const SlackSetupWizard: React.FC<{
           </li>
           <li>
             Go to <strong>Basic Information → App-Level Tokens</strong> and generate a token with
-            the <code>connections:write</code> scope — this is your <code>xapp-</code> token.
+            the <code>connections:write</code> scope; this is your <code>xapp-</code> token.
           </li>
         </ol>
       </div>
@@ -1454,7 +1782,7 @@ const SlackSetupWizard: React.FC<{
           <CompactAlert
             type="warning"
             heading="Testing is optional"
-            description="Slack can't be fully verified up front. Save now and confirm by messaging the bot — but an untested channel may not work."
+            description="Slack can't be fully verified up front. Save now and confirm by messaging the bot, but an untested channel may not work."
             style={{ marginBottom: 16 }}
           />
         )}
@@ -1520,7 +1848,7 @@ const DiscordSetupFields: React.FC<{
   mode: 'create' | 'edit';
   step: number;
   editingChannel?: GatewayChannel | null;
-  userById: Map<string, User>;
+  userById: Map<string, DirectoryUser>;
   testResult: GatewayConnectionTestResult | null;
   testLoading: boolean;
   draftCreated?: boolean;
@@ -1540,6 +1868,9 @@ const DiscordSetupFields: React.FC<{
   const channelHistoryEnabled =
     (Form.useWatch('discord_channel_history', form) as boolean | undefined) ??
     resolveDiscordAgentTools(config?.agent_tools).channel_history;
+  const allowAllPublicChannels =
+    (Form.useWatch('discord_allow_all_public_channels', form) as boolean | undefined) ??
+    config?.allow_all_public_channels === true;
   const applicationId = Form.useWatch('discord_application_id', form) as string | undefined;
   const allowedUserIds =
     (Form.useWatch('discord_allowed_user_ids', form) as string[] | undefined) ?? [];
@@ -1556,9 +1887,12 @@ const DiscordSetupFields: React.FC<{
     }
     return Promise.resolve();
   };
-  const validateNonEmptySnowflakes = (_: unknown, value: unknown) => {
+  const validateAllowedChannels = (_: unknown, value: unknown) => {
+    if (allowAllPublicChannels) return validateSnowflakes(_, value);
     if (!Array.isArray(value) || value.length === 0) {
-      return Promise.reject(new Error('Add at least one Discord channel or author allowlist ID.'));
+      return Promise.reject(
+        new Error('Add at least one Discord channel ID, or allow all public channels.')
+      );
     }
     return validateSnowflakes(_, value);
   };
@@ -1694,14 +2028,48 @@ const DiscordSetupFields: React.FC<{
           <CompactAlert
             type="info"
             heading="Grant minimum access"
-            description="Invite the bot to the guild and each allowed public text channel with View Channel, Read Message History, Send Messages, Create Public Threads, and Send Messages in Threads. The probe can inspect these bits, but cannot prove future event delivery, role matchability, or an end-to-end Agor session."
+            description="Invite the bot to the guild and each allowed channel with View Channel, Read Message History, and Send Messages in Threads, plus Send Messages and Create Public Threads in text channels. Forum channels need only the first three; the bot answers mentions inside their posts. The probe can inspect these bits, but cannot prove future event delivery, role matchability, or an end-to-end Agor session."
             style={{ marginBottom: 16 }}
           />
           <Form.Item
-            label="Allowed public text channel IDs"
+            label="Allowed public channel IDs"
             name="discord_allowed_channel_ids"
-            rules={[{ validator: validateNonEmptySnowflakes }]}
-            tooltip="One or more public text channels. Inbound and outbound traffic is restricted to this list."
+            dependencies={['discord_allow_all_public_channels']}
+            rules={[{ validator: validateAllowedChannels }]}
+            tooltip="Public text or forum channels. Inbound traffic is restricted to this list unless all public channels are allowed; proactive messages always target a listed text channel."
+          >
+            <Select mode="tags" tokenSeparators={[',', ' ']} placeholder="Channel snowflakes" />
+          </Form.Item>
+          <Form.Item
+            name="discord_allow_all_public_channels"
+            label="All public channels"
+            valuePropName="checked"
+            initialValue={false}
+            help="Also answer mentions in every public text or forum channel the bot can see, including channels added later. User and role allowlists still apply."
+          >
+            <Switch />
+          </Form.Item>
+          {allowAllPublicChannels && (
+            <Form.Item
+              label="Excluded channel IDs"
+              name="discord_denied_channel_ids"
+              rules={[{ validator: validateSnowflakes }]}
+              tooltip="Public channels the bot ignores, such as staff or moderation channels. Threads and forum posts under them are ignored too."
+            >
+              <Select mode="tags" tokenSeparators={[',', ' ']} placeholder="Channel snowflakes" />
+            </Form.Item>
+          )}
+          <Form.Item
+            label="Answer new forum posts in"
+            name="discord_respond_starters_channel_ids"
+            tooltip="Allowed forum channels where the bot answers each new post without a mention. Follow-ups in the post still need a mention. Forum channels only; text channels stay mention-only."
+          >
+            <Select mode="tags" tokenSeparators={[',', ' ']} placeholder="Channel snowflakes" />
+          </Form.Item>
+          <Form.Item
+            label="Answer every forum message in"
+            name="discord_respond_all_channel_ids"
+            tooltip="Allowed forum channels where the bot answers every message from allowed authors in their posts, without a mention. It may stay silent when it has nothing useful to add. Forum channels only; text channels stay mention-only."
           >
             <Select mode="tags" tokenSeparators={[',', ' ']} placeholder="Channel snowflakes" />
           </Form.Item>
@@ -1717,7 +2085,7 @@ const DiscordSetupFields: React.FC<{
             label="Allowed role IDs"
             name="discord_allowed_role_ids"
             rules={[{ validator: validateAuthorAllowlist }]}
-            tooltip="At least one user or role allowlist entry is required."
+            tooltip="At least one user or role allowlist entry is required. Add the Guild ID to admit every member (@everyone)."
           >
             <Select mode="tags" tokenSeparators={[',', ' ']} placeholder="Role snowflakes" />
           </Form.Item>
@@ -1757,14 +2125,24 @@ const DiscordSetupFields: React.FC<{
               ))}
             </Select>
           </Form.Item>
+          <Form.Item
+            name="discord_direct_messages_enabled"
+            label="Direct messages"
+            valuePropName="checked"
+            initialValue={false}
+            help="Allowed current server members can DM the bot. DM sessions are visible to people with access to the target branch."
+          >
+            <Switch />
+          </Form.Item>
           <Form.Item name="discord_files" valuePropName="checked" initialValue={false}>
             <Checkbox>
-              Enable inbound PNG/JPEG image attachments (<code>files:true</code>)
+              Enable inbound image and text attachments (<code>files:true</code>)
             </Checkbox>
           </Form.Item>
           <Typography.Text type="secondary" style={{ display: 'block', marginBottom: 12 }}>
-            Only a message with text and supported PNG/JPEG attachments is admitted. Unsupported or
-            mixed rich payloads are rejected; existing text-only channels remain
+            Images (PNG, JPEG, GIF, WebP) and text files (.txt, .log, .md, .csv, .json) are passed
+            to the agent. Other files are not read, and the agent tells the user which ones it
+            skipped; existing text-only channels remain
             <code> files:false</code>.
           </Typography.Text>
           <Form.Item name="discord_channel_history" valuePropName="checked" initialValue={false}>
@@ -1774,8 +2152,9 @@ const DiscordSetupFields: React.FC<{
           </Form.Item>
           <Typography.Text type="secondary" style={{ display: 'block', marginBottom: 12 }}>
             Agents on this channel's branch can read recent messages from the allowed channels and
-            public threads under them through a tool that never exposes the bot token. Messages are
-            untrusted content and are kept only in the reading session's transcript.
+            public threads under them, and list the posts (titles, tags, authors) of allowed forums,
+            through tools that never expose the bot token. This content is untrusted and is kept
+            only in the reading session's transcript.
           </Typography.Text>
           <Typography.Text strong style={{ display: 'block', margin: '16px 0 8px' }}>
             Bounded Discord REST catch-up
@@ -1793,7 +2172,7 @@ const DiscordSetupFields: React.FC<{
               <InputNumber
                 min={MIN_DISCORD_CATCH_UP.max_pages}
                 max={MAX_DISCORD_CATCH_UP.max_pages}
-                style={{ width: '100%' }}
+                style={{ width: '100%', ...FIELD_WIDTHS.tiny }}
               />
             </Form.Item>
             <Form.Item
@@ -1804,7 +2183,7 @@ const DiscordSetupFields: React.FC<{
               <InputNumber
                 min={MIN_DISCORD_CATCH_UP.max_messages}
                 max={MAX_DISCORD_CATCH_UP.max_messages}
-                style={{ width: '100%' }}
+                style={{ width: '100%', ...FIELD_WIDTHS.tiny }}
               />
             </Form.Item>
             <Form.Item
@@ -1815,7 +2194,7 @@ const DiscordSetupFields: React.FC<{
               <InputNumber
                 min={MIN_DISCORD_CATCH_UP.max_prompt_bytes}
                 max={MAX_DISCORD_CATCH_UP.max_prompt_bytes}
-                style={{ width: '100%' }}
+                style={{ width: '100%', ...FIELD_WIDTHS.tiny }}
               />
             </Form.Item>
             <Form.Item
@@ -1826,7 +2205,7 @@ const DiscordSetupFields: React.FC<{
               <InputNumber
                 min={MIN_DISCORD_CATCH_UP.request_timeout_ms}
                 max={MAX_DISCORD_CATCH_UP.request_timeout_ms}
-                style={{ width: '100%' }}
+                style={{ width: '100%', ...FIELD_WIDTHS.tiny }}
               />
             </Form.Item>
             <Form.Item
@@ -1837,7 +2216,7 @@ const DiscordSetupFields: React.FC<{
               <InputNumber
                 min={MIN_DISCORD_CATCH_UP.rate_limit_max_retries}
                 max={MAX_DISCORD_CATCH_UP.rate_limit_max_retries}
-                style={{ width: '100%' }}
+                style={{ width: '100%', ...FIELD_WIDTHS.tiny }}
               />
             </Form.Item>
             <Form.Item
@@ -1848,14 +2227,14 @@ const DiscordSetupFields: React.FC<{
               <InputNumber
                 min={MIN_DISCORD_CATCH_UP.rate_limit_max_total_delay_ms}
                 max={MAX_DISCORD_CATCH_UP.rate_limit_max_total_delay_ms}
-                style={{ width: '100%' }}
+                style={{ width: '100%', ...FIELD_WIDTHS.tiny }}
               />
             </Form.Item>
           </Space>
           <CompactAlert
             type="info"
             heading="Capabilities"
-            description={`Files: ${filesEnabled ? 'PNG/JPEG inbound images enabled (files:true)' : 'disabled (files:false)'}. Agent tools: ${channelHistoryEnabled ? 'channel history enabled (agent_tools.channel_history:true)' : 'none'}.`}
+            description={`Files: ${filesEnabled ? 'inbound image and text attachments enabled (files:true)' : 'disabled (files:false)'}. Agent tools: ${channelHistoryEnabled ? 'channel history enabled (agent_tools.channel_history:true)' : 'none'}.`}
             style={{ marginTop: 12 }}
           />
         </div>
@@ -1889,8 +2268,8 @@ const DiscordSetupFields: React.FC<{
             />
           </Form.Item>
           <Typography.Text type="secondary" style={{ display: 'block', marginBottom: 12 }}>
-            Proactive sends target an allowlisted parent channel and create a durable seed. The
-            first human reply consumes that seed; it does not create a summon thread.
+            Proactive sends target an allowlisted text channel and create a durable seed. The first
+            human reply consumes that seed; it does not create a summon thread.
           </Typography.Text>
           <Form.Item
             label="Enable proactive outbound"
@@ -1903,7 +2282,7 @@ const DiscordSetupFields: React.FC<{
           <Form.Item
             label="Default outbound target"
             name="discord_default_outbound_target"
-            tooltip="Optional. Must be channel:<snowflake> and match one allowed channel. Discord thread targets are rejected."
+            tooltip="Optional. Must be channel:<snowflake> and match one allowed text channel. Forum channels and Discord thread targets are rejected."
           >
             <Input placeholder="channel:123456789012345678" />
           </Form.Item>
@@ -1967,6 +2346,7 @@ function readFormStringRecord(value: unknown): Record<string, string> | undefine
 
 function toDiscordSetupDecisions(values: Record<string, unknown>): DiscordSetupDecisions {
   const alignUsers = readFormBoolean(values.discord_align_users, false);
+  const allowAllPublicChannels = readFormBoolean(values.discord_allow_all_public_channels, false);
   const catch_up = {
     max_pages: readFormNumber(
       values.discord_catch_up_max_pages,
@@ -2000,18 +2380,42 @@ function toDiscordSetupDecisions(values: Record<string, unknown>): DiscordSetupD
     guildId: readFormString(values.discord_guild_id) ?? '',
     messageContentAcknowledged: readFormBoolean(values.discord_message_content_enabled, false),
     allowedChannelIds: readFormStringArray(values.discord_allowed_channel_ids),
+    allowAllPublicChannels,
+    deniedChannelIds: allowAllPublicChannels
+      ? readFormStringArray(values.discord_denied_channel_ids)
+      : [],
     allowedUserIds: readFormStringArray(values.discord_allowed_user_ids),
     allowedRoleIds: readFormStringArray(values.discord_allowed_role_ids),
     agorUserId: alignUsers ? null : readFormString(values.agor_user_id),
     alignUsers,
     userMap: alignUsers ? userMap : undefined,
     files: readFormBoolean(values.discord_files, false),
+    directMessagesEnabled: readFormBoolean(values.discord_direct_messages_enabled, false),
     channelHistory: readFormBoolean(values.discord_channel_history, false),
+    responseModes: discordResponseModesFromForm(values),
     outboundEnabled: readFormBoolean(values.discord_outbound_enabled, false),
     defaultOutboundTarget: readFormString(values.discord_default_outbound_target) || null,
     catchUp: catch_up,
     threadAutoArchiveMinutes: readFormNumber(values.discord_thread_auto_archive_minutes, 1440),
   };
+}
+
+/**
+ * Response modes from the form; a channel in both fields answers every
+ * message. Entries outside the allowed channels are kept so validation
+ * reports them instead of silently dropping them.
+ */
+function discordResponseModesFromForm(
+  values: Record<string, unknown>
+): Record<string, DiscordResponseMode> {
+  const modes: Record<string, DiscordResponseMode> = {};
+  for (const id of readFormStringArray(values.discord_respond_starters_channel_ids)) {
+    modes[id] = 'starters';
+  }
+  for (const id of readFormStringArray(values.discord_respond_all_channel_ids)) {
+    modes[id] = 'all';
+  }
+  return modes;
 }
 
 function discordConfigFromFormValues(values: Record<string, unknown>): Record<string, unknown> {
@@ -2031,8 +2435,7 @@ const ChannelFormFields: React.FC<{
   mode: 'create' | 'edit';
   channelType: ChannelType;
   onChannelTypeChange: (type: ChannelType) => void;
-  branchById: Map<string, Branch>;
-  userById: Map<string, User>;
+  userById: Map<string, DirectoryUser>;
   mcpServerById: Map<string, MCPServer>;
   selectedAgent: AgenticToolName | null;
   onAgentChange: (agent: AgenticToolName) => void;
@@ -2051,6 +2454,7 @@ const ChannelFormFields: React.FC<{
   onSlackTest: () => void;
   onShortcutTest: () => void;
   onDiscordTest: () => void;
+  onTeamsTest: () => void;
   /** Slack app identity resolved server-side on edit open (edit mode only). */
   slackAppInfo: SlackAppInfo | null;
   authorityGuard: AuthorityOperationGuard;
@@ -2061,7 +2465,6 @@ const ChannelFormFields: React.FC<{
   mode,
   channelType,
   onChannelTypeChange,
-  branchById,
   userById,
   mcpServerById,
   selectedAgent,
@@ -2077,6 +2480,7 @@ const ChannelFormFields: React.FC<{
   onSlackTest,
   onShortcutTest,
   onDiscordTest,
+  onTeamsTest,
   slackAppInfo,
   authorityGuard,
 }) => {
@@ -2087,7 +2491,7 @@ const ChannelFormFields: React.FC<{
   // watched value is `undefined` while its (lazily-rendered) Collapse panel is
   // still collapsed, so on edit fall back to the channel's stored config —
   // otherwise the manifest/scope sections would render as if every surface were
-  // off until the user first expands Message Sources.
+  // off until the user first expands Where it listens.
   const slackConfig = editingChannel?.config as Record<string, unknown> | undefined;
   const enableChannels = Boolean(
     Form.useWatch('enable_channels', form) ?? slackConfig?.enable_channels
@@ -2101,6 +2505,9 @@ const ChannelFormFields: React.FC<{
     Form.useWatch('outbound_enabled', form) ?? slackConfig?.outbound_enabled
   );
   const ingestFiles = Boolean(Form.useWatch('ingest_files', form) ?? slackConfig?.ingest_files);
+  const inboundReactions = Boolean(
+    Form.useWatch('inbound_reactions', form) ?? slackConfig?.inbound_reactions
+  );
   const storedAgentTools = useMemo(
     () => resolveSlackAgentTools(slackConfig?.agent_tools),
     [slackConfig]
@@ -2122,11 +2529,36 @@ const ChannelFormFields: React.FC<{
   );
   const alignGithubUsers = Form.useWatch('github_align_users', form) ?? false;
   const alignShortcutUsers = Form.useWatch('shortcut_align_users', form) ?? false;
+  const alignTeamsUsers = Boolean(
+    Form.useWatch('teams_align_users', form) ??
+      (mode === 'create' ? true : slackConfig?.align_teams_users)
+  );
+  const teamsFiles = Boolean(Form.useWatch('teams_files', form) ?? slackConfig?.files);
   // Track the live Name field so the manifest preview reflects in-progress edits,
   // falling back to the stored channel name.
   const channelName = (Form.useWatch('name', form) as string | undefined) ?? editingChannel?.name;
 
-  const sourcesEnabled = enableChannels || enableGroups || enableMpim;
+  const storedAllowedChannelIds = normalizeAllowedChannelIds(slackConfig?.allowed_channel_ids);
+  const limitSlackChannels = Boolean(
+    Form.useWatch('slack_limit_channels', form) ?? storedAllowedChannelIds.length > 0
+  );
+  const slackAllowedIds =
+    (Form.useWatch('allowed_channel_ids', form) as string[] | undefined) ?? storedAllowedChannelIds;
+  const slackListeningSubtitle = slackListeningSummary(
+    { publicChannels: enableChannels, privateChannels: enableGroups, groupDms: enableMpim },
+    limitSlackChannels ? slackAllowedIds.length : 0
+  );
+  const slackInputsSubtitle =
+    [ingestFiles && 'files', inboundReactions && 'reactions'].filter(Boolean).join(', ') ||
+    'message text only';
+  const slackAgentActionCount = [
+    agentThreadHistory,
+    agentChannelHistory,
+    agentReactions,
+    agentFileUpload,
+    agentFileDownload,
+    outboundEnabled,
+  ].filter(Boolean).length;
 
   // Derive the recommended manifest + required scopes/events from the channel's
   // live toggles so the edit form is a single source of truth that can never
@@ -2140,6 +2572,7 @@ const ChannelFormFields: React.FC<{
       alignUsers: alignSlackUsers,
       outbound: outboundEnabled,
       ingestFiles,
+      inboundReactions,
       agentTools: {
         thread_history: agentThreadHistory,
         channel_history: agentChannelHistory,
@@ -2156,6 +2589,7 @@ const ChannelFormFields: React.FC<{
       alignSlackUsers,
       outboundEnabled,
       ingestFiles,
+      inboundReactions,
       agentThreadHistory,
       agentChannelHistory,
       agentReactions,
@@ -2178,6 +2612,7 @@ const ChannelFormFields: React.FC<{
       alignUsers: Boolean(slackConfig?.align_slack_users),
       outbound: Boolean(slackConfig?.outbound_enabled),
       ingestFiles: Boolean(slackConfig?.ingest_files),
+      inboundReactions: Boolean(slackConfig?.inbound_reactions),
       agentTools: storedAgentTools,
     });
   }, [mode, editingChannel, slackConfig, storedAgentTools]);
@@ -2199,6 +2634,344 @@ const ChannelFormFields: React.FC<{
 
   const botTokenStored = isSecretStored(slackConfig, 'bot_token');
   const appTokenStored = isSecretStored(slackConfig, 'app_token');
+
+  // Teams: credentials (with a live probe) and access are separate wizard steps.
+  const teamsCredentialItems = [
+    {
+      key: 'teams-credentials',
+      label: (
+        <SectionLabel
+          icon={<KeyOutlined />}
+          title="Azure Bot Credentials"
+          subtitle={mode === 'edit' ? 'leave blank to keep current' : undefined}
+        />
+      ),
+      children: (
+        <>
+          <Form.Item
+            label="App ID"
+            name="teams_app_id"
+            rules={
+              mode === 'create' ? [{ required: true, message: 'Azure Bot App ID is required' }] : []
+            }
+            tooltip="Azure Bot Registration Application (client) ID"
+          >
+            <Input placeholder="00000000-0000-0000-0000-000000000000" />
+          </Form.Item>
+
+          <Form.Item
+            label="App Password"
+            name="teams_app_password"
+            rules={
+              mode === 'create'
+                ? [{ required: true, message: 'Azure Bot App Password is required' }]
+                : []
+            }
+            tooltip="Azure Bot Registration client secret (value, not the secret ID)"
+          >
+            <Input.Password placeholder={mode === 'edit' ? '••••••••' : 'Client secret value'} />
+          </Form.Item>
+
+          <Form.Item
+            label="Tenant ID"
+            name="teams_tenant_id"
+            rules={[{ required: true, message: 'Tenant ID is required for Teams bots' }]}
+            tooltip="Microsoft Entra tenant ID of the single-tenant app registration."
+          >
+            <Input placeholder="00000000-0000-0000-0000-000000000000" />
+          </Form.Item>
+
+          <CompactAlert
+            type="info"
+            heading="Azure Bot Setup · Experimental"
+            expandable
+            description={
+              <span>
+                Create a single-tenant Azure Bot in the{' '}
+                <Typography.Link
+                  href="https://portal.azure.com/#create/Microsoft.AzureBotService"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Azure Portal
+                </Typography.Link>
+                , add the Microsoft Teams channel, and set its messaging endpoint to this channel's
+                callback URL. The channel is enabled only after Agor verifies these credentials.
+              </span>
+            }
+          />
+          {mode === 'edit' &&
+            editingChannel?.id &&
+            typeof editingChannel.config?.app_id === 'string' && (
+              <TeamsManifestPanel
+                appId={editingChannel.config.app_id}
+                gatewayChannelId={editingChannel.id}
+                files={teamsFiles}
+              />
+            )}
+
+          <Button
+            icon={<ThunderboltOutlined />}
+            loading={connectionTestLoading}
+            onClick={async () => {
+              const operation = authorityGuard.begin();
+              if (!operation.isCurrent()) return;
+              // In edit the stored password backs the redacted field, so only create validates it.
+              try {
+                await form.validateFields(
+                  mode === 'create'
+                    ? ['teams_app_id', 'teams_app_password', 'teams_tenant_id']
+                    : ['teams_tenant_id']
+                );
+                if (!operation.isCurrent()) return;
+              } catch {
+                return;
+              }
+              onTeamsTest();
+            }}
+            style={{ marginTop: 12 }}
+          >
+            Test connection
+          </Button>
+
+          {connectionTestResult && (
+            <div style={{ marginTop: 12 }}>
+              <ConnectionTestResultView result={connectionTestResult} />
+            </div>
+          )}
+        </>
+      ),
+    },
+  ];
+  const teamsAccessItems = [
+    {
+      key: 'identity',
+      label: (
+        <SectionLabel
+          icon={<UserOutlined />}
+          title="Identity"
+          subtitle={getIdentitySubtitle(alignTeamsUsers)}
+        />
+      ),
+      children: (
+        <>
+          <PlatformIdentityFields
+            alignFieldName="teams_align_users"
+            alignLabel="Align Teams users"
+            alignDescription="Match each sender's Teams email to an Agor user. Unmatched senders are rejected."
+            alignUsers={alignTeamsUsers}
+            defaultAligned
+            userById={userById}
+            alignedContent={
+              <Form.Item
+                label="User map override (optional)"
+                name="teams_user_map"
+                rules={[{ validator: validateTeamsUserMapField }]}
+                tooltip="JSON object mapping Teams AAD object IDs to Agor User IDs, for people whose Teams email differs from their Agor email."
+              >
+                <Input.TextArea
+                  rows={3}
+                  placeholder={'{"<aad-object-id>":"01933e4a-7b89-7c35-a8f3-9d2e1c4b5a6f"}'}
+                />
+              </Form.Item>
+            }
+          />
+          {!alignTeamsUsers && (
+            <CompactAlert
+              type="warning"
+              heading="Every sender runs as this user"
+              description="Anyone in your Microsoft tenant who can message the bot runs sessions with this user's branch access and credentials. Allowlists narrow who can reach the bot; aligning users is safer."
+              style={{ marginBottom: 16 }}
+            />
+          )}
+        </>
+      ),
+    },
+    {
+      key: 'teams-message-sources',
+      label: (
+        <SectionLabel icon={<MessageOutlined />} title="Message Sources" subtitle="optional" />
+      ),
+      children: (
+        <>
+          <Typography.Text
+            type="secondary"
+            style={{ fontSize: token.fontSizeSM, display: 'block', marginBottom: token.margin }}
+          >
+            Personal chats are accepted without a mention. Group chats and channels require an
+            @mention of this bot. Leave the allowlists blank to accept every team, channel, and user
+            in your Microsoft tenant.
+          </Typography.Text>
+
+          <Form.Item
+            label="Allowed team IDs"
+            name="teams_allowed_team_ids"
+            tooltip="Optional. Separate IDs with commas or new lines."
+          >
+            <Input.TextArea rows={2} placeholder="team-id-1, team-id-2" />
+          </Form.Item>
+
+          <Form.Item
+            label="Allowed channel IDs"
+            name="teams_allowed_channel_ids"
+            tooltip="Optional. Separate IDs with commas or new lines."
+          >
+            <Input.TextArea rows={2} placeholder="19:...@thread.tacv2" />
+          </Form.Item>
+
+          <Form.Item
+            label="Allowed user AAD object IDs"
+            name="teams_allowed_user_aad_object_ids"
+            tooltip="Optional. Separate IDs with commas or new lines."
+          >
+            <Input.TextArea rows={2} placeholder="aad-object-id-1, aad-object-id-2" />
+          </Form.Item>
+        </>
+      ),
+    },
+    {
+      key: 'teams-delivery',
+      label: (
+        <SectionLabel icon={<ToolOutlined />} title="Delivery and catch-up" subtitle="optional" />
+      ),
+      children: (
+        <>
+          <Form.Item
+            label="Catch-up mode"
+            name="teams_catch_up_mode"
+            initialValue={DEFAULT_TEAMS_CATCH_UP.mode}
+          >
+            <Select
+              options={[
+                { value: 'best_effort', label: 'Best effort (bounded)' },
+                { value: 'off', label: 'Off' },
+              ]}
+            />
+          </Form.Item>
+
+          <Space.Compact block>
+            <Form.Item
+              label="Max catch-up messages"
+              name="teams_catch_up_max_messages"
+              initialValue={50}
+              style={{ flex: 1 }}
+            >
+              <InputNumber min={1} max={100} style={{ width: '100%' }} />
+            </Form.Item>
+            <Form.Item
+              label="Max prompt bytes"
+              name="teams_catch_up_max_prompt_bytes"
+              initialValue={16384}
+              style={{ flex: 1 }}
+            >
+              <InputNumber min={1} max={65536} style={{ width: '100%' }} />
+            </Form.Item>
+          </Space.Compact>
+
+          <Form.Item name="teams_files" valuePropName="checked" initialValue={false}>
+            <Checkbox>
+              Enable inbound images and files (<code>files:true</code>)
+            </Checkbox>
+          </Form.Item>
+          <Typography.Text type="secondary" style={{ display: 'block', marginBottom: 12 }}>
+            Images (PNG, JPEG, GIF, WebP) and text files (.txt, .log, .md, .csv, .json) are passed
+            to the agent in personal chats, and in channels once an Entra admin grants the app file
+            access (<code>Sites.Selected</code> on the team site, or <code>Files.Read.All</code>).
+            Group chat files are not read; the agent tells the user which ones it skipped. Turning
+            this on changes the app manifest, so upload the app again.
+          </Typography.Text>
+          <Form.Item name="teams_channel_history" valuePropName="checked" initialValue={false}>
+            <Checkbox>
+              Let session agents read channel history (<code>agent_tools.channel_history</code>)
+            </Checkbox>
+          </Form.Item>
+          <Typography.Text type="secondary" style={{ display: 'block', marginBottom: 12 }}>
+            Agents on this channel's branch can read threads and list posts in standard channels
+            this bot has been mentioned in, through tools that never expose a token. It uses the
+            same resource-specific consent as catch-up. This content is untrusted and is kept only
+            in the reading session's transcript.
+          </Typography.Text>
+          <Form.Item name="teams_inbound_reactions" valuePropName="checked" initialValue={false}>
+            <Checkbox>
+              Deliver reactions to sessions (<code>inbound_reactions</code>)
+            </Checkbox>
+          </Form.Item>
+          <Typography.Text type="secondary" style={{ display: 'block', marginBottom: 12 }}>
+            When someone reacts to the bot's message in a conversation that already has a session,
+            the reaction reaches that session as a short prompt. It never starts a session and is
+            rate limited per conversation. Teams reports reactions only on the bot's own messages.
+          </Typography.Text>
+
+          <Typography.Text type="secondary" style={{ display: 'block', marginBottom: 12 }}>
+            Proactive sends post a new thread in a standard channel the bot can reach, or DM a
+            member of a team the bot is in (<code>user:&lt;work email&gt;</code>). Channel replies
+            that @mention the bot start a session, and a DM reply goes to that person's chat
+            session; answers to people who mention the bot are always on.
+          </Typography.Text>
+          <Form.Item
+            label="Enable proactive outbound"
+            name="teams_outbound_enabled"
+            valuePropName="checked"
+            initialValue={false}
+          >
+            <Switch />
+          </Form.Item>
+          <Form.Item
+            label="Default outbound target"
+            name="teams_default_outbound_target"
+            tooltip="Optional. Must be channel:<19:…@thread.tacv2> for a standard channel, and in the allowed channel IDs when that list is set."
+          >
+            <Input placeholder="channel:19:…@thread.tacv2" />
+          </Form.Item>
+        </>
+      ),
+    },
+    {
+      key: 'agentic-tool-config',
+      label: (
+        <SectionLabel
+          icon={<ThunderboltOutlined />}
+          title="Agent Configuration"
+          subtitle={selectedAgent ?? 'Choose a supported tool'}
+        />
+      ),
+      children: (
+        <GatewayAgentConfigurationFields
+          client={client}
+          currentUser={currentUser}
+          userById={userById}
+          mcpServerById={mcpServerById}
+          selectedAgent={selectedAgent}
+          onAgentChange={onAgentChange}
+          requiresSupportedToolSelection={requiresSupportedToolSelection}
+        />
+      ),
+    },
+    {
+      key: 'env-vars',
+      label: (
+        <SectionLabel
+          icon={<LockOutlined />}
+          title="Environment Variables"
+          subtitle="channel-level secrets"
+        />
+      ),
+      children: (
+        <>
+          <Typography.Text
+            type="secondary"
+            style={{ fontSize: token.fontSizeSM, display: 'block', marginBottom: token.marginSM }}
+          >
+            Define environment variables for sessions created from this channel. Useful for service
+            account tokens or API keys for MCP servers.
+          </Typography.Text>
+          <Form.Item name="envVars" noStyle>
+            <GatewayEnvVarsEditor />
+          </Form.Item>
+        </>
+      ),
+    },
+  ];
 
   return (
     <>
@@ -2252,32 +3025,40 @@ const ChannelFormFields: React.FC<{
             </Select>
           </Form.Item>
 
-          <Form.Item
-            label="Name"
-            name="name"
-            rules={[{ required: true, message: 'Please enter a channel name' }]}
-          >
-            <Input placeholder="e.g., Team Slack, Personal Discord" />
-          </Form.Item>
+          {mode === 'edit' && (
+            <Form.Item
+              label="Name"
+              name="name"
+              rules={[{ required: true, message: 'Please enter a channel name' }]}
+            >
+              <Input placeholder="e.g., Team Slack, Personal Discord" />
+            </Form.Item>
+          )}
 
-          <Form.Item
-            label="Target Branch"
-            name="target_branch_id"
-            rules={[{ required: true, message: 'Please select a target branch' }]}
-            tooltip={
-              mode === 'create'
-                ? 'New sessions from this channel will be created in this branch'
-                : undefined
-            }
-          >
-            <BranchSelect branchById={branchById} />
-          </Form.Item>
+          {mode === 'create' ? (
+            <GatewayTargetFields
+              client={client}
+              channelTypeLabel={
+                CHANNEL_TYPE_OPTIONS.find((option) => option.value === channelType)?.label ??
+                channelType
+              }
+            />
+          ) : (
+            <Form.Item
+              label="Target Branch"
+              name="target_branch_id"
+              rules={[{ required: true, message: 'Please select a target branch' }]}
+            >
+              <BranchSelect client={client} />
+            </Form.Item>
+          )}
 
-          {/* Platform-specific identity sections own Slack/GitHub/Shortcut/Discord identity. */}
+          {/* Platform-specific identity sections own Slack/GitHub/Shortcut/Discord/Teams identity. */}
           {channelType !== 'slack' &&
             channelType !== 'github' &&
             channelType !== 'shortcut' &&
-            channelType !== 'discord' && (
+            channelType !== 'discord' &&
+            channelType !== 'teams' && (
               <Form.Item
                 label="Post messages as"
                 name="agor_user_id"
@@ -2350,12 +3131,12 @@ const ChannelFormFields: React.FC<{
               <div style={{ marginBottom: 16 }}>
                 <Typography.Paragraph type="secondary" style={{ fontSize: 13 }}>
                   Create a GitHub App to connect Agor to your repositories. This uses GitHub&apos;s
-                  URL-parameters registration flow — you&apos;ll be redirected to GitHub with the
+                  URL-parameters registration flow; you&apos;ll be redirected to GitHub with the
                   form pre-filled, then brought back here to complete setup.
                 </Typography.Paragraph>
 
                 <Form.Item label="App Name" name="github_app_name">
-                  <Input placeholder="Agor (optional — defaults to 'Agor')" />
+                  <Input placeholder="Agor (optional, defaults to 'Agor')" />
                 </Form.Item>
 
                 <Form.Item
@@ -2386,7 +3167,7 @@ const ChannelFormFields: React.FC<{
                     try {
                       const accessToken = localStorage.getItem(ACCESS_TOKEN_KEY);
                       if (!accessToken) {
-                        showError('You must be logged in as an admin to install the GitHub App.');
+                        showError("Couldn't start the GitHub App install. Sign in again first.");
                         return;
                       }
                       const stateRes = await fetch(`${daemonUrl}/api/github/setup/state`, {
@@ -2402,17 +3183,25 @@ const ChannelFormFields: React.FC<{
                           .json()
                           .catch(() => ({}) as Record<string, unknown>);
                         if (!operation.isCurrent()) return;
-                        const err =
-                          typeof body?.error === 'string'
-                            ? body.error
-                            : `Failed to start GitHub App install (HTTP ${stateRes.status})`;
-                        showError(err);
+                        const err = Object.assign(
+                          new Error(
+                            typeof body?.error === 'string' ? body.error : `HTTP ${stateRes.status}`
+                          ),
+                          { code: stateRes.status }
+                        );
+                        showError(
+                          formatActionError('start the GitHub App install', err, {
+                            idempotent: true,
+                          })
+                        );
                         return;
                       }
                       const { state } = (await stateRes.json()) as { state?: string };
                       if (!operation.isCurrent()) return;
                       if (!state) {
-                        showError('Daemon did not return an install state token.');
+                        showError(
+                          "Couldn't start the GitHub App install. (No install token returned.)"
+                        );
                         return;
                       }
                       params.set('state', state);
@@ -2423,7 +3212,9 @@ const ChannelFormFields: React.FC<{
                     } catch (err) {
                       if (!operation.isCurrent()) return;
                       showError(
-                        err instanceof Error ? err.message : 'Failed to initiate GitHub App install'
+                        formatActionError('start the GitHub App install', err, {
+                          idempotent: true,
+                        })
                       );
                     }
                   }}
@@ -2540,7 +3331,7 @@ const ChannelFormFields: React.FC<{
                                   placeholder={
                                     editingChannel?.config &&
                                     (editingChannel.config as Record<string, unknown>).private_key
-                                      ? '(private key is set — paste new key to replace)'
+                                      ? '(private key is set; paste new key to replace)'
                                       : '-----BEGIN RSA PRIVATE KEY-----\n...'
                                   }
                                   style={{ fontFamily: 'monospace', fontSize: 11 }}
@@ -2607,7 +3398,11 @@ const ChannelFormFields: React.FC<{
                           initialValue={30}
                           tooltip="How frequently to poll the GitHub API for new mentions"
                         >
-                          <InputNumber min={10} max={300} style={{ width: '100%' }} />
+                          <InputNumber
+                            min={10}
+                            max={300}
+                            style={{ width: '100%', ...FIELD_WIDTHS.tiny }}
+                          />
                         </Form.Item>
                       </>
                     ),
@@ -2698,217 +3493,37 @@ const ChannelFormFields: React.FC<{
           </>
         )}
 
-        {/* ── Teams setup (create step 1, or the whole edit body) ── */}
-        {channelType === 'teams' && (mode === 'edit' || createStep === 1) && (
+        {/* ── Teams setup (create steps 1–2, or the whole edit body) ── */}
+        {channelType === 'teams' && mode === 'edit' && (
           <Collapse
             ghost
             destroyOnHidden={false}
-            defaultActiveKey={mode === 'create' ? ['teams-credentials'] : []}
+            defaultActiveKey={[]}
             style={{ marginLeft: -16, marginRight: -16 }}
-            items={[
-              // ── Credentials ──
-              {
-                key: 'teams-credentials',
-                label: (
-                  <SectionLabel
-                    icon={<KeyOutlined />}
-                    title="Azure Bot Credentials"
-                    subtitle={mode === 'edit' ? 'leave blank to keep current' : undefined}
-                  />
-                ),
-                children: (
-                  <>
-                    <Form.Item
-                      label="App ID"
-                      name="teams_app_id"
-                      rules={
-                        mode === 'create'
-                          ? [{ required: true, message: 'Azure Bot App ID is required' }]
-                          : []
-                      }
-                      tooltip="Azure Bot Registration Application (client) ID"
-                    >
-                      <Input placeholder="00000000-0000-0000-0000-000000000000" />
-                    </Form.Item>
-
-                    <Form.Item
-                      label="App Password"
-                      name="teams_app_password"
-                      rules={
-                        mode === 'create'
-                          ? [{ required: true, message: 'Azure Bot App Password is required' }]
-                          : []
-                      }
-                      tooltip="Azure Bot Registration client secret (value, not the secret ID)"
-                    >
-                      <Input.Password
-                        placeholder={mode === 'edit' ? '••••••••' : 'Client secret value'}
-                      />
-                    </Form.Item>
-
-                    <Form.Item
-                      label="Tenant ID"
-                      name="teams_tenant_id"
-                      rules={[
-                        {
-                          required: true,
-                          message: 'Tenant ID is required for Teams bots',
-                        },
-                      ]}
-                      tooltip="Azure AD Tenant ID. Required so the bot can acquire tokens to send replies."
-                    >
-                      <Input placeholder="00000000-0000-0000-0000-000000000000" />
-                    </Form.Item>
-
-                    <CompactAlert
-                      type="info"
-                      heading="Azure Bot Setup"
-                      expandable
-                      description={
-                        <span>
-                          Create an Azure Bot resource in the{' '}
-                          <Typography.Link
-                            href="https://portal.azure.com/#create/Microsoft.AzureBotService"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                          >
-                            Azure Portal
-                          </Typography.Link>
-                          . Both single-tenant and multi-tenant bots are supported. The{' '}
-                          <strong>Tenant ID</strong> is required so the bot can send replies. Then
-                          sideload the bot as a Teams app via a custom manifest.
-                        </span>
-                      }
-                    />
-                  </>
-                ),
-              },
-
-              // ── Message Sources ──
-              {
-                key: 'teams-message-sources',
-                label: (
-                  <SectionLabel
-                    icon={<MessageOutlined />}
-                    title="Message Sources"
-                    subtitle="DMs & channels"
-                  />
-                ),
-                children: (
-                  <>
-                    <Typography.Text
-                      type="secondary"
-                      style={{ fontSize: 12, display: 'block', marginBottom: 16 }}
-                    >
-                      Configure how the bot responds in Teams channels vs 1:1 chats. Direct messages
-                      are always enabled.
-                    </Typography.Text>
-
-                    <Form.Item
-                      label="Require @mention in channels"
-                      name="teams_require_mention"
-                      valuePropName="checked"
-                      initialValue={true}
-                      tooltip="When enabled, bot only responds when @mentioned in Teams channels (recommended)"
-                    >
-                      <Switch />
-                    </Form.Item>
-                  </>
-                ),
-              },
-
-              // ── Webhook Configuration ──
-              {
-                key: 'teams-webhook',
-                label: (
-                  <SectionLabel
-                    icon={<ToolOutlined />}
-                    title="Webhook Configuration"
-                    subtitle="port & path"
-                  />
-                ),
-                children: (
-                  <>
-                    <Typography.Text
-                      type="secondary"
-                      style={{ fontSize: 12, display: 'block', marginBottom: 12 }}
-                    >
-                      The Teams connector runs an HTTP server for the Bot Framework messaging
-                      endpoint. Configure the port and path to match your Azure Bot&apos;s messaging
-                      endpoint URL.
-                    </Typography.Text>
-
-                    <Form.Item
-                      label="Webhook Port"
-                      name="teams_webhook_port"
-                      initialValue={3978}
-                      tooltip="Port for the Bot Framework HTTP endpoint"
-                    >
-                      <InputNumber min={1024} max={65535} style={{ width: '100%' }} />
-                    </Form.Item>
-
-                    <Form.Item
-                      label="Webhook Path"
-                      name="teams_webhook_path"
-                      initialValue="/api/messages"
-                      tooltip="URL path for the Bot Framework messaging endpoint"
-                    >
-                      <Input placeholder="/api/messages" />
-                    </Form.Item>
-                  </>
-                ),
-              },
-
-              // ── Agentic Tool Configuration ──
-              {
-                key: 'agentic-tool-config',
-                label: (
-                  <SectionLabel
-                    icon={<ThunderboltOutlined />}
-                    title="Agent Configuration"
-                    subtitle={selectedAgent ?? 'Choose a supported tool'}
-                  />
-                ),
-                children: (
-                  <GatewayAgentConfigurationFields
-                    client={client}
-                    currentUser={currentUser}
-                    userById={userById}
-                    mcpServerById={mcpServerById}
-                    selectedAgent={selectedAgent}
-                    onAgentChange={onAgentChange}
-                    requiresSupportedToolSelection={requiresSupportedToolSelection}
-                  />
-                ),
-              },
-
-              // ── Environment Variables ──
-              {
-                key: 'env-vars',
-                label: (
-                  <SectionLabel
-                    icon={<LockOutlined />}
-                    title="Environment Variables"
-                    subtitle="channel-level secrets"
-                  />
-                ),
-                children: (
-                  <>
-                    <Typography.Text
-                      type="secondary"
-                      style={{ fontSize: 12, display: 'block', marginBottom: 12 }}
-                    >
-                      Define environment variables for sessions created from this channel. Useful
-                      for service account tokens or API keys for MCP servers.
-                    </Typography.Text>
-                    <Form.Item name="envVars" noStyle>
-                      <GatewayEnvVarsEditor />
-                    </Form.Item>
-                  </>
-                ),
-              },
-            ]}
+            items={[...teamsCredentialItems, ...teamsAccessItems]}
           />
+        )}
+        {channelType === 'teams' && mode === 'create' && createStep >= 1 && (
+          <>
+            <div style={{ display: createStep === 1 ? undefined : 'none' }}>
+              <Collapse
+                ghost
+                destroyOnHidden={false}
+                defaultActiveKey={['identity']}
+                style={{ marginLeft: -16, marginRight: -16 }}
+                items={teamsAccessItems}
+              />
+            </div>
+            <div style={{ display: createStep === 2 ? undefined : 'none' }}>
+              <Collapse
+                ghost
+                destroyOnHidden={false}
+                defaultActiveKey={['teams-credentials']}
+                style={{ marginLeft: -16, marginRight: -16 }}
+                items={teamsCredentialItems}
+              />
+            </div>
+          </>
         )}
 
         {/* ── Shortcut setup (create step 1, or the whole edit body) ── */}
@@ -2949,7 +3564,7 @@ const ChannelFormFields: React.FC<{
                     <Form.Item
                       label="Agent Member ID (optional)"
                       name="shortcut_agent_member_id"
-                      tooltip="Override the mention target. Leave blank to auto-resolve from the API token's own member — comments that @mention that member trigger the agent."
+                      tooltip="Override the mention target. Leave blank to auto-resolve from the API token's own member; comments that @mention that member trigger the agent."
                     >
                       <Input placeholder="(auto-resolved from token)" />
                     </Form.Item>
@@ -3053,7 +3668,11 @@ const ChannelFormFields: React.FC<{
                       initialValue={15}
                       tooltip="How frequently to poll the Shortcut API for new mentions"
                     >
-                      <InputNumber min={5} max={300} style={{ width: '100%' }} />
+                      <InputNumber
+                        min={5}
+                        max={300}
+                        style={{ width: '100%', ...FIELD_WIDTHS.tiny }}
+                      />
                     </Form.Item>
                   </>
                 ),
@@ -3175,9 +3794,21 @@ const ChannelFormFields: React.FC<{
           <Collapse
             ghost
             destroyOnHidden={false}
-            defaultActiveKey={[]}
+            defaultActiveKey={['listening']}
             style={{ marginLeft: -16, marginRight: -16 }}
             items={[
+              // ── Where it listens ──
+              {
+                key: 'listening',
+                label: (
+                  <SectionLabel
+                    icon={<MessageOutlined />}
+                    title={SLACK_SECTION_TITLES.listening}
+                    subtitle={slackListeningSubtitle}
+                  />
+                ),
+                children: <SlackListeningFields />,
+              },
               // ── Identity ──
               {
                 key: 'identity',
@@ -3211,6 +3842,30 @@ const ChannelFormFields: React.FC<{
                     />
                   </>
                 ),
+              },
+              // ── What it receives ──
+              {
+                key: 'inputs',
+                label: (
+                  <SectionLabel
+                    icon={<InboxOutlined />}
+                    title={SLACK_SECTION_TITLES.inputs}
+                    subtitle={slackInputsSubtitle}
+                  />
+                ),
+                children: <SlackInputFields />,
+              },
+              // ── What agents can do ──
+              {
+                key: 'agent-actions',
+                label: (
+                  <SectionLabel
+                    icon={<ToolOutlined />}
+                    title={SLACK_SECTION_TITLES.agentActions}
+                    subtitle={`${slackAgentActionCount} of 6 on`}
+                  />
+                ),
+                children: <SlackAgentActionFields />,
               },
               // ── Credentials ──
               {
@@ -3295,268 +3950,17 @@ const ChannelFormFields: React.FC<{
                   />
                 ),
                 children: (
-                  <SlackManifestPanel
-                    options={slackOptions}
-                    appInfo={slackAppInfo}
-                    authorityGuard={authorityGuard}
-                  />
-                ),
-              },
-
-              // ── Message Sources ──
-              {
-                key: 'message-sources',
-                label: (
-                  <SectionLabel
-                    icon={<MessageOutlined />}
-                    title="Message Sources"
-                    subtitle="DMs always enabled"
-                  />
-                ),
-                children: (
                   <>
-                    <Typography.Text
-                      type="secondary"
-                      style={{ fontSize: 12, display: 'block', marginBottom: 16 }}
-                    >
-                      Choose where the bot listens for messages. Direct messages are always enabled.
-                    </Typography.Text>
-
-                    <Form.Item
-                      label="Public Channels"
-                      name="enable_channels"
-                      valuePropName="checked"
-                      initialValue={false}
-                      tooltip="Bot will respond to messages in public channels it's added to"
-                    >
-                      <Switch />
-                    </Form.Item>
-
-                    <Form.Item
-                      label="Private Channels"
-                      name="enable_groups"
-                      valuePropName="checked"
-                      initialValue={false}
-                      tooltip="Bot will respond to messages in private channels it's added to"
-                    >
-                      <Switch />
-                    </Form.Item>
-
-                    <Form.Item
-                      label="Group DMs"
-                      name="enable_mpim"
-                      valuePropName="checked"
-                      initialValue={false}
-                      tooltip="Bot will respond to messages in multi-person direct messages"
-                    >
-                      <Switch />
-                    </Form.Item>
-
-                    <Form.Item
-                      label="Ingest attached files"
-                      name="ingest_files"
-                      valuePropName="checked"
-                      initialValue={false}
-                      tooltip="Download images and text files (screenshots, logs, CSV, JSON) attached to inbound messages so session agents can read them. Requires the files:read scope."
-                    >
-                      <Switch />
-                    </Form.Item>
-
-                    <Form.Item
-                      label="Agents can read thread history"
-                      name="agent_thread_history"
-                      valuePropName="checked"
-                      initialValue={SLACK_AGENT_TOOL_DEFAULTS.thread_history}
-                      tooltip="Let session agents fetch their own Slack thread's history through the gateway MCP tool. No extra scopes."
-                    >
-                      <Switch />
-                    </Form.Item>
-
-                    <Form.Item
-                      label="Agents can read channel history"
-                      name="agent_channel_history"
-                      valuePropName="checked"
-                      initialValue={SLACK_AGENT_TOOL_DEFAULTS.channel_history}
-                      tooltip="Let session agents fetch recent whole-channel history through the gateway MCP tool. Requires the channels:history, groups:history, and mpim:history scopes."
-                    >
-                      <Switch />
-                    </Form.Item>
-
-                    <Form.Item
-                      label="Agents can add/remove reactions"
-                      name="agent_reactions"
-                      valuePropName="checked"
-                      initialValue={false}
-                      tooltip="Let session agents add/remove emoji reactions on Slack messages through the gateway MCP tools. Requires the reactions:write scope."
-                    >
-                      <Switch />
-                    </Form.Item>
-
-                    <Form.Item
-                      label="Agents can upload files"
-                      name="agent_file_upload"
-                      valuePropName="checked"
-                      initialValue={false}
-                      tooltip="Let session agents upload files/images to a channel or thread through the gateway MCP tool. Requires the files:write scope."
-                    >
-                      <Switch />
-                    </Form.Item>
-
-                    <Form.Item
-                      label="Agents can download files"
-                      name="agent_file_download"
-                      valuePropName="checked"
-                      initialValue={false}
-                      tooltip="Let session agents download image/text files referenced in Slack history through the gateway MCP tool. Requires the files:read scope."
-                    >
-                      <Switch />
-                    </Form.Item>
-
-                    {sourcesEnabled && (
-                      <CompactAlert
-                        type="info"
-                        heading="Slack mentions are always required"
-                        expandable
-                        description="Agor only starts or continues Slack channel threads when this bot is explicitly @mentioned. Missed thread replies are included as catch-up context on the next mention."
-                        style={{ marginBottom: 12 }}
-                      />
-                    )}
-
-                    <CompactAlert
-                      type="info"
-                      heading={`Required Slack Scopes & Events (${slackScopes.length} scopes, ${slackEvents.length} events)`}
-                      expandable
-                      expandRows={1}
-                      description={
-                        <div>
-                          <Typography.Text type="secondary" style={{ fontSize: 'inherit' }}>
-                            Derived from the selected surfaces — channel-like surfaces trigger on{' '}
-                            <code>app_mention</code>, not <code>message.*</code> channel events.
-                            Copy the full manifest from the App Manifest section.
-                          </Typography.Text>
-                          <div style={{ marginTop: 8 }}>
-                            <Typography.Text strong style={{ fontSize: 'inherit' }}>
-                              Bot scopes ({slackScopes.length})
-                            </Typography.Text>
-                            <div style={{ marginTop: 6 }}>
-                              {slackScopes.map((s) => (
-                                <Tag
-                                  key={s}
-                                  style={{ marginBottom: 4, fontFamily: 'monospace', fontSize: 11 }}
-                                >
-                                  {s}
-                                </Tag>
-                              ))}
-                            </div>
-                          </div>
-                          <div style={{ marginTop: 8 }}>
-                            <Typography.Text strong style={{ fontSize: 'inherit' }}>
-                              Event subscriptions ({slackEvents.length})
-                            </Typography.Text>
-                            <div style={{ marginTop: 6 }}>
-                              {slackEvents.map((e) => (
-                                <Tag
-                                  key={e}
-                                  color="blue"
-                                  style={{ marginBottom: 4, fontFamily: 'monospace', fontSize: 11 }}
-                                >
-                                  {e}
-                                </Tag>
-                              ))}
-                            </div>
-                          </div>
-                        </div>
-                      }
+                    <SlackManifestPanel
+                      options={slackOptions}
+                      appInfo={slackAppInfo}
+                      authorityGuard={authorityGuard}
                     />
-                  </>
-                ),
-              },
-
-              // ── Outbound ──
-              {
-                key: 'outbound',
-                label: (
-                  <SectionLabel
-                    icon={<MessageOutlined />}
-                    title="Outbound"
-                    subtitle="proactive sends"
-                  />
-                ),
-                children: (
-                  <>
-                    <Typography.Text
-                      type="secondary"
-                      style={{ fontSize: 12, display: 'block', marginBottom: 12 }}
-                    >
-                      Allow authorized agents to send proactive Slack messages through this gateway.
-                      Targets can be Slack channel IDs, channel names, or Slack user emails.
-                    </Typography.Text>
-
-                    <Form.Item
-                      label="Enable outbound sends"
-                      name="outbound_enabled"
-                      valuePropName="checked"
-                      initialValue={false}
-                      tooltip="When enabled, branch admins/owners with full branch access can send proactive Slack messages through this gateway."
-                    >
-                      <Switch />
-                    </Form.Item>
-
-                    <Form.Item
-                      label="Default outbound target"
-                      name="default_outbound_target"
-                      tooltip="Optional. Used when the agent omits a target. Examples: #project-updates, channel:C01ABC123, user@example.com."
-                    >
-                      <Input placeholder="#project-updates, channel:C01ABC123, or user@example.com" />
-                    </Form.Item>
-
-                    <CompactAlert
-                      type="info"
-                      heading="Slack scopes"
-                      expandable
-                      description={
-                        <span>
-                          Channel-name targets require <code>channels:read</code> and, for private
-                          channels, <code>groups:read</code>. Email targets require{' '}
-                          <code>users:read.email</code> and open a DM with that Slack user.
-                        </span>
-                      }
+                    <SlackScopeSummary
+                      scopes={slackScopes}
+                      events={slackEvents}
+                      style={{ marginTop: 12 }}
                     />
-                  </>
-                ),
-              },
-
-              // ── Advanced ──
-              {
-                key: 'advanced',
-                label: (
-                  <SectionLabel
-                    icon={<ToolOutlined />}
-                    title="Advanced"
-                    subtitle="channel whitelist"
-                  />
-                ),
-                children: (
-                  <>
-                    <Typography.Text
-                      type="secondary"
-                      style={{ fontSize: 12, display: 'block', marginBottom: 12 }}
-                    >
-                      Restrict the bot to specific Slack channels by ID. Leave empty to allow all
-                      channels. Find channel IDs: right-click channel &rarr; View channel details
-                      &rarr; scroll to bottom.
-                    </Typography.Text>
-                    <Form.Item
-                      name="allowed_channel_ids"
-                      tooltip="Slack channel IDs (e.g., C01ABC123XY). Press Enter to add each ID."
-                    >
-                      <Select
-                        mode="tags"
-                        placeholder="Add channel IDs... (e.g., C01ABC123XY)"
-                        style={{ width: '100%' }}
-                        tokenSeparators={[',', ' ']}
-                      />
-                    </Form.Item>
                   </>
                 ),
               },
@@ -3656,9 +4060,15 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
   );
   const operationGuard = useAuthorityOperationGuard(callerAuthority.operationScope);
   const canManage = !!currentUser && hasMinimumRole(currentUser.role, ROLES.ADMIN);
-  const [createModalOpen, setCreateModalOpen] = useState(false);
-  const [editModalOpen, setEditModalOpen] = useState(false);
-  const [editingChannel, setEditingChannel] = useState<GatewayChannel | null>(null);
+  // Create/edit are drill-ins (no stacked modal on top of Settings), driven by
+  // the shell's drill state.
+  const { drill, openDrill, closeDrill, confirmLeaveIfDirty } = useSettingsDrill();
+  const createModalOpen = drill?.mode === 'create';
+  const editModalOpen = drill?.mode === 'edit';
+  const editingChannel =
+    editModalOpen && drill.recordId ? (gatewayChannelById.get(drill.recordId) ?? null) : null;
+  const [saveError, setSaveError] = useState<ActionErrorCopy | null>(null);
+  const [agentWarning, setAgentWarning] = useState<string | null>(null);
   const [channelType, setChannelType] = useState<ChannelType>('slack');
   const [selectedAgent, setSelectedAgent] = useState<AgenticToolName | null>('claude-code');
   const [requiresSupportedToolSelection, setRequiresSupportedToolSelection] = useState(false);
@@ -3666,6 +4076,9 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
 
   const [createForm] = Form.useForm();
   const [editForm] = Form.useForm();
+  // Both forms are seeded by the open handlers, before the editor mounts.
+  const isCreateDirty = useDrillFormDraft(createForm, createModalOpen ? drill : null);
+  const isEditDirty = useDrillFormDraft(editForm, editModalOpen ? drill : null);
   const handleAgentChange = useCallback(
     (agent: AgenticToolName) => {
       const form = editModalOpen ? editForm : createForm;
@@ -3673,7 +4086,8 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
         form.getFieldValue('align_slack_users') ||
           form.getFieldValue('github_align_users') ||
           form.getFieldValue('shortcut_align_users') ||
-          form.getFieldValue('discord_align_users')
+          form.getFieldValue('discord_align_users') ||
+          form.getFieldValue('teams_align_users')
       );
       const ownerId = form.getFieldValue('agor_user_id') as string | undefined;
       const executionOwner = !usesAlignedExecutionOwner && ownerId ? userById.get(ownerId) : null;
@@ -3684,17 +4098,17 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
       });
       setSelectedAgent(agent);
       setRequiresSupportedToolSelection(false);
+      setAgentWarning(null);
     },
     [createForm, editForm, editModalOpen, userById]
-  );
-  const [referencedBranchesById, setReferencedBranchesById] = useState<Map<string, Branch>>(
-    () => new Map()
   );
 
   // ── Unified create-wizard step (0 = universal "Channel" step) ──
   const [createStep, setCreateStep] = useState(0);
   const [creating, setCreating] = useState(false);
   const [discordDraftId, setDiscordDraftId] = useState<string | null>(null);
+  // A create whose reply was lost may have landed; block a second click until the form changes.
+  const [createUnconfirmed, setCreateUnconfirmed] = useState(false);
 
   // ── GitHub App Setup State (create mode) ──
   const [githubLoading, setGithubLoading] = useState(false);
@@ -3710,46 +4124,6 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
   // unless it still matches, so reopening the modal on another channel can't
   // be overwritten by a slower earlier response.
   const slackAppInfoChannelIdRef = useRef<string | null>(null);
-
-  const editingTargetInInventory = branchById.has(editingChannel?.target_branch_id ?? '');
-
-  // Resolve only the open editor's missing target, never every inventory row.
-  // The authorized get keeps hidden branches hidden; failures leave the saved ID intact.
-  useEffect(() => {
-    const operation = operationGuard.begin();
-    const id = editingChannel?.target_branch_id;
-    if (!client || !editModalOpen || !id || editingTargetInInventory || !operation.isCurrent())
-      return;
-    void client
-      .service('branches')
-      .get(id)
-      .then((branch) => {
-        if (operation.isCurrent()) setReferencedBranchesById(new Map([[id, branch as Branch]]));
-      })
-      .catch(() => {
-        // Missing or unauthorized targets must not reveal metadata.
-      });
-    return () => operation.cancel();
-  }, [
-    client,
-    editModalOpen,
-    editingChannel?.target_branch_id,
-    editingTargetInInventory,
-    operationGuard,
-  ]);
-
-  const branchOptionsById = useMemo(() => {
-    const merged = new Map<string, Branch>();
-    for (const wt of branchById.values()) {
-      merged.set(wt.branch_id, wt);
-    }
-    for (const wt of referencedBranchesById.values()) {
-      if (!merged.has(wt.branch_id)) {
-        merged.set(wt.branch_id, wt);
-      }
-    }
-    return merged;
-  }, [referencedBranchesById, branchById]);
 
   // No automatic credential fetch — user provides App ID and PEM manually
 
@@ -3769,6 +4143,9 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
   const resetCreateFlow = useCallback(() => {
     setCreateStep(0);
     setDiscordDraftId(null);
+    setCreateUnconfirmed(false);
+    setSaveError(null);
+    setAgentWarning(null);
     resetGithubState();
     resetConnectionTest();
   }, [resetGithubState, resetConnectionTest]);
@@ -3780,14 +4157,11 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
   useLayoutEffect(() => {
     createForm.resetFields();
     editForm.resetFields();
-    setCreateModalOpen(false);
-    setEditModalOpen(false);
-    setEditingChannel(null);
+    closeDrill();
     setChannelType('slack');
     setSelectedAgent('claude-code');
     setRequiresSupportedToolSelection(false);
     setCreating(false);
-    setReferencedBranchesById(new Map());
     resetCreateFlow();
   }, [createForm, currentUser?.role, currentUser?.user_id, editForm, resetCreateFlow]);
 
@@ -3840,7 +4214,7 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
       const operation = operationGuard.begin();
       if (!operation.isCurrent()) return null;
       if (!client) {
-        showError('Not connected to server');
+        showError(notConnectedMessage('test the connection'));
         return null;
       }
       setConnectionTestLoading(true);
@@ -3893,9 +4267,10 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
       enable_groups: values.enable_groups ?? false,
       enable_mpim: values.enable_mpim ?? false,
       align_slack_users: values.align_slack_users ?? false,
-      allowed_channel_ids: values.allowed_channel_ids ?? [],
+      allowed_channel_ids: slackAllowedChannelIds(values),
       outbound_enabled: values.outbound_enabled ?? false,
       ingest_files: values.ingest_files ?? false,
+      inbound_reactions: values.inbound_reactions ?? false,
       agent_tools: {
         thread_history: values.agent_thread_history ?? SLACK_AGENT_TOOL_DEFAULTS.thread_history,
         channel_history: values.agent_channel_history ?? SLACK_AGENT_TOOL_DEFAULTS.channel_history,
@@ -3920,6 +4295,23 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
     if (values.shortcut_mention_name) config.mention_name = values.shortcut_mention_name;
     await runConnectionProbe(
       'shortcut',
+      config,
+      editModalOpen ? (editingChannel?.id ?? undefined) : undefined
+    );
+  }, [editModalOpen, editForm, createForm, editingChannel, runConnectionProbe]);
+
+  // Probe Teams credentials; in edit the channel id lets the stored password back a blank field.
+  const handleTeamsTest = useCallback(async () => {
+    const form = editModalOpen ? editForm : createForm;
+    const values = form.getFieldsValue(true);
+    const config: Record<string, unknown> = {};
+    if (values.teams_app_id) config.app_id = values.teams_app_id;
+    if (values.teams_app_password && values.teams_app_password !== GATEWAY_REDACTED_SENTINEL) {
+      config.app_password = sanitizeSecretValue(values.teams_app_password);
+    }
+    if (values.teams_tenant_id) config.microsoft_tenant_id = values.teams_tenant_id;
+    await runConnectionProbe(
+      'teams',
       config,
       editModalOpen ? (editingChannel?.id ?? undefined) : undefined
     );
@@ -4022,10 +4414,56 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
       if (values.teams_app_password) {
         config.app_password = sanitizeSecretValue(values.teams_app_password as string);
       }
-      config.tenant_id = values.teams_tenant_id;
-      config.webhook_port = (values.teams_webhook_port as number) ?? 3978;
-      config.webhook_path = (values.teams_webhook_path as string) || '/api/messages';
-      config.require_mention = values.teams_require_mention ?? true;
+      config.microsoft_tenant_id = values.teams_tenant_id;
+      const teamsList = (value: unknown): string[] =>
+        typeof value === 'string'
+          ? value
+              .split(/[\n,]/)
+              .map((item) => item.trim())
+              .filter(Boolean)
+          : Array.isArray(value)
+            ? value.filter(
+                (item): item is string => typeof item === 'string' && item.trim().length > 0
+              )
+            : [];
+      config.allowed_team_ids = teamsList(values.teams_allowed_team_ids);
+      config.allowed_channel_ids = teamsList(values.teams_allowed_channel_ids);
+      config.allowed_user_aad_object_ids = teamsList(values.teams_allowed_user_aad_object_ids);
+      config.align_teams_users = values.teams_align_users ?? true;
+      // Empty, not delete: the shallow merge would keep a stored map the admin removed.
+      config.user_map = {};
+      if (
+        config.align_teams_users &&
+        typeof values.teams_user_map === 'string' &&
+        values.teams_user_map.trim()
+      ) {
+        try {
+          config.user_map = JSON.parse(values.teams_user_map as string);
+        } catch {
+          // The field validator reports malformed JSON before submit.
+        }
+      }
+      config.outbound_enabled = values.teams_outbound_enabled ?? false;
+      const teamsTarget =
+        typeof values.teams_default_outbound_target === 'string'
+          ? values.teams_default_outbound_target.trim()
+          : '';
+      // Null, not delete: the stored config is merged shallowly, so a deleted key would survive.
+      config.default_outbound_target = teamsTarget || null;
+      config.agent_tools = { channel_history: values.teams_channel_history === true };
+      config.files = values.teams_files === true;
+      config.inbound_reactions = values.teams_inbound_reactions === true;
+      // The timeout is daemon-defaulted and bounded; the wizard keeps any stored value.
+      const storedCatchUp =
+        config.catch_up && typeof config.catch_up === 'object' && !Array.isArray(config.catch_up)
+          ? (config.catch_up as Record<string, unknown>)
+          : {};
+      config.catch_up = {
+        ...storedCatchUp,
+        mode: values.teams_catch_up_mode ?? DEFAULT_TEAMS_CATCH_UP.mode,
+        max_messages: (values.teams_catch_up_max_messages as number) ?? 50,
+        max_prompt_bytes: (values.teams_catch_up_max_prompt_bytes as number) ?? 16 * 1024,
+      };
     } else if (values.channel_type === 'shortcut') {
       if (values.shortcut_api_token) {
         config.api_token = sanitizeSecretValue(values.shortcut_api_token as string);
@@ -4071,10 +4509,11 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
       config.enable_mpim = values.enable_mpim ?? false;
       config.require_mention = true;
       config.align_slack_users = values.align_slack_users ?? false;
-      config.allowed_channel_ids = values.allowed_channel_ids ?? [];
+      config.allowed_channel_ids = slackAllowedChannelIds(values);
       config.outbound_enabled = values.outbound_enabled ?? false;
       config.default_outbound_target = values.default_outbound_target || null;
       config.ingest_files = values.ingest_files ?? false;
+      config.inbound_reactions = values.inbound_reactions ?? false;
       config.agent_tools = {
         thread_history: values.agent_thread_history ?? SLACK_AGENT_TOOL_DEFAULTS.thread_history,
         channel_history: values.agent_channel_history ?? SLACK_AGENT_TOOL_DEFAULTS.channel_history,
@@ -4133,13 +4572,17 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
           ...(values.codexNetworkAccess !== undefined
             ? { codexNetworkAccess: values.codexNetworkAccess as boolean }
             : {}),
+          ...(values.codexIncludePlugins !== undefined
+            ? { codexIncludePlugins: values.codexIncludePlugins as boolean }
+            : {}),
         };
 
     const usesAlignedIdentity = Boolean(
       values.align_slack_users ||
         values.github_align_users ||
         values.shortcut_align_users ||
-        values.discord_align_users
+        values.discord_align_users ||
+        (values.channel_type === 'teams' && (values.teams_align_users ?? true))
     );
     return {
       name: values.name as string,
@@ -4159,10 +4602,12 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
     const operation = operationGuard.begin();
     if (!operation.isCurrent()) return;
     if (!selectedAgent) {
-      showError('Choose a supported agentic tool before creating this channel');
+      setAgentWarning("Choose an agent that's still available before you create this channel.");
       return;
     }
     setCreating(true);
+    setSaveError(null);
+    let sentCreate = false;
     try {
       await createForm.validateFields();
       if (!operation.isCurrent()) return;
@@ -4174,15 +4619,19 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
         if (!discordDraftId) {
           const validation = validateDiscordConfig(discordConfig, { requireBotToken: false });
           if (!validation.ok) {
-            throw new Error(`Invalid Discord draft: ${validation.errors.join('; ')}`);
+            setSaveError(
+              discordConfigError('create the channel', 'Invalid Discord draft', validation.errors)
+            );
+            return;
           }
           const draftData = extractFormData(values, undefined, selectedAgent);
           delete draftData.config.bot_token;
           draftData.enabled = false;
           if (!client) {
-            showError('Not connected to server');
+            setSaveError({ message: notConnectedMessage('create the channel'), raw: null });
             return;
           }
+          sentCreate = true;
           const created = (await client
             .service('gateway-channels')
             .create(draftData)) as GatewayChannel;
@@ -4195,7 +4644,7 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
           throw new Error('Discord bot token is required after the draft is created');
         }
         if (!client) {
-          showError('Not connected to server');
+          setSaveError({ message: notConnectedMessage('create the channel'), raw: null });
           return;
         }
         // Persist the exact form configuration in the encrypted, disabled
@@ -4216,43 +4665,39 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
           );
         }
         await client.service('gateway-channels').patch(discordDraftId, { enabled: true });
-        showSuccess('Discord gateway verified and enabled.');
+        showSuccess('Discord channel verified and turned on.');
         createForm.resetFields();
-        setCreateModalOpen(false);
+        closeDrill();
         setChannelType('slack');
         resetCreateFlow();
         return;
       }
-      // The whitelist only applies when the wizard limits public channels to a
-      // specific set; "all public channels" (or no public channels) must clear it.
-      if (
-        values.channel_type === 'slack' &&
-        (values.slack_public_scope !== 'specific' || !values.enable_channels)
-      ) {
-        values.allowed_channel_ids = [];
-      }
       const data = extractFormData(values, undefined, selectedAgent);
 
       if (!client) {
-        showError('Not connected to server');
+        setSaveError({ message: notConnectedMessage('create the channel'), raw: null });
         return;
       }
 
       if (!operation.isCurrent()) return;
+      sentCreate = true;
       await client.service('gateway-channels').create(data);
       if (!operation.isCurrent()) return;
-      showSuccess('Gateway channel created!');
+      showSuccess('Channel created.');
       createForm.resetFields();
-      setCreateModalOpen(false);
+      closeDrill();
       setChannelType('slack');
       resetCreateFlow();
     } catch (error: unknown) {
       if (!operation.isCurrent()) return;
       const err = error as { errorFields?: { errors: string[] }[]; message?: string };
       if (err.errorFields?.length) {
-        showError(err.errorFields[0].errors[0] || 'Please fill in required fields');
+        showError(err.errorFields[0].errors[0] || 'Fill in the required fields.');
       } else {
-        showError(`Failed to create channel: ${err.message || String(error)}`);
+        setSaveError(describeActionError('create the channel', error, { idempotent: false }));
+        if (sentCreate && isInFlightConnectionLossError(error)) {
+          setCreateUnconfirmed(true);
+        }
       }
     } finally {
       if (operation.isCurrent()) setCreating(false);
@@ -4275,7 +4720,9 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
       channelType,
       createStep,
       createForm.getFieldValue('align_slack_users') ?? false,
-      createForm.getFieldValue('discord_align_users') ?? false
+      createForm.getFieldValue('discord_align_users') ?? false,
+      createForm.getFieldValue('teams_align_users') ?? true,
+      createForm.getFieldValue('slack_limit_channels') ?? false
     );
     if (fields.length > 0) {
       try {
@@ -4290,7 +4737,7 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
 
   const closeCreateModal = () => {
     createForm.resetFields();
-    setCreateModalOpen(false);
+    closeDrill();
     setChannelType('slack');
     setSelectedAgent('claude-code');
     setRequiresSupportedToolSelection(false);
@@ -4299,8 +4746,9 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
 
   const handleEdit = (channel: GatewayChannel) => {
     if (!canManage) return;
+    setSaveError(null);
+    setAgentWarning(null);
     resetConnectionTest();
-    setEditingChannel(channel);
     setChannelType(channel.channel_type);
     const persistedAgent = channel.agentic_config?.agent ?? 'claude-code';
     const agent = isAgenticToolName(persistedAgent) ? persistedAgent : null;
@@ -4349,6 +4797,7 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
       codexSandboxMode: channel.agentic_config?.codexSandboxMode,
       codexApprovalPolicy: channel.agentic_config?.codexApprovalPolicy,
       codexNetworkAccess: channel.agentic_config?.codexNetworkAccess,
+      codexIncludePlugins: channel.agentic_config?.codexIncludePlugins,
       agenticToolPresetId: channel.agentic_config?.presetId ?? INLINE_AGENTIC_CONFIGURATION,
       // Env vars: values are masked by the API, so on edit we show the
       // existing keys with empty values — the user re-enters values to update.
@@ -4362,10 +4811,12 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
       formValues.enable_mpim = config?.enable_mpim ?? false;
       formValues.require_mention = true;
       formValues.align_slack_users = config?.align_slack_users ?? false;
-      formValues.allowed_channel_ids = (config?.allowed_channel_ids as string[]) ?? [];
+      formValues.allowed_channel_ids = normalizeAllowedChannelIds(config?.allowed_channel_ids);
+      formValues.slack_limit_channels = (formValues.allowed_channel_ids as string[]).length > 0;
       formValues.outbound_enabled = config?.outbound_enabled ?? false;
       formValues.default_outbound_target = config?.default_outbound_target;
       formValues.ingest_files = config?.ingest_files ?? false;
+      formValues.inbound_reactions = config?.inbound_reactions ?? false;
       const agentTools = resolveSlackAgentTools(config?.agent_tools);
       formValues.agent_thread_history = agentTools.thread_history;
       formValues.agent_channel_history = agentTools.channel_history;
@@ -4386,10 +4837,34 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
       }
     } else if (channel.channel_type === 'teams') {
       formValues.teams_app_id = config?.app_id;
-      formValues.teams_tenant_id = config?.tenant_id;
-      formValues.teams_webhook_port = (config?.webhook_port as number) ?? 3978;
-      formValues.teams_webhook_path = (config?.webhook_path as string) || '/api/messages';
-      formValues.teams_require_mention = config?.require_mention ?? true;
+      formValues.teams_tenant_id = config?.microsoft_tenant_id ?? config?.tenant_id;
+      formValues.teams_allowed_team_ids = ((config?.allowed_team_ids as string[]) ?? []).join('\n');
+      formValues.teams_allowed_channel_ids = ((config?.allowed_channel_ids as string[]) ?? []).join(
+        '\n'
+      );
+      formValues.teams_allowed_user_aad_object_ids = (
+        (config?.allowed_user_aad_object_ids as string[]) ?? []
+      ).join('\n');
+      formValues.teams_align_users = config?.align_teams_users === true;
+      const teamsUserMap = config?.user_map as Record<string, string> | undefined;
+      if (
+        teamsUserMap &&
+        typeof teamsUserMap === 'object' &&
+        Object.keys(teamsUserMap).length > 0
+      ) {
+        formValues.teams_user_map = JSON.stringify(teamsUserMap, null, 2);
+      }
+      const catchUp = config?.catch_up as Record<string, unknown> | undefined;
+      formValues.teams_catch_up_mode = catchUp?.mode ?? DEFAULT_TEAMS_CATCH_UP.mode;
+      formValues.teams_catch_up_max_messages = catchUp?.max_messages ?? 50;
+      formValues.teams_catch_up_max_prompt_bytes = catchUp?.max_prompt_bytes ?? 16 * 1024;
+      formValues.teams_outbound_enabled = config?.outbound_enabled ?? false;
+      formValues.teams_default_outbound_target = config?.default_outbound_target;
+      formValues.teams_channel_history = resolveTeamsAgentTools(
+        config?.agent_tools
+      ).channel_history;
+      formValues.teams_files = config?.files === true;
+      formValues.teams_inbound_reactions = config?.inbound_reactions === true;
     } else if (channel.channel_type === 'shortcut') {
       formValues.shortcut_agent_member_id = config?.agent_member_id;
       formValues.shortcut_mention_name = config?.mention_name;
@@ -4405,6 +4880,8 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
       formValues.discord_application_id = config?.application_id;
       formValues.discord_guild_id = config?.guild_id;
       formValues.discord_allowed_channel_ids = (config?.allowed_channel_ids as string[]) ?? [];
+      formValues.discord_allow_all_public_channels = config?.allow_all_public_channels === true;
+      formValues.discord_denied_channel_ids = (config?.denied_channel_ids as string[]) ?? [];
       formValues.discord_allowed_user_ids = (config?.allowed_user_ids as string[]) ?? [];
       formValues.discord_allowed_role_ids = (config?.allowed_role_ids as string[]) ?? [];
       formValues.discord_message_content_enabled = config?.message_content_enabled ?? false;
@@ -4434,15 +4911,25 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
         catchUp.rate_limit_max_total_delay_ms ??
         DEFAULT_DISCORD_CATCH_UP.rate_limit_max_total_delay_ms;
       formValues.discord_files = config?.files === true;
+      formValues.discord_direct_messages_enabled = config?.direct_messages_enabled === true;
       formValues.discord_channel_history = resolveDiscordAgentTools(
         config?.agent_tools
       ).channel_history;
       formValues.discord_outbound_enabled = config?.outbound_enabled ?? false;
       formValues.discord_default_outbound_target = config?.default_outbound_target;
+      const responseModes = Object.entries(
+        (config?.response_modes as Record<string, string> | undefined) ?? {}
+      );
+      formValues.discord_respond_starters_channel_ids = responseModes
+        .filter(([, mode]) => mode === 'starters')
+        .map(([id]) => id);
+      formValues.discord_respond_all_channel_ids = responseModes
+        .filter(([, mode]) => mode === 'all')
+        .map(([id]) => id);
     }
 
     editForm.setFieldsValue(formValues);
-    setEditModalOpen(true);
+    openDrill({ mode: 'edit', recordId: channel.id });
   };
 
   const handleUpdate = async () => {
@@ -4450,9 +4937,10 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
     if (!operation.isCurrent()) return;
     if (!editingChannel) return;
     if (!selectedAgent) {
-      showError('Choose a supported agentic tool before saving this historical channel');
+      setAgentWarning("Choose an agent that's still available before you save this channel.");
       return;
     }
+    setSaveError(null);
     try {
       await editForm.validateFields();
       if (!operation.isCurrent()) return;
@@ -4464,7 +4952,14 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
           requireBotToken: false,
         });
         if (!validation.ok) {
-          throw new Error(`Invalid Discord configuration: ${validation.errors.join('; ')}`);
+          setSaveError(
+            discordConfigError(
+              'save the channel',
+              'Invalid Discord configuration',
+              validation.errors
+            )
+          );
+          return;
         }
       }
       const updates = extractFormData(
@@ -4476,18 +4971,16 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
       await onUpdate?.(editingChannel.id, updates, operation.isCurrent);
       if (!operation.isCurrent()) return;
       editForm.resetFields();
-      setEditModalOpen(false);
-      setEditingChannel(null);
+      closeDrill();
       setChannelType('slack');
       setRequiresSupportedToolSelection(false);
     } catch (error) {
       if (!operation.isCurrent()) return;
-      console.error('Form validation failed:', error);
       const validation = error as { errorFields?: { errors?: string[] }[] };
       if (validation.errorFields?.length) {
-        showError(validation.errorFields[0]?.errors?.[0] || 'Please fill in required fields');
+        showError(validation.errorFields[0]?.errors?.[0] || 'Fill in the required fields.');
       } else {
-        showError(error instanceof Error ? error.message : String(error));
+        setSaveError(describeActionError('save the channel', error, { idempotent: true }));
       }
     }
   };
@@ -4576,6 +5069,11 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
     },
   ];
 
+  // The store holds only the loaded scopes' branches: read the channels' targets.
+  useEnsureBranches(
+    client,
+    Array.from(gatewayChannelById.values(), (channel) => channel.target_branch_id)
+  );
   const channels = useMemo(() => {
     const sorted = mapToSortedArray(
       gatewayChannelById,
@@ -4588,49 +5086,196 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
       (channel) => (channel.enabled ? 'enabled' : 'disabled'),
       (channel) => channel.last_message_at,
       (channel) => {
-        const branch = branchOptionsById.get(channel.target_branch_id);
+        const branch = branchById.get(channel.target_branch_id);
         return [branch?.name, branch?.ref, channel.target_branch_id];
       },
       (channel) => userById.get(channel.created_by)?.name,
       (channel) => (channel.agor_user_id ? userById.get(channel.agor_user_id)?.name : undefined),
     ]);
-  }, [gatewayChannelById, searchTerm, branchOptionsById, userById]);
+  }, [gatewayChannelById, searchTerm, branchById, userById]);
+
+  // Create/edit drill in place of the list (no modal on modal).
+  if (createModalOpen) {
+    // The wizard keeps its own footer; the frame supplies the breadcrumb and guard.
+    return (
+      <DrillInFrame
+        title="Add Gateway Channel"
+        dirty={isCreateDirty}
+        onBack={closeCreateModal}
+        ownsFooter
+      >
+        {agentWarning && <CompactNotice type="warning" role="alert" message={agentWarning} />}
+        {saveError && <ActionErrorNotice error={saveError} />}
+        <Form
+          form={createForm}
+          layout="vertical"
+          preserve
+          onValuesChange={(changed) => {
+            setCreateUnconfirmed(false);
+            handleProbeFieldsChange(changed);
+          }}
+          style={{ marginTop: 16 }}
+        >
+          <ChannelFormFields
+            client={client}
+            currentUser={currentUser}
+            form={createForm}
+            mode="create"
+            channelType={channelType}
+            onChannelTypeChange={handleChannelTypeChange}
+            userById={userById}
+            mcpServerById={mcpServerById}
+            selectedAgent={selectedAgent}
+            onAgentChange={handleAgentChange}
+            requiresSupportedToolSelection={requiresSupportedToolSelection}
+            createStep={createStep}
+            githubLoading={githubLoading}
+            githubError={githubError}
+            connectionTestResult={connectionTestResult}
+            connectionTestLoading={connectionTestLoading}
+            discordDraftId={discordDraftId}
+            onSlackTest={handleSlackTest}
+            onShortcutTest={handleShortcutTest}
+            onTeamsTest={handleTeamsTest}
+            onDiscordTest={handleDiscordTest}
+            slackAppInfo={null}
+            authorityGuard={operationGuard}
+          />
+        </Form>
+        {/* One structurally-identical footer on every step: Back (left),
+            Cancel + primary (right). Buttons never move between steps. */}
+        <div style={{ display: 'flex', alignItems: 'center', marginTop: 16 }}>
+          <Button
+            type="link"
+            disabled={createStep === 0}
+            onClick={() => setCreateStep((step) => Math.max(0, step - 1))}
+            style={{ paddingLeft: 0 }}
+          >
+            Back
+          </Button>
+          <Space style={{ marginLeft: 'auto' }}>
+            <Button onClick={() => confirmLeaveIfDirty(closeCreateModal)}>Cancel</Button>
+            <Button
+              type="primary"
+              loading={creating}
+              disabled={isFinalCreateStep && createUnconfirmed}
+              onClick={handleCreatePrimary}
+            >
+              {isFinalCreateStep
+                ? channelType === 'discord'
+                  ? discordDraftId
+                    ? 'Verify and enable'
+                    : 'Create secure draft'
+                  : 'Create channel'
+                : 'Continue'}
+            </Button>
+          </Space>
+        </div>
+      </DrillInFrame>
+    );
+  }
+
+  if (editModalOpen) {
+    return (
+      <DrillInFrame
+        title="Edit Gateway Channel"
+        dirty={isEditDirty}
+        onSave={handleUpdate}
+        saveDisabled={requiresSupportedToolSelection}
+        onBack={() => {
+          editForm.resetFields();
+          closeDrill();
+          setChannelType('slack');
+          setSelectedAgent('claude-code');
+          setRequiresSupportedToolSelection(false);
+          setSaveError(null);
+          resetConnectionTest();
+        }}
+      >
+        {requiresSupportedToolSelection && (
+          <Alert
+            type="warning"
+            showIcon
+            title="This channel's agent is no longer available. Choose another agent before you save."
+            style={{ marginTop: 16 }}
+          />
+        )}
+        {agentWarning && <CompactNotice type="warning" role="alert" message={agentWarning} />}
+        {saveError && <ActionErrorNotice error={saveError} />}
+        {editingChannel && (
+          <Typography.Paragraph type="secondary">
+            Last message:{' '}
+            {editingChannel.last_message_at
+              ? new Date(editingChannel.last_message_at).toLocaleString()
+              : 'Never'}
+          </Typography.Paragraph>
+        )}
+        <Form
+          form={editForm}
+          layout="vertical"
+          preserve
+          onValuesChange={handleProbeFieldsChange}
+          style={{ marginTop: 16 }}
+        >
+          <ChannelFormFields
+            client={client}
+            currentUser={currentUser}
+            form={editForm}
+            mode="edit"
+            channelType={channelType}
+            onChannelTypeChange={setChannelType}
+            userById={userById}
+            mcpServerById={mcpServerById}
+            selectedAgent={selectedAgent}
+            onAgentChange={handleAgentChange}
+            requiresSupportedToolSelection={requiresSupportedToolSelection}
+            editingChannel={editingChannel}
+            createStep={0}
+            githubLoading={false}
+            githubError={null}
+            connectionTestResult={connectionTestResult}
+            connectionTestLoading={connectionTestLoading}
+            discordDraftId={null}
+            onSlackTest={handleSlackEditTest}
+            onShortcutTest={handleShortcutTest}
+            onTeamsTest={handleTeamsTest}
+            onDiscordTest={handleDiscordTest}
+            slackAppInfo={slackAppInfo}
+            authorityGuard={operationGuard}
+          />
+        </Form>
+      </DrillInFrame>
+    );
+  }
 
   return (
     <div>
       <ResponsiveSettingsHeader
+        title="Gateway Channels"
         description="Route messages from Slack, Discord, GitHub, Microsoft Teams, and other platforms to Agor sessions."
-        actions={(compact) => (
-          <Space
-            wrap
-            style={{ width: compact ? '100%' : undefined, maxWidth: '100%' }}
-            styles={{ item: { minWidth: 0, maxWidth: '100%' } }}
+        search={
+          <Input
+            allowClear
+            placeholder="Search name, type, target branch, or person"
+            value={searchTerm}
+            onChange={(event) => setSearchTerm(event.target.value)}
+          />
+        }
+        count={`${channels.length} ${channels.length === 1 ? 'channel' : 'channels'}`}
+        primaryActions={
+          <Button
+            type="primary"
+            icon={<PlusOutlined />}
+            disabled={!canManage}
+            onClick={() => {
+              resetConnectionTest();
+              createForm.setFieldValue('mcpServerIds', currentUser?.default_mcp_server_ids ?? []);
+              openDrill({ mode: 'create' });
+            }}
           >
-            <Input
-              allowClear
-              placeholder="Search name, type, target branch, or person"
-              value={searchTerm}
-              onChange={(event) => setSearchTerm(event.target.value)}
-              style={{
-                width: compact ? '100%' : 360,
-                maxWidth: '100%',
-                flex: compact ? '1 1 100%' : undefined,
-              }}
-            />
-            <Button
-              type="primary"
-              icon={<PlusOutlined />}
-              disabled={!canManage}
-              onClick={() => {
-                resetConnectionTest();
-                createForm.setFieldValue('mcpServerIds', currentUser?.default_mcp_server_ids ?? []);
-                setCreateModalOpen(true);
-              }}
-            >
-              Add Channel
-            </Button>
-          </Space>
-        )}
+            Add Channel
+          </Button>
+        }
       />
 
       {channels.length === 0 ? (
@@ -4662,145 +5307,6 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
           size="small"
         />
       )}
-
-      {/* Create Channel Modal */}
-      <AdaptiveSettingsModal
-        title="Add Gateway Channel"
-        open={createModalOpen}
-        onCancel={closeCreateModal}
-        width={600}
-        footer={
-          // One structurally-identical footer on every step: Back (left),
-          // Cancel + primary (right). Buttons never move between steps.
-          <div style={{ display: 'flex', alignItems: 'center' }}>
-            <Button
-              type="link"
-              disabled={createStep === 0}
-              onClick={() => setCreateStep((step) => Math.max(0, step - 1))}
-              style={{ paddingLeft: 0 }}
-            >
-              Back
-            </Button>
-            <Space style={{ marginLeft: 'auto' }}>
-              <Button onClick={closeCreateModal}>Cancel</Button>
-              <Button type="primary" loading={creating} onClick={handleCreatePrimary}>
-                {isFinalCreateStep
-                  ? channelType === 'discord'
-                    ? discordDraftId
-                      ? 'Verify and enable'
-                      : 'Create secure draft'
-                    : 'Create channel'
-                  : 'Continue'}
-              </Button>
-            </Space>
-          </div>
-        }
-      >
-        <Form
-          form={createForm}
-          layout="vertical"
-          preserve
-          onValuesChange={handleProbeFieldsChange}
-          style={{ marginTop: 16 }}
-        >
-          <ChannelFormFields
-            client={client}
-            currentUser={currentUser}
-            form={createForm}
-            mode="create"
-            channelType={channelType}
-            onChannelTypeChange={handleChannelTypeChange}
-            branchById={branchOptionsById}
-            userById={userById}
-            mcpServerById={mcpServerById}
-            selectedAgent={selectedAgent}
-            onAgentChange={handleAgentChange}
-            requiresSupportedToolSelection={requiresSupportedToolSelection}
-            createStep={createStep}
-            githubLoading={githubLoading}
-            githubError={githubError}
-            connectionTestResult={connectionTestResult}
-            connectionTestLoading={connectionTestLoading}
-            discordDraftId={discordDraftId}
-            onSlackTest={handleSlackTest}
-            onShortcutTest={handleShortcutTest}
-            onDiscordTest={handleDiscordTest}
-            slackAppInfo={null}
-            authorityGuard={operationGuard}
-          />
-        </Form>
-      </AdaptiveSettingsModal>
-
-      {/* Edit Channel Modal */}
-      <AdaptiveSettingsModal
-        title="Edit Gateway Channel"
-        open={editModalOpen}
-        onOk={handleUpdate}
-        onCancel={() => {
-          editForm.resetFields();
-          setEditModalOpen(false);
-          setEditingChannel(null);
-          setChannelType('slack');
-          setSelectedAgent('claude-code');
-          setRequiresSupportedToolSelection(false);
-          resetConnectionTest();
-        }}
-        okText="Save"
-        okButtonProps={{ disabled: requiresSupportedToolSelection }}
-        width={600}
-      >
-        {requiresSupportedToolSelection && (
-          <Alert
-            type="warning"
-            showIcon
-            title="This channel uses a removed agentic tool"
-            description="Its saved configuration is preserved. Choose a supported tool before saving any changes."
-            style={{ marginTop: 16 }}
-          />
-        )}
-        {editingChannel && (
-          <Typography.Paragraph type="secondary">
-            Last message:{' '}
-            {editingChannel.last_message_at
-              ? new Date(editingChannel.last_message_at).toLocaleString()
-              : 'Never'}
-          </Typography.Paragraph>
-        )}
-        <Form
-          form={editForm}
-          layout="vertical"
-          preserve
-          onValuesChange={handleProbeFieldsChange}
-          style={{ marginTop: 16 }}
-        >
-          <ChannelFormFields
-            client={client}
-            currentUser={currentUser}
-            form={editForm}
-            mode="edit"
-            channelType={channelType}
-            onChannelTypeChange={setChannelType}
-            branchById={branchOptionsById}
-            userById={userById}
-            mcpServerById={mcpServerById}
-            selectedAgent={selectedAgent}
-            onAgentChange={handleAgentChange}
-            requiresSupportedToolSelection={requiresSupportedToolSelection}
-            editingChannel={editingChannel}
-            createStep={0}
-            githubLoading={false}
-            githubError={null}
-            connectionTestResult={connectionTestResult}
-            connectionTestLoading={connectionTestLoading}
-            discordDraftId={null}
-            onSlackTest={handleSlackEditTest}
-            onShortcutTest={handleShortcutTest}
-            onDiscordTest={handleDiscordTest}
-            slackAppInfo={slackAppInfo}
-            authorityGuard={operationGuard}
-          />
-        </Form>
-      </AdaptiveSettingsModal>
     </div>
   );
 };

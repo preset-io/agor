@@ -15,12 +15,19 @@ import {
 } from '@ant-design/icons';
 import { Button, Tooltip, theme } from 'antd';
 import { Link } from 'react-router-dom';
+import { useIsTouchInput } from '../../hooks/useCanHover';
 import { useConfirmNukeEnvironment } from '../../hooks/useConfirmNukeEnvironment';
 import { getEnvironmentAccessUrls } from '../../utils/environmentAccessUrls';
 import { getEffectiveEnv } from '../../utils/environmentConfig';
 import { getEnvironmentState } from '../../utils/environmentState';
 import type { BranchModalTab } from '../BranchModal/BranchModal';
 import { EnvironmentStatusIcon } from '../EnvironmentPill';
+import {
+  ENVIRONMENT_NO_CONTROL,
+  getEnvironmentProblemLine,
+  getEnvironmentStopTooltip,
+  isEnvironmentUnconfirmed,
+} from '../EnvironmentPill/environmentStatusCopy';
 import { ENTITY_PILL_COLORS } from '../Pill/Pill';
 import { Tag } from '../Tag';
 
@@ -91,11 +98,14 @@ export function BranchHeaderPill({
   compact = false,
 }: BranchHeaderPillProps) {
   const { token } = theme.useToken();
+  // Touch inherits the app's no-trigger tooltip default (TouchTooltipConfig).
+  const touchInput = useIsTouchInput();
   const confirmNuke = useConfirmNukeEnvironment();
   const effectiveEnv = getEffectiveEnv(repo);
   const hasConfig = effectiveEnv.hasConfig;
   const env = branch.environment_instance;
   const inferredState = getEnvironmentState(env);
+  const unconfirmed = isEnvironmentUnconfirmed(env);
   const environmentUrl = getEnvironmentAccessUrls(env, branch.app_url)[0]?.url;
   const commandActive = hasActiveEnvironmentCommand(env);
   // Surface the active environment variant name on the label instead of the
@@ -111,9 +121,7 @@ export function BranchHeaderPill({
   // `others_can`: group grants are not present on this branch payload, and the
   // daemon is the source of truth for environment authorization.
   const resolvedCanControlEnvironment = canControlEnvironment ?? true;
-  const controlDisabledTooltip = resolvedCanControlEnvironment
-    ? undefined
-    : "Requires branch 'all' permission or admin access";
+  const controlDisabledTooltip = resolvedCanControlEnvironment ? undefined : ENVIRONMENT_NO_CONTROL;
   const actionButtonStyle =
     truncateToFit && !compact ? NARROW_ACTION_BUTTON_STYLE : DEFAULT_ACTION_BUTTON_STYLE;
 
@@ -196,7 +204,6 @@ export function BranchHeaderPill({
   // --- Environment status helpers ---
 
   const getEnvTooltip = () => {
-    if (!hasConfig) return 'Click to configure environment';
     const healthCheck = env?.last_health_check;
     const healthMessage = healthCheck?.message ? ` - ${healthCheck.message}` : '';
     switch (inferredState) {
@@ -204,20 +211,17 @@ export function BranchHeaderPill({
         return environmentUrl
           ? `Healthy - ${environmentUrl}${healthMessage}`
           : `Healthy${healthMessage}`;
-      case 'unhealthy':
-        return environmentUrl
-          ? `Unhealthy - ${environmentUrl}${healthMessage}`
-          : `Unhealthy${healthMessage}`;
       case 'running':
         return environmentUrl
           ? `Started - ${environmentUrl} (health unavailable${healthMessage})`
           : `Started (health unavailable${healthMessage})`;
       case 'starting':
-        return 'Starting...';
+        return 'Starting…';
       case 'stopping':
-        return 'Stopping...';
+        return 'Stopping…';
+      case 'unhealthy':
       case 'error':
-        return 'Failed to start';
+        return getEnvironmentProblemLine(env) ?? '';
       default:
         return 'Stopped';
     }
@@ -256,7 +260,7 @@ export function BranchHeaderPill({
       }}
     >
       {/* Section 1: Repo + Branch — click opens either the supplied identity URL or the branch modal. */}
-      <Tooltip title={identityTooltip} trigger={['hover', 'focus']}>
+      <Tooltip title={identityTooltip} trigger={touchInput ? undefined : ['hover', 'focus']}>
         {identityLink && isInternalIdentityLink ? (
           <Link
             to={identityLink}
@@ -331,7 +335,11 @@ export function BranchHeaderPill({
                       padding: '0 2px',
                     }}
                   >
-                    <EnvironmentStatusIcon state={inferredState} size={11} />
+                    <EnvironmentStatusIcon
+                      state={inferredState}
+                      unconfirmed={unconfirmed}
+                      size={11}
+                    />
                     <span style={{ fontFamily: token.fontFamilyCode, fontSize: 11 }}>
                       {envLabel}
                     </span>
@@ -354,7 +362,11 @@ export function BranchHeaderPill({
                       font: 'inherit',
                     }}
                   >
-                    <EnvironmentStatusIcon state={inferredState} size={11} />
+                    <EnvironmentStatusIcon
+                      state={inferredState}
+                      unconfirmed={unconfirmed}
+                      size={11}
+                    />
                     <span style={{ fontFamily: token.fontFamilyCode, fontSize: 11 }}>
                       {envLabel}
                     </span>
@@ -387,20 +399,7 @@ export function BranchHeaderPill({
 
               {/* Stop button */}
               {onStopEnvironment && (
-                <Tooltip
-                  title={
-                    controlDisabledTooltip ??
-                    (isRunning
-                      ? 'Stop environment'
-                      : isStarting
-                        ? 'Cancel startup'
-                        : isStopping
-                          ? 'Stopping...'
-                          : status === 'error' && env?.command_attempt
-                            ? 'Retry Stop (previous outcome unconfirmed)'
-                            : 'Not running')
-                  }
-                >
+                <Tooltip title={controlDisabledTooltip ?? getEnvironmentStopTooltip(env, true)}>
                   <Button
                     type="text"
                     size="small"
@@ -436,7 +435,12 @@ export function BranchHeaderPill({
 
               {/* Nuke button */}
               {showNukeEnvironment && !compact && onNukeEnvironment && branch.nuke_command && (
-                <Tooltip title={controlDisabledTooltip ?? 'Nuke environment (destructive)'}>
+                <Tooltip
+                  title={
+                    controlDisabledTooltip ??
+                    'Nuke environment. This removes all its data and volumes.'
+                  }
+                >
                   <Button
                     type="text"
                     size="small"

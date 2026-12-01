@@ -24,14 +24,18 @@ import {
   Typography,
 } from 'antd';
 import { useState } from 'react';
+import { useServerRead } from '../../../hooks/useServerRead';
 import { useAgorStore } from '../../../store/agorStore';
 import { selectBranchById } from '../../../store/selectors';
 import { ArchiveActionButton } from '../../ArchiveButton';
 import { ArchiveDeleteBranchModal } from '../../ArchiveDeleteBranchModal';
 import { RepoCleanupSettingsModal } from '../../ArchiveDeleteBranchModal/RepoCleanupSettingsModal';
 import { boardSelectOptions } from '../../BoardTile';
+import { describeBranchStatus } from '../../BranchFilesystemRecovery/describeBranchStatus';
 import { BranchWorkspaceStatus } from '../../BranchWorkspaceStatus';
+import { CompactNotice } from '../../CompactNotice';
 import { MCPServerSelect } from '../../MCPServerSelect';
+import { FIELD_WIDTHS } from '../../SettingsModal/panelPrimitives';
 import { Tag } from '../../Tag';
 import type { GeneralFormState } from '../useBranchModalForm';
 
@@ -52,7 +56,10 @@ interface GeneralTabProps {
   canEdit: boolean;
   state: GeneralFormState;
   setField: <K extends keyof GeneralFormState>(key: K, value: GeneralFormState[K]) => void;
-  onArchiveOrDelete?: (branchId: string, options: BranchArchiveOrDeleteOptions) => void;
+  onArchiveOrDelete?: (
+    branchId: string,
+    options: BranchArchiveOrDeleteOptions
+  ) => void | Promise<void>;
   /** Verifying `board.attach_branch` on a newly-picked target board. */
   boardAttachChecking?: boolean;
   /** Set once verification finds the caller can't move a branch onto the picked board. */
@@ -78,28 +85,46 @@ export const GeneralTab: React.FC<GeneralTabProps> = ({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const policy = resolveRepoCleanupPolicy(repo.cleanup_policy);
   const branchById = useAgorStore(selectBranchById);
+  // Settings retains an editing snapshot, and the canvas store excludes archived
+  // branches. Keep only this status projection live without resetting form drafts.
+  const { data: workspaceStatusBranch } = useServerRead(
+    client,
+    branch.branch_id,
+    (client) => client.service('branches').get(branch.branch_id),
+    {
+      subscribe: (client, { patch }) => {
+        const service = client.service('branches');
+        const onPatched = (updated: Branch) => {
+          if (updated.branch_id === branch.branch_id) patch(() => updated);
+        };
+        service.on('patched', onPatched);
+        return () => service.off('patched', onPatched);
+      },
+    }
+  );
 
   const handleArchiveOrDelete = (options: BranchArchiveOrDeleteOptions) => {
     onArchiveOrDelete?.(branch.branch_id, options);
   };
 
   const isTeammateBranch = isTeammate(branch);
+  const deletionNotice = branch.deletion_status ? describeBranchStatus(branch, 'unknown') : null;
 
   return (
     <div style={{ width: '100%', maxHeight: '70vh', overflowY: 'auto' }}>
       <Space orientation="vertical" size="large" style={{ width: '100%' }}>
-        <BranchWorkspaceStatus branch={branch} />
-        {branch.deletion_status && (
-          <Alert
-            type={branch.deletion_status === 'deletion_failed' ? 'error' : 'info'}
-            title={
-              branch.deletion_status === 'deletion_failed'
-                ? 'Deletion failed'
-                : 'Deletion in progress'
-            }
-            description={
-              branch.deletion_error || 'The branch is unavailable until cleanup is verified.'
-            }
+        <BranchWorkspaceStatus
+          branch={workspaceStatusBranch ?? branch}
+          client={client}
+          currentUser={currentUser}
+          detailed
+        />
+        {deletionNotice && (
+          <CompactNotice
+            type={deletionNotice.type}
+            role="status"
+            message={deletionNotice.message}
+            details={deletionNotice.details}
           />
         )}
 
@@ -219,11 +244,10 @@ export const GeneralTab: React.FC<GeneralTabProps> = ({
           <Typography.Text strong style={{ fontSize: 14, display: 'block', marginBottom: 16 }}>
             Work Context
           </Typography.Text>
-          <Form layout="horizontal" colon={false}>
+          <Form layout="vertical" colon={false}>
             <Form.Item
               label="Board"
-              labelCol={{ span: 6 }}
-              wrapperCol={{ span: 18 }}
+              style={FIELD_WIDTHS.short}
               validateStatus={boardAttachError ? 'error' : undefined}
               help={
                 boardAttachError ||
@@ -241,7 +265,7 @@ export const GeneralTab: React.FC<GeneralTabProps> = ({
               />
             </Form.Item>
 
-            <Form.Item label="Issue" labelCol={{ span: 6 }} wrapperCol={{ span: 18 }}>
+            <Form.Item label="Issue" style={FIELD_WIDTHS.medium}>
               <Input
                 value={state.issueUrl}
                 onChange={(e) => setField('issueUrl', e.target.value)}
@@ -251,7 +275,7 @@ export const GeneralTab: React.FC<GeneralTabProps> = ({
               />
             </Form.Item>
 
-            <Form.Item label="Pull Request" labelCol={{ span: 6 }} wrapperCol={{ span: 18 }}>
+            <Form.Item label="Pull Request" style={FIELD_WIDTHS.medium}>
               <Input
                 value={state.prUrl}
                 onChange={(e) => setField('prUrl', e.target.value)}
@@ -282,8 +306,6 @@ export const GeneralTab: React.FC<GeneralTabProps> = ({
                     </Tooltip>
                   </Space>
                 }
-                labelCol={{ span: 6 }}
-                wrapperCol={{ span: 18 }}
               >
                 <TextArea
                   value={state.notes}
@@ -297,9 +319,8 @@ export const GeneralTab: React.FC<GeneralTabProps> = ({
 
             <Form.Item
               label="MCP Servers"
-              labelCol={{ span: 6 }}
-              wrapperCol={{ span: 18 }}
-              extra="Default MCP servers for new sessions in this branch"
+              tooltip="Default MCP servers for new sessions in this branch"
+              style={FIELD_WIDTHS.medium}
             >
               <MCPServerSelect
                 mcpServers={mcpServers}

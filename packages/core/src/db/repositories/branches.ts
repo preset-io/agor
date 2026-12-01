@@ -3,6 +3,11 @@ import {
   projectBranchWorkspaceOperation,
 } from '../../types/branch-cleanup';
 import { assertNotPrimaryTeammate } from '../primary-teammate-protection';
+import {
+  BranchWorkspaceOverlapError,
+  findOverlappingBranchPath,
+  lockBranchWorkspacePaths,
+} from './branch-path-overlap';
 import { TaskRepository } from './tasks';
 /**
  * Branch Repository
@@ -12,6 +17,7 @@ import { TaskRepository } from './tasks';
 
 import type {
   AgenticToolName,
+  BoardBranchCount,
   BoardID,
   Branch,
   BranchID,
@@ -24,7 +30,20 @@ import type {
   SessionStatus,
   UUID,
 } from '@agor/core/types';
-import { and, asc, desc, eq, exists, inArray, isNull, like, or, type SQL, sql } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  exists,
+  inArray,
+  isNotNull,
+  isNull,
+  like,
+  or,
+  type SQL,
+  sql,
+} from 'drizzle-orm';
 import { getBaseUrl } from '../../config/config-manager';
 import { generateId } from '../../lib/ids';
 import {
@@ -45,6 +64,7 @@ import {
   jsonExtract,
   lockRowForUpdate,
   runDatabaseTransaction,
+  searchCondition,
   select,
   txAsDb,
   update,
@@ -58,6 +78,7 @@ import {
   branchPermissionEntries,
   groupMemberships,
   messages,
+  repos,
   schedules,
   sessions,
   uploads,
@@ -74,6 +95,7 @@ import {
 import {
   minimumBranchAccessCondition,
   sessionBranchAccessCondition,
+  visibleBoardReferenceAccessExists,
   visibleBranchAccessCondition,
   visibleBranchReferenceAccessExists,
 } from './branch-access';
@@ -177,8 +199,7 @@ export class BranchRepository implements BaseRepository<Branch, Partial<Branch>>
         // RBAC fields
         permission_source: row.permission_binding === 'inherit' ? 'board' : 'override',
         permission_binding: row.permission_binding ?? 'override',
-        others_can: row.others_can ?? undefined,
-        others_fs_access: row.others_fs_access ?? undefined,
+        // Legacy others_can/others_fs_access columns are tombstones; effective access lives in policy.
         // Branch storage mode
         storage_mode: row.storage_mode ?? 'worktree',
         clone_depth: row.clone_depth ?? undefined,
@@ -288,6 +309,13 @@ export class BranchRepository implements BaseRepository<Branch, Partial<Branch>>
       const row = await runDatabaseTransaction(
         this.db,
         async (tx) => {
+          // Check and insert under one lock: two creates must not both pass and
+          // produce a nested pair, even across repos after a slug rename.
+          await lockBranchWorkspacePaths(tx);
+          if (insertData.data.path) {
+            const overlap = await findOverlappingBranchPath(tx, insertData.data.path);
+            if (overlap) throw new BranchWorkspaceOverlapError(insertData.name, overlap.branch_id);
+          }
           await admitTeammateKnowledgeReferences(tx, branch.custom_context);
           const owner = await select(tx, { user_id: users.user_id })
             .from(users)
@@ -317,6 +345,7 @@ export class BranchRepository implements BaseRepository<Branch, Partial<Branch>>
       const baseUrl = await getBaseUrl(this.db);
       return this.rowToBranch(row, baseUrl);
     } catch (error) {
+      if (error instanceof BranchWorkspaceOverlapError) throw error;
       const msg = error instanceof Error ? error.message : String(error);
       // Surface helpful messages for common constraint violations
       if (msg.includes('FOREIGN KEY constraint failed')) {
@@ -471,6 +500,15 @@ export class BranchRepository implements BaseRepository<Branch, Partial<Branch>>
     zone_id?: string;
     archived?: boolean;
     branchIds?: BranchID[];
+    /** Restrict to branches created by this user (a filter, never an access grant). */
+    createdBy?: UUID;
+    /**
+     * Restrict to branches matching this search: `SEARCHABLE_FIELDS.branch`
+     * plus the branch id, unique id, path, and its repo's slug and name.
+     */
+    search?: string;
+    /** Restrict to branches carrying the teammate marker (`teammateMarkerCondition`). */
+    teammate?: boolean;
     visibleToUserId?: UUID;
     limit?: number;
     offset?: number;
@@ -490,10 +528,39 @@ export class BranchRepository implements BaseRepository<Branch, Partial<Branch>>
     }
     if (opts.archived !== undefined) conditions.push(eq(branches.archived, opts.archived));
     if (opts.branchIds) conditions.push(inArray(branches.branch_id, opts.branchIds));
+    if (opts.createdBy) conditions.push(eq(branches.created_by, opts.createdBy));
+    if (opts.teammate) conditions.push(this.teammateMarkerCondition());
     if (opts.visibleToUserId) {
       conditions.push(visibleBranchAccessCondition(this.db, opts.visibleToUserId));
     }
-    const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+    let whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+    if (opts.search !== undefined) {
+      // Over the rows every other condition (visibility included) admits.
+      const data = (path: string) => jsonExtract(this.db, branches.data, path);
+      whereClause = searchCondition(this.db, {
+        id: branches.branch_id,
+        // The branch's own repo, by its FK (same tenant scope and RLS).
+        from: sql`${branches} left join ${repos} on ${repos.repo_id} = ${branches.repo_id}`,
+        scope: whereClause,
+        search: opts.search,
+        fields: [
+          branches.name,
+          branches.ref,
+          branches.branch_id,
+          sql`cast(${branches.branch_unique_id} as text)`,
+          data('path'),
+          repos.slug,
+          jsonExtract(this.db, repos.data, 'name'),
+          data('notes'),
+          data('issue_url'),
+          data('pull_request_url'),
+          // A superset of `getTeammateConfig(b)?.displayName`.
+          data('custom_context.teammate.displayName'),
+          data('custom_context.assistant.displayName'),
+          data('custom_context.agent.displayName'),
+        ],
+      });
+    }
 
     let countQuery = select(this.db, { count: sql<number>`count(*)` }).from(branches);
     if (whereClause) countQuery = countQuery.where(whereClause);
@@ -529,6 +596,36 @@ export class BranchRepository implements BaseRepository<Branch, Partial<Branch>>
     const baseUrl = await getBaseUrl(this.db);
     const rows = await dataQuery.all();
     return { data: (rows as BranchRow[]).map((row) => this.rowToBranch(row, baseUrl)), total };
+  }
+
+  /**
+   * Count active (non-archived) branches per board, for board badges.
+   *
+   * With `visibleToUserId`, only branches the user can view on boards the user
+   * can view are counted (the same predicates as `branches.find` and
+   * `boards.find`), so a count never reveals a private branch or board. Tenancy
+   * is enforced by the same row-level security as every branch read.
+   */
+  async countActiveByBoard(opts: { visibleToUserId?: UUID }): Promise<BoardBranchCount[]> {
+    const conditions: SQL[] = [eq(branches.archived, false), isNotNull(branches.board_id)];
+    if (opts.visibleToUserId) {
+      conditions.push(visibleBranchAccessCondition(this.db, opts.visibleToUserId));
+      conditions.push(
+        visibleBoardReferenceAccessExists(this.db, opts.visibleToUserId, branches.board_id)
+      );
+    }
+    const rows = await select(this.db, {
+      board_id: branches.board_id,
+      branch_count: sql<number>`count(*)`,
+    })
+      .from(branches)
+      .where(and(...conditions))
+      .groupBy(branches.board_id)
+      .all();
+    return (rows as Array<{ board_id: string; branch_count: number | string }>).map((row) => ({
+      board_id: row.board_id as BoardID,
+      branch_count: Number(row.branch_count),
+    }));
   }
 
   /**
@@ -569,6 +666,24 @@ export class BranchRepository implements BaseRepository<Branch, Partial<Branch>>
   }
 
   /**
+   * A branch carrying the canonical teammate marker in custom_context (new or
+   * legacy key): the set the client's `isTeammate` sees.
+   */
+  private teammateMarkerCondition(): SQL {
+    const kind = (path: string) => sql`${jsonExtract(this.db, branches.data, path)}`;
+    return (
+      or(
+        eq(kind('custom_context.teammate.kind'), 'teammate'),
+        eq(kind('custom_context.assistant.kind'), 'assistant'),
+        eq(kind('custom_context.assistant.kind'), 'teammate'),
+        eq(kind('custom_context.assistant.kind'), 'persisted-agent'),
+        eq(kind('custom_context.agent.kind'), 'assistant'),
+        eq(kind('custom_context.agent.kind'), 'persisted-agent')
+      ) ?? sql`false`
+    );
+  }
+
+  /**
    * Find active teammate branches without paginating the whole branch list first.
    *
    * A branch is discoverable as a teammate when it has the canonical teammate
@@ -584,21 +699,6 @@ export class BranchRepository implements BaseRepository<Branch, Partial<Branch>>
     limit?: number;
     offset?: number;
   }): Promise<Branch[]> {
-    const teammateKindConditions = [
-      eq(sql`${jsonExtract(this.db, branches.data, 'custom_context.teammate.kind')}`, 'teammate'),
-      eq(sql`${jsonExtract(this.db, branches.data, 'custom_context.assistant.kind')}`, 'assistant'),
-      eq(sql`${jsonExtract(this.db, branches.data, 'custom_context.assistant.kind')}`, 'teammate'),
-      eq(
-        sql`${jsonExtract(this.db, branches.data, 'custom_context.assistant.kind')}`,
-        'persisted-agent'
-      ),
-      eq(sql`${jsonExtract(this.db, branches.data, 'custom_context.agent.kind')}`, 'assistant'),
-      eq(
-        sql`${jsonExtract(this.db, branches.data, 'custom_context.agent.kind')}`,
-        'persisted-agent'
-      ),
-    ];
-
     const hasEnabledSchedule = exists(
       // biome-ignore lint/suspicious/noExplicitAny: Drizzle select has complex cross-dialect overloads
       (this.db as any)
@@ -607,7 +707,7 @@ export class BranchRepository implements BaseRepository<Branch, Partial<Branch>>
         .where(and(eq(schedules.branch_id, branches.branch_id), eq(schedules.enabled, true)))
     );
 
-    const conditions = [or(...teammateKindConditions, hasEnabledSchedule) ?? sql`false`];
+    const conditions = [or(this.teammateMarkerCondition(), hasEnabledSchedule) ?? sql`false`];
     if (filter?.repo_id) conditions.push(eq(branches.repo_id, filter.repo_id));
     if (filter?.archived !== undefined) conditions.push(eq(branches.archived, filter.archived));
     if (filter?.userId) {
@@ -770,6 +870,7 @@ export class BranchRepository implements BaseRepository<Branch, Partial<Branch>>
         ...updates,
         branch_id: current.branch_id, // Never change ID
         repo_id: current.repo_id, // Never change repo
+        path: current.path, // Server-derived at creation; filesystem sinks trust it
         created_at: current.created_at, // Never change created timestamp
         updated_at: options?.preserveUpdatedAt ? current.updated_at : new Date().toISOString(),
       });
@@ -1639,9 +1740,12 @@ export class BranchRepository implements BaseRepository<Branch, Partial<Branch>>
    * @param branch - Branch to enrich
    * @returns Branch with board_object_id, position, zone_id, and zone_label added (if on a board)
    */
-  async enrichWithZoneInfo(branch: Branch): Promise<BranchWithZone> {
+  async enrichWithZoneInfo(
+    branch: Branch,
+    options?: { visibleToUserId?: UUID }
+  ): Promise<BranchWithZone> {
     // Use batch enrichment for single branch (same efficient query)
-    const enriched = await this.enrichManyWithZoneInfo([branch]);
+    const enriched = await this.enrichManyWithZoneInfo([branch], options);
     return enriched[0] || branch;
   }
 
@@ -1656,9 +1760,13 @@ export class BranchRepository implements BaseRepository<Branch, Partial<Branch>>
    * This is correct behavior - if there's no board_object, the branch isn't in a zone.
    *
    * @param branches - Array of branches to enrich
+   * @param options.visibleToUserId - Add canvas fields only where this user can view the board
    * @returns Array of branches with board object + zone info added (where applicable)
    */
-  async enrichManyWithZoneInfo(branches: Branch[]): Promise<BranchWithZone[]> {
+  async enrichManyWithZoneInfo(
+    branches: Branch[],
+    options?: { visibleToUserId?: UUID }
+  ): Promise<BranchWithZone[]> {
     // Quick path: if no branches, return empty array
     if (branches.length === 0) {
       return [];
@@ -1689,7 +1797,19 @@ export class BranchRepository implements BaseRepository<Branch, Partial<Branch>>
       })
         .from(boardObjectsTable)
         .leftJoin(boardsTable, eq(boardObjectsTable.board_id, boardsTable.board_id))
-        .where(inArray(boardObjectsTable.branch_id, branchIds))
+        .where(
+          and(
+            inArray(boardObjectsTable.branch_id, branchIds),
+            // Seeing a branch never reveals its placement on a board the viewer cannot see.
+            options?.visibleToUserId
+              ? visibleBoardReferenceAccessExists(
+                  this.db,
+                  options.visibleToUserId,
+                  boardObjectsTable.board_id
+                )
+              : undefined
+          )
+        )
         .all();
 
       // Build a map of branch_id -> board object info for O(1) lookup

@@ -671,6 +671,196 @@ describe('agor_sessions_create', () => {
     vi.clearAllMocks();
   });
 
+  it('makes the tool optional in discovery while rejecting invalid explicit choices', async () => {
+    const { agor_sessions_create: tool } = await registerAndCaptureTools(
+      { app: makeFakeApp({}), userId: 'user-1' },
+      ['agor_sessions_create']
+    );
+    expect(tool.cfg.inputSchema?.safeParse({ branchId: 'wt-1' }).success).toBe(true);
+    for (const agenticTool of [null, '', 'unknown', 'claude-code-cli']) {
+      expect(tool.cfg.inputSchema?.safeParse({ branchId: 'wt-1', agenticTool }).success).toBe(
+        false
+      );
+    }
+    expect(tool.cfg.description).toContain('Prefer omitting agenticTool');
+    expect(tool.cfg.description).toContain('If no primary coding agent is set, creation fails');
+  });
+
+  it.each(['inline', 'preset', 'workspace_default'] as const)(
+    'uses the caller primary tool and leaves %s configuration resolution to the service',
+    async (source) => {
+      const baseServiceParams = {
+        provider: 'mcp',
+        tenant: { tenant_id: 'tenant-b' },
+        user: { user_id: 'user-b', role: 'member' },
+      };
+      const getUser = vi.fn(async () => ({
+        ...baseUser,
+        user_id: 'user-b',
+        unix_username: 'bob',
+        primary_agentic_tool: 'codex',
+        default_agentic_selection: {
+          codex: source === 'preset' ? { source, preset_id: 'preset-b' } : { source },
+        },
+      }));
+      const create = vi.fn(async (data: Record<string, unknown>) => ({
+        ...data,
+        session_id: 'new',
+      }));
+      const app = makeFakeApp({
+        users: { get: getUser },
+        branches: { get: async () => baseBranch },
+        sessions: {
+          create,
+          get: async () => ({
+            session_id: 'parent',
+            branch_id: 'wt-1',
+            created_by: 'user-a',
+            agentic_tool: 'claude-code',
+            genealogy: { children: [] },
+          }),
+          patch: async () => ({}),
+        },
+      });
+      const { agor_sessions_create } = await registerAndCaptureHandlers(
+        { app, userId: 'user-b', sessionId: 'parent', baseServiceParams },
+        ['agor_sessions_create']
+      );
+
+      await agor_sessions_create({ branchId: 'wt-1' });
+
+      expect(getUser).toHaveBeenCalledWith('user-b', baseServiceParams);
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          agentic_tool: 'codex',
+          created_by: 'user-b',
+          unix_username: 'bob',
+        }),
+        baseServiceParams
+      );
+      const data = create.mock.calls[0][0];
+      // No parent config or inline snapshot may bypass user/preset resolution.
+      expect(data).not.toHaveProperty('model_config');
+      expect(data).not.toHaveProperty('permission_config');
+      expect(data).not.toHaveProperty('agentic_tool_preset_id');
+    }
+  );
+
+  it.each([undefined, null, 'claude-code-cli'])(
+    'fails before creation when the omitted tool has no usable saved preference (%s)',
+    async (primaryAgenticTool) => {
+      const getBranch = vi.fn();
+      const create = vi.fn();
+      const app = makeFakeApp({
+        users: { get: async () => ({ ...baseUser, primary_agentic_tool: primaryAgenticTool }) },
+        branches: { get: getBranch },
+        sessions: { create },
+      });
+      const { agor_sessions_create } = await registerAndCaptureHandlers({ app, userId: 'user-1' }, [
+        'agor_sessions_create',
+      ]);
+
+      await expect(agor_sessions_create({ branchId: 'wt-1' })).rejects.toThrow(
+        'No primary coding agent is set. Specify agenticTool'
+      );
+      expect(getBranch).not.toHaveBeenCalled();
+      expect(create).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([
+    { primaryAgenticTool: undefined, agenticTool: 'codex' },
+    { primaryAgenticTool: 'gemini', agenticTool: 'codex' },
+    { primaryAgenticTool: 'codex', agenticTool: undefined },
+  ])(
+    'honors model overrides with primary $primaryAgenticTool and explicit tool $agenticTool',
+    async ({ primaryAgenticTool, agenticTool }) => {
+      const create = vi.fn(async (data: Record<string, unknown>) => ({
+        ...data,
+        session_id: 'new',
+      }));
+      const app = makeFakeApp({
+        users: { get: async () => ({ ...baseUser, primary_agentic_tool: primaryAgenticTool }) },
+        branches: { get: async () => baseBranch },
+        sessions: { create },
+      });
+      const { agor_sessions_create } = await registerAndCaptureHandlers({ app, userId: 'user-1' }, [
+        'agor_sessions_create',
+      ]);
+      await agor_sessions_create({
+        branchId: 'wt-1',
+        agenticTool,
+        modelConfig: 'gpt-5.4',
+      });
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({ agentic_tool: 'codex', model_config: { model: 'gpt-5.4' } }),
+        expect.anything()
+      );
+    }
+  );
+
+  it('does not retry a foreign-tenant user lookup without the caller tenant context', async () => {
+    const baseServiceParams = { provider: 'mcp', tenant: { tenant_id: 'tenant-b' } };
+    const get = vi.fn(async (_id: string, params: unknown) => {
+      if (params === baseServiceParams) throw new Error('User not found');
+      return { ...baseUser, primary_agentic_tool: 'codex' };
+    });
+    const create = vi.fn();
+    const app = makeFakeApp({ users: { get }, sessions: { create } });
+    const { agor_sessions_create } = await registerAndCaptureHandlers(
+      { app, userId: 'user-1', baseServiceParams },
+      ['agor_sessions_create']
+    );
+
+    await expect(agor_sessions_create({ branchId: 'wt-1' })).rejects.toThrow('User not found');
+    expect(get).toHaveBeenCalledExactlyOnceWith('user-1', baseServiceParams);
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('preserves service policy rejection for an implicitly selected disabled tool', async () => {
+    const create = vi.fn(async () => {
+      throw new Error('codex is disabled for this workspace');
+    });
+    const app = makeFakeApp({
+      users: { get: async () => ({ ...baseUser, primary_agentic_tool: 'codex' }) },
+      branches: { get: async () => baseBranch },
+      sessions: { create },
+    });
+    const { agor_sessions_create } = await registerAndCaptureHandlers({ app, userId: 'user-1' }, [
+      'agor_sessions_create',
+    ]);
+
+    await expect(agor_sessions_create({ branchId: 'wt-1' })).rejects.toThrow(
+      'codex is disabled for this workspace'
+    );
+    expect(create).toHaveBeenCalledOnce();
+  });
+
+  it.each([false, true])(
+    'transports explicit Codex plugin preference %s on create',
+    async (codexIncludePlugins) => {
+      const create = vi.fn(async (data: Record<string, unknown>) => ({
+        ...data,
+        session_id: 'new',
+      }));
+      const app = makeFakeApp({
+        users: { get: async () => baseUser },
+        branches: { get: async () => baseBranch },
+        sessions: { create },
+      });
+      const { agor_sessions_create } = await registerAndCaptureHandlers({ app, userId: 'user-1' }, [
+        'agor_sessions_create',
+      ]);
+      await agor_sessions_create({ branchId: 'wt-1', agenticTool: 'codex', codexIncludePlugins });
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          permission_config: { codex: { includePlugins: codexIncludePlugins } },
+        }),
+        expect.anything()
+      );
+    }
+  );
+
   it('threads explicit modelConfig through to session.model_config (Bug 2)', async () => {
     const sessionCreates: unknown[] = [];
     const app = makeFakeApp({
@@ -1736,6 +1926,65 @@ describe('agor_sessions_prompt task callback', () => {
     );
   });
 
+  it('carries the trusted provenance stamp through to the admitted metadata', async () => {
+    const stamp = {
+      authenticated_by: 'session_token',
+      origin_user_id: 'user-1',
+      origin_user_label: 'user@example.test',
+      origin_session_id: 'sess-caller',
+      origin_branch_id: 'branch-caller',
+      origin_agentic_tool: 'claude-code',
+    } as const;
+    const promptCalls: any[] = [];
+    const app = makeFakeApp({
+      '/sessions/:id/prompt': {
+        create: async (...args: unknown[]) => {
+          promptCalls.push(args);
+          return { task_id: 'task-1', status: 'running' };
+        },
+      },
+    });
+    const { agor_sessions_prompt } = await registerAndCaptureHandlers(
+      {
+        app,
+        userId: 'user-1',
+        sessionId: 'sess-caller',
+        baseServiceParams: { provider: 'mcp', _promptProvenance: stamp },
+      },
+      ['agor_sessions_prompt']
+    );
+
+    await agor_sessions_prompt({
+      sessionId: 'sess-target',
+      prompt: 'continue exactly this task',
+      mode: 'continue',
+    });
+
+    const [data, params] = promptCalls[0];
+    expect(params.provider).toBeUndefined();
+    expect(params._promptProvenance).toEqual({
+      ...stamp,
+      tool: 'agor_sessions_prompt',
+      mode: 'continue',
+    });
+
+    // What the prompt route admits from exactly these params.
+    const { resolvePromptProvenance } = await import('../../utils/prompt-provenance.js');
+    const admitted = resolvePromptProvenance({
+      stamp: params._promptProvenance,
+      body: data.prompt,
+      escapedSentinels: 0,
+    });
+    expect(admitted.metadata).toMatchObject({
+      authenticated_by: 'session_token',
+      origin_session_id: 'sess-caller',
+      origin_user_id: 'user-1',
+      tool: 'agor_sessions_prompt',
+      mode: 'continue',
+    });
+    expect(admitted.prompt.endsWith('continue exactly this task')).toBe(true);
+  });
+
   it('rejects callback:true when the caller cannot prompt its callback session', async () => {
     const { ensureCanPromptTargetSession } = await import('../../utils/branch-authorization.js');
     vi.mocked(ensureCanPromptTargetSession).mockRejectedValueOnce(
@@ -1980,7 +2229,7 @@ describe('agor_models_list', () => {
 
     expect(Object.keys(parsed)).toEqual(AGENTIC_TOOL_NAMES);
 
-    expect(parsed['claude-code'].default).toBe('claude-sonnet-5');
+    expect(parsed['claude-code'].default).toBe('claude-sonnet-5-5');
     expect(Array.isArray(parsed['claude-code'].models)).toBe(true);
     expect(parsed['claude-code'].models[0]).toMatchObject({
       id: expect.any(String),
@@ -1990,6 +2239,7 @@ describe('agor_models_list', () => {
     // Sanity: the canonical aliases an agent would want to pin should be discoverable
     const claudeIds = parsed['claude-code'].models.map((m: { id: string }) => m.id);
     expect(claudeIds).toContain('claude-opus-4-6');
+    expect(claudeIds).toContain('claude-sonnet-5-5');
     expect(claudeIds).toContain('claude-sonnet-5');
     expect(parsed.opencode).toMatchObject({
       default: null,
@@ -2017,11 +2267,15 @@ describe('agor_models_list', () => {
     expect(parsed.codex.note).toContain('omit modelConfig');
 
     const codexIds = parsed.codex.models.map((m: { id: string }) => m.id);
-    expect(parsed.codex.default).toBe('gpt-6-astra');
-    expect(codexIds.slice(0, 4)).toEqual([
+    expect(parsed.codex.default).toBe('gpt-6.2-astra');
+    expect(codexIds.slice(0, 8)).toEqual([
+      'gpt-6.2-astra',
+      'gpt-6.2-sol',
       'gpt-6-astra',
+      'gpt-6.1-sol',
       'gpt-6-sol',
       'gpt-6-luna',
+      'gpt-6.1-terra',
       'gpt-5.6-terra',
     ]);
     expect(codexIds).toContain('gpt-5.5');
@@ -2367,5 +2621,55 @@ describe('agor_sessions_archive tools', () => {
       includeChildren: true,
       additionalDescendantCount: 1,
     });
+  });
+});
+
+describe('prompt delivery tool-result notice', () => {
+  afterEach(() => {
+    vi.resetModules();
+    vi.clearAllMocks();
+  });
+
+  it.each([
+    ['agor_sessions_prompt', { mode: 'continue' }, 'running'],
+    ['agor_sessions_prompt', { mode: 'continue' }, 'queued'],
+    ['agor_sessions_prompt', { mode: 'fork' }, 'running'],
+    ['agor_sessions_prompt', { mode: 'btw' }, 'running'],
+    ['agor_sessions_prompt', { mode: 'subsession' }, 'running'],
+    ['agor_sessions_spawn', {}, 'running'],
+    ['agor_sessions_create', { initialPrompt: 'hello', parentSessionId: null }, 'running'],
+  ] as const)('%s %j (%s) explains the server stamp to the sender', async (tool, args, status) => {
+    const session = {
+      session_id: 'sess-recipient',
+      branch_id: 'branch-1',
+      agentic_tool: 'claude-code',
+      genealogy: { children: [] },
+    };
+    const app = makeFakeApp({
+      users: { get: async () => ({ user_id: 'user-1' }) },
+      branches: { get: async () => ({ branch_id: 'branch-1' }) },
+      sessions: {
+        get: async () => session,
+        create: async () => session,
+        patch: async () => session,
+        spawn: async () => session,
+        fork: async () => session,
+      },
+      '/sessions/:id/prompt': { create: async () => ({ task_id: 'task-1', status }) },
+    });
+    const handlers = await registerAndCaptureHandlers(
+      { app, userId: 'user-1', sessionId: 'sess-sender' },
+      [tool]
+    );
+    const response = await handlers[tool]({
+      sessionId: 'sess-target',
+      branchId: 'branch-1',
+      agenticTool: 'claude-code',
+      prompt: 'hello',
+      ...args,
+    });
+    expect(JSON.parse(response.content[0].text).promptProvenance).toBe(
+      'The recipient receives a server-stamped provenance block naming the sender session.'
+    );
   });
 });

@@ -1,6 +1,9 @@
 /** Reserved ambient credential namespace for trusted operator launcher helpers only. */
 export const TRUSTED_LAUNCHER_ENV_PREFIX = 'AGOR_CLOUD_';
 
+/** Job-local scratch supplied by a delegated launcher, never by user environment settings. */
+export const EXECUTOR_SCRATCH_ROOT_ENV = 'AGOR_EXECUTOR_SCRATCH_ROOT';
+
 /**
  * SECURITY: Allowlisted environment variable names that are safe to pass
  * to user/agent processes. Any variable NOT in this list (or matching a
@@ -39,8 +42,12 @@ export const ALLOWED_ENV_VARS = new Set([
   // their own explicit env mapping where the execution substrate provides a
   // user-scoped agent.
 
-  // Logging controls. Keep executor log filtering aligned with the daemon.
+  // Logging controls. Keep executor log filtering and framing aligned with the
+  // daemon. NODE_NO_WARNINGS pairs with AGOR_LOG_FORMAT=json, which logs
+  // process warnings itself as one line each.
   'LOG_LEVEL',
+  'AGOR_LOG_FORMAT',
+  'NODE_NO_WARNINGS',
 
   // Explicit operator-owned Git safety policy. This is resolved from
   // security.git_config_parameters at daemon startup; it is not arbitrary

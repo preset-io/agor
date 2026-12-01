@@ -104,6 +104,27 @@ describe('PromptPayloadSchema', () => {
     expect(result.params.promptOrigin).toEqual({ kind: 'channel', server: 'slack' });
   });
 
+  it('keeps the informational model verbatim and leaves it optional', () => {
+    const base = {
+      command: 'prompt',
+      sessionToken: 'jwt-token-here',
+      params: {
+        sessionId: '550e8400-e29b-41d4-a716-446655440000',
+        taskId: '550e8400-e29b-41d4-a716-446655440001',
+        prompt: 'Hello!',
+        tool: 'claude-code',
+        cwd: '/home/user/project',
+      },
+    };
+
+    const withModel = PromptPayloadSchema.parse({
+      ...base,
+      params: { ...base.params, model: 'claude-opus-4-7[1m]' },
+    });
+    expect(withModel.params.model).toBe('claude-opus-4-7[1m]');
+    expect(PromptPayloadSchema.parse(base).params.model).toBeUndefined();
+  });
+
   it('rejects malformed prompt provenance at the private executor boundary', () => {
     expect(() =>
       PromptPayloadSchema.parse({
@@ -427,6 +448,7 @@ describe('GitBranchAddPayloadSchema', () => {
       params: {
         branchId: '550e8400-e29b-41d4-a716-446655440002',
         repoId: '550e8400-e29b-41d4-a716-446655440003',
+        branchesRoot: '/data/tenants/acme/worktrees',
       },
     };
 
@@ -436,6 +458,19 @@ describe('GitBranchAddPayloadSchema', () => {
     expect(result.params.branchId).toBe('550e8400-e29b-41d4-a716-446655440002');
   });
 
+  it('requires the server-derived branches root', () => {
+    expect(() =>
+      GitBranchAddPayloadSchema.parse({
+        command: 'git.branch.add',
+        sessionToken: 'jwt-token-here',
+        params: {
+          branchId: '550e8400-e29b-41d4-a716-446655440002',
+          repoId: '550e8400-e29b-41d4-a716-446655440003',
+        },
+      })
+    ).toThrow();
+  });
+
   it('strips duplicated materialization facts and retains operational intent', () => {
     const result = GitBranchAddPayloadSchema.parse({
       command: 'git.branch.add',
@@ -443,6 +478,7 @@ describe('GitBranchAddPayloadSchema', () => {
       params: {
         branchId: '550e8400-e29b-41d4-a716-446655440002',
         repoId: '550e8400-e29b-41d4-a716-446655440003',
+        branchesRoot: '/data/tenants/acme/worktrees',
         branch: 'untrusted',
         storageMode: 'worktree',
         cloneDepth: 100,
@@ -710,6 +746,7 @@ describe('Type guards', () => {
       params: {
         branchId: '550e8400-e29b-41d4-a716-446655440002',
         repoId: '550e8400-e29b-41d4-a716-446655440003',
+        branchesRoot: '/data/tenants/acme/worktrees',
       },
     };
     expect(isGitBranchAddPayload(payload)).toBe(true);
@@ -772,11 +809,26 @@ describe('GitRepoRealignOriginPayloadSchema', () => {
         repoPath: '/managed/repos/repo',
         remoteUrl: 'https://example.com/org/repo.git',
         repoSlug: 'org/repo',
+        reposRoot: '/managed/repos',
       },
     });
 
     expect(result).not.toHaveProperty('sessionToken');
     expect(result.params.repoPath).toBe('/managed/repos/repo');
+  });
+
+  it('requires the tenant repos root that bounds repoPath', () => {
+    expect(() =>
+      GitRepoRealignOriginPayloadSchema.parse({
+        command: 'git.repo.realign-origin',
+        params: {
+          repoId: '550e8400-e29b-41d4-a716-446655440000',
+          repoPath: '/managed/repos/repo',
+          remoteUrl: 'https://example.com/org/repo.git',
+          repoSlug: 'org/repo',
+        },
+      })
+    ).toThrow();
   });
 });
 

@@ -7,8 +7,16 @@
  */
 import type { MCPCatalogEntry, MCPMarketplaceOverview, MCPServerID } from '@agor/core/types';
 import type { AgorClient, User } from '@agor-live/client';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { ConfigProvider } from 'antd';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  type RenderOptions,
+  render as renderWithoutApp,
+  screen,
+  waitFor,
+} from '@testing-library/react';
+import { App as AntdApp, ConfigProvider } from 'antd';
 import { useState } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -23,7 +31,10 @@ import {
 } from './marketplaceLayout';
 import { marketplaceCredentialPresentation } from './marketplacePresentation';
 import { ServerSettingsDrawer } from './ServerSettingsDrawer';
-import { SessionsTab } from './SessionsTab';
+
+// Themed toasts read the antd App context, as in production.
+const render = (ui: React.ReactElement, options?: RenderOptions) =>
+  renderWithoutApp(ui, { wrapper: AntdApp, ...options });
 
 const CATALOG_ENTRY: MCPCatalogEntry = {
   name: 'com.deepwiki/mcp',
@@ -245,7 +256,6 @@ describe('Catalog responsive layout (real browser)', () => {
       );
     };
     render(<SuccessHarness />);
-    fireEvent.click(screen.getByRole('checkbox'));
     const connect = screen.getByRole('button', { name: /Connect$/ });
     connect.focus();
     fireEvent.click(connect);
@@ -301,61 +311,6 @@ describe('Catalog responsive layout (real browser)', () => {
     expect(rect.right).toBeLessThanOrEqual(window.innerWidth + 1);
   });
 
-  it('uses two session-card columns only on wide screens', () => {
-    const sessionOverview = {
-      servers: [],
-      credentials: [],
-      attachments: [
-        {
-          session_id: 'session-1',
-          mcp_server_id: 'server-1',
-          enabled: true,
-          added_at: '2026-08-21T12:34:56.000Z',
-          session_title: 'First session',
-          session_status: 'idle',
-          agentic_tool: 'claude-code',
-          branch_id: 'branch-1',
-          branch_name: 'main',
-        },
-        {
-          session_id: 'session-2',
-          mcp_server_id: 'server-2',
-          enabled: true,
-          added_at: '2026-08-21T12:34:56.000Z',
-          session_title: 'Second session',
-          session_status: 'idle',
-          agentic_tool: 'claude-code',
-          branch_id: 'branch-1',
-          branch_name: 'main',
-        },
-      ],
-      generated_at: '2026-08-21T12:34:56.000Z',
-    } as unknown as MCPMarketplaceOverview;
-    render(
-      <MemoryRouter>
-        <SessionsTab
-          client={null}
-          authorityKey={null}
-          overview={sessionOverview}
-          loading={false}
-          error={null}
-          refresh={vi.fn(async () => undefined)}
-        />
-      </MemoryRouter>
-    );
-
-    const card = screen.getByText('First session').closest('.ant-card') as HTMLElement | null;
-    const column = card?.parentElement as HTMLElement | null;
-    const row = column?.parentElement as HTMLElement | null;
-    expect(column && row).toBeTruthy();
-    if (!column || !row) return;
-    const expectedFraction = window.innerWidth >= 992 ? 1 / 2 : 1;
-    expect(column.getBoundingClientRect().width / row.getBoundingClientRect().width).toBeCloseTo(
-      expectedFraction,
-      1
-    );
-  });
-
   it('keeps the primary Credentials action directly reachable on a phone', async () => {
     if (window.innerWidth > 480) return;
     const timestamp = '2026-08-21T12:34:56.000Z';
@@ -390,6 +345,54 @@ describe('Catalog responsive layout (real browser)', () => {
     const manage = screen.getByRole('button', { name: /OAuth connection/ });
     expect(document.querySelector('.ant-table-content')).toBeNull();
     expectReachableInViewport(manage);
+  });
+
+  it('confirms the real attachment count with reachable Cancel and Delete and detach actions', async () => {
+    const server = {
+      mcp_server_id: 'delete-fixture' as MCPServerID,
+      name: 'Delete fixture',
+      source: 'catalog' as const,
+      transport: 'http' as const,
+      enabled: true,
+      tools: [],
+      session_count: 2,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    };
+    const remove = vi.fn();
+    render(
+      <ServerSettingsDrawer
+        server={server}
+        connection={marketplaceCredentialPresentation(undefined)}
+        attachments={[]}
+        cursorAttached={false}
+        canRefresh
+        canChangeTools
+        canReconnect
+        canRemove
+        busy={new Set()}
+        onClose={vi.fn()}
+        onAfterOpenChange={vi.fn()}
+        onRefreshTools={vi.fn()}
+        onToggleTool={vi.fn()}
+        onRemove={remove}
+      />
+    );
+    const trigger = await screen.findByRole('button', { name: 'Remove Delete fixture server' });
+    trigger.scrollIntoView({ block: 'center' });
+    fireEvent.click(trigger);
+    await waitFor(() =>
+      expect(screen.getByText(/2 sessions are attached to this server/)).toBeVisible()
+    );
+    const cancel = screen.getByRole('button', { name: 'Cancel' });
+    expectReachableInViewport(cancel);
+    fireEvent.click(cancel);
+    expect(remove).not.toHaveBeenCalled();
+    fireEvent.click(trigger);
+    const confirm = await screen.findByRole('button', { name: 'Delete and detach' });
+    await waitFor(() => expectReachableInViewport(confirm));
+    fireEvent.click(confirm);
+    expect(remove).toHaveBeenCalledExactlyOnceWith(server);
   });
 
   it('shows expired GitLab refresh pending, then actionable reauth without claiming Connected', async () => {
@@ -473,6 +476,7 @@ describe('Catalog responsive layout (real browser)', () => {
           name: 'long-server',
           display_name: 'A deliberately long server display name',
           source: 'user',
+          shared: true,
           transport: 'http',
           enabled: true,
           tools: [],
@@ -500,6 +504,7 @@ describe('Catalog responsive layout (real browser)', () => {
     );
 
     expect(screen.getByText('A deliberately long server display name')).toBeVisible();
+    expectReachableInViewport(screen.getByText('Shared'));
     const settings = screen.getByRole('button', {
       name: 'Settings for A deliberately long server display name',
     });

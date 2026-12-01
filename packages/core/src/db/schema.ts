@@ -61,6 +61,8 @@ export const boardComments = schema.boardComments;
 export const gatewayChannels = schema.gatewayChannels;
 export const threadSessionMap = schema.threadSessionMap;
 export const discordMessageDeliveries = schema.discordMessageDeliveries;
+export const teamsMessageDeliveries = schema.teamsMessageDeliveries;
+export const teamsConversationAddresses = schema.teamsConversationAddresses;
 export const gatewayOutboundMessages = schema.gatewayOutboundMessages;
 export const gatewayInboundEvents = schema.gatewayInboundEvents;
 export const uploads = schema.uploads;
@@ -78,3 +80,4 @@ export const kbGraphEdges = schema.kbGraphEdges;
 export type * from './schema.sqlite';
 
 export const kbImportReceipts = schema.kbImportReceipts;
+export const opencodeCheckpointAttempts = schema.opencodeCheckpointAttempts;

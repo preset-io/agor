@@ -79,6 +79,24 @@ export type MCPOAuthMode = 'per_user' | 'shared';
  */
 export const MCP_OAUTH_DCR_MODES = ['disabled', 'advertised', 'fallback'] as const;
 
+/** Confidential-client token endpoint authentication methods Agor can send. */
+export const MCP_OAUTH_TOKEN_ENDPOINT_AUTH_METHODS = [
+  'client_secret_basic',
+  'client_secret_post',
+] as const;
+
+export type MCPOAuthTokenEndpointAuthMethod =
+  (typeof MCP_OAUTH_TOKEN_ENDPOINT_AUTH_METHODS)[number];
+
+export function isMCPOAuthTokenEndpointAuthMethod(
+  value: unknown
+): value is MCPOAuthTokenEndpointAuthMethod {
+  return (
+    typeof value === 'string' &&
+    (MCP_OAUTH_TOKEN_ENDPOINT_AUTH_METHODS as readonly string[]).includes(value)
+  );
+}
+
 export type MCPOAuthDCRMode = (typeof MCP_OAUTH_DCR_MODES)[number];
 
 export const MCP_OAUTH_DEFAULT_DCR_MODE = 'advertised' satisfies MCPOAuthDCRMode;
@@ -143,6 +161,8 @@ export const MCP_OAUTH_FAILURE_REASONS = [
    * reach Agor. See {@link MCP_AUTH_RECOVERY_CATEGORIES}.
    */
   'redirect_uri_mismatch',
+  /** A customer-owned app's hosted callback needs the user's bound Agor Cloud account. */
+  'cloud_identity_required',
 ] as const;
 export type MCPOAuthFailureReason = (typeof MCP_OAUTH_FAILURE_REASONS)[number];
 
@@ -247,7 +267,8 @@ export interface MCPOAuthPendingFlowSealedMaterial {
   /**
    * Envelope contract version.
    *
-   * New envelopes are always sealed at the current version. An older version
+   * New envelopes are sealed at the lowest version that can carry their
+   * bindings (v4 only for relay flows, otherwise v3). An older version
    * is accepted on read ONLY while every field it lacks is optional-and-absent
    * by construction, which is what lets a rolling upgrade finish the attempts
    * an older daemon already started. The reverse never holds: a daemon that
@@ -257,8 +278,10 @@ export interface MCPOAuthPendingFlowSealedMaterial {
    *
    * v2 → v3 added {@link slackConnect}. A v2 envelope therefore carries no
    * Slack connect binding, so reading one under v3 rules loses nothing.
+   * v4 adds the stable callback relay binding; v2/v3 cannot carry it.
    */
-  version: 2 | 3;
+  version: 2 | 3 | 4;
+  relay?: import('./mcp-oauth-relay').MCPOAuthRelayBinding;
   attemptId: MCPOAuthAttemptID;
   tenantId: string;
   userId: UserID;
@@ -468,6 +491,18 @@ export interface MCPAuth {
   type: 'none' | 'bearer' | 'jwt' | 'oauth';
   // Bearer token
   token?: string;
+  /**
+   * Header that carries `token`; defaults to `Authorization`. Non-secret.
+   * Some vendors take an API key as e.g. `api-key: <key>`.
+   */
+  token_header?: string;
+  /**
+   * Literal text sent before `token`, spacing included: `Token ` for
+   * `Authorization: Token <key>`. Defaults to `Bearer ` only when
+   * `token_header` is omitted; with an explicit header, omission sends the
+   * bare token. Non-secret.
+   */
+  token_prefix?: string;
   // JWT config
   api_url?: string;
   api_token?: string;
@@ -743,7 +778,7 @@ export interface CreateMCPServerInput {
   /** null explicitly creates a server with no authentication configuration. */
   auth?: MCPAuth | null;
   scope: MCPScope;
-  owner_user_id?: UserID; // Private to this user; omit for a shared server
+  owner_user_id?: UserID | null; // Explicit null publishes; omission defaults private for members
   source?: MCPSource;
   import_path?: string;
   catalog_entry_name?: string;
@@ -1073,7 +1108,6 @@ export interface MCPSlackOAuthRecoveryContext {
 // machine — which is why this is a separate token type, audience, and durable
 // record rather than a reuse of the recovery one.
 //
-// See docs/internal/slack-mcp-oauth-connect-2026-09-16.md §7.
 // ---------------------------------------------------------------------------
 
 /**

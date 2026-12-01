@@ -190,7 +190,7 @@ describe('ForkSpawnModal configuration defaults', { timeout: 10_000 }, () => {
         />
       );
       fireEvent.click(screen.getByText('Custom config'));
-      const networkSwitch = await screen.findByRole('switch');
+      const networkSwitch = await screen.findByRole('switch', { name: 'Enable Network Access' });
       expect(networkSwitch).toHaveAttribute('aria-checked', String(toggle || network));
       expect(screen.getByLabelText('Sandbox Mode').closest('.ant-select')).toHaveTextContent(
         defaults ? 'read-only' : 'workspace-write'
@@ -225,7 +225,7 @@ describe('ForkSpawnModal configuration defaults', { timeout: 10_000 }, () => {
       />
     );
     fireEvent.click(screen.getByText('Custom config'));
-    fireEvent.click(await screen.findByRole('switch'));
+    fireEvent.click(await screen.findByRole('switch', { name: 'Enable Network Access' }));
     fireEvent.click(screen.getByText('Same as parent'));
     fireEvent.click(screen.getByRole('button', { name: 'Spawn Session' }));
     await waitFor(() => expect(onConfirm).toHaveBeenCalledWith({ prompt: 'Inherit' }));
@@ -285,6 +285,38 @@ describe('ForkSpawnModal configuration defaults', { timeout: 10_000 }, () => {
     expect(onConfirm.mock.calls[0][0]).toEqual(
       expect.objectContaining({ agent: 'codex', presetId: '__user_default__' })
     );
+  });
+
+  it('omits MCP servers from an untouched custom spawn so the child inherits', async () => {
+    const onConfirm = vi.fn().mockResolvedValue(undefined);
+    const currentUser = {
+      user_id: 'u4',
+      default_agentic_config: {},
+      default_mcp_server_ids: ['user-default-mcp'],
+    } as unknown as User;
+    render(
+      <ForkSpawnModal
+        open
+        action="spawn"
+        session={claudeSession}
+        currentUser={currentUser}
+        initialPrompt="spawn a child"
+        onConfirm={onConfirm}
+        onCancel={vi.fn()}
+        client={null}
+        userById={new Map()}
+      />
+    );
+
+    fireEvent.click(screen.getByText('Custom config'));
+    fireEvent.click(await screen.findByTestId('pick-preset'));
+    fireEvent.click(screen.getByRole('button', { name: 'Spawn Session' }));
+
+    await waitFor(() => expect(onConfirm).toHaveBeenCalledTimes(1));
+    expect(onConfirm.mock.calls[0][0]).toEqual(
+      expect.objectContaining({ prompt: 'spawn a child', presetId: 'preset-1' })
+    );
+    expect(onConfirm.mock.calls[0][0]).not.toHaveProperty('mcpServerIds');
   });
 
   it('includes MCP servers with a preset-backed custom configuration', async () => {

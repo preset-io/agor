@@ -46,9 +46,7 @@ client's earlier Session GET.
 
 Prompt-route admission executes once inside its owned admission
 transaction. No automatic replay is performed, including for `40P01` or
-`40001`: the incident cause is not established. Tenant write gating, current
-authority, Branch → Session admission locks and queue sequencing are unchanged.
-The diagnostic wrapper preserves caller-owned transaction errors so the owner
+`40001`. The diagnostic wrapper preserves caller-owned transaction errors so the owner
 can roll back. Launch preparation runs before admission without retaining its
 locks. Title work, transcript writes and provider calls remain outside this unit. The direct
 winner reuses prepared state and skips the second dispatch-claim transaction.
@@ -74,8 +72,7 @@ while retaining child Task/Session locks. Rollback discards the callback; there
 is no automatic retry or new durable outbox. Existing best-effort delivery can
 still be lost if the daemon exits after commit. Repository-origin maintenance
 also runs after commit with tenant identity but without a transaction spanning
-Git I/O. Completion callbacks/queue handoff retain their existing separate DB
-scopes; these changes are not a general lock-order redesign.
+Git I/O. Completion callbacks/queue handoff keep separate DB scopes.
 
 `created` remains supported for the explicit `POST /tasks/:id` then
 `POST /tasks/:id/run` workflow. It cannot jump an existing queued prompt or a
@@ -95,9 +92,26 @@ position clearing is transaction-private.
 Both commands reuse Task deletion's Member + Branch Manager authorization.
 MCP passes the acting user's external provider/tenant params to these public
 methods, not to a repository bypass. Standard removed/patched events and a
-promptable-only queue wakeup occur after commit. Session projections and
-failure holds are unchanged. See [the MCP guide](../../apps/agor-docs/content/guide/internal-mcp.mdx#managing-a-sessions-pending-queue)
+promptable-only queue wakeup occur after commit. See [the MCP guide](../../apps/agor-docs/content/guide/internal-mcp.mdx#managing-a-sessions-pending-queue)
 for conflicts, result shape and examples.
+
+## Gateway command admission
+
+`GatewayChatCommandRepository` admits exact `!stop`, `!skip`, and `!stop-clear`
+controls, after gateway prompt authorization. The daemon takes the tenant
+allow/revocation fence; the repository rechecks the actor and session authority,
+and requires Branch Manager access for the combined stop-clear operation.
+The branch/session locks serialize with admission, dispatch, and queue mutations.
+An expected task/ordered-queue snapshot must still match. Queue cancellation,
+`claimTermination`, and a content-free receipt in the provider occurrence's
+`delivery_metadata` commit together. Duplicate delivery reuses that receipt and
+never selects new work. Standalone Slack/Discord commands use durable provider
+message identities too. A no-session observation also records a receipt, so
+redelivery after a mapping appears cannot target the new session. Discord
+occurrence keys retain the original listener thread identity; prepared routing
+coordinates must match the verified reply metadata on that occurrence.
+Containment and provider replies happen after commit;
+no executor wait holds the command transaction. `!help` is read-only system copy.
 
 ## Fleet-wide draining and recovery
 

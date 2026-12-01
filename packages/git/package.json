@@ -10,13 +10,13 @@
       "source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
-      "require": "./dist/index.cjs"
+      "default": "./dist/index.js"
     },
     "./pure": {
       "source": "./src/pure.ts",
       "types": "./dist/pure.d.ts",
       "import": "./dist/pure.js",
-      "require": "./dist/pure.cjs"
+      "default": "./dist/pure.js"
     }
   },
   "scripts": {
@@ -26,7 +26,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "simple-git": "^3.36.0"
+    "simple-git": "^4.0.2"
   },
   "devDependencies": {
     "@types/node": "^24.6.0",

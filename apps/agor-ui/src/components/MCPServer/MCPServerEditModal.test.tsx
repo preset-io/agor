@@ -129,8 +129,50 @@ describe('MCPServerEditModal legacy DCR compatibility', () => {
     // rebase this draft onto their CAS revision and overwrite their changes.
     patch.mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 409 }));
     fireEvent.click(screen.getByRole('button', { name: 'Start OAuth Flow' }));
-    await screen.findByText('Newer MCP settings are available');
+    await screen.findByText(
+      'This MCP server was changed somewhere else. Load the latest version before you save again.'
+    );
     expect(patch.mock.calls[1]?.[1]?.expected_config_version).toBe(2);
+  });
+
+  it('keeps the form open with the reason in it when a save fails', async () => {
+    const server = {
+      mcp_server_id: '01900000-0000-7000-8000-000000000097',
+      name: 'save-failure',
+      transport: 'http',
+      url: 'https://mcp.example.com/mcp',
+      scope: 'global',
+      enabled: true,
+      config_version: 1,
+      auth: { type: 'none' },
+    } as MCPServer;
+    const patch = vi.fn().mockRejectedValue(new Error('fictional-save-error'));
+    const onClose = vi.fn();
+    const client = {
+      service: vi.fn(() => ({ patch, get: vi.fn() })),
+      io: { on: vi.fn(), off: vi.fn() },
+    } as unknown as AgorClient;
+    render(
+      <MCPServerEditModal
+        server={server}
+        open
+        client={client}
+        identityKey="user-a"
+        authorityKey="user-a:admin:1"
+        authGeneration={1}
+        mutationAllowed
+        onClose={onClose}
+      />
+    );
+    fireEvent.change(await screen.findByLabelText('Description'), {
+      target: { value: 'unsaved description' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(await screen.findByText("Couldn't save the MCP server.")).toBeInTheDocument();
+    expect(screen.getByLabelText('Description')).toHaveValue('unsaved description');
+    expect(onClose).not.toHaveBeenCalled();
+    expect(showError).not.toHaveBeenCalled();
   });
 
   it('shows the daemon storage-policy rejection without replacing it with retry advice', async () => {
@@ -429,6 +471,62 @@ describe('MCPServerEditModal legacy DCR compatibility', () => {
   // #2332: the flow used to authorize against the last saved row, so an unsaved
   // URL / compatibility / DCR edit made "Test Authentication" pass and the flow
   // fail. The prepared ID must come back only after those values are persisted.
+  it('renders the same form and actions in place, without a dialog, when embedded', async () => {
+    const onClose = vi.fn();
+    render(
+      <MCPServerEditModal
+        embedded
+        server={null}
+        open
+        client={null}
+        identityKey="user-a"
+        authorityKey="user-a:admin:1"
+        authGeneration={1}
+        mutationAllowed
+        onClose={onClose}
+      />
+    );
+    expect(await screen.findByLabelText('URL')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('reports a create made for an OAuth start even when the form is then cancelled', async () => {
+    const created = { mcp_server_id: '01900000-0000-7000-8000-000000000009', name: 'new' };
+    const create = vi.fn().mockResolvedValue(created);
+    const client = {
+      service: vi.fn().mockReturnValue({ create }),
+      io: { on: vi.fn(), off: vi.fn() },
+    } as unknown as AgorClient;
+    const onCreated = vi.fn();
+    const onClose = vi.fn();
+    render(
+      <MCPServerEditModal
+        server={null}
+        open
+        client={client}
+        identityKey="user-a"
+        authorityKey="user-a:admin:1"
+        authGeneration={1}
+        mutationAllowed
+        onCreated={onCreated}
+        onClose={onClose}
+      />
+    );
+    fireEvent.change(await screen.findByLabelText('URL'), {
+      target: { value: 'https://new.example/mcp' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Start OAuth Flow' }));
+    await waitFor(() => expect(preparedServerId).toHaveBeenCalledWith(created.mcp_server_id));
+    expect(create).toHaveBeenCalledOnce();
+    expect(onCreated).toHaveBeenCalledWith(created);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(onCreated).toHaveBeenCalledOnce();
+  });
+
   it('persists pending URL and OAuth mode edits before returning the server ID', async () => {
     const patch = vi.fn().mockResolvedValue({});
     const client = {
@@ -696,8 +794,10 @@ describe('MCPServerEditModal legacy DCR compatibility', () => {
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    await screen.findByText('Newer MCP settings are available');
-    fireEvent.click(screen.getByRole('button', { name: 'Reload latest' }));
+    await screen.findByText(
+      'This MCP server was changed somewhere else. Load the latest version before you save again.'
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Load latest' }));
     await waitFor(() =>
       expect(screen.getByLabelText('Description')).toHaveValue('edited elsewhere')
     );

@@ -35,6 +35,8 @@ import type {
   MCPOAuthClientRegistrationID,
   MCPOAuthPendingFlowSealedMaterial,
   MCPServerID,
+  SessionID,
+  TaskID,
   UserID,
 } from '@agor/core/types';
 import { isMCPOAuthGrantBindingVersion } from '@agor/core/types';
@@ -159,8 +161,8 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)(
         configFingerprint: 'a'.repeat(64),
         slackRecovery: {
           notice_id: 'notice-peer-callback',
-          task_id: 'task-peer-callback',
-          session_id: 'session-peer-callback',
+          task_id: 'task-peer-callback' as TaskID,
+          session_id: 'session-peer-callback' as SessionID,
           mcp_server_id: bound.serverId,
           recovery_generation: 7,
           recovery_request_id: 'request-peer-callback',
@@ -182,11 +184,12 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)(
       expect(JSON.stringify(stored)).not.toContain(context.pkceVerifier);
       expect(JSON.stringify(stored)).not.toContain(context.clientSecret);
 
-      const claimed = await authorityB.claimForCallback(context.state);
+      const claimed = await authorityB.claimForUser(bound.tenantId, bound.userId, context.state);
       if (claimed.outcome !== 'claimed') throw new Error('Expected peer callback claim');
       if (!isMCPOAuthGrantBindingVersion(claimed.flow.configFingerprintVersion)) {
         throw new Error('Expected a supported grant binding version');
       }
+      const configFingerprintVersion = claimed.flow.configFingerprintVersion;
       const opened = authorityB.openClaim(claimed.flow, context.state);
       expect(opened.slackRecovery).toEqual({
         notice_id: 'notice-peer-callback',
@@ -208,7 +211,7 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)(
             expiresAt: new Date(Date.now() + 3_600_000),
             grantBinding: {
               generation: claimed.flow.grantGeneration,
-              version: claimed.flow.configFingerprintVersion,
+              version: configFingerprintVersion,
               fingerprint: claimed.flow.configFingerprint,
               metadataUri: opened.context.metadataUrl,
               resourceUri: opened.context.resourceUri,
@@ -319,41 +322,81 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)(
       } satisfies DurableMCPOAuthFlowCreate);
     }
 
-    it('seals a Slack connect binding at version 3 and returns it to the callback claimant', async () => {
-      const bound = await seed('connect-binding');
-      const context = flowContext(crypto.randomUUID());
-      const slackConnect = {
-        delivery_id: 'delivery-connect-binding',
-        delivery_generation: 4,
-        widget_id: 'widget-connect-binding' as never,
-        session_id: 'session-connect-binding' as never,
-        mcp_server_id: bound.serverId,
-        gateway_channel_id: 'gateway-connect-binding',
-        gateway_config_generation: 7,
-        mcp_server_config_version: 3,
-      };
-      const attemptId = await startFlow(bound, context, slackConnect);
+    it.each([3, 4])(
+      'opens a version %s Slack connect binding for the callback claimant',
+      async (version) => {
+        const bound = await seed('connect-binding');
+        const context = flowContext(crypto.randomUUID());
+        const slackConnect = {
+          delivery_id: 'delivery-connect-binding',
+          delivery_generation: 4,
+          widget_id: 'widget-connect-binding' as never,
+          session_id: 'session-connect-binding' as never,
+          mcp_server_id: bound.serverId,
+          gateway_channel_id: 'gateway-connect-binding',
+          gateway_config_generation: 7,
+          mcp_server_config_version: 3,
+        };
+        const attemptId = await startFlow(bound, context, slackConnect);
+        await resealMaterial(bound, attemptId, (material) => {
+          expect(material.version).toBe(3);
+          return { ...material, version };
+        });
 
-      const stored = await runWithTenantDatabaseScope(
-        dbB,
-        bound.tenantId,
-        async (scoped) =>
-          rowsOf(
-            await executeRaw(
-              scoped,
-              sql`SELECT sealed_material FROM ${mcpOauthPendingFlows}
+        const stored = await runWithTenantDatabaseScope(
+          dbB,
+          bound.tenantId,
+          async (scoped) =>
+            rowsOf(
+              await executeRaw(
+                scoped,
+                sql`SELECT sealed_material FROM ${mcpOauthPendingFlows}
                 WHERE attempt_id = ${attemptId}`
-            )
-          )[0]
-      );
-      // The routing is sealed, not stored in the clear beside the row.
-      expect(JSON.stringify(stored)).not.toContain('widget-connect-binding');
+              )
+            )[0]
+        );
+        // The routing is sealed, not stored in the clear beside the row.
+        expect(JSON.stringify(stored)).not.toContain('widget-connect-binding');
 
-      const claimed = await authorityB.claimForCallback(context.state);
+        const claimed = await authorityB.claimForUser(bound.tenantId, bound.userId, context.state);
+        if (claimed.outcome !== 'claimed') throw new Error('Expected a callback claim');
+        const opened = authorityB.openClaim(claimed.flow, context.state);
+        expect(opened.slackConnect).toEqual(slackConnect);
+        expect(opened.slackRecovery).toBeUndefined();
+      }
+    );
+
+    it('seals the relay binding at v4 so pre-relay daemons cannot treat it as direct', async () => {
+      const bound = await seed('relay-v4');
+      const context = {
+        ...flowContext(crypto.randomUUID()),
+        relay: { cellId: 'cell-relay', cloudUserId: 'cloud-user-relay' },
+      };
+      const attemptId = await startFlow(bound, context);
+      await resealMaterial(bound, attemptId, (material) => {
+        expect(material.version).toBe(4);
+        expect(material.relay).toEqual(context.relay);
+        return { ...material };
+      });
+      const claimed = await authorityB.claimForUser(bound.tenantId, bound.userId, context.state);
       if (claimed.outcome !== 'claimed') throw new Error('Expected a callback claim');
-      const opened = authorityB.openClaim(claimed.flow, context.state);
-      expect(opened.slackConnect).toEqual(slackConnect);
-      expect(opened.slackRecovery).toBeUndefined();
+      expect(authorityB.openClaim(claimed.flow, context.state).context.relay).toEqual(
+        context.relay
+      );
+    });
+
+    it('seals direct flows at v3 so pre-relay replicas can complete them mid-rollout', async () => {
+      const bound = await seed('direct-v3');
+      const context = flowContext(crypto.randomUUID());
+      const attemptId = await startFlow(bound, context);
+      await resealMaterial(bound, attemptId, (material) => {
+        expect(material.version).toBe(3);
+        expect(material).not.toHaveProperty('relay');
+        return { ...material };
+      });
+      const claimed = await authorityB.claimForUser(bound.tenantId, bound.userId, context.state);
+      if (claimed.outcome !== 'claimed') throw new Error('Expected a callback claim');
+      expect(authorityB.openClaim(claimed.flow, context.state).context.relay).toBeUndefined();
     });
 
     it('still opens an in-flight version 2 envelope written by an older daemon', async () => {
@@ -367,14 +410,16 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)(
         return { ...rest, version: 2 };
       });
 
-      const claimed = await authorityB.claimForCallback(context.state);
+      const claimed = await authorityB.claimForUser(bound.tenantId, bound.userId, context.state);
       if (claimed.outcome !== 'claimed') throw new Error('Expected a callback claim');
       const opened = authorityB.openClaim(claimed.flow, context.state);
       expect(opened.context.pkceVerifier).toBe(context.pkceVerifier);
       expect(opened.slackConnect).toBeUndefined();
     });
 
-    it.each([
+    it.each<
+      readonly [string, (material: MCPOAuthPendingFlowSealedMaterial) => Record<string, unknown>]
+    >([
       [
         'a version 2 envelope that claims a connect binding',
         (material: MCPOAuthPendingFlowSealedMaterial) => ({
@@ -394,8 +439,19 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)(
       ],
       [
         'an unknown future envelope version',
-        (material: MCPOAuthPendingFlowSealedMaterial) => ({ ...material, version: 4 }),
+        (material: MCPOAuthPendingFlowSealedMaterial) => ({ ...material, version: 5 }),
       ],
+      ...[2, 3].map(
+        (version) =>
+          [
+            `a version ${version} envelope that claims a relay binding`,
+            (material: MCPOAuthPendingFlowSealedMaterial) => ({
+              ...material,
+              version,
+              relay: { cellId: 'cell-smuggled', cloudUserId: 'user-smuggled' },
+            }),
+          ] as const
+      ),
       [
         'a connect binding missing its delivery generation',
         (material: MCPOAuthPendingFlowSealedMaterial) => ({
@@ -435,13 +491,56 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)(
       const attemptId = await startFlow(bound, context);
       await resealMaterial(bound, attemptId, mutate);
 
-      const claimed = await authorityB.claimForCallback(context.state);
+      const claimed = await authorityB.claimForUser(bound.tenantId, bound.userId, context.state);
       if (claimed.outcome !== 'claimed') throw new Error('Expected a callback claim');
       // Fail closed: an envelope this daemon does not fully understand is never
       // opened, so no provider exchange can proceed on an unverified binding.
       expect(() => authorityB.openClaim(claimed.flow, context.state)).toThrow(
         /material is invalid/i
       );
+    });
+
+    it('finds the callback tenant read-only and claims only for the initiating user', async () => {
+      const bound = await seed('callback-lookup');
+      const other = await seed('callback-lookup-other');
+      const context = flowContext(crypto.randomUUID());
+      await startFlow(bound, context);
+
+      await expect(authorityB.findForCallback(context.state)).resolves.toEqual({
+        tenantId: bound.tenantId,
+        status: 'pending',
+      });
+      await expect(authorityB.findForCallback('state-never-issued')).resolves.toBeNull();
+
+      // Another workspace's user holding the state cannot claim it, and the
+      // initiator's attempt is left untouched.
+      await expect(
+        authorityB.claimForUser(other.tenantId, other.userId, context.state)
+      ).resolves.toEqual({ outcome: 'not_claimed', flow: null });
+      await expect(authorityA.findForCallback(context.state)).resolves.toMatchObject({
+        status: 'pending',
+      });
+
+      // Nor can a different user of the SAME workspace.
+      const colleague = await runWithTenantDatabaseScope(dbA, bound.tenantId, (scoped) =>
+        new UsersRepository(scoped).create({
+          email: `${crypto.randomUUID()}@example.test`,
+          name: 'OAuth colleague',
+        })
+      );
+      await expect(
+        authorityB.claimForUser(bound.tenantId, colleague.user_id as UserID, context.state)
+      ).resolves.toEqual({ outcome: 'not_claimed', flow: null });
+      await expect(authorityA.findForCallback(context.state)).resolves.toMatchObject({
+        status: 'pending',
+      });
+
+      await expect(
+        authorityB.claimForUser(bound.tenantId, bound.userId, context.state)
+      ).resolves.toMatchObject({ outcome: 'claimed' });
+      await expect(authorityA.findForCallback(context.state)).resolves.toMatchObject({
+        status: 'exchanging',
+      });
     });
 
     it('rejects cross-tenant/user reads and database-level cross-tenant bindings', async () => {
@@ -580,8 +679,8 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)(
       });
 
       const results = await Promise.all([
-        authorityA.claimForCallback(context.state),
-        authorityB.claimForCallback(context.state),
+        authorityA.claimForUser(bound.tenantId, bound.userId, context.state),
+        authorityB.claimForUser(bound.tenantId, bound.userId, context.state),
       ]);
       expect(results.filter((result) => result.outcome === 'claimed')).toHaveLength(1);
       expect(results.filter((result) => result.outcome === 'not_claimed')).toHaveLength(1);
@@ -639,7 +738,7 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)(
         oauthMode: 'per_user',
         configFingerprint: 'c'.repeat(64),
       });
-      const claimed = await authorityB.claimForCallback(context.state);
+      const claimed = await authorityB.claimForUser(bound.tenantId, bound.userId, context.state);
       if (claimed.outcome !== 'claimed') throw new Error('Expected callback claim');
 
       await expect(
@@ -691,7 +790,9 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)(
           )
         )
       ).resolves.toBeNull();
-      await expect(authorityA.claimForCallback(context.state)).resolves.toMatchObject({
+      await expect(
+        authorityA.claimForUser(bound.tenantId, bound.userId, context.state)
+      ).resolves.toMatchObject({
         outcome: 'not_claimed',
         flow: { status: 'exchanging' },
       });
@@ -735,11 +836,15 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)(
         sealedMaterial: null,
         failureCode: 'superseded_by_newer_attempt',
       });
-      await expect(authorityA.claimForCallback(olderContext.state)).resolves.toMatchObject({
+      await expect(
+        authorityA.claimForUser(bound.tenantId, bound.userId, olderContext.state)
+      ).resolves.toMatchObject({
         outcome: 'not_claimed',
         flow: { status: 'failed', isCurrent: false },
       });
-      await expect(authorityB.claimForCallback(newerContext.state)).resolves.toMatchObject({
+      await expect(
+        authorityB.claimForUser(bound.tenantId, bound.userId, newerContext.state)
+      ).resolves.toMatchObject({
         outcome: 'claimed',
         flow: { attemptId: newer.attemptId, isCurrent: true },
       });
@@ -837,7 +942,11 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)(
         oauthMode: 'per_user',
         configFingerprint: 'a'.repeat(64),
       });
-      const firstClaim = await authorityB.claimForCallback(firstContext.state);
+      const firstClaim = await authorityB.claimForUser(
+        bound.tenantId,
+        bound.userId,
+        firstContext.state
+      );
       if (firstClaim.outcome !== 'claimed') throw new Error('Expected first claim');
       expect(await authorityB.finish(firstClaim.flow, 'succeeded')).toBe(true);
 
@@ -868,7 +977,7 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)(
         oauthMode: 'per_user',
         configFingerprint: 'a'.repeat(64),
       });
-      const claimed = await authorityB.claimForCallback(context.state);
+      const claimed = await authorityB.claimForUser(bound.tenantId, bound.userId, context.state);
       expect(claimed.outcome).toBe('claimed');
 
       await expect(authorityA.invalidateForServer(bound.tenantId, bound.serverId)).resolves.toBe(1);
@@ -880,7 +989,9 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)(
         sealedMaterial: null,
         failureCode: 'server_configuration_changed',
       });
-      await expect(authorityA.claimForCallback(context.state)).resolves.toMatchObject({
+      await expect(
+        authorityA.claimForUser(bound.tenantId, bound.userId, context.state)
+      ).resolves.toMatchObject({
         outcome: 'not_claimed',
         flow: { status: 'ambiguous' },
       });
@@ -899,6 +1010,10 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)(
       });
       const pending = await authorityA.getForUser(bound.tenantId, bound.userId, attemptId);
       if (!pending) throw new Error('Expected pending-flow fixture');
+      if (!isMCPOAuthGrantBindingVersion(pending.configFingerprintVersion)) {
+        throw new Error('Expected a supported grant binding version');
+      }
+      const configFingerprintVersion = pending.configFingerprintVersion;
       await runWithTenantDatabaseScope(dbA, bound.tenantId, async (scoped) => {
         await new UserMCPOAuthTokenRepository(scoped, masterSecret).saveToken(
           bound.userId,
@@ -910,7 +1025,7 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)(
             clientSecret: context.clientSecret,
             grantBinding: {
               generation: pending.grantGeneration,
-              version: pending.configFingerprintVersion,
+              version: configFingerprintVersion,
               fingerprint,
               metadataUri: context.metadataUrl,
               resourceUri: context.resourceUri,
@@ -998,7 +1113,9 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)(
         );
       });
 
-      await expect(authorityB.claimForCallback(context.state)).resolves.toMatchObject({
+      await expect(
+        authorityB.claimForUser(bound.tenantId, bound.userId, context.state)
+      ).resolves.toMatchObject({
         outcome: 'not_claimed',
         flow: { status: 'expired', sealedMaterial: null },
       });
@@ -1019,7 +1136,7 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)(
         oauthMode: 'per_user',
         configFingerprint: 'a'.repeat(64),
       });
-      const claimed = await authorityB.claimForCallback(context.state);
+      const claimed = await authorityB.claimForUser(bound.tenantId, bound.userId, context.state);
       expect(claimed.outcome).toBe('claimed');
 
       // Simulate daemon B dying after the provider may have consumed the code
@@ -1040,7 +1157,9 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)(
         sealedMaterial: null,
         failureCode: 'exchange_owner_lost',
       });
-      await expect(authorityB.claimForCallback(context.state)).resolves.toMatchObject({
+      await expect(
+        authorityB.claimForUser(bound.tenantId, bound.userId, context.state)
+      ).resolves.toMatchObject({
         outcome: 'not_claimed',
         flow: { status: 'ambiguous' },
       });
@@ -1056,7 +1175,7 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)(
         oauthMode: 'per_user',
         configFingerprint: 'a'.repeat(64),
       });
-      const claimed = await authorityB.claimForCallback(context.state);
+      const claimed = await authorityB.claimForUser(bound.tenantId, bound.userId, context.state);
       if (claimed.outcome !== 'claimed') throw new Error('Expected claim');
       await authorityB.finish(claimed.flow, 'failed', 'provider_rejected');
       await runWithTenantDatabaseScope(dbA, bound.tenantId, async (scoped) => {

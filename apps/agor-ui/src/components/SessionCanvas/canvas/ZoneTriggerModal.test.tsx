@@ -1,11 +1,17 @@
 import type { AgorClient, BranchID, Session } from '@agor-live/client';
+import { SESSION_LIST_ROW_SHAPE } from '@agor-live/client';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { StrictMode } from 'react';
+import { type ComponentProps, type ReactNode, StrictMode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ConnectionProvider } from '../../../contexts/ConnectionContext';
+import { FULL_SESSION_DETAILS_TIMEOUT_MS } from '../../../hooks/useFullSessionDetails';
 import { renderTemplate } from '../../../utils/templates';
 import { ZoneTriggerModal } from './ZoneTriggerModal';
 
-vi.mock('../../../utils/templates', () => ({ renderTemplate: vi.fn() }));
+vi.mock('../../../utils/templates', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../utils/templates')>()),
+  renderTemplate: vi.fn(),
+}));
 
 function EffortField({
   value,
@@ -193,6 +199,257 @@ describe('ZoneTriggerModal action snapshot', () => {
     expect(renderTemplateMock).toHaveBeenCalledTimes(2);
   });
 
+  it('renders the template against the full session, not the lean store row', async () => {
+    renderTemplateMock.mockResolvedValue('rendered');
+    const row = {
+      ...makeSession('s-1', 'completed', '2026-06-01T00:00:00.000Z', 'Session'),
+      custom_context: { teamName: 'Backend' },
+      read_shape: SESSION_LIST_ROW_SHAPE,
+    } as Session;
+    const fullContext = { teamName: 'Backend', slash_commands: ['/review'] };
+    const { read_shape: _shape, ...full } = row as Session & { read_shape?: string };
+    const get = vi.fn().mockResolvedValue({ ...full, custom_context: fullContext });
+
+    render(
+      <ZoneTriggerModal
+        actionId={1}
+        open
+        onCancel={() => {}}
+        client={{ service: () => ({ get }) } as unknown as AgorClient}
+        branch={undefined}
+        sessions={[row]}
+        zoneName="Review"
+        trigger={{ template: 'Template', behavior: 'show_picker' }}
+        availableAgents={[]}
+        mcpServerById={new Map()}
+        onExecute={async () => {}}
+      />
+    );
+
+    await waitFor(() => expect(renderTemplateMock).toHaveBeenCalledTimes(1));
+    expect(get).toHaveBeenCalledWith('s-1');
+    const context = renderTemplateMock.mock.calls[0][2] as {
+      session?: { custom_context?: unknown };
+    };
+    expect(context.session?.custom_context).toEqual(fullContext);
+  });
+
+  const renderModal = (props: Partial<ComponentProps<typeof ZoneTriggerModal>> = {}) =>
+    render(
+      <ZoneTriggerModal
+        actionId={1}
+        open
+        onCancel={() => {}}
+        client={{ service: () => ({ get: vi.fn() }) } as unknown as AgorClient}
+        branch={undefined}
+        sessions={[]}
+        zoneName="Review"
+        trigger={{ template: 'Review {{branch.name}}', behavior: 'show_picker' }}
+        availableAgents={[]}
+        mcpServerById={new Map()}
+        onExecute={async () => {}}
+        {...props}
+      />
+    );
+
+  it('says when the render request failed, keeps the template editable, and tries again', async () => {
+    renderTemplateMock
+      .mockRejectedValueOnce(new Error('templates service unavailable'))
+      .mockResolvedValueOnce('Review feature-x');
+    renderModal();
+
+    expect(
+      await screen.findByText("Couldn't fill in the template, so the prompt shows it as written.")
+    ).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Prompt (editable)' })).toHaveValue(
+      'Review {{branch.name}}'
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }));
+    expect(screen.getByText('templates service unavailable')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() =>
+      expect(screen.getByRole('textbox', { name: 'Prompt (editable)' })).toHaveValue(
+        'Review feature-x'
+      )
+    );
+    expect(renderTemplateMock).toHaveBeenCalledTimes(2);
+    expect(
+      screen.queryByText("Couldn't fill in the template, so the prompt shows it as written.")
+    ).toBeNull();
+  });
+
+  it('says when the template itself could not be filled in (the server echoes it back)', async () => {
+    renderTemplateMock.mockResolvedValue('Review {{branch.name}');
+    renderModal({ trigger: { template: 'Review {{branch.name}', behavior: 'show_picker' } });
+
+    expect(
+      await screen.findByText(
+        "The template has a mistake, so the prompt shows it as written. Edit the prompt before you run it, or fix the template in the zone's settings."
+      )
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Execute Trigger' })).toBeEnabled();
+  });
+
+  it('shows no template warning when a template without expressions renders as itself', async () => {
+    renderTemplateMock.mockResolvedValue('Review this branch.');
+    renderModal({ trigger: { template: 'Review this branch.', behavior: 'show_picker' } });
+
+    await waitFor(() =>
+      expect(screen.getByRole('textbox', { name: 'Prompt (editable)' })).toHaveValue(
+        'Review this branch.'
+      )
+    );
+    expect(screen.queryByText(/so the prompt shows it as written/)).toBeNull();
+  });
+
+  it('shows the failed run inside the open modal', () => {
+    renderTemplateMock.mockResolvedValue('Review feature-x');
+    renderModal({
+      runError: { message: "Couldn't start the session.", raw: 'Agent unavailable' },
+    });
+
+    expect(screen.getByText("Couldn't start the session.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }));
+    expect(screen.getByText('Agent unavailable')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Execute Trigger' })).toBeInTheDocument();
+  });
+
+  describe('when the full session record cannot load', () => {
+    const leanRow = {
+      ...makeSession('s-1', 'completed', '2026-06-01T00:00:00.000Z', 'Session'),
+      custom_context: { teamName: 'Backend' },
+      read_shape: SESSION_LIST_ROW_SHAPE,
+    } as Session;
+    const fullRow = {
+      ...makeSession('s-1', 'completed', '2026-06-01T00:00:00.000Z', 'Session'),
+      custom_context: { teamName: 'Backend', scheduled_run: { run_index: 3 } },
+    } as Session;
+    const modal = (client: AgorClient, onExecute = vi.fn()) => (
+      <ZoneTriggerModal
+        actionId={1}
+        open
+        onCancel={() => {}}
+        client={client}
+        branch={undefined}
+        sessions={[leanRow]}
+        zoneName="Review"
+        trigger={{
+          template: 'Run {{ session.context.scheduled_run.run_index }}',
+          behavior: 'show_picker',
+        }}
+        availableAgents={[]}
+        mcpServerById={new Map()}
+        onExecute={onExecute}
+      />
+    );
+    const withConnection = (authGeneration: number, node: ReactNode) => (
+      <ConnectionProvider
+        value={{
+          connected: true,
+          connecting: false,
+          authGeneration,
+          outOfSync: false,
+          capturedSha: null,
+          currentSha: null,
+        }}
+      >
+        {node}
+      </ConnectionProvider>
+    );
+
+    it('shows an error, never renders from the lean row, and recovers on Retry', async () => {
+      renderTemplateMock.mockResolvedValue('Run 3');
+      const get = vi
+        .fn()
+        .mockRejectedValueOnce(new Error('timeout'))
+        .mockResolvedValueOnce(fullRow);
+      const onExecute = vi.fn().mockResolvedValue(undefined);
+      render(modal({ service: () => ({ get }) } as unknown as AgorClient, onExecute));
+
+      expect(await screen.findByText("Couldn't load this session's details.")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Details' }));
+      expect(
+        screen.getByText(
+          "The template needs the full session. You can run the zone's trigger once it loads."
+        )
+      ).toBeInTheDocument();
+      expect(screen.getByText('timeout')).toBeInTheDocument();
+      const execute = screen.getByRole('button', { name: 'Execute Trigger' });
+      expect(execute).toBeDisabled();
+      fireEvent.click(execute);
+      expect(onExecute).not.toHaveBeenCalled();
+      expect(renderTemplateMock).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+      const prompt = screen.getByRole('textbox', { name: 'Prompt (editable)' });
+      await waitFor(() => expect(prompt).toHaveValue('Run 3'));
+      expect(execute).toBeEnabled();
+      expect(screen.queryByText("Couldn't load this session's details.")).toBeNull();
+      const context = renderTemplateMock.mock.calls[0][2] as {
+        session?: { custom_context?: unknown };
+      };
+      expect(context.session?.custom_context).toEqual(fullRow.custom_context);
+    });
+
+    it('times out an unanswered request into the same error + Retry state', async () => {
+      renderTemplateMock.mockResolvedValue('Run 3');
+      const hung = deferred<Session>();
+      const get = vi.fn().mockReturnValueOnce(hung.promise).mockResolvedValueOnce(fullRow);
+      vi.useFakeTimers();
+      try {
+        render(modal({ service: () => ({ get }) } as unknown as AgorClient));
+        await act(async () => {
+          vi.advanceTimersByTime(1_000);
+        });
+        expect(screen.getByText('Rendering template…')).toBeInTheDocument();
+
+        await act(async () => {
+          vi.advanceTimersByTime(FULL_SESSION_DETAILS_TIMEOUT_MS);
+        });
+        expect(screen.getByText("Couldn't load this session's details.")).toBeInTheDocument();
+        expect(screen.queryByText('Rendering template…')).toBeNull();
+        expect(screen.getByRole('button', { name: 'Execute Trigger' })).toBeDisabled();
+
+        // A late answer to the timed-out attempt does not change the state.
+        await act(async () => {
+          hung.resolve(fullRow);
+          await hung.promise;
+        });
+        expect(screen.getByText("Couldn't load this session's details.")).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: 'Details' }));
+        expect(screen.getByText('the request timed out after 15 s')).toBeInTheDocument();
+        expect(renderTemplateMock).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+      const prompt = screen.getByRole('textbox', { name: 'Prompt (editable)' });
+      await waitFor(() => expect(prompt).toHaveValue('Run 3'));
+      expect(get).toHaveBeenCalledTimes(2);
+      expect(screen.getByRole('button', { name: 'Execute Trigger' })).toBeEnabled();
+    });
+
+    it('retries after a socket reconnect', async () => {
+      renderTemplateMock.mockResolvedValue('Run 3');
+      const get = vi
+        .fn()
+        .mockRejectedValueOnce(new Error('socket closed'))
+        .mockResolvedValueOnce(fullRow);
+      const client = { service: () => ({ get }) } as unknown as AgorClient;
+      const { rerender } = render(withConnection(1, modal(client)));
+      expect(await screen.findByText("Couldn't load this session's details.")).toBeInTheDocument();
+
+      rerender(withConnection(2, modal(client)));
+      const prompt = screen.getByRole('textbox', { name: 'Prompt (editable)' });
+      await waitFor(() => expect(prompt).toHaveValue('Run 3'));
+      expect(get).toHaveBeenCalledTimes(2);
+      expect(screen.getByRole('button', { name: 'Execute Trigger' })).toBeEnabled();
+    });
+  });
+
   it('starts a clean render exactly once for a new zone action or reopened action', async () => {
     const zoneA = deferred<string>();
     const zoneB = deferred<string>();
@@ -370,7 +627,11 @@ describe('ZoneTriggerModal smart-default session selection', () => {
       />
     );
 
-    expect(screen.getByText('This zone uses a removed agentic tool')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "This zone's agent is no longer available. Choose another agent to start a new session."
+      )
+    ).toBeInTheDocument();
     const execute = screen.getByRole('button', { name: 'Execute Trigger' });
     expect(execute).toBeDisabled();
 

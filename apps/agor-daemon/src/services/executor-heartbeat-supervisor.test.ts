@@ -73,6 +73,12 @@ function harness(tasksById: Record<string, Record<string, unknown>>) {
   return { app, create, recordExecutorStartupWarning };
 }
 
+it('adds the memory-limit hint to the heartbeat-loss message', () => {
+  expect(EXECUTOR_HEARTBEAT_LOST_MESSAGE).toBe(
+    'Executor heartbeat lost; the executor may have crashed or disconnected. This can happen when the agent hits its memory limit.'
+  );
+});
+
 describe('TaskRuntimeReconciler', () => {
   beforeEach(() => {
     discovery.dispatch.mockReset().mockResolvedValue([]);
@@ -212,6 +218,36 @@ describe('TaskRuntimeReconciler', () => {
       expect.objectContaining({ taskId: local.task_id, remoteConnectDeadlineExpired: true })
     );
     expect(getTrackedExecutor).toHaveBeenCalledWith(local.session_id, expect.anything());
+  });
+
+  it('resumes a committed refused launch with absence proof, and no other cause', async () => {
+    const stranded = (id: string, cause: string) => ({
+      task_id: `018f0000-0000-7000-8000-0000000000${id}`,
+      session_id: `018f0000-0000-7000-8000-0000000001${id}`,
+      status: 'stopping',
+      executor_mode: 'templated',
+      termination_request: { cause, requested_at: '2026-01-01T00:00:00.000Z' },
+    });
+    const refused = stranded('61', 'launch_refused');
+    const lost = stranded('71', 'heartbeat_lost');
+    discovery.termination.mockResolvedValue([
+      { task_id: refused.task_id },
+      { task_id: lost.task_id },
+    ]);
+    const { create } = harness({ [refused.task_id]: refused, [lost.task_id]: lost });
+
+    await create().checkOnce();
+
+    expect(requestExecutorTermination).toHaveBeenCalledWith(
+      expect.objectContaining({
+        taskId: refused.task_id,
+        cause: 'launch_refused',
+        absenceVerified: true,
+      })
+    );
+    expect(requestExecutorTermination).toHaveBeenCalledWith(
+      expect.objectContaining({ taskId: lost.task_id, absenceVerified: false })
+    );
   });
 
   it('advances saturated keyset scans past a failing candidate and wraps after exhaustion', async () => {

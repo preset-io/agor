@@ -10,31 +10,31 @@
       "source": "./src/shared/index.ts",
       "types": "./dist/shared/index.d.ts",
       "import": "./dist/shared/index.js",
-      "require": "./dist/shared/index.cjs"
+      "default": "./dist/shared/index.js"
     },
     "./daemon": {
       "source": "./src/daemon/index.ts",
       "types": "./dist/daemon/index.d.ts",
       "import": "./dist/daemon/index.js",
-      "require": "./dist/daemon/index.cjs"
+      "default": "./dist/daemon/index.js"
     },
     "./runtime": {
       "source": "./src/runtime/index.ts",
       "types": "./dist/runtime/index.d.ts",
       "import": "./dist/runtime/index.js",
-      "require": "./dist/runtime/index.cjs"
+      "default": "./dist/runtime/index.js"
     },
     "./runtime/binary": {
       "source": "./src/runtime/binary.ts",
       "types": "./dist/runtime/binary.d.ts",
       "import": "./dist/runtime/binary.js",
-      "require": "./dist/runtime/binary.cjs"
+      "default": "./dist/runtime/binary.js"
     },
     "./ui": {
       "source": "./src/ui/index.ts",
       "types": "./dist/ui/index.d.ts",
       "import": "./dist/ui/index.js",
-      "require": "./dist/ui/index.cjs"
+      "default": "./dist/ui/index.js"
     }
   },
   "files": [
@@ -59,20 +59,20 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "~19.3.0",
     "@vitejs/plugin-react": "^6.1.1",
-    "antd": "^6.6.4",
+    "antd": "^6.6.8",
     "concurrently": "^9.2.1",
     "jsdom": "^27.1.0",
-    "react": "^19.3.0",
-    "react-dom": "^19.3.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "tsup": "^8.5.1",
-    "tsx": "^4.23.13",
+    "tsx": "^4.23.15",
     "typescript": "^6.0.3",
     "vitest": "^5.0.1"
   },
   "peerDependencies": {
     "@ant-design/icons": "^6.3.4",
-    "antd": "^6.6.4",
-    "react": "^19.3.0"
+    "antd": "^6.6.8",
+    "react": "^19.3.1"
   },
   "peerDependenciesMeta": {
     "@ant-design/icons": {

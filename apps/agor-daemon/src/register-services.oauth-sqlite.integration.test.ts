@@ -1,7 +1,9 @@
 import http, { type Server as HttpServer } from 'node:http';
-import { resolveMcpOAuthCallbackOrigin } from '@agor/core/config';
+import { getBaseUrl, resolveMcpOAuthCallbackOrigin } from '@agor/core/config';
+import * as coreDb from '@agor/core/db';
 import {
   AppVariableRepository,
+  BOUND_SECRET_ENVELOPE_VERSION,
   BranchRepository,
   createDatabaseAsync,
   createTenantScopedDatabaseProxy,
@@ -10,18 +12,24 @@ import {
   generateId,
   MCP_SLACK_CONNECT_CARD_KEY,
   MCP_SLACK_CONNECT_SETTINGS_NAMESPACE,
+  type MCPOAuthClientRegistrationRecord,
+  type MCPOAuthClientRegistrationRepository,
   MCPServerRepository,
   MessagesRepository,
   mcpServers,
   RepoRepository,
   runMigrations,
   runWithTenantDatabaseScope,
+  runWithTenantDatabaseTransaction,
   SessionMCPServerRepository,
   SessionRepository,
+  sealBoundSecret,
   setMCPEgressGatewayMode,
   setMCPSlackConnectCardEnabled,
+  setMcpMemberPolicy,
   shortId,
   TaskRepository,
+  TenantPublicRoutingRepository,
   type TenantScopeAwareDatabase,
   ThreadSessionMapRepository,
   UserMCPOAuthTokenRepository,
@@ -49,6 +57,7 @@ import type {
   MCPCatalogEntry,
   MCPOAuthBrowserEventRequest,
   MCPOAuthBrowserReservation,
+  MCPOAuthClientRegistrationID,
   MCPServer,
   MCPServerID,
   MessageID,
@@ -57,8 +66,10 @@ import type {
 } from '@agor/core/types';
 import { TaskStatus } from '@agor/core/types';
 import type { OutboundDnsLookup } from '@agor/core/utils/safe-outbound-fetch';
+import { getMcpOAuthReturnUrl } from '@agor/core/utils/url';
 import { type Socket as ClientSocket, io as createSocketClient } from 'socket.io-client';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { hostedTenantRouting } from '../test/hosted-tenant-routing-fixture.js';
 import { RuntimeJWTStrategy } from './auth/runtime-jwt-strategy.js';
 import {
   issueRuntimeToken,
@@ -72,6 +83,10 @@ import {
 } from './register-hooks.js';
 import { createRegisteredMCPCatalogConnectService } from './register-routes.js';
 import { type RegisterServicesContext, registerMCPServices } from './register-services.js';
+import {
+  type DurableMCPOAuthClientRegistrationInput,
+  MCPOAuthClientRegistrationAuthority,
+} from './services/mcp-oauth-client-registration-authority.js';
 import { issueMCPOAuthConnectLink } from './services/mcp-oauth-connect-delivery.js';
 import * as oauthUse from './services/mcp-oauth-use.js';
 import { createSocketIOConfig } from './setup/socketio.js';
@@ -138,7 +153,7 @@ function durableAuthorityWithCreate(
 ): NonNullable<RegisterServicesContext['mcpOAuthPendingFlowAuthority']> {
   return {
     create,
-    maintain: vi.fn(),
+    maintain: vi.fn().mockResolvedValue(undefined),
   } as unknown as NonNullable<RegisterServicesContext['mcpOAuthPendingFlowAuthority']>;
 }
 
@@ -151,6 +166,7 @@ type TestProvider = {
     authorization?: string;
     transientHeader?: string;
     jsonBody?: Record<string, unknown>;
+    formBody?: URLSearchParams;
   }>;
   tokenRequested: Deferred<void>;
   refreshRequested: Deferred<void>;
@@ -182,6 +198,8 @@ async function createTestProvider(
     numberedTokenResponses?: boolean;
     holdRefresh?: boolean;
     invalidRefresh?: boolean;
+    invalidRefreshClient?: boolean;
+    rejectUnknownClients?: boolean;
     gitlab?: boolean;
     malformedRefresh?: boolean;
     rejectDynamicRegistration?: boolean;
@@ -201,6 +219,16 @@ async function createTestProvider(
     callbackIssuerSupported?: boolean;
     holdMcpChallenge?: boolean;
     clientCredentialsOnly?: boolean;
+    /** Answer unauthenticated MCP requests with 200, as Google Workspace does. */
+    noChallenge?: boolean;
+    /** Answer every MCP request with this status (an outage). */
+    mcpStatus?: number;
+    /** Advertised `token_endpoint_auth_methods_supported`. */
+    tokenAuthMethods?: string[];
+    /** Serve no RFC 9728 metadata, so legacy discovery goes AS-direct. */
+    asDirect?: boolean;
+    /** Append `?api_key=<canary>` to every provider-advertised URL. */
+    queryCanary?: string;
   } = {}
 ): Promise<TestProvider> {
   const requests: TestProvider['requests'] = [];
@@ -234,6 +262,8 @@ async function createTestProvider(
   const authorizeVerdicts: TestProvider['authorizeVerdicts'] = [];
   let issuedClients = 0;
   const servesRegistration = (): boolean => options.serveDynamicRegistration === true;
+  const withCanary = (target: string): string =>
+    options.queryCanary ? `${target}?api_key=${options.queryCanary}` : target;
   const advertisesRegistration = (): boolean =>
     options.rejectDynamicRegistration === true ||
     options.holdDynamicRegistration === true ||
@@ -256,12 +286,19 @@ async function createTestProvider(
       response.end();
       return;
     }
+    if (options.asDirect && url.pathname === '/.well-known/oauth-protected-resource') {
+      response.writeHead(404);
+      response.end();
+      return;
+    }
     if (url.pathname === '/.well-known/oauth-protected-resource') {
       response.writeHead(200, { 'content-type': 'application/json' });
       response.end(
         JSON.stringify({
           resource: `${baseUrl}${options.resourcePath ?? '/saved/mcp'}`,
-          authorization_servers: [baseUrl],
+          authorization_servers: options.queryCanary
+            ? [baseUrl, withCanary(`${baseUrl}/secondary`)]
+            : [baseUrl],
           ...(options.resourceScopes ? { scopes_supported: options.resourceScopes } : {}),
         })
       );
@@ -272,11 +309,16 @@ async function createTestProvider(
       response.end(
         JSON.stringify({
           issuer: options.metadataIssuer ?? baseUrl,
-          authorization_endpoint: `${baseUrl}/authorize`,
-          token_endpoint: `${baseUrl}/token`,
-          ...(advertisesRegistration() ? { registration_endpoint: `${baseUrl}/register` } : {}),
+          authorization_endpoint: withCanary(`${baseUrl}/authorize`),
+          token_endpoint: withCanary(`${baseUrl}/token`),
+          ...(advertisesRegistration()
+            ? { registration_endpoint: withCanary(`${baseUrl}/register`) }
+            : {}),
           response_types_supported: ['code'],
           code_challenge_methods_supported: options.pkceMethods ?? ['S256'],
+          ...(options.tokenAuthMethods
+            ? { token_endpoint_auth_methods_supported: options.tokenAuthMethods }
+            : {}),
           // The DCR fixture deliberately omits RFC 9207 response-issuer
           // support. Reaching /register therefore proves that the canonical
           // catalog row selected Marketplace policy rather than strict.
@@ -356,6 +398,12 @@ async function createTestProvider(
       const clientId = url.searchParams.get('client_id');
       const requested = url.searchParams.get('redirect_uri') ?? '';
       const registered = clientId ? registeredClients.get(clientId) : undefined;
+      if (!registered && options.rejectUnknownClients) {
+        authorizeVerdicts.push({ clientId, outcome: 'invalid_request' });
+        response.writeHead(400, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ error: 'invalid_client' }));
+        return;
+      }
       if (registered && !registered.redirectUris.includes(requested)) {
         authorizeVerdicts.push({ clientId, outcome: 'invalid_request' });
         response.writeHead(400, { 'content-type': 'application/json' });
@@ -379,6 +427,7 @@ async function createTestProvider(
     if (url.pathname === '/token') {
       let body = '';
       for await (const chunk of request) body += String(chunk);
+      recordedRequest.formBody = new URLSearchParams(body);
       const isRefresh = new URLSearchParams(body).get('grant_type') === 'refresh_token';
       if (isRefresh) {
         if (options.gitlab) {
@@ -391,20 +440,22 @@ async function createTestProvider(
         }
         refreshRequested.resolve();
         if (options.holdRefresh) await releaseRefresh.promise;
-        response.writeHead(options.invalidRefresh ? 400 : 200, {
+        response.writeHead(options.invalidRefresh || options.invalidRefreshClient ? 400 : 200, {
           'content-type': 'application/json',
         });
         response.end(
           JSON.stringify(
             options.malformedRefresh
               ? { access_token: 'synthetic-access', refresh_token: 42 }
-              : options.invalidRefresh
-                ? { error: 'invalid_grant' }
-                : {
-                    access_token: 'stale-refreshed-access-token',
-                    refresh_token: 'stale-rotated-refresh-token',
-                    expires_in: options.gitlab ? 7200 : 3600,
-                  }
+              : options.invalidRefreshClient
+                ? { error: 'invalid_client' }
+                : options.invalidRefresh
+                  ? { error: 'invalid_grant' }
+                  : {
+                      access_token: 'stale-refreshed-access-token',
+                      refresh_token: 'stale-rotated-refresh-token',
+                      expires_in: options.gitlab ? 7200 : 3600,
+                    }
           )
         );
         return;
@@ -440,12 +491,18 @@ async function createTestProvider(
     }
     if (url.pathname === '/saved/mcp') {
       mcpRequested.resolve();
+      if (options.mcpStatus) {
+        response.writeHead(options.mcpStatus);
+        response.end();
+        return;
+      }
       if (options.holdMcpChallenge) await releaseMcp.promise;
-      if (request.headers.authorization !== 'Bearer sqlite-access-token') {
+      if (!options.noChallenge && request.headers.authorization !== 'Bearer sqlite-access-token') {
         response.writeHead(401, {
-          'www-authenticate': options.clientCredentialsOnly
-            ? 'Bearer'
-            : `Bearer resource_metadata="${baseUrl}/.well-known/oauth-protected-resource"`,
+          'www-authenticate':
+            options.clientCredentialsOnly || options.asDirect
+              ? 'Bearer'
+              : `Bearer resource_metadata="${withCanary(`${baseUrl}/.well-known/oauth-protected-resource`)}"`,
         });
         response.end();
         return;
@@ -537,6 +594,11 @@ type SQLiteHarness = {
   nextAuthorizationUrl: () => Promise<string>;
   callback: (state: string) => Promise<{ status: number; body: string }>;
   deny: (state: string) => Promise<{ status: number; body: string }>;
+  /** The raw provider redirect only; nothing is completed. */
+  providerRedirect: (
+    query: Record<string, string>,
+    headers?: Record<string, string>
+  ) => Promise<{ status: number; body: string; location?: string }>;
   liveSocket: {
     id: string;
     feathers: AuthenticatedParams;
@@ -559,6 +621,8 @@ async function createHarness(
     outboundDnsLookup?: OutboundDnsLookup;
     requireAuth?: RegisterServicesContext['requireAuth'];
     deployment?: RegisterServicesContext['deployment'];
+    /** Startup config; defaults to an empty (static, self-hosted) config. */
+    config?: RegisterServicesContext['config'];
     /**
      * Arm the daemon's tenant database scope guard for this harness.
      *
@@ -684,7 +748,7 @@ async function createHarness(
   const { oauthCallbackHandler } = await registerMCPServices({
     db,
     app,
-    config: {} as RegisterServicesContext['config'],
+    config: options.config ?? ({} as RegisterServicesContext['config']),
     jwtSecret: 'test-jwt',
     daemonUrl: 'http://127.0.0.1:3030',
     bundledUiAvailable: false,
@@ -745,10 +809,12 @@ async function createHarness(
   } as never);
 
   const invokeCallback = async (
-    query: Record<string, string>
-  ): Promise<{ status: number; body: string }> => {
+    query: Record<string, string>,
+    headers: Record<string, string> = {}
+  ): Promise<{ status: number; body: string; location?: string }> => {
     let status = 200;
     let body = '';
+    let location: string | undefined;
     const response = {
       setHeader: vi.fn(),
       status(code: number) {
@@ -759,12 +825,37 @@ async function createHarness(
         body = value;
         return this;
       },
+      redirect(code: number, url: string) {
+        status = code;
+        location = url;
+        return this;
+      },
     };
     await (oauthCallbackHandler as unknown as (req: unknown, res: unknown) => Promise<void>)(
-      { query },
+      { query, headers },
       response
     );
-    return { status, body };
+    return { status, body, location };
+  };
+  // The browser path: the provider redirect lands on the callback, which
+  // forwards to the UI; the signed-in initiator then finishes it.
+  const callbackAndComplete = async (
+    query: Record<string, string>
+  ): Promise<{ status: number; body: string }> => {
+    const forwarded = await invokeCallback(query);
+    if (forwarded.status !== 303 || !forwarded.location) return forwarded;
+    const fragment = Object.fromEntries(
+      new URLSearchParams(new URL(forwarded.location).hash.slice(1))
+    );
+    const result = (await app
+      .service('mcp-servers/oauth-complete')
+      .create(fragment as never, paramsFor({ liveSocket } as SQLiteHarness))) as {
+      success: boolean;
+    };
+    return {
+      status: result.success ? 200 : fragment.error ? 400 : 409,
+      body: JSON.stringify(result),
+    };
   };
 
   return {
@@ -782,8 +873,9 @@ async function createHarness(
       return value;
     },
     callback: (state: string) =>
-      invokeCallback({ code: 'authorization-code', state, iss: provider.baseUrl }),
-    deny: (state: string) => invokeCallback({ error: 'access_denied', state }),
+      callbackAndComplete({ code: 'authorization-code', state, iss: provider.baseUrl }),
+    deny: (state: string) => callbackAndComplete({ error: 'access_denied', state }),
+    providerRedirect: invokeCallback,
     liveSocket,
   } satisfies SQLiteHarness;
 }
@@ -2677,6 +2769,77 @@ describe('real Feathers Socket.IO request authority', () => {
 });
 
 describe('SQLite saved-row OAuth authority', () => {
+  it('finishes a provider redirect only for the user who started the flow', async () => {
+    const provider = await createTestProvider();
+    providers.push(provider);
+    const harness = await createHarness(provider, 'per_user');
+    databases.push(harness.rawDb);
+    const started = (await harness.app
+      .service('mcp-servers/oauth-start')
+      .create({ mcp_server_id: harness.server.mcp_server_id }, paramsFor(harness))) as {
+      success: boolean;
+      authorizationUrl: string;
+    };
+    expect(started.success).toBe(true);
+    const state = new URL(started.authorizationUrl).searchParams.get('state')!;
+    const providerResponse = { code: 'authorization-code', state, iss: provider.baseUrl };
+
+    // The redirect forwards to the configured UI, whatever host the request
+    // names, and completes nothing on its own.
+    const forwarded = await harness.providerRedirect(providerResponse, {
+      host: 'other.example.test',
+      'x-forwarded-host': 'other.example.test',
+    });
+    expect(forwarded.status).toBe(303);
+    const location = new URL(forwarded.location!);
+    expect(`${location.origin}${location.pathname}`).toBe(
+      getMcpOAuthReturnUrl(await getBaseUrl(harness.db))
+    );
+    expect(Object.fromEntries(new URLSearchParams(location.hash.slice(1)))).toEqual(
+      providerResponse
+    );
+    expect(provider.requests.map((request) => request.path)).not.toContain('/token');
+
+    // Another signed-in user cannot finish it, and the attempt stays usable.
+    const other = await new UsersRepository(harness.rawDb).create({
+      email: `${crypto.randomUUID()}@example.test`,
+      name: 'Other user',
+    });
+    await expect(
+      harness.app.service('mcp-servers/oauth-complete').create(providerResponse, {
+        ...paramsFor(harness),
+        user: { ...harness.liveSocket.feathers.user, user_id: other.user_id },
+      } as AuthenticatedParams)
+    ).resolves.toMatchObject({ success: false });
+    expect(provider.requests.map((request) => request.path)).not.toContain('/token');
+    const tokens = new UserMCPOAuthTokenRepository(harness.rawDb);
+    await expect(
+      tokens.getToken(other.user_id as UserID, harness.server.mcp_server_id as MCPServerID)
+    ).resolves.toBeNull();
+
+    // Nor can they deny it: a forwarded provider error from a non-initiator
+    // leaves the initiator's attempt pending.
+    await expect(
+      harness.app.service('mcp-servers/oauth-complete').create({ state, error: 'access_denied' }, {
+        ...paramsFor(harness),
+        user: { ...harness.liveSocket.feathers.user, user_id: other.user_id },
+      } as AuthenticatedParams)
+    ).resolves.toMatchObject({ success: false });
+
+    // The user who started it still finishes it.
+    expect((await harness.callback(state)).status).toBe(200);
+    await expect(
+      tokens.getToken(harness.user.user_id as UserID, harness.server.mcp_server_id as MCPServerID)
+    ).resolves.not.toBeNull();
+
+    // A second authenticated completion of the same response is refused and
+    // never reaches the token endpoint again.
+    await expect(
+      harness.app.service('mcp-servers/oauth-complete').create(providerResponse, paramsFor(harness))
+    ).resolves.toMatchObject({ success: false });
+    expect(provider.requests.filter((request) => request.path === '/token')).toHaveLength(1);
+  });
+
   it.each([
     [new FailedRefreshError(), 'token_refresh_failed'],
     [new AmbiguousRefreshError(), 'token_refresh_failed'],
@@ -3335,7 +3498,7 @@ describe('SQLite saved-row OAuth authority', () => {
     const harness = await createHarness(provider, 'per_user', {
       durableAuthority: {
         invalidateForServer,
-        maintain: vi.fn(),
+        maintain: vi.fn().mockResolvedValue(undefined),
       } as unknown as NonNullable<RegisterServicesContext['mcpOAuthPendingFlowAuthority']>,
       lockGrantConfiguration: vi.fn(async () => undefined),
     });
@@ -3446,6 +3609,50 @@ describe('SQLite saved-row OAuth authority', () => {
       )
     ).toBe(false);
   });
+
+  it.each([
+    ['RFC 9728', false],
+    ['AS-direct', true],
+  ] as const)(
+    'test-oauth %s discovery never echoes provider-advertised URLs',
+    async (_branch, asDirect) => {
+      const canary = 'TOKEN_CANARY_2500';
+      const provider = await createTestProvider({
+        asDirect,
+        queryCanary: canary,
+        rejectDynamicRegistration: true,
+      });
+      providers.push(provider);
+      const harness = await createHarness(provider);
+      databases.push(harness.rawDb);
+
+      const result = (await harness.app
+        .service('mcp-servers/test-oauth')
+        .create(
+          { mcp_url: provider.savedMcpUrl, compatibility_mode: 'legacy' },
+          paramsFor(harness)
+        )) as Record<string, unknown>;
+
+      expect(result).toMatchObject({
+        success: true,
+        oauthType: 'oauth2.1',
+        supportsDynamicClientRegistration: true,
+        requiresBrowserFlow: true,
+      });
+      const serialized = JSON.stringify(result);
+      expect(serialized).not.toContain(canary);
+      expect(serialized).not.toContain(provider.baseUrl);
+      expect(
+        provider.requests.some((entry) =>
+          entry.path.startsWith(
+            asDirect
+              ? '/.well-known/oauth-authorization-server'
+              : '/.well-known/oauth-protected-resource'
+          )
+        )
+      ).toBe(true);
+    }
+  );
 
   it('tests JWT credentials normally while keeping provider tokens out of the response', async () => {
     const provider = await createTestProvider();
@@ -3652,8 +3859,7 @@ describe('SQLite saved-row OAuth authority', () => {
   // The shape of the sandbox failure against `com.datadoghq/mcp`: discovery
   // succeeded, DCR succeeded, and the provider's authorize endpoint answered
   // `invalid_request — Mismatching redirect URI` on its own page, which never
-  // redirects to Agor. Its cause is not established; see §7.1.16 of
-  // `docs/internal/slack-mcp-oauth-connect-2026-09-16.md`.
+  // redirects to Agor. Its cause is not established.
   // -------------------------------------------------------------------------
 
   const dcrCatalogEntry = (name: string, remoteUrl: string): MCPCatalogEntry =>
@@ -3698,6 +3904,87 @@ describe('SQLite saved-row OAuth authority', () => {
     return { harness, started };
   };
 
+  it('starts a hosted direct-callback flow only when the workspace address is known', async () => {
+    // Real hosted config (required_from_auth) with no tenant routing yet.
+    const hosted = await hostedTenantRouting({ tenantId: 'default' });
+    try {
+      const provider = await createTestProvider({ serveDynamicRegistration: true });
+      providers.push(provider);
+      // An admin-allowlisted entry, so readiness shows the direct callback.
+      const catalogEntry = {
+        ...dcrCatalogEntry('test/hosted-workspace-url', provider.savedMcpUrl),
+        oauth: { redirect_allowlist: true as const },
+      } as MCPCatalogEntry;
+      const catalogMock = vi.mocked(loadCatalog);
+      const previousImplementation = catalogMock.getMockImplementation();
+      catalogMock.mockResolvedValue([catalogEntry]);
+      onTestFinished(() => {
+        catalogMock.mockReset();
+        if (previousImplementation) catalogMock.mockImplementation(previousImplementation);
+      });
+      const harness = await createHarness(provider, undefined, {
+        catalogEntry,
+        config: {
+          multi_tenancy: { mode: 'required_from_auth', auth_claim: 'tenant_id' },
+        } as RegisterServicesContext['config'],
+      });
+      databases.push(harness.rawDb);
+      const start = () =>
+        harness.app
+          .service('mcp-servers/oauth-start')
+          .create({ mcp_server_id: harness.server.mcp_server_id }, paramsFor(harness)) as Promise<{
+          success: boolean;
+          authorizationUrl?: string;
+          recovery?: { category: string; action: string };
+        }>;
+
+      const readinessRedirect = async () =>
+        (
+          (await runWithTenantDatabaseScope(harness.db, 'default', () =>
+            harness.app.service('mcp-catalog/readiness').get(catalogEntry.name, paramsFor(harness))
+          )) as { redirect_uri?: string }
+        ).redirect_uri;
+
+      // Refused before any provider contact: no probe, discovery, DCR or
+      // authorization. The drawer shows no callback no flow would use.
+      await expect(start()).resolves.toMatchObject({
+        success: false,
+        recovery: { category: 'configuration_required', action: 'retry' },
+      });
+      expect(provider.requests).toEqual([]);
+      expect(await readinessRedirect()).toBeUndefined();
+
+      // Once a verified launch records the workspace origin, the callback
+      // hands off to it, never to the cell origin or the request host.
+      await runWithTenantDatabaseTransaction(harness.rawDb, 'default', (scoped) =>
+        new TenantPublicRoutingRepository(scoped).observeVerifiedLaunch({
+          public_base_url: 'https://tenant-a.example.test',
+          assertion_issued_at: 100,
+        })
+      );
+      expect(await readinessRedirect()).toBe(
+        'https://tenant-a.example.test/mcp-servers/oauth-callback'
+      );
+      const started = await start();
+      expect(started).toMatchObject({ success: true });
+      // The same start does register a client once the address is known.
+      expect(provider.requests.some(({ path }) => path === '/register')).toBe(true);
+      const state = new URL(started.authorizationUrl!).searchParams.get('state')!;
+      const cellHost = new URL(hosted.cellBaseUrl).host;
+      const forwarded = await harness.providerRedirect(
+        { code: 'authorization-code', state, iss: provider.baseUrl },
+        { host: cellHost }
+      );
+      expect(forwarded.status).toBe(303);
+      const location = new URL(forwarded.location!);
+      expect(`${location.origin}${location.pathname}`).toBe(
+        'https://tenant-a.example.test/ui/connect/mcp/return'
+      );
+    } finally {
+      await hosted.cleanup();
+    }
+  });
+
   it('registers under the deployed client name, and the front channel accepts that client', async () => {
     const provider = await createTestProvider({ serveDynamicRegistration: true });
     providers.push(provider);
@@ -3720,10 +4007,173 @@ describe('SQLite saved-row OAuth authority', () => {
     // had no `/authorize` handler at all.
     const authorizeResponse = await fetch(authorizationUrl, { redirect: 'manual' });
     expect(authorizeResponse.status).toBe(302);
-    expect(provider.authorizeVerdicts.map((verdict) => verdict.outcome)).toEqual(['redirect']);
+    // Two hits: Agor's own unknown-client probe at start, then this browser request.
+    expect(provider.authorizeVerdicts.map((verdict) => verdict.outcome)).toEqual([
+      'redirect',
+      'redirect',
+    ]);
 
     const callback = await harness.callback(authorizationUrl.searchParams.get('state')!);
     expect(callback.status).toBe(200);
+  });
+
+  it.each([
+    ['declares client_secret_post', 'client_secret_post'],
+    ['declares nothing', undefined],
+  ] as const)(
+    'starts a declared-OAuth configured app without a challenge; a recipe that %s sets client auth for exchange and refresh',
+    async (_label, method) => {
+      // Google Workspace shape: unauthenticated initialize answers 200. The
+      // token endpoint (HubSpot shape) advertises only form-body client auth,
+      // but only the catalog recipe decides; metadata is not consulted.
+      const provider = await createTestProvider({
+        noChallenge: true,
+        tokenAuthMethods: ['client_secret_post'],
+      });
+      providers.push(provider);
+      const catalogEntry = {
+        ...dcrCatalogEntry(`test/declared-oauth-byo-${method ?? 'basic'}`, provider.savedMcpUrl),
+        oauth: {
+          dcr_mode: 'disabled',
+          ...(method ? { token_endpoint_auth_method: method } : {}),
+          configured_client: {
+            setup_url: 'https://provider.example.test/apps',
+            issuer: provider.baseUrl,
+            secret_required: true,
+          },
+        },
+      } as MCPCatalogEntry;
+      const catalogMock = vi.mocked(loadCatalog);
+      const previousImplementation = catalogMock.getMockImplementation();
+      catalogMock.mockResolvedValue([catalogEntry]);
+      onTestFinished(() => {
+        catalogMock.mockReset();
+        if (previousImplementation) catalogMock.mockImplementation(previousImplementation);
+      });
+      const harness = await createHarness(provider, 'per_user', { catalogEntry });
+      databases.push(harness.rawDb);
+      await new MCPServerRepository(harness.rawDb).update(harness.server.mcp_server_id, {
+        auth: {
+          type: 'oauth',
+          oauth_mode: 'per_user',
+          oauth_dcr_mode: 'disabled',
+          oauth_client_id: 'customer-app',
+          oauth_client_secret: 'customer-secret',
+        },
+      });
+
+      const started = (await harness.app
+        .service('mcp-servers/oauth-start')
+        .create({ mcp_server_id: harness.server.mcp_server_id }, paramsFor(harness))) as {
+        success: boolean;
+        authorizationUrl?: string;
+      };
+      expect(started).toMatchObject({ success: true });
+      const authorizationUrl = new URL(started.authorizationUrl!);
+      expect(authorizationUrl.origin).toBe(provider.baseUrl);
+      expect(authorizationUrl.searchParams.get('client_id')).toBe('customer-app');
+      // Discovery came from well-known metadata, not from a challenge.
+      expect(provider.requests.map((entry) => entry.path)).toContain(
+        '/.well-known/oauth-protected-resource'
+      );
+      expect((await harness.callback(authorizationUrl.searchParams.get('state')!)).status).toBe(
+        200
+      );
+
+      await harness.app
+        .service('mcp-servers/oauth-auth-headers')
+        .create({ mcp_server_ids: [harness.server.mcp_server_id], force_refresh: true }, {
+          provider: undefined,
+          user: harness.user,
+          tenant: { tenant_id: 'default', source: 'static' },
+          authentication: { _isServiceAccount: true },
+        } as unknown as AuthenticatedParams);
+      const tokenRequests = provider.requests.filter((entry) => entry.path === '/token');
+      const exchange = tokenRequests.find(
+        (entry) => entry.formBody?.get('grant_type') === 'authorization_code'
+      );
+      const refresh = tokenRequests.find(
+        (entry) => entry.formBody?.get('grant_type') === 'refresh_token'
+      );
+      expect(exchange).toBeDefined();
+      expect(refresh).toBeDefined();
+      for (const request of [exchange, refresh]) {
+        if (method === 'client_secret_post') {
+          expect(request?.authorization).toBeUndefined();
+          expect(request?.formBody?.get('client_id')).toBe('customer-app');
+          expect(request?.formBody?.get('client_secret')).toBe('customer-secret');
+        } else {
+          expect(request?.authorization).toBe(
+            `Basic ${Buffer.from('customer-app:customer-secret').toString('base64')}`
+          );
+          expect(request?.formBody?.get('client_secret')).toBeNull();
+        }
+      }
+    }
+  );
+
+  it('reports an outage instead of starting declared-OAuth sign-in when the server answers 5xx', async () => {
+    const provider = await createTestProvider({ mcpStatus: 503 });
+    providers.push(provider);
+    const catalogEntry = {
+      ...dcrCatalogEntry('test/declared-oauth-outage', provider.savedMcpUrl),
+      oauth: {
+        dcr_mode: 'disabled',
+        configured_client: {
+          setup_url: 'https://provider.example.test/apps',
+          issuer: provider.baseUrl,
+          secret_required: true,
+        },
+      },
+    } as MCPCatalogEntry;
+    const catalogMock = vi.mocked(loadCatalog);
+    const previousImplementation = catalogMock.getMockImplementation();
+    catalogMock.mockResolvedValue([catalogEntry]);
+    onTestFinished(() => {
+      catalogMock.mockReset();
+      if (previousImplementation) catalogMock.mockImplementation(previousImplementation);
+    });
+    const harness = await createHarness(provider, 'per_user', { catalogEntry });
+    databases.push(harness.rawDb);
+    await new MCPServerRepository(harness.rawDb).update(harness.server.mcp_server_id, {
+      auth: {
+        type: 'oauth',
+        oauth_mode: 'per_user',
+        oauth_dcr_mode: 'disabled',
+        oauth_client_id: 'customer-app',
+        oauth_client_secret: 'customer-secret',
+      },
+    });
+
+    const started = (await harness.app
+      .service('mcp-servers/oauth-start')
+      .create({ mcp_server_id: harness.server.mcp_server_id }, paramsFor(harness))) as {
+      success: boolean;
+      recovery?: { category: string };
+    };
+    expect(started).toMatchObject({
+      success: false,
+      recovery: { category: 'provider_unavailable' },
+    });
+    expect(provider.requests.filter((entry) => entry.path.startsWith('/.well-known/'))).toEqual([]);
+    expect(harness.emittedBrowserEvents).toEqual([]);
+  });
+
+  it('still refuses to start sign-in for a non-catalog server that answers without a challenge', async () => {
+    const provider = await createTestProvider({ noChallenge: true });
+    providers.push(provider);
+    const harness = await createHarness(provider, 'per_user');
+    databases.push(harness.rawDb);
+
+    const started = (await harness.app
+      .service('mcp-servers/oauth-start')
+      .create({ mcp_server_id: harness.server.mcp_server_id }, paramsFor(harness))) as {
+      success: boolean;
+      error?: string;
+    };
+    expect(started).toMatchObject({ success: false });
+    expect(started.error).toMatch(/did not request OAuth authentication/);
+    expect(provider.requests.filter((entry) => entry.path.startsWith('/.well-known/'))).toEqual([]);
   });
 
   it('cannot see a front-channel redirect-URI rejection, and leaves the attempt pending', async () => {
@@ -3760,7 +4210,13 @@ describe('SQLite saved-row OAuth authority', () => {
       error: 'invalid_request',
       error_description: 'Mismatching redirect URI',
     });
-    expect(provider.authorizeVerdicts).toEqual([{ clientId, outcome: 'invalid_request' }]);
+    // Agor's start-time probe saw the same 400, but it carries no
+    // registration signal (a redirect mismatch, not an unknown client), so the
+    // client was kept: both hits name the one registered client.
+    expect(provider.authorizeVerdicts).toEqual([
+      { clientId, outcome: 'invalid_request' },
+      { clientId, outcome: 'invalid_request' },
+    ]);
 
     // Nothing came back to Agor: no callback, no token, and an attempt that
     // is still pending. The only durable proxy is its eventual expiry, which
@@ -3801,7 +4257,7 @@ describe('SQLite saved-row OAuth authority', () => {
         resolve: resolveDynamicClientRegistration,
         lockExactCurrentForAttempt: vi.fn(async () => true),
         invalidateForServer: vi.fn(),
-        maintain: vi.fn(),
+        maintain: vi.fn().mockResolvedValue(undefined),
       } as unknown as NonNullable<RegisterServicesContext['mcpOAuthClientRegistrationAuthority']>,
       lockGrantConfiguration: vi.fn(async () => undefined),
     });
@@ -3877,7 +4333,7 @@ describe('SQLite saved-row OAuth authority', () => {
       resolve,
       lockExactCurrentForAttempt,
       invalidateForServer: vi.fn(),
-      maintain: vi.fn(),
+      maintain: vi.fn().mockResolvedValue(undefined),
     } as unknown as NonNullable<RegisterServicesContext['mcpOAuthClientRegistrationAuthority']>;
     const harness = await createHarness(provider, undefined, {
       catalogEntry,
@@ -3917,6 +4373,221 @@ describe('SQLite saved-row OAuth authority', () => {
       })
     );
     expect(provider.requests.filter((entry) => entry.path === '/register')).toEqual([]);
+  });
+
+  it('preserves B replacement C2 when A refreshes forgotten C1 after the start probe', async () => {
+    const provider = await createTestProvider({
+      serveDynamicRegistration: true,
+      invalidRefreshClient: true,
+      rejectUnknownClients: true,
+    });
+    providers.push(provider);
+    const entry = dcrCatalogEntry('test/stale-refresh-client', provider.savedMcpUrl);
+    const catalogMock = vi.mocked(loadCatalog);
+    const previousImplementation = catalogMock.getMockImplementation();
+    catalogMock.mockResolvedValue([entry]);
+    onTestFinished(() => {
+      catalogMock.mockReset();
+      if (previousImplementation) catalogMock.mockImplementation(previousImplementation);
+    });
+    let current: MCPOAuthClientRegistrationRecord | null = null;
+    let currentClientId: string;
+    const snapshot = (): MCPOAuthClientRegistrationRecord | null => current;
+    const bPublishing = deferred<void>();
+    const releaseB = deferred<void>();
+    let publicationChecks = 0;
+    const master = 'stale-refresh-registration-test-secret';
+    let realAuthority: MCPOAuthClientRegistrationAuthority;
+    const invalidateRegistration = vi.fn(async (tenantId, serverId, registrationId) => {
+      if (
+        current?.tenantId !== tenantId ||
+        current?.mcpServerId !== serverId ||
+        current?.registrationId !== registrationId
+      )
+        return false;
+      current = null;
+      return true;
+    });
+    const authority = {
+      resolve: vi.fn(
+        async (
+          input: DurableMCPOAuthClientRegistrationInput,
+          register: () => Promise<{ client_id: string }>
+        ) => {
+          if (current)
+            return {
+              registration: {
+                client_id: currentClientId,
+                redirect_uris: [input.redirectUri],
+                token_endpoint_auth_method: 'none',
+              },
+              registrationId: current.registrationId,
+            };
+          const registration = await register();
+          currentClientId = registration.client_id;
+          const registrationId = generateId() as MCPOAuthClientRegistrationID;
+          const bindingFingerprint = 'fixture-fingerprint';
+          const material = {
+            ...input,
+            version: 1,
+            registrationId,
+            bindingVersion: 1,
+            bindingFingerprint,
+            clientId: registration.client_id,
+          };
+          current = {
+            tenantId: input.tenantId,
+            mcpServerId: input.mcpServerId,
+            registrationId,
+            bindingVersion: 1,
+            bindingFingerprint,
+            serverConfigVersion: 1,
+            envelopeVersion: BOUND_SECRET_ENVELOPE_VERSION,
+            isCurrent: true,
+            status: 'registered',
+            sealedMaterial: sealBoundSecret(
+              JSON.stringify(material),
+              master,
+              'dcr-client',
+              [input.tenantId, input.mcpServerId, registrationId, bindingFingerprint].join('\0')
+            ),
+            claimId: null,
+            claimGeneration: 1,
+            leaseExpiresAt: null,
+            dispatchedAt: null,
+            clientSecretExpiresAt: null,
+            failureCode: null,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+            finishedAt: null,
+          };
+          return { registration, registrationId };
+        }
+      ),
+      invalidateRegistration,
+      invalidateRejectedClient: (tenantId: string, serverId: MCPServerID, clientId: string) =>
+        realAuthority.invalidateRejectedClient(tenantId, serverId, clientId),
+      invalidateForServer: vi.fn(async () => {
+        current = null;
+        return 1;
+      }),
+      lockExactCurrentForAttempt: vi.fn(async (input: { registrationId: string }) => {
+        if (++publicationChecks === 2) {
+          bPublishing.resolve();
+          await releaseB.promise;
+        }
+        const record = snapshot();
+        return record !== null && record.registrationId === input.registrationId;
+      }),
+      maintain: vi.fn(),
+    } as unknown as NonNullable<RegisterServicesContext['mcpOAuthClientRegistrationAuthority']>;
+    const harness = await createHarness(provider, 'per_user', {
+      catalogEntry: entry,
+      durableAuthority: durableAuthorityWithCreate(async () => generateId() as never),
+      durableClientRegistrationAuthority: authority,
+      lockGrantConfiguration: vi.fn(async () => undefined),
+    });
+    databases.push(harness.rawDb);
+    realAuthority = new MCPOAuthClientRegistrationAuthority(harness.db, master);
+    const read = vi.spyOn(coreDb, 'MCPOAuthClientRegistrationRepository').mockImplementation(
+      class {
+        async getCurrent(tenantId: string, serverId: MCPServerID) {
+          return current?.tenantId === tenantId && current?.mcpServerId === serverId
+            ? current
+            : null;
+        }
+      } as unknown as typeof MCPOAuthClientRegistrationRepository
+    );
+    const retire = vi
+      .spyOn(realAuthority, 'invalidateRegistration')
+      .mockImplementation(invalidateRegistration);
+    onTestFinished(() => {
+      read.mockRestore();
+      retire.mockRestore();
+    });
+    // A obtains C1 and retains its grant after the provider forgets it.
+    expect(
+      await harness.app
+        .service('mcp-servers/oauth-start')
+        .create({ mcp_server_id: harness.server.mcp_server_id }, paramsFor(harness))
+    ).toMatchObject({ success: true });
+    const first = snapshot()!;
+    const tokenRepo = new UserMCPOAuthTokenRepository(harness.rawDb);
+    const c1 = [...provider.registeredClients.keys()][0]!;
+    await tokenRepo.saveToken(harness.user.user_id as UserID, harness.server.mcp_server_id, {
+      accessToken: 'old-access',
+      refreshToken: 'old-refresh',
+      clientId: c1,
+    });
+    await update(harness.rawDb, userMcpOauthTokens)
+      .set({ oauth_token_endpoint: `${provider.baseUrl}/token` })
+      .where(eq(userMcpOauthTokens.mcp_server_id, harness.server.mcp_server_id))
+      .run();
+    const grant = await tokenRepo.getToken(
+      harness.user.user_id as UserID,
+      harness.server.mcp_server_id
+    );
+    provider.registeredClients.clear();
+    expect(grant?.oauth_client_id).toBe(c1);
+    const userB = await new UsersRepository(harness.rawDb).create({
+      email: 'stale-refresh-b@example.test',
+      role: 'admin',
+    });
+    const startingB = harness.app
+      .service('mcp-servers/oauth-start')
+      .create({ mcp_server_id: harness.server.mcp_server_id }, {
+        provider: undefined,
+        user: userB,
+        tenant: { tenant_id: 'default', source: 'static' },
+      } as AuthenticatedParams);
+    await bPublishing.promise;
+    onTestFinished(() => releaseB.resolve());
+    const c2 = snapshot()!;
+    expect(c2.registrationId).not.toBe(first.registrationId);
+    expect(currentClientId).not.toBe(c1);
+    expect(provider.requests.filter((request) => request.path === '/register')).toHaveLength(2);
+    expect(
+      provider.authorizeVerdicts.some((v) => v.clientId === c1 && v.outcome === 'invalid_request')
+    ).toBe(true);
+    await harness.app
+      .service('mcp-servers/oauth-auth-headers')
+      .create({ mcp_server_ids: [harness.server.mcp_server_id], force_refresh: true }, {
+        provider: undefined,
+        user: harness.user,
+        tenant: { tenant_id: 'default', source: 'static' },
+        authentication: { _isServiceAccount: true },
+      } as unknown as AuthenticatedParams);
+    expect(
+      await tokenRepo.getToken(harness.user.user_id as UserID, harness.server.mcp_server_id)
+    ).toBeNull();
+    expect(
+      provider.requests.find((request) => request.path === '/token')?.formBody?.get('client_id')
+    ).toBe(c1);
+    expect(snapshot()?.registrationId).toBe(c2.registrationId);
+    expect(authority.invalidateForServer).not.toHaveBeenCalled();
+    releaseB.resolve();
+    const started = await startingB;
+    expect(started).toMatchObject({ success: true });
+    const c2Client = new URL(
+      (started as { authorizationUrl: string }).authorizationUrl
+    ).searchParams.get('client_id')!;
+    expect(c2Client).toBe(currentClientId);
+    // Wrong-tenant rejection cannot retire C2; the matching client can.
+    expect(
+      await realAuthority.invalidateRejectedClient(
+        'other-tenant',
+        harness.server.mcp_server_id,
+        c2Client
+      )
+    ).toBe(false);
+    expect(snapshot()?.registrationId).toBe(c2.registrationId);
+    expect(
+      await realAuthority.invalidateRejectedClient(
+        'default',
+        harness.server.mcp_server_id,
+        c2Client
+      )
+    ).toBe(true);
   });
 
   it('keeps SQLite DCR process-local and refuses the PostgreSQL registration reset path', async () => {
@@ -4814,6 +5485,101 @@ describe('SQLite saved-row OAuth authority', () => {
     }
   });
 
+  it.each(['use_existing_only', 'allow_private_only'] as const)(
+    'lets a %s member acquire only their own grant on canonical shared Catalog configuration',
+    async (policy) => {
+      const provider = await createTestProvider();
+      providers.push(provider);
+      const harness = await createHarness(provider, 'per_user', { catalogPeer: true });
+      databases.push(harness.rawDb);
+      const entry = {
+        name: 'test/shared-member-grant',
+        title: 'Shared Member Grant',
+        transport: 'streamable-http',
+        remote_url: provider.savedMcpUrl,
+        has_remote: true,
+        auth_type: 'oauth',
+        oauth: { client_id: 'saved-client-id', compatibility_mode: 'strict' },
+        permission_disclosure: 'Local provider fixture only.',
+      } as MCPCatalogEntry;
+      // Controlled fixture: published configuration, not a claimed live Catalog
+      // provider E2E. Start/callback/token persistence below are the real lane.
+      await update(harness.rawDb, mcpServers)
+        .set({
+          owner_user_id: null,
+          scope: 'session',
+          source: 'catalog',
+          catalog_entry_name: entry.name,
+        })
+        .where(eq(mcpServers.mcp_server_id, harness.server.mcp_server_id))
+        .run();
+      vi.mocked(loadCatalog).mockResolvedValue([entry]);
+      await new UsersRepository(harness.rawDb).update(harness.user.user_id, { role: 'member' });
+      harness.liveSocket.feathers.user = { ...harness.user, role: 'member' };
+      await setMcpMemberPolicy(harness.rawDb, policy, undefined, null);
+      registerProductionHooksForHarness(harness);
+      harness.app.use('mcp-catalog', {
+        async get() {
+          return entry;
+        },
+      } as never);
+      const repository = new MCPServerRepository(harness.rawDb);
+      const before = await repository.findById(harness.server.mcp_server_id);
+      const connect = () =>
+        createRegisteredMCPCatalogConnectService(harness.app, harness.db).create(
+          {
+            catalog_key: entry.name,
+            sharing: 'shared',
+          },
+          paramsFor(harness)
+        );
+      expect((await connect()).mcp_server.auth?.oauth_access_token).toBeUndefined();
+      await authorizeSavedServer(harness);
+      expect((await connect()).mcp_server.auth?.oauth_access_token).toBeTruthy();
+      const grants = new UserMCPOAuthTokenRepository(harness.rawDb);
+      expect(
+        await grants.getToken(harness.user.user_id as UserID, harness.server.mcp_server_id)
+      ).toMatchObject({
+        oauth_access_token: 'sqlite-access-token',
+        grant_binding_version: 4,
+      });
+      expect(await grants.getToken(null, harness.server.mcp_server_id)).toBeNull();
+      expect(await repository.findById(harness.server.mcp_server_id)).toEqual(before);
+      await expect(
+        harness.app
+          .service('mcp-servers')
+          .patch(
+            harness.server.mcp_server_id,
+            { url: 'https://not-allowed.example/mcp' },
+            paramsFor(harness)
+          )
+      ).rejects.toMatchObject({ code: 403 });
+      // Bounded advisory check: allow_crud keeps its documented edit authority,
+      // but a binding change must retire every user's grant, not only the editor's.
+      const other = await new UsersRepository(harness.rawDb).create({
+        email: 'other-grant@example.test',
+        role: 'member',
+      });
+      await grants.saveToken(other.user_id, harness.server.mcp_server_id, {
+        accessToken: 'other-fixture-token',
+        resourceUri: provider.savedMcpUrl,
+      });
+      await setMcpMemberPolicy(harness.rawDb, 'allow_crud', undefined, null);
+      await harness.app
+        .service('mcp-servers')
+        .patch(
+          harness.server.mcp_server_id,
+          { url: 'https://changed.example/mcp' },
+          paramsFor(harness)
+        );
+      expect(
+        await grants.getToken(harness.user.user_id as UserID, harness.server.mcp_server_id)
+      ).toBeNull();
+      expect(await grants.getToken(other.user_id, harness.server.mcp_server_id)).toBeNull();
+      await expect(connect()).rejects.toThrow(/Settings/);
+    }
+  );
+
   it('refuses catalog reuse after a current versioned SQLite grant binding drifts', async () => {
     const provider = await createTestProvider();
     providers.push(provider);
@@ -4876,7 +5642,6 @@ describe('SQLite saved-row OAuth authority', () => {
     const result = await createRegisteredMCPCatalogConnectService(harness.app, harness.db).create(
       {
         catalog_key: entry.name,
-        acknowledged_disclosure: entry.permission_disclosure,
       },
       { ...paramsFor(harness), provider: 'rest' }
     );
@@ -5636,5 +6401,152 @@ describe('SQLite saved-row OAuth authority', () => {
       grant_generation: 3,
       oauth_access_token: 'sqlite-access-token-2',
     });
+  });
+});
+
+describe('per-workspace direct OAuth callback', () => {
+  const CELL_CALLBACK = 'https://agor.example.test/mcp-servers/oauth-callback';
+  const WORKSPACE_CALLBACK = 'https://acme.example.test/mcp-servers/oauth-callback';
+  const hostedConfig = {
+    multi_tenancy: { mode: 'required_from_auth', auth_claim: 'tenant_id' },
+  } as RegisterServicesContext['config'];
+
+  const observeLaunch = (harness: SQLiteHarness, tenantId: string, origin: string) =>
+    runWithTenantDatabaseTransaction(harness.rawDb, tenantId, (scoped) =>
+      new TenantPublicRoutingRepository(scoped).observeVerifiedLaunch({
+        public_base_url: origin,
+        assertion_issued_at: 100,
+      })
+    );
+
+  const createCatalogHarness = async (
+    provider: TestProvider,
+    config?: RegisterServicesContext['config']
+  ) => {
+    const catalogEntry = {
+      name: 'test/per-workspace-callback',
+      title: 'Per-workspace callback fixture',
+      category: 'developer-tools',
+      capabilities: ['testing'],
+      benefit: 'Exercises the direct callback origin.',
+      starter_prompt: 'Exercise the callback.',
+      permission_disclosure: 'Fixture only.',
+      popularity_rank: 999_989,
+      transport: 'streamable-http',
+      remote_url: provider.savedMcpUrl,
+      has_remote: true,
+      has_package: false,
+      auth_type: 'oauth',
+    } as MCPCatalogEntry;
+    const catalogMock = vi.mocked(loadCatalog);
+    const previousImplementation = catalogMock.getMockImplementation();
+    catalogMock.mockResolvedValue([catalogEntry]);
+    onTestFinished(() => {
+      catalogMock.mockReset();
+      if (previousImplementation) catalogMock.mockImplementation(previousImplementation);
+    });
+    const harness = await createHarness(provider, undefined, { catalogEntry, config });
+    databases.push(harness.rawDb);
+    return harness;
+  };
+
+  /** Start, pass the provider's front channel, and complete the callback. */
+  const connect = async (harness: SQLiteHarness, params = paramsFor(harness)) => {
+    const started = (await harness.app
+      .service('mcp-servers/oauth-start')
+      .create({ mcp_server_id: harness.server.mcp_server_id }, params)) as {
+      success: boolean;
+      authorizationUrl?: string;
+    };
+    expect(started).toMatchObject({ success: true });
+    const authorizationUrl = new URL(started.authorizationUrl!);
+    const authorize = await fetch(authorizationUrl, { redirect: 'manual' });
+    expect(authorize.status).toBe(302);
+    expect((await harness.callback(authorizationUrl.searchParams.get('state')!)).status).toBe(200);
+    return authorizationUrl;
+  };
+
+  const forceRefresh = (harness: SQLiteHarness) =>
+    harness.app
+      .service('mcp-servers/oauth-auth-headers')
+      .create({ mcp_server_ids: [harness.server.mcp_server_id], force_refresh: true }, {
+        provider: undefined,
+        user: harness.user,
+        tenant: { tenant_id: 'default', source: 'static' },
+        authentication: { _isServiceAccount: true },
+      } as unknown as AuthenticatedParams);
+
+  const storedGrant = (harness: SQLiteHarness) =>
+    runWithTenantDatabaseScope(harness.db, 'default', (scoped) =>
+      new UserMCPOAuthTokenRepository(scoped, process.env.AGOR_MASTER_SECRET).getToken(
+        harness.user.user_id as UserID,
+        harness.server.mcp_server_id as MCPServerID
+      )
+    );
+
+  const tokenRedirectUris = (provider: TestProvider, grantType: string) =>
+    provider.requests
+      .filter((entry) => entry.path === '/token')
+      .filter((entry) => entry.formBody?.get('grant_type') === grantType)
+      .map((entry) => entry.formBody?.get('redirect_uri'));
+
+  it("uses the tenant's launch-observed origin for DCR, authorize, token, and refresh", async () => {
+    const provider = await createTestProvider({ serveDynamicRegistration: true });
+    providers.push(provider);
+    const harness = await createCatalogHarness(provider, hostedConfig);
+    await observeLaunch(harness, 'default', 'https://acme.example.test');
+
+    // Request headers are not an input: only the stored routing row is.
+    const params = {
+      ...paramsFor(harness),
+      headers: { host: 'attacker.example.test', 'x-forwarded-host': 'attacker.example.test' },
+    } as AuthenticatedParams;
+    const authorizationUrl = await connect(harness, params);
+
+    const registered = provider.registeredClients.get(
+      authorizationUrl.searchParams.get('client_id')!
+    );
+    expect(registered?.redirectUris).toEqual([WORKSPACE_CALLBACK]);
+    expect(authorizationUrl.searchParams.get('redirect_uri')).toBe(WORKSPACE_CALLBACK);
+    expect(tokenRedirectUris(provider, 'authorization_code')).toEqual([WORKSPACE_CALLBACK]);
+    expect((await storedGrant(harness))?.oauth_redirect_uri).toBe(WORKSPACE_CALLBACK);
+
+    await forceRefresh(harness);
+    expect(tokenRedirectUris(provider, 'refresh_token')).toEqual([WORKSPACE_CALLBACK]);
+  });
+
+  it('keeps refreshing an existing grant with its stored callback; new flows move to the workspace', async () => {
+    const provider = await createTestProvider({ serveDynamicRegistration: true });
+    providers.push(provider);
+    const harness = await createCatalogHarness(provider, hostedConfig);
+
+    // Only another tenant's routing is stored: never used for this tenant,
+    // which keeps the startup (cell) callback, as before.
+    await observeLaunch(harness, 'globex', 'https://globex.example.test');
+    const first = await connect(harness);
+    expect(first.searchParams.get('redirect_uri')).toBe(CELL_CALLBACK);
+    expect((await storedGrant(harness))?.oauth_redirect_uri).toBe(CELL_CALLBACK);
+
+    await observeLaunch(harness, 'default', 'https://acme.example.test');
+    await forceRefresh(harness);
+    expect(tokenRedirectUris(provider, 'refresh_token')).toEqual([CELL_CALLBACK]);
+
+    const second = await connect(harness);
+    expect(second.searchParams.get('redirect_uri')).toBe(WORKSPACE_CALLBACK);
+    expect(
+      provider.registeredClients.get(second.searchParams.get('client_id')!)?.redirectUris
+    ).toEqual([WORKSPACE_CALLBACK]);
+    expect((await storedGrant(harness))?.oauth_redirect_uri).toBe(WORKSPACE_CALLBACK);
+  });
+
+  it('ignores tenant routing on a static (self-hosted) deployment', async () => {
+    const provider = await createTestProvider({ serveDynamicRegistration: true });
+    providers.push(provider);
+    const harness = await createCatalogHarness(provider);
+    await observeLaunch(harness, 'default', 'https://acme.example.test');
+
+    const authorizationUrl = await connect(harness);
+    expect(authorizationUrl.searchParams.get('redirect_uri')).toBe(CELL_CALLBACK);
+    expect(tokenRedirectUris(provider, 'authorization_code')).toEqual([CELL_CALLBACK]);
   });
 });

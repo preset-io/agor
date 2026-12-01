@@ -1,8 +1,10 @@
+import { isMcpGrantSubjectEntitled } from '@agor/core/mcp/member-policy';
 import type {
   MCPMarketplaceOverview,
   MCPMarketplaceServer,
   MCPMarketplaceTool,
   MCPMarketplaceToolPermissionResult,
+  SessionID,
 } from '@agor/core/types';
 import type { AgorClient, MCPServer, User } from '@agor-live/client';
 import { hasMinimumRole, ROLES } from '@agor-live/client';
@@ -16,7 +18,6 @@ import {
   Empty,
   Flex,
   Grid,
-  message,
   Space,
   Spin,
   Table,
@@ -27,8 +28,14 @@ import {
 } from 'antd';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useAuthorityOperationGuard } from '@/hooks/useAuthorityOperationGuard';
+import {
+  type ActionErrorCopy,
+  describeActionError,
+  formatActionError,
+} from '@/utils/connectionErrors';
+import { useThemedMessage } from '@/utils/message';
 import { useMcpMemberPolicy } from '../../hooks/useMcpMemberPolicy';
-import { MCPServerEditModal } from '../MCPServer/MCPServerEditModal';
+import { mcpServerRemoved } from '../../store/agorRealtimeActions';
 import {
   canDeleteMcpServer,
   canEditMcpServer,
@@ -37,6 +44,7 @@ import {
   policyPendingState,
 } from '../MCPServer/memberPolicy';
 import { useMCPServerOAuthStart } from '../MCPServer/useMCPServerOAuthStart';
+import { ConfiguredAppCredentialsModal } from './ConfiguredAppCredentialsModal';
 import {
   MARKETPLACE_ACTION_COLUMN_WIDTH,
   MARKETPLACE_DRAWER_FOCUS_FALLBACK_MS,
@@ -48,6 +56,7 @@ import {
   marketplaceServerTitle,
 } from './marketplacePresentation';
 import { ServerSettingsDrawer } from './ServerSettingsDrawer';
+import type { CustomServerEditPurpose } from './useCustomMcpServerEditor';
 
 const { Text } = Typography;
 
@@ -106,6 +115,9 @@ export interface MyServersTabProps {
   error: string | null;
   refresh: () => Promise<unknown>;
   onBrowseCatalog?: () => void;
+  onOpenSession?: (sessionId: SessionID) => void;
+  /** Opens the host's editor for a server; without it, the drawer offers no edit actions. */
+  onEditServer?: (server: MCPServer, purpose: CustomServerEditPurpose) => void;
   requestedServerId?: string | null;
   onRequestedServerOpened?: () => void;
 }
@@ -122,6 +134,8 @@ export const MyServersTab: React.FC<MyServersTabProps> = ({
   error,
   refresh,
   onBrowseCatalog,
+  onOpenSession,
+  onEditServer,
   requestedServerId,
   onRequestedServerOpened,
 }) => {
@@ -146,9 +160,11 @@ export const MyServersTab: React.FC<MyServersTabProps> = ({
     [connectionReady, currentUser, memberPolicy.canConfigure, memberPolicy.policy]
   );
   const policyState = policyPendingState(memberPolicy);
+
   const authorityFor = useCallback(
     (server: MCPMarketplaceServer) => ({
-      owner_user_id: currentUser?.user_id,
+      // The overview lists the caller's own rows plus Shared (ownerless) ones.
+      owner_user_id: server.shared ? undefined : currentUser?.user_id,
       transport: server.transport,
     }),
     [currentUser?.user_id]
@@ -185,6 +201,7 @@ export const MyServersTab: React.FC<MyServersTabProps> = ({
     ]
   );
   const guard = useAuthorityOperationGuard(mutationAuthorityKey);
+  const { showError, showInfo, showSuccess, showWarning } = useThemedMessage();
   const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set());
   const busyRef = useRef<ReadonlySet<string>>(busy);
   busyRef.current = busy;
@@ -194,12 +211,19 @@ export const MyServersTab: React.FC<MyServersTabProps> = ({
   const [localDiscoveries, setLocalDiscoveries] = useState<ReadonlyMap<string, LocalToolDiscovery>>(
     () => new Map()
   );
-  const [discoveryErrors, setDiscoveryErrors] = useState<ReadonlyMap<string, string>>(
+  const [discoveryErrors, setDiscoveryErrors] = useState<ReadonlyMap<string, ActionErrorCopy>>(
     () => new Map()
   );
   const autoDiscoveryAttempts = useRef(new Set<string>());
   const [selectedServerId, setSelectedServerId] = useState<string | null>(null);
-  const [editingCredentialServer, setEditingCredentialServer] = useState<MCPServer | null>(null);
+  /** Catalog entry name -> its customer-owned app recipe (`null`: not one). */
+  const [appRecipes, setAppRecipes] = useState<
+    ReadonlyMap<string, { secretRequired: boolean } | null>
+  >(() => new Map());
+  const [editingApp, setEditingApp] = useState<{
+    server: MCPServer;
+    secretRequired: boolean;
+  } | null>(null);
   const drawerTrigger = useRef<HTMLElement | null>(null);
   const drawerFocusTimer = useRef<number | undefined>(undefined);
   useEffect(
@@ -235,7 +259,7 @@ export const MyServersTab: React.FC<MyServersTabProps> = ({
     drawerOpen.current = false;
     drawerTrigger.current = null;
     setSelectedServerId(null);
-    setEditingCredentialServer(null);
+    setEditingApp(null);
     setDiscoveryErrors(new Map());
   }, [active, clearRemovalFocusAuthority]);
 
@@ -322,6 +346,8 @@ export const MyServersTab: React.FC<MyServersTabProps> = ({
   );
 
   const selectedAuthority = selectedServer ? authorityFor(selectedServer) : null;
+  // Catalog installs follow their recipe; only custom servers are reconfigured here.
+  const configurable = Boolean(selectedServer && selectedServer.source !== 'catalog');
   const canRefresh = Boolean(
     selectedAuthority && !policyState.pending && canRefreshMcpServer(selectedAuthority, capability)
   );
@@ -331,12 +357,21 @@ export const MyServersTab: React.FC<MyServersTabProps> = ({
   const canRemove = Boolean(
     selectedAuthority && !policyState.pending && canDeleteMcpServer(selectedAuthority, capability)
   );
-  const canReconnect = Boolean(
-    connectionReady && currentUser && hasMinimumRole(currentUser.role, ROLES.MEMBER)
-  );
   const selectedCredential = selectedServer
     ? credentials.get(selectedServer.mcp_server_id)
     : undefined;
+  // A shared-mode OAuth grant belongs to the workspace; the daemon lets only
+  // admins connect or disconnect it, whoever may change the configuration.
+  const grantEntitled = isMcpGrantSubjectEntitled(
+    currentUser?.role,
+    selectedCredential?.oauth_mode
+  );
+  const canReconnect = Boolean(
+    connectionReady &&
+      currentUser &&
+      hasMinimumRole(currentUser.role, ROLES.MEMBER) &&
+      grantEntitled
+  );
   const selectedStatus = marketplaceCredentialPresentation(
     selectedCredential,
     selectedServer?.enabled
@@ -356,26 +391,29 @@ export const MyServersTab: React.FC<MyServersTabProps> = ({
     startAllowed: canReconnect,
     onPrepareOAuthStart: async () => selectedServer?.mcp_server_id ?? null,
     onOAuthSucceeded: () => void refresh(),
-    showError: (value) => message.error(value),
-    showInfo: (value) => message.info(value),
-    showSuccess: (value) => message.success(value),
+    showError,
+    showInfo,
+    showSuccess,
+    showWarning,
   });
 
+  const serverToOpen = requestedServerId;
   useEffect(() => {
-    if (!requestedServerId) return;
-    const requested = overview.servers.find((server) => server.mcp_server_id === requestedServerId);
+    if (!serverToOpen) return;
+    const requested = overview.servers.find((server) => server.mcp_server_id === serverToOpen);
     if (!requested) return;
     drawerOpen.current = true;
     drawerTrigger.current =
       Array.from(
         document.querySelectorAll<HTMLElement>('[data-marketplace-settings-server-id]')
-      ).find((element) => element.dataset.marketplaceSettingsServerId === requestedServerId) ??
+      ).find((element) => element.dataset.marketplaceSettingsServerId === serverToOpen) ??
       document.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
-    setSelectedServerId(requestedServerId);
+    setSelectedServerId(serverToOpen);
     onRequestedServerOpened?.();
-  }, [onRequestedServerOpened, overview.servers, requestedServerId]);
+  }, [onRequestedServerOpened, overview.servers, serverToOpen]);
 
   const mutate = async (
+    action: string,
     key: string,
     allowed: boolean,
     work: () => Promise<unknown>,
@@ -388,13 +426,16 @@ export const MyServersTab: React.FC<MyServersTabProps> = ({
     try {
       await work();
       if (!operation.isCurrent()) return false;
-      message.success(success);
+      showSuccess(success);
       beforeRefresh?.();
       await refresh();
       return operation.isCurrent();
     } catch (cause) {
-      if (operation.isCurrent())
-        message.error(cause instanceof Error ? cause.message : 'Action failed');
+      if (operation.isCurrent()) {
+        showError(formatActionError(action, cause, { idempotent: true }));
+        // A concurrent attachment may have invalidated the confirmed count.
+        if (key.startsWith('remove:')) await Promise.resolve(refresh()).catch(() => undefined);
+      }
       return false;
     } finally {
       if (operation.isCurrent())
@@ -412,10 +453,10 @@ export const MyServersTab: React.FC<MyServersTabProps> = ({
       if (!client || !allowed) return;
       if (hasServerToolWork(busyRef.current, server.mcp_server_id)) {
         if (manual) {
-          message.info(
+          showInfo(
             busyRef.current.has(key)
               ? 'Tool discovery is already in progress'
-              : 'Wait for the current tool change to finish before refreshing tools'
+              : 'Wait for the current tool change to finish before refreshing tools.'
           );
         }
         return;
@@ -462,12 +503,11 @@ export const MyServersTab: React.FC<MyServersTabProps> = ({
             tools,
           })
         );
-        if (manual) message.success('Tools refreshed');
+        if (manual) showSuccess('Tools refreshed.');
       } catch (cause) {
         if (!operation.isCurrent()) return;
-        const error = cause instanceof Error ? cause.message : 'Tool discovery failed';
+        const error = describeActionError('refresh tools', cause, { idempotent: true });
         setDiscoveryErrors((current) => new Map(current).set(server.mcp_server_id, error));
-        if (manual) message.error(error);
       } finally {
         if (operation.isCurrent()) {
           const next = new Set(busyRef.current);
@@ -479,7 +519,7 @@ export const MyServersTab: React.FC<MyServersTabProps> = ({
         }
       }
     },
-    [client, guard, refresh]
+    [client, guard, refresh, showInfo, showSuccess]
   );
 
   const toggleTool = useCallback(
@@ -493,13 +533,13 @@ export const MyServersTab: React.FC<MyServersTabProps> = ({
       const overrideKey = toolMutationKey(server.mcp_server_id, tool.name);
       if (!client || !allowed) return;
       if (busyRef.current.has(`discover:${server.mcp_server_id}`)) {
-        message.info('Wait for tool discovery to finish before changing a tool');
+        showInfo('Wait for tool discovery to finish before changing a tool.');
         return;
       }
       if (
         Array.from(busyRef.current).some((key) => key.startsWith(`tool:${server.mcp_server_id}:`))
       ) {
-        message.info('Wait for the current tool change to finish before changing another tool');
+        showInfo('Wait for the current tool change to finish before changing another tool');
         return;
       }
       const operation = guard.begin();
@@ -526,8 +566,8 @@ export const MyServersTab: React.FC<MyServersTabProps> = ({
           return;
         }
         setToolOverrides((current) => new Map(current).set(overrideKey, result.permission));
-        message.success(
-          result.permission === 'deny' ? `${tool.name} is off` : `${tool.name} uses the default`
+        showSuccess(
+          result.permission === 'deny' ? `${tool.name} is off.` : `${tool.name} uses the default.`
         );
         // The daemon emits one caller-targeted `marketplace:changed` hint for
         // cross-device convergence. Do not issue a second overview request
@@ -539,7 +579,7 @@ export const MyServersTab: React.FC<MyServersTabProps> = ({
           next.delete(overrideKey);
           return next;
         });
-        message.error(cause instanceof Error ? cause.message : 'Could not change tool permission');
+        showError(formatActionError("change the tool's permission", cause, { idempotent: true }));
       } finally {
         if (operation.isCurrent()) {
           const next = new Set(busyRef.current);
@@ -549,7 +589,7 @@ export const MyServersTab: React.FC<MyServersTabProps> = ({
         }
       }
     },
-    [client, guard]
+    [client, guard, showError, showInfo, showSuccess]
   );
 
   const selectedCredentialSignature = selectedCredential
@@ -659,19 +699,76 @@ export const MyServersTab: React.FC<MyServersTabProps> = ({
     );
   }, [restoreDrawerFocus, selectedServerId]);
 
-  const openCredentialEditor = async (server: MCPMarketplaceServer) => {
+  // Only a catalog OAuth install whose recipe brings a customer-owned app gets
+  // the in-place Client ID / secret editor. Looked up once per catalog entry.
+  const selectedEntryName =
+    selectedServer?.source === 'catalog' && selectedCredential?.method === 'oauth'
+      ? selectedServer.catalog_entry_name
+      : undefined;
+  useEffect(() => {
+    if (!client || !selectedEntryName || appRecipes.has(selectedEntryName)) return;
+    let current = true;
+    client
+      .service('mcp-catalog')
+      .get(selectedEntryName)
+      .then((entry) => {
+        const app = entry.oauth?.configured_client;
+        if (current)
+          setAppRecipes((map) =>
+            new Map(map).set(
+              selectedEntryName,
+              app ? { secretRequired: app.secret_required } : null
+            )
+          );
+      })
+      .catch(() => {
+        if (current) setAppRecipes((map) => new Map(map).set(selectedEntryName, null));
+      });
+    return () => {
+      current = false;
+    };
+  }, [client, selectedEntryName, appRecipes]);
+  const selectedAppRecipe = selectedEntryName ? appRecipes.get(selectedEntryName) : undefined;
+
+  const openAppEditor = async (server: MCPMarketplaceServer, secretRequired: boolean) => {
     const operation = guard.begin();
     if (!client || !canChangeTools || !operation.isCurrent()) return;
-    const key = `credential:${server.mcp_server_id}`;
+    const key = `oauth-app:${server.mcp_server_id}`;
     setBusy((current) => new Set(current).add(key));
     try {
       const fullServer = await client.service('mcp-servers').get(server.mcp_server_id);
-      if (operation.isCurrent()) setEditingCredentialServer(fullServer);
+      if (operation.isCurrent()) setEditingApp({ server: fullServer, secretRequired });
     } catch (cause) {
       if (operation.isCurrent()) {
-        message.error(
-          cause instanceof Error ? cause.message : 'Could not open credential settings'
-        );
+        showError(formatActionError('open the OAuth app', cause, { idempotent: true }));
+      }
+    } finally {
+      if (operation.isCurrent()) {
+        setBusy((current) => {
+          const next = new Set(current);
+          next.delete(key);
+          return next;
+        });
+      }
+    }
+  };
+
+  // The credential and configuration actions hand the full server to the
+  // host's in-place editor (no modal over the Catalog).
+  const openServerEditor = async (
+    server: MCPMarketplaceServer,
+    purpose: CustomServerEditPurpose
+  ) => {
+    const operation = guard.begin();
+    if (!client || !onEditServer || !canChangeTools || !operation.isCurrent()) return;
+    const key = `${purpose}:${server.mcp_server_id}`;
+    setBusy((current) => new Set(current).add(key));
+    try {
+      const fullServer = await client.service('mcp-servers').get(server.mcp_server_id);
+      if (operation.isCurrent()) onEditServer(fullServer, purpose);
+    } catch (cause) {
+      if (operation.isCurrent()) {
+        showError(formatActionError(`open ${purpose} settings`, cause, { idempotent: true }));
       }
     } finally {
       if (operation.isCurrent()) {
@@ -697,12 +794,12 @@ export const MyServersTab: React.FC<MyServersTabProps> = ({
         mcp_server_id: server.mcp_server_id,
       })) as { success?: boolean; message?: string; error?: string };
       if (!operation.isCurrent()) return;
-      if (result.success !== true) throw new Error(result.error || 'OAuth disconnect failed');
-      message.success(result.message || 'OAuth connection removed');
+      if (result.success !== true) throw new Error(result.error || 'No reason was returned.');
+      showSuccess(result.message || 'Sign-in removed.');
       await refresh();
     } catch (cause) {
       if (operation.isCurrent())
-        message.error(cause instanceof Error ? cause.message : 'OAuth disconnect failed');
+        showError(formatActionError('remove the sign-in', cause, { idempotent: true }));
     } finally {
       if (operation.isCurrent()) {
         const next = new Set(busyRef.current);
@@ -724,6 +821,7 @@ export const MyServersTab: React.FC<MyServersTabProps> = ({
           <Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
             {server.source === 'catalog' ? 'Catalog' : 'Manual'}
           </Text>
+          {server.shared ? <Tag>Shared</Tag> : <Tag>Private</Tag>}
           {!server.enabled && <Tag color="default">Disabled</Tag>}
         </Space>
       </Flex>
@@ -745,25 +843,33 @@ export const MyServersTab: React.FC<MyServersTabProps> = ({
 
   if (error && overview.servers.length === 0)
     return (
-      <Alert
-        type="error"
-        showIcon
-        title="Could not load your servers"
-        description={error}
-        action={<Button onClick={() => void refresh()}>Retry</Button>}
-      />
+      <Flex vertical gap={token.margin}>
+        <Alert
+          type="error"
+          showIcon
+          title="Could not load your servers"
+          description={error}
+          action={<Button onClick={() => void refresh()}>Retry</Button>}
+        />
+      </Flex>
     );
   if (!loading && overview.servers.length === 0)
     return (
-      <section ref={inventoryFocusTarget} tabIndex={-1} aria-label="Installed MCP server inventory">
-        <Empty description="No MCP servers installed">
-          {onBrowseCatalog && (
-            <Button type="primary" onClick={onBrowseCatalog}>
-              Browse catalog
-            </Button>
-          )}
-        </Empty>
-      </section>
+      <Flex vertical gap={token.margin}>
+        <section
+          ref={inventoryFocusTarget}
+          tabIndex={-1}
+          aria-label="Installed MCP server inventory"
+        >
+          <Empty description="No MCP servers installed">
+            {onBrowseCatalog && (
+              <Button type="primary" onClick={onBrowseCatalog}>
+                Browse catalog
+              </Button>
+            )}
+          </Empty>
+        </section>
+      </Flex>
     );
 
   return (
@@ -901,6 +1007,7 @@ export const MyServersTab: React.FC<MyServersTabProps> = ({
         canRefresh={canRefresh}
         canChangeTools={canChangeTools}
         canReconnect={canReconnect}
+        canDisconnect={canChangeTools && grantEntitled}
         canRemove={canRemove}
         busy={busy}
         toolDiscoveryError={
@@ -931,8 +1038,30 @@ export const MyServersTab: React.FC<MyServersTabProps> = ({
           selectedServer && busy.has(`credential:${selectedServer.mcp_server_id}`)
         )}
         onEditCredential={
-          selectedCredential && selectedCredential.method !== 'oauth' && selectedServer
-            ? () => void openCredentialEditor(selectedServer)
+          // Edit configuration opens the same editor; offer one entry point.
+          onEditServer &&
+          !configurable &&
+          selectedCredential &&
+          selectedCredential.method !== 'oauth' &&
+          selectedServer
+            ? () => void openServerEditor(selectedServer, 'credential')
+            : undefined
+        }
+        editingConfiguration={Boolean(
+          selectedServer && busy.has(`configuration:${selectedServer.mcp_server_id}`)
+        )}
+        onEditConfiguration={
+          onEditServer && configurable && selectedServer
+            ? () => void openServerEditor(selectedServer, 'configuration')
+            : undefined
+        }
+        onOpenSession={onOpenSession}
+        editingOAuthApp={Boolean(
+          selectedServer && busy.has(`oauth-app:${selectedServer.mcp_server_id}`)
+        )}
+        onEditOAuthApp={
+          selectedServer && selectedAppRecipe && canChangeTools
+            ? () => void openAppEditor(selectedServer, selectedAppRecipe.secretRequired)
             : undefined
         }
         onRefreshTools={(server) => void discoverTools(server, canRefresh, true)}
@@ -941,15 +1070,19 @@ export const MyServersTab: React.FC<MyServersTabProps> = ({
         }
         onRemove={(server) =>
           void mutate(
+            'remove the server',
             `remove:${server.mcp_server_id}`,
             canRemove,
             () =>
               client!.service('mcp-marketplace/remove-unattached').create({
                 mcp_server_id: server.mcp_server_id,
+                detach: true,
+                expected_session_count: server.session_count,
               }),
             'Server removed',
             () => {
               if (!currentUser) return;
+              mcpServerRemoved(server);
               clearRemovalFocusAuthority();
               const authority: RemovalFocusAuthority = {
                 userId: currentUser.user_id,
@@ -969,22 +1102,16 @@ export const MyServersTab: React.FC<MyServersTabProps> = ({
           )
         }
       />
-      <MCPServerEditModal
-        server={editingCredentialServer}
-        open={editingCredentialServer !== null}
+      <ConfiguredAppCredentialsModal
+        server={editingApp?.server ?? null}
+        secretRequired={editingApp?.secretRequired ?? true}
         client={client}
-        identityKey={currentUser?.user_id ?? null}
-        authGeneration={authGeneration}
-        authorityKey={
-          mutationAuthorityKey && currentUser
-            ? `${currentUser.user_id}:${currentUser.role}:${authGeneration}`
-            : null
-        }
-        mutationAllowed={canChangeTools}
-        mutationBlockedReason="You can no longer change this MCP server credential."
-        onClose={() => {
-          setEditingCredentialServer(null);
-          void refresh();
+        onClose={(saved) => {
+          setEditingApp(null);
+          if (saved) {
+            showSuccess('OAuth app updated. Users must reconnect.');
+            void refresh();
+          }
         }}
       />
     </Flex>

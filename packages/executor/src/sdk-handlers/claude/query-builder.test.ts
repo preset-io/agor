@@ -32,7 +32,8 @@ vi.mock('@agor/core/templates/session-context', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@agor/core/templates/session-context')>()),
   renderAgorSystemPrompt: vi.fn().mockResolvedValue('prompt'),
 }));
-vi.mock('@agor/core/tools/mcp/http-headers', () => ({
+vi.mock('@agor/core/tools/mcp/http-headers', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@agor/core/tools/mcp/http-headers')>()),
   mergeMCPRemoteHeaders: vi.fn(({ custom, auth }) => ({ ...(custom || {}), ...(auth || {}) })),
 }));
 vi.mock('@agor/core/tools/mcp/jwt-auth', () => mcpAuthMocks);
@@ -58,11 +59,52 @@ vi.mock('../base/permission-hooks.js', () => ({
   ),
 }));
 
-import { getMcpServersForSession } from '@agor/core/mcp';
+import { getMcpServersForSession, resolveScopedMCPAuthHeaders } from '@agor/core/mcp';
+import { renderMCPTokenHeader } from '@agor/core/tools/mcp/http-headers';
 import { resolveMCPAuthHeaders } from '@agor/core/tools/mcp/jwt-auth';
 import * as Claude from '@anthropic-ai/claude-agent-sdk';
+import {
+  realMcpScoping,
+  shippedAsanaInstall,
+  userEnvBearerInstall,
+} from '../../../test/helpers/real-mcp-scoping.js';
+import { AgorSetupError } from './claude-error.js';
 import { CLAUDE_CODE_DISALLOWED_TOOLS, CLAUDE_CODE_TODO_TOOLS } from './constants.js';
 import { formatListForLog, type QuerySetupDeps, setupQuery } from './query-builder.js';
+
+/** Minimal deps stub shared by the sync-failure and setup-error describe blocks. */
+function createMinimalQueryDeps(): QuerySetupDeps {
+  return {
+    sessionsRepo: {
+      findById: vi.fn().mockResolvedValue({
+        session_id: 'test-session' as SessionID,
+        branch_id: 'test-branch' as BranchID,
+        mcp_token: 'token',
+      }),
+    } as any,
+    branchesRepo: { findById: vi.fn().mockResolvedValue({ path: '/test/project/path' }) } as any,
+    messagesRepo: {} as any,
+    sessionMCPRepo: {} as any,
+    mcpServerRepo: {} as any,
+    permissionService: {} as any,
+    tasksService: {} as any,
+    messagesService: {} as any,
+    sessionsService: {} as any,
+    permissionLocks: new Map(),
+  };
+}
+
+/** Release the first prompt message and return the MCP set applied before it (none: {}). */
+async function startupMcpServers(): Promise<Record<string, Record<string, unknown>>> {
+  const input = claudeQuery.mock.calls[0][0].prompt[Symbol.asyncIterator]();
+  await input.next();
+  // Resuming past the first message applies the full set; the iterable then holds stdin open.
+  void input.next();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const { setMcpServers } = claudeQuery.mock.results[0].value;
+  expect(setMcpServers.mock.calls.length).toBeLessThanOrEqual(2);
+  return setMcpServers.mock.calls.at(-1)?.[0] ?? {};
+}
 
 describe('MCP logging helpers', () => {
   it('formats long server lists without dumping every entry', () => {
@@ -498,6 +540,51 @@ describe('setupQuery - live MCP reprojection', () => {
     vi.useRealTimers();
   });
 
+  it('applies a refresh queued during startup after the startup sets, never before', async () => {
+    let connectAgor!: (value: unknown) => void;
+    const setMcpServers = vi.fn((servers: Record<string, unknown>) =>
+      Object.keys(servers).join() === 'agor'
+        ? new Promise((resolve) => {
+            connectAgor = resolve;
+          })
+        : Promise.resolve({ added: [], removed: [], errors: {} })
+    );
+    claudeQuery.mockReturnValue({ setMcpServers } as any);
+    vi.mocked(getMcpServersForSession).mockResolvedValueOnce([
+      { server: { name: 'stale', transport: 'http', url: 'https://stale.example/mcp' } } as any,
+    ]);
+    const reportRefresh = vi.fn().mockResolvedValue(undefined);
+    const deps = {
+      ...refreshDeps(vi.fn().mockResolvedValue(readyProjection()), reportRefresh, undefined, {
+        mcp_token: 'test-token',
+      }),
+      mcpServerRepo: {} as any,
+    };
+
+    const setup = await setupQuery('test-session' as SessionID, 'test prompt', deps, {
+      taskId: 'test-task' as TaskID,
+    });
+    const input = claudeQuery.mock.calls[0][0].prompt[Symbol.asyncIterator]();
+    const first = input.next();
+    await vi.waitFor(() => expect(setMcpServers).toHaveBeenCalledTimes(1));
+    // A refresh lands while the blocking Agor apply is still connecting.
+    const refresh = setup.refreshMcp?.({
+      request_id: 'refresh-1',
+      reason: 'authority_changed',
+      expected_generation: 3,
+    });
+    connectAgor({ added: ['agor'], removed: [], errors: {} });
+    await first;
+    void input.next();
+    await refresh;
+
+    expect(setMcpServers.mock.calls.map(([servers]) => Object.keys(servers).sort())).toEqual([
+      ['agor'],
+      ['agor', 'stale'],
+      ['agor', 'fresh'],
+    ]);
+  });
+
   it('never applies an older projection after a newer refresh succeeds', async () => {
     const setMcpServers = vi.fn().mockResolvedValue({ added: [], removed: [], errors: {} });
     claudeQuery.mockReturnValue({
@@ -609,6 +696,7 @@ describe('setupQuery - Local Settings Support', () => {
     claudeQuery.mockReturnValue({
       [Symbol.asyncIterator]: () => ({ next: () => Promise.resolve({ done: true }) }),
       interrupt: () => Promise.resolve(),
+      setMcpServers: vi.fn().mockResolvedValue({ added: [], removed: [], errors: {} }),
     } as any);
   });
 
@@ -699,12 +787,15 @@ describe('setupQuery - Local Settings Support', () => {
       const callArgs = claudeQuery.mock.calls[0][0];
       expect(callArgs.options).not.toHaveProperty('debug');
       expect(callArgs.options.resume).toBe('sdk-session-secret');
-      expect(callArgs.options.mcpServers.agor.headers).toEqual({
+      // The bearer never reaches the options the SDK serializes onto the CLI argv.
+      expect(JSON.stringify(callArgs.options)).not.toContain('test-token');
+      const promptIterator = callArgs.prompt[Symbol.asyncIterator]();
+      const firstMessage = await promptIterator.next();
+      const { setMcpServers } = claudeQuery.mock.results[0].value;
+      expect(setMcpServers.mock.calls[0][0].agor.headers).toEqual({
         Authorization: 'Bearer test-token',
         'x-agor-mcp-client': 'claude',
       });
-      const promptIterator = callArgs.prompt[Symbol.asyncIterator]();
-      const firstMessage = await promptIterator.next();
       expect(firstMessage.value.message.content).toEqual([{ type: 'text', text: prompt }]);
       expect(firstMessage.value.origin).toEqual({ kind: 'human' });
     } finally {
@@ -865,10 +956,149 @@ describe('setupQuery - Local Settings Support', () => {
 
     await setupQuery('test-session' as SessionID, 'test prompt', deps);
 
-    const callArgs = claudeQuery.mock.calls[0][0];
-    const mcpServers = callArgs.options.mcpServers as Record<string, Record<string, unknown>>;
-    expect(mcpServers.agor).toMatchObject({ alwaysLoad: true });
-    expect(mcpServers.remote).toMatchObject({ alwaysLoad: true });
+    const startup = await startupMcpServers();
+    expect(startup.agor).toMatchObject({ alwaysLoad: true });
+    expect(startup.remote).toMatchObject({ alwaysLoad: true });
+  });
+
+  it('connects Agor MCP over the control channel before releasing the first message', async () => {
+    const deps = createMockDeps();
+    vi.mocked(deps.sessionsRepo.findById).mockResolvedValue({
+      session_id: 'test-session' as SessionID,
+      branch_id: 'test-branch' as BranchID,
+      mcp_token: 'agor-bearer-sentinel',
+    } as any);
+    deps.sessionMCPRepo = {} as any;
+    deps.mcpServerRepo = {} as any;
+    vi.mocked(getMcpServersForSession).mockResolvedValue([
+      { server: { name: 'remote', transport: 'http', url: 'https://example.com/mcp' } } as any,
+    ]);
+    let connect!: (value: unknown) => void;
+    const setMcpServers = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          connect = resolve;
+        })
+    );
+    claudeQuery.mockReturnValue({ setMcpServers } as any);
+
+    await setupQuery('test-session' as SessionID, 'test prompt', deps);
+    const { options, prompt } = claudeQuery.mock.calls[0][0];
+    expect(JSON.stringify(options)).not.toContain('agor-bearer-sentinel');
+    expect(options).not.toHaveProperty('mcpServers');
+
+    let released = false;
+    const input = prompt[Symbol.asyncIterator]();
+    const first = input.next().then(() => {
+      released = true;
+    });
+    await vi.waitFor(() => expect(setMcpServers).toHaveBeenCalledTimes(1));
+    expect(released).toBe(false);
+    // Only Agor holds the first message; the user server connects after it.
+    expect(Object.keys((setMcpServers.mock.calls[0] as unknown[])[0] as object)).toEqual(['agor']);
+    connect({ added: ['agor'], removed: [], errors: {} });
+    await first;
+    expect(released).toBe(true);
+    void input.next();
+    await vi.waitFor(() => expect(setMcpServers).toHaveBeenCalledTimes(2));
+    expect(Object.keys((setMcpServers.mock.calls[1] as unknown[])[0] as object)).toEqual([
+      'remote',
+      'agor',
+    ]);
+  });
+
+  it('does not hold the first message for a slow or unreachable user server', async () => {
+    const deps = createMockDeps();
+    vi.mocked(deps.sessionsRepo.findById).mockResolvedValue({
+      session_id: 'test-session' as SessionID,
+      branch_id: 'test-branch' as BranchID,
+      mcp_token: 'test-token',
+    } as any);
+    deps.sessionMCPRepo = {} as any;
+    deps.mcpServerRepo = {} as any;
+    vi.mocked(getMcpServersForSession).mockResolvedValue([
+      { server: { name: 'slow', transport: 'http', url: 'https://slow.example/mcp' } } as any,
+    ]);
+    // Agor connects at once; any set including the slow server never settles.
+    const setMcpServers = vi.fn((servers: Record<string, unknown>) =>
+      'slow' in servers
+        ? new Promise(() => {})
+        : Promise.resolve({ added: [], removed: [], errors: {} })
+    );
+    claudeQuery.mockReturnValue({ setMcpServers } as any);
+    vi.useFakeTimers();
+    try {
+      await setupQuery('test-session' as SessionID, 'test prompt', deps);
+      const input = claudeQuery.mock.calls[0][0].prompt[Symbol.asyncIterator]();
+      const first = await input.next();
+      expect(first.value.message.content).toEqual([{ type: 'text', text: 'test prompt' }]);
+      void input.next();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(setMcpServers).toHaveBeenCalledTimes(2);
+      expect(setMcpServers.mock.calls[1][0]).toHaveProperty('slow');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('releases the first message at once when only user servers are attached', async () => {
+    const deps = createMockDeps();
+    deps.sessionMCPRepo = {} as any;
+    deps.mcpServerRepo = {} as any;
+    vi.mocked(getMcpServersForSession).mockResolvedValue([
+      { server: { name: 'remote', transport: 'http', url: 'https://example.com/mcp' } } as any,
+    ]);
+    const setMcpServers = vi.fn(() => new Promise(() => {}));
+    claudeQuery.mockReturnValue({ setMcpServers } as any);
+
+    await setupQuery('test-session' as SessionID, 'test prompt', deps);
+    const input = claudeQuery.mock.calls[0][0].prompt[Symbol.asyncIterator]();
+    await input.next();
+    expect(setMcpServers).not.toHaveBeenCalled();
+    void input.next();
+    await vi.waitFor(() => expect(setMcpServers).toHaveBeenCalledOnce());
+  });
+
+  it('applies Agor MCP even when the SDK reads the prompt before query() returns', async () => {
+    const deps = createMockDeps();
+    vi.mocked(deps.sessionsRepo.findById).mockResolvedValue({
+      session_id: 'test-session' as SessionID,
+      branch_id: 'test-branch' as BranchID,
+      mcp_token: 'test-token',
+    } as any);
+    const setMcpServers = vi.fn().mockResolvedValue({ added: ['agor'], removed: [], errors: {} });
+    let first: Promise<IteratorResult<any>> | undefined;
+    claudeQuery.mockImplementation(({ prompt }: { prompt: AsyncIterable<unknown> }) => {
+      // The real SDK starts streaming input inside query(), like this.
+      first = prompt[Symbol.asyncIterator]().next() as Promise<IteratorResult<any>>;
+      return { setMcpServers } as any;
+    });
+
+    await setupQuery('test-session' as SessionID, 'test prompt', deps);
+    expect((await first)?.value.message.content).toEqual([{ type: 'text', text: 'test prompt' }]);
+    expect(setMcpServers).toHaveBeenCalledOnce();
+    expect(setMcpServers.mock.calls[0][0].agor.headers.Authorization).toBe('Bearer test-token');
+  });
+
+  it('still releases the first message when Agor MCP cannot be applied', async () => {
+    const deps = createMockDeps();
+    vi.mocked(deps.sessionsRepo.findById).mockResolvedValue({
+      session_id: 'test-session' as SessionID,
+      branch_id: 'test-branch' as BranchID,
+      mcp_token: 'test-token',
+    } as any);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    claudeQuery.mockReturnValue({
+      setMcpServers: vi.fn().mockRejectedValue(new Error('control channel closed')),
+    } as any);
+    try {
+      await setupQuery('test-session' as SessionID, 'test prompt', deps);
+      const first = await claudeQuery.mock.calls[0][0].prompt[Symbol.asyncIterator]().next();
+      expect(first.value.message.content).toEqual([{ type: 'text', text: 'test prompt' }]);
+      expect(JSON.stringify(warn.mock.calls)).toContain('mcp_startup_apply_failed');
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('keeps MCP startup lazy for non-gateway sessions', async () => {
@@ -892,10 +1122,9 @@ describe('setupQuery - Local Settings Support', () => {
 
     await setupQuery('test-session' as SessionID, 'test prompt', deps);
 
-    const callArgs = claudeQuery.mock.calls[0][0];
-    const mcpServers = callArgs.options.mcpServers as Record<string, Record<string, unknown>>;
-    expect(mcpServers.agor.alwaysLoad).toBeUndefined();
-    expect(mcpServers.remote.alwaysLoad).toBeUndefined();
+    const startup = await startupMcpServers();
+    expect(startup.agor.alwaysLoad).toBeUndefined();
+    expect(startup.remote.alwaysLoad).toBeUndefined();
   });
 
   it('always loads authenticated OAuth MCP servers for non-gateway sessions', async () => {
@@ -921,8 +1150,7 @@ describe('setupQuery - Local Settings Support', () => {
 
     await setupQuery('test-session' as SessionID, 'test prompt', deps);
 
-    const callArgs = claudeQuery.mock.calls[0][0];
-    const mcpServers = callArgs.options.mcpServers as Record<string, Record<string, unknown>>;
+    const mcpServers = await startupMcpServers();
     expect(mcpServers.agor.alwaysLoad).toBeUndefined();
     expect(mcpServers.oauthRemote).toMatchObject({
       headers: { Authorization: 'Bearer oauth-token' },
@@ -955,7 +1183,7 @@ describe('setupQuery - Local Settings Support', () => {
       const calls = claudeQuery.mock.calls;
       expect(JSON.stringify(warn.mock.calls)).not.toContain(sentinel);
       expect(JSON.stringify(calls)).not.toContain(sentinel);
-      const mcpServers = calls[0][0].options.mcpServers as Record<string, Record<string, unknown>>;
+      const mcpServers = await startupMcpServers();
       expect(mcpServers.remote.headers).toBeUndefined();
     } finally {
       warn.mockRestore();
@@ -987,13 +1215,236 @@ describe('setupQuery - Local Settings Support', () => {
 
     await setupQuery('test-session' as SessionID, 'test prompt', deps);
 
-    const callArgs = claudeQuery.mock.calls[0][0];
-    const mcpServers = callArgs.options.mcpServers as Record<string, Record<string, unknown>>;
+    const mcpServers = await startupMcpServers();
     expect(mcpServers.agor).toMatchObject({ alwaysLoad: true });
     expect(mcpServers.oauthRemote).toMatchObject({
       headers: { 'X-Tenant': 'tenant-1' },
     });
     expect(mcpServers.oauthRemote.alwaysLoad).toBeUndefined();
+  });
+
+  describe('OAuth servers without a grant', () => {
+    async function setupWith(servers: unknown[], setup: { lookupFails?: boolean } = {}) {
+      const deps = createMockDeps();
+      deps.sessionMCPRepo = {} as any;
+      deps.mcpServerRepo = {} as any;
+      if (setup.lookupFails) {
+        vi.mocked(resolveMCPAuthHeaders).mockRejectedValue(new Error('authority timed out'));
+      } else {
+        vi.mocked(resolveMCPAuthHeaders).mockResolvedValue(undefined);
+      }
+      vi.mocked(getMcpServersForSession).mockResolvedValue(
+        servers.map((server: any) => ({
+          server,
+          source: 'global',
+          oauthAuthResolution: 'unavailable',
+          configuredOAuthGrantType: server.auth?.oauth_grant_type,
+        }))
+      );
+      await setupQuery('test-session' as SessionID, 'test prompt', deps);
+      const options = claudeQuery.mock.calls[0][0].options;
+      return {
+        mcpServers: await startupMcpServers(),
+        append: (options.systemPrompt as { append: string }).append,
+      };
+    }
+
+    it.each([
+      [
+        'per-user configured client',
+        { type: 'oauth', oauth_dcr_mode: 'disabled', oauth_client_id: 'customer-app' },
+      ],
+      // A Per User -> Shared switch invalidates the grant; the server stays configured.
+      [
+        'shared configured client after a mode switch',
+        {
+          type: 'oauth',
+          oauth_mode: 'shared',
+          oauth_dcr_mode: 'disabled',
+          oauth_client_id: 'customer-app',
+        },
+      ],
+      ['DCR disabled without a visible client ID', { type: 'oauth', oauth_dcr_mode: 'disabled' }],
+    ])('withholds a %s from Claude Code and asks for sign-in', async (_label, auth) => {
+      const { mcpServers, append } = await setupWith([
+        {
+          mcp_server_id: 'asana-id',
+          name: 'asana',
+          display_name: 'Asana',
+          transport: 'http',
+          url: 'https://mcp.asana.test/mcp',
+          auth,
+        },
+      ]);
+
+      // Not handed to the CLI, so it cannot attempt its own OAuth / DCR.
+      expect(mcpServers.asana).toBeUndefined();
+      expect(append).toContain('## MCP servers that need sign-in');
+      expect(append).toContain('- mcpServerId: asana-id, label: "Asana"');
+      expect(append).toContain('agor_widgets_request_oauth');
+      expect(append).not.toMatch(/dynamic client registration/i);
+    });
+
+    it('keeps passing a DCR server through unchanged', async () => {
+      const { mcpServers, append } = await setupWith([
+        {
+          mcp_server_id: 'dcr-id',
+          name: 'dcrRemote',
+          transport: 'http',
+          url: 'https://mcp.dcr.test/mcp',
+          auth: { type: 'oauth' },
+        },
+      ]);
+
+      expect(mcpServers.dcrRemote).toMatchObject({
+        type: 'http',
+        url: 'https://mcp.dcr.test/mcp',
+      });
+      expect(mcpServers.dcrRemote.alwaysLoad).toBeUndefined();
+      expect(append).toContain('- mcpServerId: dcr-id, label: "dcrRemote"');
+      // Claude Code marks it as needing auth and carries on; the agent is
+      // still told plainly that it is unavailable.
+      expect(append).toContain('unavailable until the user connects them');
+      expect(append).not.toContain('tools are not loaded');
+    });
+
+    it('tells the agent what to do if a manual server turns out to need a client ID', async () => {
+      const { mcpServers, append } = await setupWith([
+        {
+          mcp_server_id: 'manual-id',
+          name: 'manual',
+          transport: 'http',
+          url: 'https://mcp.no-registration.test/mcp',
+          auth: { type: 'oauth', oauth_dcr_mode: 'advertised' },
+        },
+      ]);
+
+      expect(mcpServers.manual).toBeDefined();
+      expect(append).toContain('agor_widgets_request_oauth');
+      expect(append).toContain('an administrator must save one');
+    });
+
+    it('withholds a configured client whose credential lookup fails, asking to retry', async () => {
+      const { mcpServers, append } = await setupWith(
+        [
+          {
+            mcp_server_id: 'asana-id',
+            name: 'asana',
+            transport: 'http',
+            url: 'https://mcp.asana.test/mcp',
+            auth: { type: 'oauth', oauth_dcr_mode: 'disabled', oauth_client_id: 'customer-app' },
+          },
+          {
+            mcp_server_id: 'dcr-id',
+            name: 'dcrRemote',
+            transport: 'http',
+            url: 'https://mcp.dcr.test/mcp',
+            auth: { type: 'oauth' },
+          },
+        ],
+        { lookupFails: true }
+      );
+
+      expect(mcpServers.asana).toBeUndefined();
+      expect(append).toContain("couldn't load the sign-in");
+      expect(append).toContain('mcpServerId: asana-id');
+      // DCR keeps today's catch behavior: dispatched, no notice.
+      expect(mcpServers.dcrRemote).toMatchObject({ url: 'https://mcp.dcr.test/mcp' });
+      expect(append).not.toContain('dcr-id');
+    });
+
+    it('gives a client-credentials server admin guidance instead of a browser sign-in', async () => {
+      const { mcpServers, append } = await setupWith([
+        {
+          mcp_server_id: 'm2m-id',
+          name: 'm2m',
+          transport: 'http',
+          url: 'https://mcp.m2m.test/mcp',
+          auth: { type: 'oauth', oauth_grant_type: 'client_credentials', oauth_client_id: 'svc' },
+        },
+      ]);
+
+      expect(mcpServers.m2m).toBeUndefined();
+      expect(append).toContain('machine (client-credentials)');
+      expect(append).not.toContain('agor_widgets_request_oauth');
+    });
+
+    it.each(['per_user', 'shared'] as const)(
+      'withholds the shipped Asana install (%s) through real scoping with the Connect notice',
+      async (mode) => {
+        const real = await realMcpScoping([await shippedAsanaInstall(mode)]);
+        vi.mocked(getMcpServersForSession).mockImplementationOnce(real.getMcpServersForSession);
+        vi.mocked(resolveScopedMCPAuthHeaders).mockImplementationOnce(
+          real.resolveScopedMCPAuthHeaders
+        );
+        vi.mocked(resolveMCPAuthHeaders).mockImplementationOnce(real.resolveMCPAuthHeaders);
+        const deps = createMockDeps();
+        deps.sessionMCPRepo = {} as any;
+        deps.mcpServerRepo = {} as any;
+
+        await setupQuery('test-session' as SessionID, 'test prompt', deps);
+
+        const options = claudeQuery.mock.calls[0][0].options;
+        expect((await startupMcpServers()).asana).toBeUndefined();
+        expect(options.systemPrompt.append).toContain('- mcpServerId: asana-id, label: "Asana"');
+        expect(options.systemPrompt.append).toContain('agor_widgets_request_oauth');
+        expect(options.systemPrompt.append).not.toContain('machine (client-credentials)');
+      }
+    );
+
+    it('withholds a user-env bearer server in a gateway session, through real scoping', async () => {
+      vi.stubEnv('AGOR_USER_ENV_KEYS', '');
+      const real = await realMcpScoping([userEnvBearerInstall()]);
+      vi.mocked(getMcpServersForSession).mockImplementationOnce(real.getMcpServersForSession);
+      vi.mocked(resolveScopedMCPAuthHeaders).mockImplementationOnce(
+        real.resolveScopedMCPAuthHeaders
+      );
+      vi.mocked(resolveMCPAuthHeaders).mockImplementationOnce(real.resolveMCPAuthHeaders);
+      const deps = createMockDeps();
+      // Slack-originated prompt: same session path, same notice.
+      vi.mocked(deps.sessionsRepo.findById).mockResolvedValue({
+        session_id: 'test-session' as SessionID,
+        branch_id: 'test-branch' as BranchID,
+        mcp_token: 'test-token',
+        custom_context: { gateway_source: { channel_id: 'channel-1' } },
+      } as any);
+      deps.sessionMCPRepo = {} as any;
+      deps.mcpServerRepo = {} as any;
+
+      try {
+        await setupQuery('test-session' as SessionID, 'test prompt', deps);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+
+      const options = claudeQuery.mock.calls[0][0].options;
+      expect((await startupMcpServers()).linear).toBeUndefined();
+      expect(options.systemPrompt.append).toContain(
+        '- mcpServerId: linear-id, label: "Linear", missing environment variables: LINEAR_API_KEY'
+      );
+    });
+
+    it('adds no notice when every OAuth server has a grant', async () => {
+      const deps = createMockDeps();
+      deps.sessionMCPRepo = {} as any;
+      deps.mcpServerRepo = {} as any;
+      vi.mocked(resolveMCPAuthHeaders).mockResolvedValue({ Authorization: 'Bearer token' });
+      vi.mocked(getMcpServersForSession).mockResolvedValue([
+        {
+          server: {
+            mcp_server_id: 'asana-id',
+            name: 'asana',
+            transport: 'http',
+            url: 'https://mcp.asana.test/mcp',
+            auth: { type: 'oauth', oauth_dcr_mode: 'disabled', oauth_client_id: 'customer-app' },
+          },
+        } as any,
+      ]);
+      await setupQuery('test-session' as SessionID, 'test prompt', deps);
+      const options = claudeQuery.mock.calls[0][0].options;
+      expect((await startupMcpServers()).asana).toBeDefined();
+      expect(options.systemPrompt.append).not.toContain('need sign-in');
+    });
   });
 
   it('does not block gateway startup on remote Bearer or JWT servers without resolved auth', async () => {
@@ -1028,14 +1479,62 @@ describe('setupQuery - Local Settings Support', () => {
 
     await setupQuery('test-session' as SessionID, 'test prompt', deps);
 
-    const callArgs = claudeQuery.mock.calls[0][0];
-    const mcpServers = callArgs.options.mcpServers as Record<string, Record<string, unknown>>;
+    const mcpServers = await startupMcpServers();
     expect(mcpServers.agor).toMatchObject({ alwaysLoad: true });
     expect(mcpServers.bearerRemote.alwaysLoad).toBeUndefined();
     expect(mcpServers.jwtRemote.alwaysLoad).toBeUndefined();
   });
 
-  it.each(['claude-opus-5-5', 'claude-opus-5-5[1m]'])(
+  it('treats vendor token header recipes as resolved auth', async () => {
+    const deps = createMockDeps();
+    vi.mocked(deps.sessionsRepo.findById).mockResolvedValue({
+      session_id: 'test-session' as SessionID,
+      branch_id: 'test-branch' as BranchID,
+      mcp_token: 'test-token',
+      custom_context: { gateway_source: { channel_id: 'channel-1' } },
+    } as any);
+    deps.sessionMCPRepo = {} as any;
+    deps.mcpServerRepo = {} as any;
+    vi.mocked(resolveMCPAuthHeaders).mockImplementation(async (auth) =>
+      renderMCPTokenHeader(auth as { token: string })
+    );
+    vi.mocked(getMcpServersForSession).mockResolvedValue([
+      {
+        server: {
+          name: 'pagerduty',
+          transport: 'http',
+          url: 'https://pd.example.com/mcp',
+          auth: { type: 'bearer', token: 'pd-key', token_prefix: 'Token token=' },
+        },
+      } as any,
+      {
+        server: {
+          name: 'similarweb',
+          transport: 'http',
+          url: 'https://sw.example.com/mcp',
+          auth: { type: 'bearer', token: 'sw-key', token_header: 'api-key' },
+        },
+      } as any,
+    ]);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      await setupQuery('test-session' as SessionID, 'test prompt', deps);
+      const mcpServers = await startupMcpServers();
+      expect(mcpServers.pagerduty).toMatchObject({
+        headers: { Authorization: 'Token token=pd-key' },
+        alwaysLoad: true,
+      });
+      expect(mcpServers.similarweb).toMatchObject({
+        headers: { 'api-key': 'sw-key' },
+        alwaysLoad: true,
+      });
+      expect(JSON.stringify(warn.mock.calls)).not.toContain('credential_unavailable');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it.each(['claude-opus-5-5', 'claude-opus-5-5[1m]', 'claude-sonnet-5-5'])(
     'passes %s unchanged to the bundled SDK runtime',
     async (model) => {
       const deps = createMockDeps();
@@ -1161,6 +1660,7 @@ describe('setupQuery - canUseTool registration', () => {
     claudeQuery.mockReturnValue({
       [Symbol.asyncIterator]: () => ({ next: () => Promise.resolve({ done: true }) }),
       interrupt: () => Promise.resolve(),
+      setMcpServers: vi.fn().mockResolvedValue({ added: [], removed: [], errors: {} }),
     } as any);
   });
 
@@ -1242,6 +1742,7 @@ describe('setupQuery - ask under bypassPermissions', () => {
     claudeQuery.mockReturnValue({
       [Symbol.asyncIterator]: () => ({ next: () => Promise.resolve({ done: true }) }),
       interrupt: () => Promise.resolve(),
+      setMcpServers: vi.fn().mockResolvedValue({ added: [], removed: [], errors: {} }),
     } as any);
     vi.mocked(getMcpServersForSession).mockResolvedValue([
       {
@@ -1307,7 +1808,7 @@ describe('setupQuery - ask under bypassPermissions', () => {
     expect(options.disallowedTools).not.toContain(`mcp__${GATED_SERVER}__write_file`);
     // Positive control: the server really was processed, so the absence above
     // is the promptable path and not a fixture that produced no servers.
-    expect(Object.keys(options.mcpServers ?? {})).toContain(GATED_SERVER);
+    expect(Object.keys(await startupMcpServers())).toContain(GATED_SERVER);
     expect(options.canUseTool).toBeTypeOf('function');
   });
 });
@@ -1323,6 +1824,7 @@ describe('setupQuery - tool names the CLI has to rewrite', () => {
     claudeQuery.mockReturnValue({
       [Symbol.asyncIterator]: () => ({ next: () => Promise.resolve({ done: true }) }),
       interrupt: () => Promise.resolve(),
+      setMcpServers: vi.fn().mockResolvedValue({ added: [], removed: [], errors: {} }),
     } as any);
     vi.mocked(getMcpServersForSession).mockResolvedValue([
       {
@@ -1377,5 +1879,92 @@ describe('setupQuery - tool names the CLI has to rewrite', () => {
     expect(disallowed).toContain('mcp__My.Server__repo.create');
     // An "allow" tool is not swept in by the rewrite.
     expect(disallowed).not.toContain('mcp__My_Server__repo_read');
+  });
+});
+
+describe('setupQuery - synchronous Claude.query failures', () => {
+  it('sanitizes synchronous Claude.query failures without generic MCP error masking', async () => {
+    claudeQuery.mockImplementationOnce(() => {
+      throw new Error(
+        'Claude Code returned an error result: Invalid API key · Fix external API key'
+      );
+    });
+
+    const pending = setupQuery(
+      'test-session' as SessionID,
+      'test prompt',
+      createMinimalQueryDeps()
+    );
+    await expect(pending).rejects.toMatchObject({ category: 'authentication' });
+    const error = await pending.catch((err: unknown) => err as Error);
+    expect(error.message).not.toContain('The MCP operation failed');
+  });
+});
+
+describe('setupQuery - setup error handling', () => {
+  it('throws AgorSetupError when session is not found', async () => {
+    const d = createMinimalQueryDeps();
+    (d.sessionsRepo.findById as any).mockResolvedValue(null);
+
+    await expect(setupQuery('missing-session' as SessionID, 'prompt', d)).rejects.toSatisfy(
+      (err: unknown) => {
+        expect(err).toBeInstanceOf(AgorSetupError);
+        expect((err as Error).message).toBe('Session not found: missing-session');
+        return true;
+      }
+    );
+  });
+
+  it('throws AgorSetupError when working directory validation fails', async () => {
+    const d = createMinimalQueryDeps();
+    const { validateDirectory } = await import('@agor/core/lib/validation');
+    vi.mocked(validateDirectory).mockRejectedValueOnce(
+      new Error('Working directory does not exist: /missing/path')
+    );
+
+    await expect(setupQuery('test-session' as SessionID, 'prompt', d)).rejects.toSatisfy(
+      (err: unknown) => {
+        expect(err).toBeInstanceOf(AgorSetupError);
+        expect((err as Error).message).toBe(
+          'Working directory for this session is unavailable. Session references branch test-branch which may not be initialized.'
+        );
+        expect((err as Error).message).not.toContain('/');
+        return true;
+      }
+    );
+
+    // Also verify fallback when session has no branch_id
+    (d.sessionsRepo.findById as any).mockResolvedValueOnce({
+      session_id: 'test-session' as SessionID,
+      branch_id: undefined,
+      mcp_token: 'token',
+    });
+    vi.mocked(validateDirectory).mockRejectedValueOnce(
+      new Error('Working directory does not exist: /missing/path')
+    );
+    await expect(setupQuery('test-session' as SessionID, 'prompt', d)).rejects.toSatisfy(
+      (err: unknown) => {
+        expect(err).toBeInstanceOf(AgorSetupError);
+        expect((err as Error).message).toBe(
+          'Working directory for this session is unavailable. The branch may not be initialized.'
+        );
+        expect((err as Error).message).not.toContain('/');
+        return true;
+      }
+    );
+  });
+
+  it('keeps SDK module-loading failures separate from provider authentication', async () => {
+    const { loadManagedAgenticToolSdk } = await import('@agor/core/agentic-integrations');
+    vi.mocked(loadManagedAgenticToolSdk).mockRejectedValueOnce(
+      new Error('Invalid API key in package path SECRET')
+    );
+    await expect(
+      setupQuery('test-session' as SessionID, 'test prompt', createMinimalQueryDeps())
+    ).rejects.toMatchObject({
+      name: 'AgorSetupError',
+      message:
+        'Claude Code runtime could not be loaded. Ask your administrator to check the managed runtime installation.',
+    });
   });
 });

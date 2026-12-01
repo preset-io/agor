@@ -10,6 +10,7 @@ import type {
   BranchArchiveOrDeleteOptions,
   BranchID,
   CardWithType,
+  DirectoryUser,
   Repo,
   Session,
   SpawnConfig,
@@ -26,7 +27,18 @@ import {
   SelectOutlined,
   ZoomInOutlined,
 } from '@ant-design/icons';
-import { Button, Input, Modal, Popover, Slider, Tooltip, Typography, theme } from 'antd';
+import {
+  Alert,
+  Button,
+  Input,
+  Modal,
+  Popover,
+  Slider,
+  Space,
+  Tooltip,
+  Typography,
+  theme,
+} from 'antd';
 import React, {
   forwardRef,
   useCallback,
@@ -41,6 +53,7 @@ import {
   ControlButton,
   Controls,
   type Edge,
+  getNodesBounds,
   MiniMap,
   type Node,
   type NodeDragHandler,
@@ -48,13 +61,27 @@ import {
   type ReactFlowInstance,
   useEdgesState,
   useNodesState,
+  type Viewport,
 } from 'reactflow';
+import { getSignedInUserRow } from '@/utils/currentUserAuthority';
 import {
   type EntityPlacementIntent,
   EntityPlacementWrites,
 } from './canvas/utils/entityPlacementWrites';
+import { drawnZoneFlowRect, isZoneDrag, zoneDrawingPreviewRect } from './canvas/utils/zoneDrawing';
 import 'reactflow/dist/style.css';
 import './SessionCanvas.css';
+import type { BoardPosition, ZoneLayout } from '@agor/core/types';
+import { BRANCH_CARD_WIDTH } from '@agor/core/utils/board-placement';
+import {
+  isAutoZoneLayout,
+  ZONE_GRID_GAP,
+  ZONE_GRID_PADDING,
+  ZONE_MIN_HEIGHT,
+  ZONE_MIN_WIDTH,
+  zoneGridDropIndex,
+  zoneLayoutOf,
+} from '@agor/core/utils/zone-layout';
 import { boardCommentZoneParentObjectKey, hasMinimumRole, ROLES, shortId } from '@agor-live/client';
 import { mapToArray } from '@/utils/mapHelpers';
 import { DEFAULT_BACKGROUNDS } from '../../constants/ui';
@@ -64,10 +91,13 @@ import {
 } from '../../contexts/CanvasNavigationContext';
 import { useConnectionState, useMutationGate } from '../../contexts/ConnectionContext';
 import { getSessionCreationWarning } from '../../domain/sessionCreation';
+import { type BoardMutationGuard, useBoardMutationGuard } from '../../hooks/useBoardMutationGuard';
 import { useCanManageBoard } from '../../hooks/useCanManageBoard';
 import { useCursorTracking } from '../../hooks/useCursorTracking';
 import { useStableCallback } from '../../hooks/useStableCallback';
 import { agorStore, useAgorStore } from '../../store/agorStore';
+import type { BoardWriteTicket } from '../../store/boardMutationGuard';
+import { makeBoardReadySelector } from '../../store/boardPartitions';
 import {
   makeBoardObjectsForBoardSelector,
   makeSessionsForBranchSelector,
@@ -79,6 +109,14 @@ import {
   selectUserById,
 } from '../../store/selectors';
 import type { AgenticToolOption } from '../../types';
+import {
+  type ActionErrorCopy,
+  describeActionError,
+  formatActionError,
+  isInFlightConnectionLossError,
+  notConnectedMessage,
+  sessionStartedMessageNotSent,
+} from '../../utils/connectionErrors';
 import { useThemedMessage } from '../../utils/message';
 import { REACT_FLOW_DRAG_HANDLE_SELECTOR } from '../../utils/reactFlowDragClasses';
 import { buildScopedBoardCss } from '../../utils/sanitizeCss';
@@ -87,15 +125,19 @@ import { AutocompleteTextarea } from '../AutocompleteTextarea/AutocompleteTextar
 import BranchCard from '../BranchCard';
 import CardModal from '../CardModal';
 import type { CardNodeData } from '../CardNode';
-import CardNode from '../CardNode';
+import CardNode, { CARD_WIDTH } from '../CardNode';
+import { ActionErrorNotice } from '../CompactNotice';
 import { MarkdownRenderer } from '../MarkdownRenderer/MarkdownRenderer';
 import SessionCard from '../SessionCard';
+import { BoardPartitionStatus } from './BoardPartitionStatus';
 import { AppNode } from './canvas/AppNodeLazy';
 import { ArtifactNode } from './canvas/ArtifactNodeLazy';
 import { CommentNode, ZoneNode } from './canvas/BoardObjectNodes';
 import { MarkdownNode } from './canvas/MarkdownNode';
 import { RemoteCursorLayer, type StaticRemoteCursor } from './canvas/RemoteCursorLayer';
+import { STALE_DRAFT_TITLE, useCopyDraft } from './canvas/staleDraft';
 import { useBoardObjects } from './canvas/useBoardObjects';
+import { useMeasuredNodeSizes } from './canvas/useMeasuredNodeSizes';
 import { findIntersectingObjects, findZoneAtPosition } from './canvas/utils/collisionDetection';
 import {
   canRepositionBoardComment,
@@ -118,6 +160,12 @@ import {
 import { getValidZoneParentId, sanitizeOrphanedNodeParents } from './canvas/utils/nodeParentUtils';
 import { ZoneTriggerModal } from './canvas/ZoneTriggerModal';
 import { DEFAULT_BOARD_OBJECT_Z_INDEX, selectedZIndex } from './canvas/zOrder';
+import {
+  applyZoneGridLayouts,
+  autoLayoutOfZoneNode,
+  occupiedZoneSize,
+  zoneGridOrder,
+} from './canvas/zoneGridLayout';
 import { createZoneTriggerSession } from './canvas/zoneTriggerSessionCreation';
 
 interface SessionCanvasProps {
@@ -144,11 +192,19 @@ interface SessionCanvasProps {
   onSessionDelete?: (sessionId: string) => void;
   onForkSession?: (sessionId: string, prompt: string) => Promise<void>;
   onSpawnSession?: (sessionId: string, config: string | Partial<SpawnConfig>) => Promise<void>;
-  onUpdateSessionMcpServers?: (sessionId: string, mcpServerIds: string[]) => void;
+  onUpdateSessionMcpServers?: (
+    sessionId: string,
+    mcpServerIds: string[],
+    /** The links the user was shown; the change is diffed against them. */
+    baselineIds?: string[]
+  ) => void;
   onOpenSettings?: (sessionId: string) => void;
   onCreateSessionForBranch?: (branchId: string) => void;
   onOpenBranch?: (branchId: string) => void;
-  onArchiveOrDeleteBranch?: (branchId: string, options: BranchArchiveOrDeleteOptions) => void;
+  onArchiveOrDeleteBranch?: (
+    branchId: string,
+    options: BranchArchiveOrDeleteOptions
+  ) => void | Promise<void>;
   onOpenTerminal?: (commands: string[], branchId?: string) => void;
   onStartEnvironment?: (branchId: string) => void;
   onStopEnvironment?: (branchId: string) => void;
@@ -164,6 +220,8 @@ interface SessionCanvasProps {
   staticCursorScale?: number;
   /** Optional host-controlled height for embedded/demo canvases. Defaults to full viewport. */
   height?: React.CSSProperties['height'];
+  /** View only (mobile): pan, zoom and open items; no tools, dragging, edits or cursor broadcast. */
+  readOnly?: boolean;
 }
 
 export interface SessionCanvasRef {
@@ -172,7 +230,7 @@ export interface SessionCanvasRef {
 
 interface SessionNodeData {
   session: Session;
-  userById: Map<string, User>;
+  userById: Map<string, DirectoryUser>;
   currentUserId?: string;
   onTaskClick?: (taskId: string) => void;
   onSessionClick?: () => void;
@@ -217,7 +275,9 @@ const SessionNode = React.memo(({ data }: { data: SessionNodeData }) => {
 
 interface BranchNodeData {
   branch: Branch;
-  repo: Repo;
+  /** Width of the arranged-zone slot the card fills; unset outside one. */
+  slotWidth?: number;
+  repo?: Repo;
   boardId?: string | null;
   currentUserId?: string;
   onTaskClick?: (taskId: string) => void;
@@ -225,7 +285,10 @@ interface BranchNodeData {
   onCreateSession?: (branchId: string) => void;
   onForkSession?: (sessionId: string, prompt: string) => Promise<void>;
   onSpawnSession?: (sessionId: string, config: string | Partial<SpawnConfig>) => Promise<void>;
-  onArchiveOrDelete?: (branchId: string, options: BranchArchiveOrDeleteOptions) => void;
+  onArchiveOrDelete?: (
+    branchId: string,
+    options: BranchArchiveOrDeleteOptions
+  ) => void | Promise<void>;
   onOpenSettings?: (branchId: string) => void;
   onOpenSessionSettings?: (sessionId: string) => void;
   onOpenTerminal?: (commands: string[], branchId?: string) => void;
@@ -241,6 +304,7 @@ interface BranchNodeData {
   zoneColor?: string;
   selectedSessionId?: string | null;
   isActiveUrlTarget?: boolean;
+  showDragHandle: boolean;
   client: AgorClient | null;
 }
 
@@ -315,6 +379,8 @@ const BranchNode = React.memo(
           zoneName={data.zoneName}
           client={data.client}
           zoneColor={data.zoneColor}
+          showDragHandle={data.showDragHandle}
+          slotWidth={data.slotWidth}
         />
       </div>
     );
@@ -336,6 +402,8 @@ const BranchNode = React.memo(
       p.isPinned === n.isPinned &&
       p.zoneName === n.zoneName &&
       p.zoneColor === n.zoneColor &&
+      p.showDragHandle === n.showDragHandle &&
+      p.slotWidth === n.slotWidth &&
       p.client === n.client &&
       p.onTaskClick === n.onTaskClick &&
       p.onSessionClick === n.onSessionClick &&
@@ -355,6 +423,37 @@ const BranchNode = React.memo(
     );
   }
 );
+
+/** How long a card dragged out of an arranged zone stays out of its layout while its move saves. */
+const LEAVING_ZONE_GRACE_MS = 5000;
+
+/** View-only (phone) canvases open at a zoom where card titles stay readable. */
+const READ_ONLY_MIN_ZOOM = 0.6;
+const READ_ONLY_FIT_PADDING = 0.1;
+/** View-only canvases remember their viewport per board for the browser session, so Back returns to it. */
+const viewportKey = (boardId: string) => `agor:canvas-viewport:${boardId}`;
+const readSavedViewport = (boardId: string): Viewport | null => {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(viewportKey(boardId)) ?? 'null');
+    return typeof saved?.zoom === 'number' ? saved : null;
+  } catch {
+    return null;
+  }
+};
+const saveViewport = (boardId: string, viewport: Viewport) => {
+  try {
+    sessionStorage.setItem(viewportKey(boardId), JSON.stringify(viewport));
+  } catch {
+    // Storage full or blocked: the next visit fits the first zone again.
+  }
+};
+/** The first zone, or the first card when there are none: top first, then left. */
+const firstNodeToRead = (nodes: Node[]): Node | undefined => {
+  const zones = nodes.filter((n) => n.type === 'zone');
+  return (zones.length ? zones : nodes.filter((n) => n.type === 'branchNode' && !n.parentNode))
+    .slice()
+    .sort((a, b) => a.position.y - b.position.y || a.position.x - b.position.x)[0];
+};
 
 // Define nodeTypes outside component to avoid recreation on every render
 const nodeTypes = {
@@ -380,6 +479,7 @@ interface BranchZoneTriggerModalProps {
     zoneId: string;
     trigger: ZoneTrigger;
     sessions: readonly Session[];
+    runError?: ActionErrorCopy;
   };
   client: AgorClient | null;
   branch: Branch | undefined;
@@ -423,6 +523,7 @@ const BranchZoneTriggerModal = React.memo(
         availableAgents={availableAgents}
         mcpServerById={mcpServerById}
         currentUser={currentUser}
+        runError={modal.runError}
         onExecute={onExecute}
       />
     );
@@ -464,6 +565,7 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
       staticCursors,
       staticCursorScale,
       height = '100vh',
+      readOnly = false,
     }: SessionCanvasProps,
     ref
   ) => {
@@ -480,17 +582,33 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
     const commentById = useAgorStore(selectCommentById);
     const cardById = useAgorStore(selectCardById);
     const userById = useAgorStore(selectUserById);
-    const currentUser = currentUserId ? userById.get(currentUserId) : undefined;
-    const canEditBoard = useCanManageBoard(client, board ?? undefined, currentUser);
-    const canMutateBoard = canEditBoard && mutationGate.canMutate;
+    const currentUser = getSignedInUserRow(userById, currentUserId);
+    const canEditBoard = useCanManageBoard(client, board ?? undefined, currentUser) && !readOnly;
+    // Until this board's partition is loaded (e.g. right after a reconnect
+    // unloaded it), its cached placements may be stale and its record may be
+    // the lean one without zone geometry: a drag would then persist
+    // `zone_id: null` for a pinned branch. Structural edits wait (invariant I1).
+    const boardReady = useAgorStore(
+      useMemo(() => makeBoardReadySelector(board?.board_id), [board?.board_id])
+    );
     // Board Viewers may collaborate through comments even though structural
     // canvas mutations require board.edit. The daemon applies the same global
     // member floor plus board-view authorization on comment creation.
-    const canComment = Boolean(currentUser && hasMinimumRole(currentUser.role, ROLES.MEMBER));
-    const canMutateComments = canComment && mutationGate.canMutate;
-    const boardMutationMessage = canEditBoard
-      ? mutationGate.message
-      : 'You do not have permission to edit this board';
+    const canComment =
+      !readOnly && Boolean(currentUser && hasMinimumRole(currentUser.role, ROLES.MEMBER));
+    // The single fence for every board-scoped write (`useBoardMutationGuard`).
+    // A write captures a ticket when it is queued or its dialog opens, and the
+    // ticket is rechecked immediately before every dispatch: a write decided
+    // before an unload never dispatches, even after the board reloads.
+    const boardGuard = useBoardMutationGuard(board?.board_id, canEditBoard);
+    const commentGuard = useBoardMutationGuard(board?.board_id, canComment);
+    const canMutateBoard = boardGuard.canMutate;
+    const canMutateComments = commentGuard.canMutate;
+    const boardMutationMessage = !canEditBoard
+      ? 'You do not have permission to edit this board'
+      : !boardReady
+        ? 'This board is still loading'
+        : mutationGate.message;
     const commentMutationMessage = canComment
       ? mutationGate.message
       : 'You do not have permission to comment on this board';
@@ -542,6 +660,44 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
       return map;
     }, [boardObjectsForBoard]);
 
+    // Arranged zones place pinned nodes from their measured sizes; those positions are never saved.
+    const [zoneGridMeasureVersion, setZoneGridMeasureVersion] = useState(0);
+    // Cards dragged out of an arranged zone: the zone they left, and when; their move is still being saved.
+    const leavingZoneRef = useRef(new Map<string, { zoneId: string; since: number }>());
+    // Right after a board loads, cards hide until measured so they never show in a guessed slot.
+    const [boardSettled, setBoardSettled] = useState(false);
+    const placementOfNode = useCallback(
+      (nodeId: string) =>
+        nodeId.startsWith('card-')
+          ? boardObjectByCard.get(nodeId.slice('card-'.length))
+          : boardObjectByBranch.get(nodeId),
+      [boardObjectByBranch, boardObjectByCard]
+    );
+    // biome-ignore lint/correctness/useExhaustiveDependencies: measuredNodeSizesRef is a stable ref read at call time
+    const layoutZoneGrids = useCallback(
+      (nodes: Node[]) =>
+        applyZoneGridLayouts(nodes, {
+          measuredSizes: measuredNodeSizesRef.current,
+          storedPositionOf: (nodeId) => placementOfNode(nodeId)?.position,
+          heldOrderOf: (zoneId) => heldZoneOrdersRef.current.get(zoneId),
+          hideUnmeasured: !boardSettled,
+          // A card dragged out keeps its drop point until its move saves (it leaves that zone), for 5s at most.
+          isMoving: (node) => {
+            const leaving = leavingZoneRef.current.get(node.id);
+            if (!leaving) return false;
+            if (
+              node.parentId === leaving.zoneId &&
+              Date.now() - leaving.since < LEAVING_ZONE_GRACE_MS
+            ) {
+              return true;
+            }
+            leavingZoneRef.current.delete(node.id);
+            return false;
+          },
+        }),
+      [placementOfNode, boardSettled]
+    );
+
     // Card modal state
     const [selectedCard, setSelectedCard] = useState<CardWithType | null>(null);
     const [cardModalOpen, setCardModalOpen] = useState(false);
@@ -555,12 +711,16 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
     const [drawingZone, setDrawingZone] = useState<{
       start: { x: number; y: number };
       end: { x: number; y: number };
+      /** Captured when the gesture began. */
+      ticket: BoardWriteTicket | null;
     } | null>(null);
 
     // Comment placement state (click-to-place)
     const [commentPlacement, setCommentPlacement] = useState<{
       position: { x: number; y: number }; // React Flow coordinates
       screenPosition: { x: number; y: number }; // Screen coordinates for popover
+      /** Captured at placement: the anchor geometry belongs to that board lifetime. */
+      ticket: BoardWriteTicket | null;
     } | null>(null);
     const [commentInput, setCommentInput] = useState('');
 
@@ -568,9 +728,38 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
     const [markdownModal, setMarkdownModal] = useState<{
       position: { x: number; y: number }; // React Flow coordinates
       objectId?: string; // For editing existing note
+      /** Captured when the editor opened; a board reload drops its save. */
+      ticket: BoardWriteTicket | null;
+      /**
+       * A save was refused because the board reloaded: the draft stays to
+       * copy or discard, and Save stays refused. Nothing in this editor
+       * captures a new ticket; reopening the note (after closing) does.
+       */
+      stale?: boolean;
+      /** The last save was rejected (e.g. permission): the draft stays open. */
+      saveError?: ActionErrorCopy;
+      /** A new note whose create lost its reply: `objectId` is its client id. */
+      createUnconfirmed?: boolean;
     } | null>(null);
     const [markdownContent, setMarkdownContent] = useState('');
     const [markdownWidth, setMarkdownWidth] = useState(500); // Default width
+    // Set synchronously on open: an open editor keeps its ticket and draft,
+    // so another open (edit or placement click) is ignored until it closes.
+    const markdownModalOpenRef = useRef(false);
+    // Unsaved zone drafts whose node unmounted (the zone was deleted, e.g. by
+    // a reload): shown to copy or discard, never saved.
+    const [lostZoneDrafts, setLostZoneDrafts] = useState<
+      Array<{ key: number; objectId: string; zoneName: string; text: string }>
+    >([]);
+    const nextLostZoneDraftKeyRef = useRef(0);
+    const handleZoneDraftLost = useCallback(
+      (draft: { objectId: string; zoneName: string; text: string }) => {
+        const key = nextLostZoneDraftKeyRef.current++;
+        setLostZoneDrafts((current) => [...current, { key, ...draft }]);
+      },
+      []
+    );
+    const copyDraft = useCopyDraft();
 
     // Branch zone trigger modal state
     const nextBranchTriggerActionIdRef = useRef(0);
@@ -581,8 +770,15 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
       zoneId: string;
       trigger: ZoneTrigger;
       sessions: readonly Session[];
+      /** The drop's write ticket: a board reload while the picker is open drops it. */
+      ticket: BoardWriteTicket;
+      /** The last run failed before any session started: the picker stays open to retry. */
+      runError?: ActionErrorCopy;
     } | null>(null);
     const handleCancelBranchTrigger = useCallback(() => setBranchTriggerModal(null), []);
+    // The picker action being run: a second Execute (a double click) before
+    // the first finishes runs nothing. Set synchronously, before any await.
+    const runningBranchTriggerRef = useRef<number | null>(null);
     const handleExecuteBranchTrigger = useStableCallback(
       async ({
         sessionId,
@@ -595,17 +791,40 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
         mcpServerIds,
       }: Parameters<React.ComponentProps<typeof ZoneTriggerModal>['onExecute']>[0]) => {
         const triggerModal = branchTriggerModal;
-        if (!client || !triggerModal) {
-          console.error('❌ Cannot execute trigger: client or trigger action not available');
-          setBranchTriggerModal(null);
+        if (!triggerModal) return;
+        const keepOpenWith = (runError: ActionErrorCopy | undefined) =>
+          setBranchTriggerModal((current) =>
+            current?.actionId === triggerModal.actionId && current.runError !== runError
+              ? { ...current, runError }
+              : current
+          );
+        if (!client) {
+          // Nothing was sent; the modal stays open to run again.
+          keepOpenWith({ message: notConnectedMessage("run the zone's trigger"), raw: null });
           return;
         }
+        if (runningBranchTriggerRef.current === triggerModal.actionId) return;
+        runningBranchTriggerRef.current = triggerModal.actionId;
+        keepOpenWith(undefined);
 
+        // Rechecked before every dispatch, including after each await.
+        const stale = () => {
+          if (boardGuard.isCurrent(triggerModal.ticket)) return false;
+          boardGuard.warnDropped("Couldn't run the zone's trigger, because the board reloaded.");
+          return true;
+        };
+
+        // The step in flight when a request fails, and the session it already started.
+        let step: 'start the session' | 'fork the session' | 'start the subsession' | 'prompt' =
+          'start the session';
+        let startedSessionId: string | undefined;
+        let close = true;
         try {
           let targetSessionId = sessionId;
 
           // Attach MCP in the create call so failures reject here, not silently dropped (#2629).
           if (sessionId === 'new') {
+            if (stale()) return;
             const newSession = await createZoneTriggerSession(client, {
               branchId: triggerModal.branchId,
               zoneName: triggerModal.zoneName,
@@ -616,6 +835,7 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
               mcpServerIds,
             });
             targetSessionId = newSession.session_id;
+            startedSessionId = newSession.session_id;
             const warning = getSessionCreationWarning(newSession);
             if (warning) showWarning(warning, { duration: 10 });
           }
@@ -625,6 +845,8 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
           let resultSessionId: string | undefined;
           switch (action) {
             case 'prompt': {
+              if (stale()) return;
+              step = 'prompt';
               await client.sessions.prompt(targetSessionId, renderedTemplate, {
                 permissionMode,
               });
@@ -632,9 +854,14 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
               break;
             }
             case 'fork': {
+              if (stale()) return;
+              step = 'fork the session';
               const forkedSession = (await client
                 .service(`sessions/${targetSessionId}/fork`)
                 .create({ prompt: renderedTemplate })) as Session;
+              startedSessionId = forkedSession.session_id;
+              step = 'prompt';
+              if (stale()) return;
               await client.sessions.prompt(forkedSession.session_id, renderedTemplate, {
                 permissionMode,
               });
@@ -642,9 +869,14 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
               break;
             }
             case 'spawn': {
+              if (stale()) return;
+              step = 'start the subsession';
               const spawnedSession = (await client
                 .service(`sessions/${targetSessionId}/spawn`)
                 .create({ prompt: renderedTemplate })) as Session;
+              startedSessionId = spawnedSession.session_id;
+              step = 'prompt';
+              if (stale()) return;
               await client.sessions.prompt(spawnedSession.session_id, renderedTemplate, {
                 permissionMode,
               });
@@ -656,12 +888,23 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
           // Use the same URL/recenter/flag-cleanup path as a session-card click.
           if (resultSessionId) onSessionClick?.(resultSessionId);
         } catch (error) {
-          console.error('❌ Failed to execute zone trigger:', error);
-          showError(
-            `Failed to ${action} session: ${error instanceof Error ? error.message : String(error)}`
-          );
+          if (startedSessionId) {
+            // Running again would start a second session: open this one instead.
+            showError(sessionStartedMessageNotSent(error));
+            onSessionClick?.(startedSessionId);
+          } else {
+            close = false;
+            keepOpenWith(
+              describeActionError(step === 'prompt' ? 'send your message' : step, error, {
+                idempotent: false,
+              })
+            );
+          }
         } finally {
-          setBranchTriggerModal(null);
+          if (runningBranchTriggerRef.current === triggerModal.actionId) {
+            runningBranchTriggerRef.current = null;
+          }
+          if (close) setBranchTriggerModal(null);
         }
       }
     );
@@ -672,9 +915,79 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
     placementBoardRef.current = board;
 
     const pendingLayoutUpdatesRef = useRef<
-      Record<string, { x: number; y: number; intent?: EntityPlacementIntent }>
+      Record<
+        string,
+        {
+          x: number;
+          y: number;
+          intent?: EntityPlacementIntent;
+          /** Captured when the move was queued; checked before its dispatch. */
+          ticket: BoardWriteTicket;
+          guard: BoardMutationGuard;
+        }
+      >
     >({});
     const isDraggingRef = useRef(false);
+
+    // A node's size for drop hit tests: measured when known, since React Flow keeps placeholder sizes on synced nodes.
+    const shownSizeOf = useStableCallback((node: Node) => {
+      const measured = measuredNodeSizesRef.current.get(node.id);
+      // A card widened past its arranged slot (a session peek) still drops by its slot.
+      const slotWidth = Number(node.data?.slotWidth) || undefined;
+      return {
+        width:
+          slotWidth ||
+          measured?.width ||
+          node.width ||
+          (node.type === 'cardNode' ? CARD_WIDTH : BRANCH_CARD_WIDTH),
+        height: measured?.height || node.height || (node.type === 'cardNode' ? 120 : 200),
+      };
+    });
+
+    const occupiedSizeOf = useStableCallback((zone: Node) =>
+      occupiedZoneSize(
+        zone,
+        shownNodesRef.current.filter(
+          (node) =>
+            node.parentId === zone.id && (node.type === 'branchNode' || node.type === 'cardNode')
+        ),
+        {
+          measuredSizes: measuredNodeSizesRef.current,
+          storedPositionOf: (id) => livePlacementOf(id)?.position,
+          heldOrderOf: (id) => heldZoneOrdersRef.current.get(id),
+        }
+      )
+    );
+
+    // Drop targets include arranged slots past the saved edge; the zone itself stays the saved size.
+    const boardObjectsAsShown = useStableCallback((objects: Board['objects']) => {
+      if (!objects) return objects;
+      let shown = objects;
+      for (const [id, object] of Object.entries(objects)) {
+        if (object.type !== 'zone' || !isAutoZoneLayout(zoneLayoutOf(object))) continue;
+        const zoneNode = shownNodesRef.current.find((node) => node.id === id);
+        if (!zoneNode) continue;
+        const { width, height } = occupiedSizeOf(zoneNode);
+        if (width === object.width && height === object.height) continue;
+        if (shown === objects) shown = { ...objects };
+        shown[id] = { ...object, width, height };
+      }
+      return shown;
+    });
+
+    // A node unpinned from an arranged zone lands just right of it, level with where it was shown.
+    const besideAutoZone = (nodeId: string) => {
+      const node = shownNodesRef.current.find((candidate) => candidate.id === nodeId);
+      const zone = node?.parentId
+        ? shownNodesRef.current.find((candidate) => candidate.id === node.parentId)
+        : undefined;
+      if (!node || !zone) return undefined;
+      const zoneWidth = occupiedSizeOf(zone).width;
+      return {
+        x: zone.position.x + zoneWidth + 2 * ZONE_GRID_GAP,
+        y: zone.position.y + node.position.y,
+      };
+    };
 
     // Helper: Check if a node intersects with a zone
     const _findIntersectingZone = useCallback(
@@ -741,8 +1054,19 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
     // Track objects we've deleted locally (to prevent them from reappearing during WebSocket updates)
     const deletedObjectsRef = useRef<Set<string>>(new Set());
 
+    // A failed board write redraws the canvas from the store (after the drag, if one is in progress).
+    const [boardResyncNonce, setBoardResyncNonce] = useState(0);
+    const boardResyncPendingRef = useRef(false);
+    const resyncBoardNodes = useCallback(() => {
+      boardResyncPendingRef.current = true;
+      setBoardResyncNonce((nonce) => nonce + 1);
+    }, []);
+
     // Initialize nodes and edges state BEFORE using them
     const [nodes, setNodesUnsafe, onNodesChangeInternal] = useNodesState([]);
+    // The nodes as last rendered, with grid positions and grown zones (React Flow's own copy can lag).
+    const shownNodesRef = useRef(nodes);
+    shownNodesRef.current = nodes;
     const [edges, setEdges, onEdgesChange] = useEdgesState([]);
 
     // React Flow throws if any child node has a parentId that is absent from
@@ -773,38 +1097,264 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
 
     // Track resize state
     const resizeTimerRef = useRef<NodeJS.Timeout | null>(null);
-    const pendingResizeUpdatesRef = useRef<Record<string, { width: number; height: number }>>({});
+    const pendingResizeUpdatesRef = useRef<
+      Record<
+        string,
+        {
+          width: number;
+          height: number;
+          position?: BoardPosition;
+          ticket: BoardWriteTicket;
+        }
+      >
+    >({});
 
     // Handler to open edit modal for existing markdown note
     const handleEditMarkdownNote = useCallback(
       (objectId: string, content: string, width: number) => {
-        if (!canMutateBoard) return;
+        if (!canMutateBoard || markdownModalOpenRef.current) return;
         const node = reactFlowInstanceRef.current?.getNode(objectId);
         if (!node) return;
 
+        markdownModalOpenRef.current = true;
         setMarkdownContent(content);
         setMarkdownWidth(width);
         setMarkdownModal({
           position: node.position,
           objectId,
+          ticket: boardGuard.capture(),
         });
         setActiveTool('markdown');
       },
-      [canMutateBoard]
+      [canMutateBoard, boardGuard]
+    );
+
+    // A switch or reorder shows its new order at once and holds it until the zone's saved order matches.
+    const heldZoneOrdersRef = useRef(new Map<string, string[]>());
+    const holdZoneOrder = (zoneId: string, order: string[]) => {
+      heldZoneOrdersRef.current.set(zoneId, order);
+      setZoneGridMeasureVersion((version) => version + 1);
+      // A fallback only: a hold normally ends when the saved order arrives, or when its save fails.
+      setTimeout(() => releaseZoneOrder(zoneId, order), 15000);
+    };
+    const releaseZoneOrder = (zoneId: string, order?: string[]) => {
+      if (order && heldZoneOrdersRef.current.get(zoneId) !== order) return;
+      heldZoneOrdersRef.current.delete(zoneId);
+      setZoneGridMeasureVersion((version) => version + 1);
+    };
+    useEffect(() => {
+      let released = false;
+      for (const [zoneId, held] of heldZoneOrdersRef.current) {
+        const zone = board?.objects?.[zoneId];
+        const saved = zone?.type === 'zone' ? zone.order : undefined;
+        if (saved?.length === held.length && saved.every((id, index) => id === held[index])) {
+          heldZoneOrdersRef.current.delete(zoneId);
+          released = true;
+        }
+      }
+      if (released) setZoneGridMeasureVersion((version) => version + 1);
+    }, [board?.objects]);
+
+    const livePlacementOf = (nodeId: string) =>
+      agorStore
+        .getState()
+        .boardObjectsByBoardId.get(placementBoardRef.current?.board_id ?? '')
+        ?.find((row) => (row.branch_id ?? `card-${row.card_id}`) === nodeId);
+    const pinnedNodesOf = (zoneId: string) =>
+      shownNodesRef.current.filter(
+        (node) =>
+          node.parentId === zoneId && (node.type === 'branchNode' || node.type === 'cardNode')
+      );
+    // Sends one zone write; false (after telling the user) when it was dropped or failed.
+    const writeZone = useStableCallback(
+      async (ticket: BoardWriteTicket | null, action: string, send: () => Promise<unknown>) => {
+        try {
+          if (await boardGuard.write(ticket, send)) return true;
+          boardGuard.warnDropped();
+        } catch (error) {
+          showError(formatActionError(action, error, { idempotent: true }));
+          resyncBoardNodes();
+        }
+        return false;
+      }
+    );
+
+    // Every switch is one request: arranged layouts save the zone with its card order; free also saves each card's shown position.
+    const handleZoneLayoutChange = useStableCallback(
+      async (
+        objectId: string,
+        layout: ZoneLayout,
+        ticket: BoardWriteTicket | null
+      ): Promise<boolean> => {
+        if (!board || !client) return false;
+        const zone = placementBoardRef.current?.objects?.[objectId];
+        const zoneNode = shownNodesRef.current.find((node) => node.id === objectId);
+        if (zone?.type !== 'zone' || !zoneNode || zoneLayoutOf(zone) === layout) return true;
+        // A free zone's saved order is stale: its cards read in the order they sit.
+        const shownZone = isAutoZoneLayout(zoneLayoutOf(zone))
+          ? zoneNode
+          : { ...zoneNode, data: { ...zoneNode.data, order: undefined } };
+        const children = zoneGridOrder(shownZone, pinnedNodesOf(objectId), {
+          storedPositionOf: (nodeId) => livePlacementOf(nodeId)?.position,
+          heldOrderOf: (zoneId) => heldZoneOrdersRef.current.get(zoneId),
+        });
+        const order = children.map((node) => node.id);
+
+        if (layout === 'free') {
+          const positions: Record<string, { x: number; y: number }> = {};
+          for (const node of children) {
+            const placement = livePlacementOf(node.id);
+            if (placement) positions[placement.object_id] = node.position;
+          }
+          const occupied = occupiedSizeOf(zoneNode);
+          // Free cards regain their standalone width, which may exceed a narrow slot.
+          const width = Math.max(
+            occupied.width,
+            ...children.map(
+              (node) =>
+                node.position.x +
+                Math.max(
+                  shownSizeOf(node).width,
+                  node.type === 'cardNode' ? CARD_WIDTH : BRANCH_CARD_WIDTH
+                ) +
+                ZONE_GRID_PADDING
+            )
+          );
+          const height = occupied.height;
+          return writeZone(ticket, 'change the zone layout', () =>
+            client.service('boards').patch(board.board_id, {
+              _action: 'placeZoneEntities',
+              objectId,
+              size: { width, height },
+              positions,
+            } as unknown as Partial<Board>)
+          );
+        }
+
+        holdZoneOrder(objectId, order);
+        // Only the layout and order change: the zone keeps the size people set.
+        const saved = await writeZone(ticket, 'change the zone layout', () =>
+          client.service('boards').patch(board.board_id, {
+            _action: 'mergeObjectFields',
+            objects: { [objectId]: { layout, order } },
+          } as unknown as Partial<Board>)
+        );
+        if (!saved) releaseZoneOrder(objectId, order);
+        return saved;
+      }
+    );
+
+    // A card dropped inside its arranged zone takes the slot nearest the drop; the zone saves its new order in one write.
+    const reorderInZone = useStableCallback(
+      (
+        nodeId: string,
+        nodeType: string | undefined,
+        zoneId: string,
+        drop: { x: number; y: number }
+      ) => {
+        delete localPositionsRef.current[nodeId];
+        const zoneNode = shownNodesRef.current.find((node) => node.id === zoneId);
+        const layout = autoLayoutOfZoneNode(zoneNode);
+        const ticket = boardGuard.capture();
+        if (!board || !client || !zoneNode || !layout || !ticket) {
+          setZoneGridMeasureVersion((version) => version + 1);
+          return;
+        }
+        const order = zoneGridOrder(zoneNode, pinnedNodesOf(zoneId), {
+          storedPositionOf: (id) => livePlacementOf(id)?.position,
+          heldOrderOf: (id) => heldZoneOrdersRef.current.get(id),
+        }).map((node) => ({ id: node.id, type: node.type }));
+        const heightOf = (id: string, type: string | undefined) =>
+          measuredNodeSizesRef.current.get(id)?.height ?? (type === 'cardNode' ? 120 : 200);
+        const others = order.filter((item) => item.id !== nodeId);
+        const index = zoneGridDropIndex(
+          layout,
+          Number(zoneNode.data?.width) || 0,
+          others.map((item) => ({ id: item.id, height: heightOf(item.id, item.type) })),
+          { id: nodeId, height: heightOf(nodeId, nodeType) },
+          drop
+        );
+        const next = [...others.slice(0, index), { id: nodeId }, ...others.slice(index)].map(
+          (item) => item.id
+        );
+        if (next.every((id, i) => id === order[i]?.id)) {
+          setZoneGridMeasureVersion((version) => version + 1);
+          return;
+        }
+        holdZoneOrder(zoneId, next);
+        void writeZone(ticket, 'reorder the cards', () =>
+          client.service('boards').patch(board.board_id, {
+            _action: 'mergeObjectFields',
+            objects: { [zoneId]: { order: next } },
+          } as unknown as Partial<Board>)
+        ).then((saved) => {
+          if (!saved) releaseZoneOrder(zoneId, next);
+        });
+      }
+    );
+
+    // A card dropped into another arranged zone takes the slot nearest the drop: one write of that zone's order.
+    const enterArrangedZone = useStableCallback(
+      (
+        nodeId: string,
+        nodeType: string | undefined,
+        zoneId: string | undefined,
+        previousZoneId: string | null | undefined,
+        absoluteDrop: { x: number; y: number },
+        ticket: BoardWriteTicket
+      ) => {
+        if (!board || !client || !zoneId || zoneId === previousZoneId) return;
+        const zoneNode = shownNodesRef.current.find((node) => node.id === zoneId);
+        const layout = autoLayoutOfZoneNode(zoneNode);
+        if (!zoneNode || !layout) return;
+        const others = zoneGridOrder(
+          zoneNode,
+          pinnedNodesOf(zoneId).filter((node) => node.id !== nodeId),
+          {
+            storedPositionOf: (id) => livePlacementOf(id)?.position,
+            heldOrderOf: (id) => heldZoneOrdersRef.current.get(id),
+          }
+        );
+        const heightOf = (id: string, type: string | undefined) =>
+          measuredNodeSizesRef.current.get(id)?.height ?? (type === 'cardNode' ? 120 : 200);
+        const index = zoneGridDropIndex(
+          layout,
+          Number(zoneNode.data?.width) || 0,
+          others.map((node) => ({ id: node.id, height: heightOf(node.id, node.type) })),
+          { id: nodeId, height: heightOf(nodeId, nodeType) },
+          { x: absoluteDrop.x - zoneNode.position.x, y: absoluteDrop.y - zoneNode.position.y }
+        );
+        const ids = others.map((node) => node.id);
+        const next = [...ids.slice(0, index), nodeId, ...ids.slice(index)];
+        holdZoneOrder(zoneId, next);
+        void writeZone(ticket, 'place the card', () =>
+          client.service('boards').patch(board.board_id, {
+            _action: 'mergeObjectFields',
+            objects: { [zoneId]: { order: next } },
+          } as unknown as Partial<Board>)
+        ).then((saved) => {
+          if (!saved) releaseZoneOrder(zoneId, next);
+        });
+      }
     );
 
     // Board objects hook
-    const { getBoardObjectNodes, batchUpdateObjectPositions, deleteObject } = useBoardObjects({
-      board,
-      client,
-      boardObjectsForBoard,
-      setNodes,
-      deletedObjectsRef,
-      eraserMode: activeTool === 'eraser',
-      activeUrlTargetArtifactId,
-      onEditMarkdown: handleEditMarkdownNote,
-      canEdit: canEditBoard,
-    });
+    const { getBoardObjectNodes, buildObjectNode, batchUpdateObjectPositions, deleteObject } =
+      useBoardObjects({
+        board,
+        client,
+        boardObjectsForBoard,
+        setNodes,
+        deletedObjectsRef,
+        eraserMode: activeTool === 'eraser',
+        activeUrlTargetArtifactId,
+        onEditMarkdown: handleEditMarkdownNote,
+        onZoneDraftLost: handleZoneDraftLost,
+        // Every board-object/zone/text/markdown write goes through this guard.
+        guard: boardGuard,
+        onWriteFailed: resyncBoardNodes,
+        onZoneLayoutChange: handleZoneLayoutChange,
+      });
 
     // Extract zone labels - memoized to only change when labels actually change
     const zoneLabels = useMemo(() => {
@@ -843,7 +1393,8 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
     // reads `board` and the placement map, which change on every board patch)
     // would defeat BranchNode's areEqual for all branches at once.
     const handleUnpinBranch = useStableCallback(async (branchId: string) => {
-      if (!board || !client) return;
+      const ticket = boardGuard.capture();
+      if (!board || !client || !ticket) return;
 
       // Find the board_object for this branch
       const boardObject = boardObjectByBranch.get(branchId);
@@ -864,8 +1415,12 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
 
       // Calculate absolute position from relative position
       // Branch's position is relative to zone when pinned, so add zone's position
-      const absoluteX = boardObject.position.x + zone.x;
-      const absoluteY = boardObject.position.y + zone.y;
+      const shown =
+        zone.type === 'zone' && isAutoZoneLayout(zoneLayoutOf(zone))
+          ? besideAutoZone(branchId)
+          : undefined;
+      const absoluteX = shown?.x ?? boardObject.position.x + zone.x;
+      const absoluteY = shown?.y ?? boardObject.position.y + zone.y;
 
       // Optimistically store absolute position in localPositionsRef
       // This will be used by the node sync effect until WebSocket confirms
@@ -882,6 +1437,9 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
               ...node,
               position: { x: absoluteX, y: absoluteY },
               parentId: undefined, // Remove parent relationship
+              className: undefined,
+              style: undefined,
+              data: { ...node.data, slotWidth: undefined },
             };
           }
           return node;
@@ -889,10 +1447,12 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
       );
 
       // Update with absolute position and clear zone_id
-      await client.service('board-objects').patch(boardObject.object_id, {
-        position: { x: absoluteX, y: absoluteY },
-        zone_id: null, // null serializes correctly, undefined gets stripped
-      });
+      await boardGuard.write(ticket, () =>
+        client.service('board-objects').patch(boardObject.object_id, {
+          position: { x: absoluteX, y: absoluteY },
+          zone_id: null, // null serializes correctly, undefined gets stripped
+        })
+      );
     });
 
     // Convert branches to React Flow nodes (branch-centric approach)
@@ -934,12 +1494,8 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
             ? zoneObj.borderColor || zoneObj.color // Backwards compat: borderColor first, then fall back to deprecated color
             : undefined;
 
-        // Get repo for this branch
+        // The card still renders while its repo loads; it labels the gap itself.
         const repo = repoById.get(branch.repo_id);
-        if (!repo) {
-          console.error(`Repo not found for branch ${branch.branch_id}`);
-          return;
-        }
 
         nodes.push({
           id: branch.branch_id,
@@ -949,7 +1505,7 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
           draggable: canMutateBoard,
           zIndex: 500, // Above zones, below comments
           // Set dimensions for collision detection (matches BranchCard size)
-          width: 500,
+          width: BRANCH_CARD_WIDTH,
           height: 200, // Approximate height, will be measured by React Flow
           // Set parentId for visual nesting but allow dragging outside zone
           // Only set if zone actually exists — stale zone_id references cause React Flow errors
@@ -980,6 +1536,7 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
             isPinned: !!validZoneParentId,
             zoneName,
             zoneColor,
+            showDragHandle: !readOnly,
             client,
           },
         });
@@ -1015,6 +1572,7 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
       warnInvalidZoneRef,
       client,
       canMutateBoard,
+      readOnly,
     ]);
 
     // Handler to open card modal. Identity-stabilized so card-map churn does
@@ -1030,31 +1588,45 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
     // Handler to unpin a card from its zone. Identity-stabilized for the same
     // reason as handleUnpinBranch.
     const handleUnpinCard = useStableCallback(async (cardId: string) => {
-      if (!board || !client) return;
+      const ticket = boardGuard.capture();
+      if (!board || !client || !ticket) return;
       const boardObject = boardObjectByCard.get(cardId);
       if (!boardObject?.zone_id) return;
 
       const zone = board.objects?.[boardObject.zone_id];
       if (!zone) return;
 
-      const absoluteX = boardObject.position.x + zone.x;
-      const absoluteY = boardObject.position.y + zone.y;
+      const shown =
+        zone.type === 'zone' && isAutoZoneLayout(zoneLayoutOf(zone))
+          ? besideAutoZone(`card-${cardId}`)
+          : undefined;
+      const absoluteX = shown?.x ?? boardObject.position.x + zone.x;
+      const absoluteY = shown?.y ?? boardObject.position.y + zone.y;
 
       localPositionsRef.current[`card-${cardId}`] = { x: absoluteX, y: absoluteY };
 
       setNodes((currentNodes) =>
         currentNodes.map((node) => {
           if (node.id === `card-${cardId}`) {
-            return { ...node, position: { x: absoluteX, y: absoluteY }, parentId: undefined };
+            return {
+              ...node,
+              position: { x: absoluteX, y: absoluteY },
+              parentId: undefined,
+              className: undefined,
+              style: undefined,
+              data: { ...node.data, slotWidth: undefined },
+            };
           }
           return node;
         })
       );
 
-      await client.service('board-objects').patch(boardObject.object_id, {
-        position: { x: absoluteX, y: absoluteY },
-        zone_id: null,
-      });
+      await boardGuard.write(ticket, () =>
+        client.service('board-objects').patch(boardObject.object_id, {
+          position: { x: absoluteX, y: absoluteY },
+          zone_id: null,
+        })
+      );
     });
 
     // Build card nodes from board_objects that have card_id set
@@ -1084,7 +1656,7 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
           position,
           draggable: canMutateBoard,
           zIndex: 500, // Same level as branches
-          width: 380,
+          width: CARD_WIDTH,
           height: 120,
           parentId: validZoneParentId,
           extent: undefined,
@@ -1118,6 +1690,15 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
     // Store ReactFlow instance ref
     const reactFlowInstanceRef = useRef<ReactFlowInstance | null>(null);
     const reactFlowWrapperRef = useRef<HTMLDivElement | null>(null);
+    // Re-place arranged zones when one of their cards changes size.
+    const measuredNodeSizesRef = useMeasuredNodeSizes(reactFlowWrapperRef, (nodeIds) => {
+      const shown = shownNodesRef.current;
+      const inArrangedZone = nodeIds.some((nodeId) => {
+        const parentId = shown.find((node) => node.id === nodeId)?.parentId;
+        return !!parentId && !!autoLayoutOfZoneNode(shown.find((node) => node.id === parentId));
+      });
+      if (inArrangedZone) setZoneGridMeasureVersion((version) => version + 1);
+    });
     // Track when ReactFlow instance is ready (state to trigger re-renders)
     const [isReactFlowReady, setIsReactFlowReady] = useState(false);
 
@@ -1292,7 +1873,7 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
       client,
       boardId: board?.board_id as BoardID | null,
       reactFlowInstance: reactFlowInstanceRef.current,
-      enabled: !!board && !!client && !staticCursors,
+      enabled: !!board && !!client && !staticCursors && !readOnly,
     });
 
     // Create comment nodes from spatial comments
@@ -1378,7 +1959,12 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
           position,
           parentId, // Set parent for relative positioning (moves with parent)
           // No extent constraint - comments can be dragged anywhere and re-pinned
-          draggable: mutationGate.canMutate && canRepositionBoardComment(comment, currentUser),
+          // An explicit per-node `draggable` overrides `nodesDraggable`, so view-only must opt out here too.
+          draggable:
+            !readOnly &&
+            mutationGate.canMutate &&
+            boardReady &&
+            canRepositionBoardComment(comment, currentUser),
           selectable: true,
           zIndex: 1000, // Always on top (elevateNodesOnSelect is disabled)
           data: {
@@ -1415,6 +2001,8 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
       onCommentSelect,
       currentUser,
       mutationGate.canMutate,
+      boardReady,
+      readOnly,
     ]);
 
     // Helper: Apply local position overrides to a set of incoming nodes (branches or cards).
@@ -1617,8 +2205,10 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
     // the full parent set on the first paint — splitting the merge let
     // pinned branches lose their parentId and render relative-to-zone
     // positions as absolute (the "pile near origin" on board load).
+    // biome-ignore lint/correctness/useExhaustiveDependencies: boardResyncNonce forces a redraw after a failed write
     useEffect(() => {
       if (isDraggingRef.current) return;
+      boardResyncPendingRef.current = false;
 
       const boardObjectNodes = getBoardObjectNodes();
 
@@ -1664,7 +2254,9 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
         const updatedBranches = applyLocalPositions(initialNodes, currentNodesById, zones);
         const updatedCards = applyLocalPositions(cardNodes, currentNodesById, zones);
 
-        return applyZOrder(zones, markdown, updatedBranches, updatedCards, comments, apps);
+        return layoutZoneGrids(
+          applyZOrder(zones, markdown, updatedBranches, updatedCards, comments, apps)
+        );
       });
     }, [
       initialNodes,
@@ -1674,7 +2266,29 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
       applyZOrder,
       applyLocalPositions,
       partitionNodesByType,
+      layoutZoneGrids,
+      boardResyncNonce,
     ]);
+
+    // Cards glide between slots once the board has settled (the class lives on our wrapper, not React Flow's).
+    useEffect(() => {
+      reactFlowWrapperRef.current?.classList.toggle('zone-grid-animate', boardSettled);
+    }, [boardSettled]);
+
+    // A board settles 1.5s after it loads: cards glide between slots only after that, and none stay hidden.
+    // biome-ignore lint/correctness/useExhaustiveDependencies: restart the settle delay whenever the board changes
+    useEffect(() => {
+      setBoardSettled(false);
+      const timer = setTimeout(() => setBoardSettled(true), 1500);
+      return () => clearTimeout(timer);
+    }, [board?.board_id]);
+
+    // Re-place arranged zones when a pinned card's measured size changes.
+    // biome-ignore lint/correctness/useExhaustiveDependencies: zoneGridMeasureVersion signals a new measurement in measuredNodeSizesRef
+    useEffect(() => {
+      if (isDraggingRef.current) return;
+      setNodes(layoutZoneGrids);
+    }, [zoneGridMeasureVersion, layoutZoneGrids, setNodes]);
 
     // Sync COMMENT nodes separately
     useEffect(() => {
@@ -1770,6 +2384,32 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
           lastFitBoardIdRef.current = board?.board_id ?? null;
           return;
         }
+        const instance = reactFlowInstanceRef.current;
+        const wrapper = reactFlowWrapperRef.current;
+        const boardId = board?.board_id;
+        if (readOnly && boardId && instance && wrapper) {
+          // Phones: return to the remembered view, else fit the first zone's width from its top.
+          const saved = readSavedViewport(boardId);
+          const first = firstNodeToRead(instance.getNodes());
+          const { clientWidth: w, clientHeight: h } = wrapper;
+          if (saved) {
+            instance.setViewport(saved);
+          } else if (first?.width && w && h) {
+            const rect = getNodesBounds([first]);
+            const width = Math.min(
+              rect.width,
+              w / (READ_ONLY_MIN_ZOOM * (1 + READ_ONLY_FIT_PADDING))
+            );
+            instance.fitBounds(
+              { x: rect.x, y: rect.y, width, height: (width * h) / w },
+              { padding: READ_ONLY_FIT_PADDING }
+            );
+          }
+          if (saved || first?.width) {
+            lastFitBoardIdRef.current = boardId;
+            return;
+          }
+        }
         reactFlowInstanceRef.current?.fitView({
           padding: 0.2, // 20% padding around nodes
           minZoom: 0.1, // Allow zooming out far enough to see widely-spaced nodes
@@ -1781,7 +2421,14 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
       }, 100);
 
       return () => clearTimeout(timer);
-    }, [isReactFlowReady, nodes.length, board?.board_id, consumePendingRecenter, recenterOnNode]);
+    }, [
+      isReactFlowReady,
+      nodes.length,
+      board?.board_id,
+      readOnly,
+      consumePendingRecenter,
+      recenterOnNode,
+    ]);
 
     // Intercept onNodesChange to detect resize events
     const onNodesChange = useCallback(
@@ -1826,6 +2473,10 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
             // `getNode` is a stable reference and only runs inside this dimensions
             // branch, so the hot drag/position path does zero O(n) work.
             const node = reactFlowInstanceRef.current?.getNode(change.id);
+            // React Flow measurements are not resize intent; arranged zones keep their saved size.
+            if (node?.type === 'zone' && autoLayoutOfZoneNode(node) && change.resizing !== true) {
+              return;
+            }
             if (node?.type === 'zone') {
               // Check if dimensions actually changed (to avoid infinite loop from React Flow emitting unchanged dimensions)
               const currentWidth = node.style?.width;
@@ -1833,20 +2484,35 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
               const newWidth = change.dimensions.width;
               const newHeight = change.dimensions.height;
 
-              // Skip if dimensions haven't changed (tolerance of 1px for floating point)
+              // Left/top handles move the origin in the same batch as dimensions.
+              const positionChange = changes.find(
+                // biome-ignore lint/suspicious/noExplicitAny: React Flow change event types are not exported
+                (candidate: any) => candidate.id === change.id && candidate.type === 'position'
+              );
+              const { x, y } = positionChange?.position ?? node.position;
+
+              // Skip unchanged geometry (tolerance of 1px for floating point)
               if (
                 currentWidth &&
                 currentHeight &&
+                x === node.position.x &&
+                y === node.position.y &&
                 Math.abs(Number(currentWidth) - newWidth) < 1 &&
                 Math.abs(Number(currentHeight) - newHeight) < 1
               ) {
                 return;
               }
 
+              // An unloaded board's zone geometry may be stale: no write.
+              const ticket = boardGuard.capture();
+              if (!ticket) return;
               // Accumulate resize updates
               pendingResizeUpdatesRef.current[change.id] = {
                 width: newWidth,
                 height: newHeight,
+                position:
+                  positionChange?.position ?? pendingResizeUpdatesRef.current[change.id]?.position,
+                ticket,
               };
 
               // Clear existing timer
@@ -1859,28 +2525,49 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
                 const updates = pendingResizeUpdatesRef.current;
                 pendingResizeUpdatesRef.current = {};
 
-                if (!board || !client) return;
+                if (!client) return;
+                let dropped = false;
 
                 // Persist all resize changes
-                for (const [nodeId, dimensions] of Object.entries(updates)) {
-                  const objectData = board.objects?.[nodeId];
+                for (const [nodeId, { width, height, position, ticket }] of Object.entries(
+                  updates
+                )) {
+                  // Checked before every PATCH, including after awaiting the
+                  // previous one. A board that unloaded (a reconnect) since the
+                  // resize was queued drops it, even once it has reloaded: its
+                  // full-object upsert could restore a zone deleted meanwhile.
+                  if (!boardGuard.isCurrent(ticket)) {
+                    dropped = true;
+                    continue;
+                  }
+                  // The latest record, never this closure's.
+                  const latestBoard = placementBoardRef.current;
+                  const objectData =
+                    latestBoard?.board_id === ticket.boardId
+                      ? latestBoard.objects?.[nodeId]
+                      : undefined;
                   if (objectData && objectData.type === 'zone') {
-                    const updatedObject = {
-                      ...objectData,
-                      width: dimensions.width,
-                      height: dimensions.height,
-                    };
+                    const updatedObject = { ...objectData, width, height, ...(position ?? {}) };
 
                     try {
-                      await client.service('boards').patch(board.board_id, {
+                      await client.service('boards').patch(ticket.boardId, {
                         _action: 'upsertObject',
                         objectId: nodeId,
                         objectData: updatedObject,
                       } as unknown as Partial<Board>);
                     } catch (error) {
-                      console.error('Failed to persist zone resize:', error);
+                      showError(
+                        formatActionError('save the zone size', error, { idempotent: true })
+                      );
+                      resyncBoardNodes();
                     }
                   }
+                }
+                if (dropped) {
+                  boardGuard.warnDropped(
+                    "Couldn't save the zone size, because the board reloaded."
+                  );
+                  resyncBoardNodes();
                 }
               }, 500);
             }
@@ -1890,12 +2577,13 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
         // Call the original handler
         onNodesChangeInternal(changes);
       },
-      [board, client, onNodesChangeInternal, setNodes]
+      [client, onNodesChangeInternal, setNodes, boardGuard, showError, resyncBoardNodes]
     );
 
     // Handle node drag start
     const handleNodeDragStart: NodeDragHandler = useCallback(() => {
       isDraggingRef.current = true;
+      reactFlowWrapperRef.current?.classList.add('canvas-dragging');
     }, []);
 
     // Handle node drag - track local position changes
@@ -1926,6 +2614,46 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
 
         // Reset dragging flag immediately to allow node sync effects to run
         isDraggingRef.current = false;
+        reactFlowWrapperRef.current?.classList.remove('canvas-dragging');
+        // Sizes that changed during the drag were not laid out yet.
+        setZoneGridMeasureVersion((version) => version + 1);
+        // A failed write during the drag skipped its redraw.
+        if (boardResyncPendingRef.current) setBoardResyncNonce((nonce) => nonce + 1);
+
+        // A drop inside its own arranged zone reorders the zone instead of placing the card.
+        if (
+          (node.type === 'branchNode' || node.type === 'cardNode') &&
+          node.parentId &&
+          autoLayoutOfZoneNode(reactFlowInstanceRef.current.getNode(node.parentId))
+        ) {
+          const dropped = node.positionAbsolute || node.position;
+          const { width, height } = shownSizeOf(node);
+          const objects = boardObjectsAsShown(board.objects);
+          const ownZone = objects?.[node.parentId];
+          // Own slots win even if a neighbouring zone covers the overflow.
+          const target = findZoneAtPosition(
+            { x: dropped.x + width / 2, y: dropped.y + height / 2 },
+            ownZone ? { [node.parentId]: ownZone } : undefined
+          );
+          if (target?.zoneId === node.parentId) {
+            // This drop replaces an earlier drag-out still waiting to save.
+            placementWrites.cancel(node.id);
+            leavingZoneRef.current.delete(node.id);
+            reorderInZone(node.id, node.type, node.parentId, node.position);
+            return;
+          }
+          // Leaving the zone: if the move never saves, the card returns to its slot after the grace period.
+          leavingZoneRef.current.set(node.id, { zoneId: node.parentId, since: Date.now() });
+          setTimeout(
+            () => setZoneGridMeasureVersion((version) => version + 1),
+            LEAVING_ZONE_GRACE_MS + 50
+          );
+        }
+        // Never derive a zone from a board that isn't loaded: the move's
+        // ticket is captured now and checked before each of its dispatches.
+        const guard = node.type === 'comment' ? commentGuard : boardGuard;
+        const ticket = guard.capture();
+        if (!ticket) return;
 
         // Track final position locally
         // IMPORTANT: Store ABSOLUTE position, not relative!
@@ -1940,6 +2668,8 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
         pendingLayoutUpdatesRef.current[node.id] = {
           x: absolutePos.x,
           y: absolutePos.y,
+          ticket,
+          guard,
           ...(node.type === 'branchNode' || node.type === 'cardNode'
             ? {
                 intent: placementWrites.queue(node.id, getLivePlacement(node.id), board),
@@ -1956,6 +2686,16 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
         layoutUpdateTimerRef.current = setTimeout(async () => {
           const updates = pendingLayoutUpdatesRef.current;
           pendingLayoutUpdatesRef.current = {};
+          // Checked immediately before each dispatch below, including every
+          // dispatch after an await: a move queued before the board unloaded
+          // (a reconnect) is dropped, even once the board has reloaded.
+          let dropped = false;
+          const mayDispatch = (nodeId: string) => {
+            const update = updates[nodeId];
+            if (update?.guard.isCurrent(update.ticket)) return true;
+            dropped = true;
+            return false;
+          };
 
           try {
             // Separate updates for branches vs zones vs markdown vs comments
@@ -1968,6 +2708,7 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
             const markdownUpdates: Record<string, { x: number; y: number }> = {};
             const artifactUpdates: Record<string, { x: number; y: number }> = {};
             const commentUpdates: Array<{
+              nodeId: string;
               comment: BoardComment;
               position: { x: number; y: number };
               parentId?: string;
@@ -2081,6 +2822,7 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
                 }
 
                 commentUpdates.push({
+                  nodeId,
                   comment,
                   position: absolutePosition, // Always use absolute position for DB storage calculation
                   parentId,
@@ -2091,14 +2833,16 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
                 const absolutePosition = position;
 
                 // Check zone collision (same logic as branches)
-                const nodeWidth = draggedNode.width || 380;
-                const nodeHeight = draggedNode.height || 120;
+                const { width: nodeWidth, height: nodeHeight } = shownSizeOf(draggedNode);
                 const center = {
                   x: absolutePosition.x + nodeWidth / 2,
                   y: absolutePosition.y + nodeHeight / 2,
                 };
 
-                const zoneCollision = findZoneAtPosition(center, board.objects);
+                const zoneCollision = findZoneAtPosition(
+                  center,
+                  boardObjectsAsShown(board.objects)
+                );
                 const droppedZoneId = zoneCollision?.zoneId;
 
                 let zonePosition = zoneCollision
@@ -2117,12 +2861,20 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
                     ? { id: droppedZoneId, position: zonePosition }
                     : null;
 
-                const positionToStore = calculateStoragePosition(absolutePosition, newParent);
-
                 // Find existing board_object for this card
                 const existingBoardObject = getLivePlacement(nodeId);
+                const positionToStore = calculateStoragePosition(absolutePosition, newParent);
                 if (existingBoardObject) {
                   if (!placementIsCurrent(existingBoardObject)) continue;
+                  if (!mayDispatch(nodeId)) continue;
+                  enterArrangedZone(
+                    nodeId,
+                    draggedNode.type,
+                    droppedZoneId,
+                    existingBoardObject.zone_id,
+                    absolutePosition,
+                    update.ticket
+                  );
                   await patchPlacement(nodeId, existingBoardObject, positionToStore, droppedZoneId);
                 }
                 // Cards don't fire zone triggers (V1: cards are inert in zones)
@@ -2134,15 +2886,17 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
 
                 // Check if branch was dropped on a zone
                 // Calculate center point for collision (use actual node dimensions if available)
-                const nodeWidth = draggedNode.width || 500;
-                const nodeHeight = draggedNode.height || 200;
+                const { width: nodeWidth, height: nodeHeight } = shownSizeOf(draggedNode);
                 const center = {
                   x: absolutePosition.x + nodeWidth / 2,
                   y: absolutePosition.y + nodeHeight / 2,
                 };
 
                 // Find zone at center point
-                const zoneCollision = findZoneAtPosition(center, board.objects);
+                const zoneCollision = findZoneAtPosition(
+                  center,
+                  boardObjectsAsShown(board.objects)
+                );
                 const droppedZoneId = zoneCollision?.zoneId;
 
                 // Get the zone's ACTUAL position from React Flow nodes, not board.objects
@@ -2179,6 +2933,15 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
 
                 const positionToStore = calculateStoragePosition(absolutePosition, newParent);
 
+                enterArrangedZone(
+                  nodeId,
+                  draggedNode.type,
+                  droppedZoneId,
+                  oldZoneId,
+                  absolutePosition,
+                  update.ticket
+                );
+
                 // Branch moved - update board_object position (null clears zone, string sets it)
                 branchUpdates.push({
                   branch_id: nodeId,
@@ -2194,7 +2957,7 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
 
                   // Handle trigger if zone has one AND zone assignment changed
                   const trigger = zoneData.trigger;
-                  if (trigger && zoneChanged) {
+                  if (trigger && zoneChanged && mayDispatch(nodeId)) {
                     if (trigger.behavior === 'always_new') {
                       // always_new: daemon resolves the zone, renders, creates
                       // a session, attaches inherited MCP servers, and sends
@@ -2209,7 +2972,11 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
                           const warning = getSessionCreationWarning(session);
                           if (warning) showWarning(warning, { duration: 10 });
                         } catch (error) {
-                          console.error('❌ Failed to execute always_new trigger:', error);
+                          showError(
+                            formatActionError("run the zone's trigger", error, {
+                              idempotent: false,
+                            })
+                          );
                         }
                       })();
                     } else {
@@ -2222,6 +2989,7 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
                         trigger,
                         sessions:
                           agorStore.getState().sessionsByBranch.get(nodeId) ?? EMPTY_SESSIONS,
+                        ticket: updates[nodeId].ticket,
                       });
                     }
                   }
@@ -2235,6 +3003,7 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
                 // Find existing board_object or create new one
                 const existingBoardObject = getLivePlacement(branch_id);
                 if (!placementIsCurrent(existingBoardObject, branch_id)) continue;
+                if (!mayDispatch(branch_id)) continue;
 
                 if (existingBoardObject) {
                   await patchPlacement(branch_id, existingBoardObject, position, zone_id);
@@ -2251,23 +3020,20 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
               }
             }
 
-            // Update zone positions
-            if (Object.keys(zoneUpdates).length > 0) {
-              await batchUpdateObjectPositions(zoneUpdates);
-            }
-
-            // Update markdown positions
-            if (Object.keys(markdownUpdates).length > 0) {
-              await batchUpdateObjectPositions(markdownUpdates);
-            }
-
-            // Update artifact positions
-            if (Object.keys(artifactUpdates).length > 0) {
-              await batchUpdateObjectPositions(artifactUpdates);
+            // Update zone, markdown and artifact positions: one request per
+            // kind, each made only of moves whose ticket is still current.
+            for (const group of [zoneUpdates, markdownUpdates, artifactUpdates]) {
+              const current = Object.entries(group).filter(([nodeId]) => mayDispatch(nodeId));
+              if (current.length === 0) continue;
+              const sent = await batchUpdateObjectPositions(
+                Object.fromEntries(current),
+                updates[current[0][0]].ticket
+              );
+              if (!sent) dropped = true;
             }
 
             // Update comment positions
-            for (const { comment, position, parentId, parentType } of commentUpdates) {
+            for (const { nodeId, comment, position, parentId, parentType } of commentUpdates) {
               const reactFlowParentId =
                 parentId && parentType === 'zone'
                   ? boardCommentZoneParentObjectKey(parentId)
@@ -2290,6 +3056,7 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
                   : undefined
               );
 
+              if (!mayDispatch(nodeId)) continue;
               await client
                 .service(`board-comments/${comment.comment_id}/reposition`)
                 .create(plan.data);
@@ -2319,7 +3086,10 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
               );
             }
           } catch (error) {
-            console.error('Failed to persist layout:', error);
+            showError(formatActionError('save the move', error, { idempotent: true }));
+          }
+          if (dropped) {
+            boardGuard.warnDropped("Couldn't save the move, because the board reloaded.");
           }
         }, 500);
       },
@@ -2332,6 +3102,13 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
         commentById,
         setNodes,
         showWarning,
+        boardGuard,
+        commentGuard,
+        showError,
+        boardObjectsAsShown,
+        reorderInZone,
+        enterArrangedZone,
+        shownSizeOf,
       ]
     );
 
@@ -2358,17 +3135,18 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
           setDrawingZone({
             start: { x: event.clientX, y: event.clientY },
             end: { x: event.clientX, y: event.clientY },
+            ticket: boardGuard.capture(),
           });
         }
       },
-      [activeTool]
+      [activeTool, boardGuard]
     );
 
     const handlePointerMove = useCallback(
       (event: React.PointerEvent) => {
         if (activeTool === 'zone' && drawingZone && event.buttons === 1) {
           setDrawingZone({
-            start: drawingZone.start,
+            ...drawingZone,
             end: { x: event.clientX, y: event.clientY },
           });
         }
@@ -2378,97 +3156,61 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
 
     const handlePointerUp = useCallback(() => {
       if (activeTool === 'zone' && drawingZone && reactFlowInstanceRef.current) {
-        // Bail out if the daemon isn't usable — the in-flight gesture is
-        // discarded rather than persisted as a half-formed zone.
-        if (!canMutateBoard) {
+        // Bail out if the daemon isn't usable or the board reloaded since the
+        // gesture began — it is discarded rather than persisted.
+        const { start, end, ticket } = drawingZone;
+        if (!boardGuard.isCurrent(ticket)) {
           setDrawingZone(null);
           setActiveTool('select');
           return;
         }
-        const { start, end } = drawingZone;
-
-        // Calculate position and dimensions in screen space
-        const minX = Math.min(start.x, end.x);
-        const minY = Math.min(start.y, end.y);
-        const screenWidth = Math.abs(end.x - start.x);
-        const screenHeight = Math.abs(end.y - start.y);
 
         // Only create zone if dragged (not just clicked)
-        if (screenWidth > 50 && screenHeight > 50) {
-          const position = reactFlowInstanceRef.current.screenToFlowPosition({
-            x: minX,
-            y: minY,
-          });
-
-          // Convert dimensions to flow space (account for zoom)
-          const viewport = reactFlowInstanceRef.current.getViewport();
-          const width = screenWidth / viewport.zoom;
-          const height = screenHeight / viewport.zoom;
+        if (isZoneDrag(start, end)) {
+          // Never smaller than one card, pinned to the corner where the drag started.
+          const { x, y, width, height } = drawnZoneFlowRect(
+            reactFlowInstanceRef.current,
+            start,
+            end,
+            ZONE_MIN_WIDTH,
+            ZONE_MIN_HEIGHT
+          );
+          const position = { x, y };
 
           // Create zone with drawn dimensions
           const objectId = `zone-${Date.now()}`;
 
           // Default colors for new zones
-          // biome-ignore lint/plugin/noHardcodedColorLiteral: persisted neutral default for user-editable zone palettes
-          const defaultBorderColor = '#d9d9d9';
-          // biome-ignore lint/plugin/noHardcodedColorLiteral: persisted translucent default for user-editable zone palettes
-          const defaultBackgroundColor = '#d9d9d91a'; // 10% opacity
+          const objectData: BoardObject = {
+            type: 'zone',
+            x: position.x,
+            y: position.y,
+            width,
+            height,
+            label: 'New Zone',
+            // biome-ignore lint/plugin/noHardcodedColorLiteral: persisted neutral default for user-editable zone palettes
+            borderColor: '#d9d9d9',
+            // biome-ignore lint/plugin/noHardcodedColorLiteral: persisted translucent default for user-editable zone palettes
+            backgroundColor: '#d9d9d91a', // 10% opacity
+          };
 
-          // Optimistic update
-          setNodes((nodes) => [
-            ...nodes,
-            {
-              id: objectId,
-              type: 'zone',
-              position,
-              draggable: canMutateBoard,
-              zIndex: DEFAULT_BOARD_OBJECT_Z_INDEX.zone, // Zones behind branches and comments
-              style: { width, height },
-              data: {
-                objectId,
-                label: 'New Zone',
-                width,
-                height,
-                borderColor: defaultBorderColor,
-                backgroundColor: defaultBackgroundColor,
-                canEdit: canEditBoard,
-                onUpdate: (id: string, data: BoardObject) => {
-                  if (board && client) {
-                    client
-                      .service('boards')
-                      .patch(board.board_id, {
-                        _action: 'upsertObject',
-                        objectId: id,
-                        objectData: data,
-                      } as unknown as Partial<Board>)
-                      .catch(console.error);
-                  }
-                },
-              },
-            },
-          ]);
+          // Optimistic update: built like a hydrated node, so an editor
+          // opened before the first ack captures its ticket when it opens.
+          setNodes((nodes) => [...nodes, buildObjectNode(objectId, objectData)]);
 
-          // Persist to backend
-          if (board && client) {
+          // Persist to backend (no await since the ticket check above)
+          if (client) {
             client
               .service('boards')
-              .patch(board.board_id, {
+              .patch(ticket.boardId, {
                 _action: 'upsertObject',
                 objectId,
-                objectData: {
-                  type: 'zone',
-                  x: position.x,
-                  y: position.y,
-                  width,
-                  height,
-                  label: 'New Zone',
-                  borderColor: defaultBorderColor,
-                  backgroundColor: defaultBackgroundColor,
-                },
+                objectData,
               } as unknown as Partial<Board>)
               .catch((error: unknown) => {
-                console.error('Failed to add zone:', error);
-                setNodes((nodes) => nodes.filter((n) => n.id !== objectId));
+                showError(formatActionError('add the zone', error, { idempotent: false }));
+                // A lost reply may still have created it: the redraw shows what the store has.
+                resyncBoardNodes();
               });
           }
         }
@@ -2476,11 +3218,20 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
         setDrawingZone(null);
         setActiveTool('select');
       }
-    }, [activeTool, drawingZone, board, client, setNodes, canMutateBoard, canEditBoard]);
+    }, [
+      activeTool,
+      drawingZone,
+      client,
+      setNodes,
+      boardGuard,
+      buildObjectNode,
+      showError,
+      resyncBoardNodes,
+    ]);
 
     const openMarkdownPlacementModal = useCallback(
       (event: Pick<React.MouseEvent, 'clientX' | 'clientY'>): boolean => {
-        if (!canMutateBoard || !reactFlowInstanceRef.current) {
+        if (!canMutateBoard || !reactFlowInstanceRef.current || markdownModalOpenRef.current) {
           return false;
         }
 
@@ -2489,10 +3240,11 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
           y: event.clientY,
         });
 
-        setMarkdownModal({ position });
+        markdownModalOpenRef.current = true;
+        setMarkdownModal({ position, ticket: boardGuard.capture() });
         return true;
       },
-      [canMutateBoard]
+      [canMutateBoard, boardGuard]
     );
 
     // Pane click handler for comment placement
@@ -2508,6 +3260,7 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
           setCommentPlacement({
             position, // React Flow coordinates for storing in DB
             screenPosition: { x: event.clientX, y: event.clientY }, // Screen coords for popover
+            ticket: commentGuard.capture(),
           });
         }
 
@@ -2516,7 +3269,7 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
           openMarkdownPlacementModal(event);
         }
       },
-      [activeTool, canMutateComments, openMarkdownPlacementModal]
+      [activeTool, canMutateComments, openMarkdownPlacementModal, commentGuard]
     );
 
     // Handler to create spatial comment
@@ -2524,7 +3277,16 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
       if (!commentPlacement || !board || !client || !currentUserId || !commentInput.trim()) {
         return;
       }
+      // Unavailable for now (disconnected, still loading): keep the draft.
       if (!canMutateComments) {
+        return;
+      }
+      // Placed before a board reload: its anchor geometry may be gone.
+      if (!commentGuard.isCurrent(commentPlacement.ticket)) {
+        commentGuard.warnDropped(
+          "Couldn't post the comment, because the board reloaded. Place it again."
+        );
+        setCommentPlacement(null);
         return;
       }
 
@@ -2581,26 +3343,63 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
         setCommentInput('');
         setActiveTool('select');
       } catch (error) {
-        console.error('Failed to create spatial comment:', error);
+        // The draft stays in the composer.
+        showError(formatActionError('post the comment', error, { idempotent: false }));
       }
-    }, [commentPlacement, board, client, currentUserId, commentInput, canMutateComments]);
+    }, [
+      commentPlacement,
+      board,
+      client,
+      currentUserId,
+      commentInput,
+      canMutateComments,
+      commentGuard,
+      showError,
+    ]);
 
-    // Handler to create/update markdown note
+    const closeMarkdownModal = useCallback(() => {
+      markdownModalOpenRef.current = false;
+      setMarkdownModal(null);
+      setMarkdownContent('');
+      setMarkdownWidth(500);
+      setActiveTool('select');
+    }, []);
+
+    // Create/update a markdown note under the ticket captured when the editor
+    // opened. A refused save keeps the editor open with its draft (see
+    // `markdownModal.stale`).
     const handleCreateMarkdownNote = useCallback(async () => {
-      if (!markdownModal || !board || !client || !markdownContent.trim()) {
+      if (!markdownModal || markdownModal.stale || !board || !client || !markdownContent.trim()) {
         return;
       }
+      const { ticket } = markdownModal;
+      // Unavailable for now (disconnected, still loading): keep the draft.
       if (!canMutateBoard) {
+        return;
+      }
+      // Opened before a board reload: saving could restore a note deleted
+      // meanwhile, or overwrite edits made since. Nothing is sent, and the
+      // draft stays to copy or discard (no await between this check and the
+      // write).
+      if (!boardGuard.isCurrent(ticket)) {
+        setMarkdownModal((current) => (current ? { ...current, stale: true } : current));
         return;
       }
 
       const objectId = markdownModal.objectId || `markdown-${Date.now()}`;
       const position = markdownModal.position;
+      const objectData: BoardObject = {
+        type: 'markdown',
+        x: position.x,
+        y: position.y,
+        width: markdownWidth,
+        content: markdownContent,
+      };
 
       // Optimistic update
       setNodes((nodes) => {
         // If editing, update existing node
-        if (markdownModal.objectId) {
+        if (markdownModal.objectId && nodes.some((n) => n.id === objectId)) {
           return nodes.map((n) =>
             n.id === objectId
               ? {
@@ -2615,65 +3414,44 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
           );
         }
 
-        // If creating new, add node
-        return [
-          ...nodes,
-          {
-            id: objectId,
-            type: 'markdown',
-            position,
-            draggable: canMutateBoard,
-            zIndex: 300, // Above zones (100), below branches (500)
-            data: {
-              objectId,
-              content: markdownContent,
-              width: markdownWidth,
-              canEdit: canEditBoard,
-              onUpdate: (id: string, data: BoardObject) => {
-                if (board && client) {
-                  client
-                    .service('boards')
-                    .patch(board.board_id, {
-                      _action: 'upsertObject',
-                      objectId: id,
-                      objectData: data,
-                    } as unknown as Partial<Board>)
-                    .catch(console.error);
-                }
-              },
-              onEdit: handleEditMarkdownNote,
-              onDelete: deleteObject,
-            },
-          },
-        ];
+        // If creating new, add a node built like a hydrated one (its
+        // confirmations capture their ticket when they open).
+        return [...nodes, buildObjectNode(objectId, objectData)];
       });
 
       // Persist to backend
+      setMarkdownModal((current) => (current ? { ...current, saveError: undefined } : current));
       try {
-        await client.service('boards').patch(board.board_id, {
+        await client.service('boards').patch(ticket.boardId, {
           _action: 'upsertObject',
           objectId,
-          objectData: {
-            type: 'markdown',
-            x: position.x,
-            y: position.y,
-            width: markdownWidth,
-            content: markdownContent,
-          },
+          objectData,
         } as unknown as Partial<Board>);
       } catch (error) {
-        console.error('Failed to save markdown note:', error);
-        // Rollback optimistic update
-        if (!markdownModal.objectId) {
-          setNodes((nodes) => nodes.filter((n) => n.id !== objectId));
+        // The save is an upsert by this client id, so repeating it is safe.
+        const saveError = describeActionError('save the note', error, { idempotent: true });
+        // The note shows what the store has, or goes if it has nothing.
+        resyncBoardNodes();
+        if (isInFlightConnectionLossError(error)) {
+          // It may have saved: keep its id so saving again updates it rather than adding a second note.
+          setMarkdownModal((current) =>
+            current
+              ? {
+                  ...current,
+                  objectId,
+                  createUnconfirmed: current.createUnconfirmed || !current.objectId,
+                  saveError,
+                }
+              : current
+          );
+          return;
         }
+        // Keep the editor open with the draft; only a successful save closes it.
+        setMarkdownModal((current) => (current ? { ...current, saveError } : current));
+        return;
       }
 
-      // Reset state
-      setMarkdownModal(null);
-      setMarkdownContent('');
-      setMarkdownWidth(500);
-      setActiveTool('select');
+      closeMarkdownModal();
     }, [
       markdownModal,
       board,
@@ -2681,10 +3459,11 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
       markdownContent,
       markdownWidth,
       setNodes,
-      handleEditMarkdownNote,
-      deleteObject,
+      buildObjectNode,
       canMutateBoard,
-      canEditBoard,
+      boardGuard,
+      closeMarkdownModal,
+      resyncBoardNodes,
     ]);
 
     // Node click handler for eraser mode and comment placement
@@ -2696,7 +3475,7 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
           }
           // Only delete board objects (zones, markdown), not branches
           if (node.type === 'zone' || node.type === 'markdown') {
-            deleteObject(node.id);
+            deleteObject(node.id, boardGuard.capture());
           }
           return;
         }
@@ -2713,6 +3492,7 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
             setCommentPlacement({
               position, // React Flow coordinates for storing in DB
               screenPosition: { x: event.clientX, y: event.clientY }, // Screen coords for popover
+              ticket: commentGuard.capture(),
             });
           }
           return;
@@ -2739,7 +3519,10 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
             );
             if (isAlreadyOnTop) return nds;
             const maxZ = Math.max(0, ...raisable.map((n) => n.zIndex ?? 0));
-            return nds.map((n) => (n.id === node.id ? { ...n, zIndex: maxZ + 1 } : n));
+            // Relayout so a widened card in an arranged zone stays above the raised card.
+            return layoutZoneGrids(
+              nds.map((n) => (n.id === node.id ? { ...n, zIndex: maxZ + 1 } : n))
+            );
           });
         }
       },
@@ -2750,6 +3533,9 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
         canMutateComments,
         openMarkdownPlacementModal,
         setNodes,
+        layoutZoneGrids,
+        commentGuard,
+        boardGuard,
       ]
     );
 
@@ -2778,6 +3564,18 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
       }
     }, [canMutateBoard, canMutateComments, activeTool]);
 
+    // Preview the zone that releasing the drag here would create, minimum size included.
+    const drawingPreview =
+      drawingZone &&
+      reactFlowInstanceRef.current &&
+      zoneDrawingPreviewRect(
+        reactFlowInstanceRef.current,
+        drawingZone.start,
+        drawingZone.end,
+        ZONE_MIN_WIDTH,
+        ZONE_MIN_HEIGHT
+      );
+
     return (
       <div
         style={{
@@ -2790,14 +3588,14 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
         onPointerUp={handlePointerUp}
       >
         {/* Drawing preview for zone */}
-        {drawingZone && (
+        {drawingPreview && (
           <div
             style={{
               position: 'fixed',
-              left: Math.min(drawingZone.start.x, drawingZone.end.x),
-              top: Math.min(drawingZone.start.y, drawingZone.end.y),
-              width: Math.abs(drawingZone.end.x - drawingZone.start.x),
-              height: Math.abs(drawingZone.end.y - drawingZone.start.y),
+              left: drawingPreview.x,
+              top: drawingPreview.y,
+              width: drawingPreview.width,
+              height: drawingPreview.height,
               border: `2px dashed ${token.colorPrimary}`,
               background: token.colorPrimaryBg,
               pointerEvents: 'none',
@@ -2807,6 +3605,7 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
         )}
 
         {scopedCustomCss && <style>{scopedCustomCss}</style>}
+        <BoardPartitionStatus boardId={board?.board_id} />
         <div
           ref={reactFlowWrapperRef}
           className={boardCssClass || undefined}
@@ -2830,6 +3629,11 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
               reactFlowInstanceRef.current = instance;
               setIsReactFlowReady(true);
             }}
+            onMoveEnd={
+              readOnly && board
+                ? (_event, viewport) => saveViewport(board.board_id, viewport)
+                : undefined
+            }
             nodeTypes={nodeTypes}
             snapToGrid={true}
             snapGrid={[20, 20]}
@@ -2838,7 +3642,7 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
             // The connection gate is global; each node carries its narrower
             // authorization (board.edit for structure, author/admin for
             // comments). Selection/focus remain available in read-only mode.
-            nodesDraggable={mutationGate.canMutate}
+            nodesDraggable={mutationGate.canMutate && !readOnly}
             nodesConnectable={false}
             elementsSelectable={true}
             elevateNodesOnSelect={false}
@@ -2860,195 +3664,200 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
             style={{ background: 'transparent' }}
           >
             {!canvasBackground && <Background />}
-            <Controls
-              position="top-left"
-              showZoom={false}
-              showFitView={false}
-              showInteractive={false}
-            >
-              {/* Zoom controls */}
-              <Tooltip title="Zoom In" placement="right" mouseEnterDelay={0.3}>
-                <span>
-                  <ControlButton
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      reactFlowInstanceRef.current?.zoomIn();
-                    }}
-                  >
-                    <PlusOutlined style={{ fontSize: '16px' }} />
-                  </ControlButton>
-                </span>
-              </Tooltip>
-              <Tooltip title="Zoom Out" placement="right" mouseEnterDelay={0.3}>
-                <span>
-                  <ControlButton
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      reactFlowInstanceRef.current?.zoomOut();
-                    }}
-                  >
-                    <MinusOutlined style={{ fontSize: '16px' }} />
-                  </ControlButton>
-                </span>
-              </Tooltip>
-              <Tooltip title="Fit View" placement="right" mouseEnterDelay={0.3}>
-                <span>
-                  <ControlButton
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      reactFlowInstanceRef.current?.fitView();
-                    }}
-                  >
-                    <ZoomInOutlined style={{ fontSize: '16px' }} />
-                  </ControlButton>
-                </span>
-              </Tooltip>
-              {/* Custom toolbox buttons */}
-              <Tooltip title="Select" placement="right" mouseEnterDelay={0.3}>
-                <span>
-                  <ControlButton
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setActiveTool('select');
-                    }}
-                    style={{
-                      borderLeft:
-                        activeTool === 'select'
-                          ? `${token.lineWidth * 3}px ${token.lineType} ${token.colorPrimary}`
-                          : 'none',
-                    }}
-                  >
-                    <SelectOutlined style={{ fontSize: '16px' }} />
-                  </ControlButton>
-                </span>
-              </Tooltip>
-              <Tooltip
-                title={canMutateBoard ? 'Add Zone' : (boardMutationMessage ?? 'Add Zone')}
-                placement="right"
-                mouseEnterDelay={0.3}
+            {/* View-only canvas: no edit controls or minimap, not even hidden (the minimap redraws on every pan). */}
+            {!readOnly && (
+              <Controls
+                position="top-left"
+                showZoom={false}
+                showFitView={false}
+                showInteractive={false}
               >
-                <span>
-                  <ControlButton
-                    aria-label="Add Zone"
-                    disabled={!canMutateBoard}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setActiveTool('zone');
-                    }}
-                    style={{
-                      borderLeft:
-                        activeTool === 'zone'
-                          ? `${token.lineWidth * 3}px ${token.lineType} ${token.colorPrimary}`
-                          : 'none',
-                      opacity: canMutateBoard ? 1 : 0.4,
-                      cursor: canMutateBoard ? 'pointer' : 'not-allowed',
-                    }}
-                  >
-                    <BorderOutlined style={{ fontSize: '16px' }} />
-                  </ControlButton>
-                </span>
-              </Tooltip>
-              <Tooltip
-                title={
-                  canMutateComments ? 'Add Comment' : (commentMutationMessage ?? 'Add Comment')
-                }
-                placement="right"
-                mouseEnterDelay={0.3}
-              >
-                <span>
-                  <ControlButton
-                    aria-label="Add Comment"
-                    disabled={!canMutateComments}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setActiveTool('comment');
-                    }}
-                    style={{
-                      borderLeft:
-                        activeTool === 'comment'
-                          ? `${token.lineWidth * 3}px ${token.lineType} ${token.colorPrimary}`
-                          : 'none',
-                      opacity: canMutateComments ? 1 : 0.4,
-                      cursor: canMutateComments ? 'pointer' : 'not-allowed',
-                    }}
-                  >
-                    <CommentOutlined style={{ fontSize: '16px' }} />
-                  </ControlButton>
-                </span>
-              </Tooltip>
-              <Tooltip
-                title={
-                  canMutateBoard
-                    ? 'Add Markdown Note — click canvas to place'
-                    : (boardMutationMessage ?? 'Add Markdown Note — click canvas to place')
-                }
-                placement="right"
-                mouseEnterDelay={0.3}
-              >
-                <span>
-                  <ControlButton
-                    aria-label="Add Markdown Note"
-                    disabled={!canMutateBoard}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setActiveTool('markdown');
-                    }}
-                    style={{
-                      borderLeft:
-                        activeTool === 'markdown'
-                          ? `${token.lineWidth * 3}px ${token.lineType} ${token.colorPrimary}`
-                          : 'none',
-                      opacity: canMutateBoard ? 1 : 0.4,
-                      cursor: canMutateBoard ? 'pointer' : 'not-allowed',
-                    }}
-                  >
-                    <FileMarkdownOutlined style={{ fontSize: '16px' }} />
-                  </ControlButton>
-                </span>
-              </Tooltip>
-              <Tooltip
-                title={
-                  canMutateBoard ? 'Eraser - Click to toggle' : (boardMutationMessage ?? 'Eraser')
-                }
-                placement="right"
-                mouseEnterDelay={0.3}
-              >
-                <span>
-                  <ControlButton
-                    aria-label="Eraser"
-                    disabled={!canMutateBoard}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setActiveTool(activeTool === 'eraser' ? 'select' : 'eraser');
-                    }}
-                    style={{
-                      borderLeft:
-                        activeTool === 'eraser' ? `3px solid ${token.colorError}` : 'none',
-                      color: activeTool === 'eraser' ? token.colorError : 'inherit',
-                      backgroundColor:
-                        activeTool === 'eraser' ? `${token.colorError}15` : 'transparent',
-                      opacity: canMutateBoard ? 1 : 0.4,
-                      cursor: canMutateBoard ? 'pointer' : 'not-allowed',
-                    }}
-                  >
-                    <DeleteOutlined style={{ fontSize: '16px' }} />
-                  </ControlButton>
-                </span>
-              </Tooltip>
-            </Controls>
-            <MiniMap
-              nodeColor={miniMapNodeColor}
-              onClick={handleMiniMapClick}
-              pannable
-              zoomable
-              style={{
-                backgroundColor: token.colorBgElevated,
-                border: `1px solid ${token.colorBorder}`,
-              }}
-              maskColor="rgba(0, 0, 0, 0.5)"
-              maskStrokeColor={token.colorPrimary}
-              maskStrokeWidth={2}
-            />
+                {/* Zoom controls */}
+                <Tooltip title="Zoom In" placement="right" mouseEnterDelay={0.3}>
+                  <span>
+                    <ControlButton
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        reactFlowInstanceRef.current?.zoomIn();
+                      }}
+                    >
+                      <PlusOutlined style={{ fontSize: '16px' }} />
+                    </ControlButton>
+                  </span>
+                </Tooltip>
+                <Tooltip title="Zoom Out" placement="right" mouseEnterDelay={0.3}>
+                  <span>
+                    <ControlButton
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        reactFlowInstanceRef.current?.zoomOut();
+                      }}
+                    >
+                      <MinusOutlined style={{ fontSize: '16px' }} />
+                    </ControlButton>
+                  </span>
+                </Tooltip>
+                <Tooltip title="Fit View" placement="right" mouseEnterDelay={0.3}>
+                  <span>
+                    <ControlButton
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        reactFlowInstanceRef.current?.fitView();
+                      }}
+                    >
+                      <ZoomInOutlined style={{ fontSize: '16px' }} />
+                    </ControlButton>
+                  </span>
+                </Tooltip>
+                {/* Custom toolbox buttons */}
+                <Tooltip title="Select" placement="right" mouseEnterDelay={0.3}>
+                  <span>
+                    <ControlButton
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setActiveTool('select');
+                      }}
+                      style={{
+                        borderLeft:
+                          activeTool === 'select'
+                            ? `${token.lineWidth * 3}px ${token.lineType} ${token.colorPrimary}`
+                            : 'none',
+                      }}
+                    >
+                      <SelectOutlined style={{ fontSize: '16px' }} />
+                    </ControlButton>
+                  </span>
+                </Tooltip>
+                <Tooltip
+                  title={canMutateBoard ? 'Add Zone' : (boardMutationMessage ?? 'Add Zone')}
+                  placement="right"
+                  mouseEnterDelay={0.3}
+                >
+                  <span>
+                    <ControlButton
+                      aria-label="Add Zone"
+                      disabled={!canMutateBoard}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setActiveTool('zone');
+                      }}
+                      style={{
+                        borderLeft:
+                          activeTool === 'zone'
+                            ? `${token.lineWidth * 3}px ${token.lineType} ${token.colorPrimary}`
+                            : 'none',
+                        opacity: canMutateBoard ? 1 : 0.4,
+                        cursor: canMutateBoard ? 'pointer' : 'not-allowed',
+                      }}
+                    >
+                      <BorderOutlined style={{ fontSize: '16px' }} />
+                    </ControlButton>
+                  </span>
+                </Tooltip>
+                <Tooltip
+                  title={
+                    canMutateComments ? 'Add Comment' : (commentMutationMessage ?? 'Add Comment')
+                  }
+                  placement="right"
+                  mouseEnterDelay={0.3}
+                >
+                  <span>
+                    <ControlButton
+                      aria-label="Add Comment"
+                      disabled={!canMutateComments}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setActiveTool('comment');
+                      }}
+                      style={{
+                        borderLeft:
+                          activeTool === 'comment'
+                            ? `${token.lineWidth * 3}px ${token.lineType} ${token.colorPrimary}`
+                            : 'none',
+                        opacity: canMutateComments ? 1 : 0.4,
+                        cursor: canMutateComments ? 'pointer' : 'not-allowed',
+                      }}
+                    >
+                      <CommentOutlined style={{ fontSize: '16px' }} />
+                    </ControlButton>
+                  </span>
+                </Tooltip>
+                <Tooltip
+                  title={
+                    canMutateBoard
+                      ? 'Add Markdown Note — click canvas to place'
+                      : (boardMutationMessage ?? 'Add Markdown Note — click canvas to place')
+                  }
+                  placement="right"
+                  mouseEnterDelay={0.3}
+                >
+                  <span>
+                    <ControlButton
+                      aria-label="Add Markdown Note"
+                      disabled={!canMutateBoard}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setActiveTool('markdown');
+                      }}
+                      style={{
+                        borderLeft:
+                          activeTool === 'markdown'
+                            ? `${token.lineWidth * 3}px ${token.lineType} ${token.colorPrimary}`
+                            : 'none',
+                        opacity: canMutateBoard ? 1 : 0.4,
+                        cursor: canMutateBoard ? 'pointer' : 'not-allowed',
+                      }}
+                    >
+                      <FileMarkdownOutlined style={{ fontSize: '16px' }} />
+                    </ControlButton>
+                  </span>
+                </Tooltip>
+                <Tooltip
+                  title={
+                    canMutateBoard ? 'Eraser - Click to toggle' : (boardMutationMessage ?? 'Eraser')
+                  }
+                  placement="right"
+                  mouseEnterDelay={0.3}
+                >
+                  <span>
+                    <ControlButton
+                      aria-label="Eraser"
+                      disabled={!canMutateBoard}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setActiveTool(activeTool === 'eraser' ? 'select' : 'eraser');
+                      }}
+                      style={{
+                        borderLeft:
+                          activeTool === 'eraser' ? `3px solid ${token.colorError}` : 'none',
+                        color: activeTool === 'eraser' ? token.colorError : 'inherit',
+                        backgroundColor:
+                          activeTool === 'eraser' ? `${token.colorError}15` : 'transparent',
+                        opacity: canMutateBoard ? 1 : 0.4,
+                        cursor: canMutateBoard ? 'pointer' : 'not-allowed',
+                      }}
+                    >
+                      <DeleteOutlined style={{ fontSize: '16px' }} />
+                    </ControlButton>
+                  </span>
+                </Tooltip>
+              </Controls>
+            )}
+            {!readOnly && (
+              <MiniMap
+                nodeColor={miniMapNodeColor}
+                onClick={handleMiniMapClick}
+                pannable
+                zoomable
+                style={{
+                  backgroundColor: token.colorBgElevated,
+                  border: `1px solid ${token.colorBorder}`,
+                }}
+                maskColor="rgba(0, 0, 0, 0.5)"
+                maskStrokeColor={token.colorPrimary}
+                maskStrokeWidth={2}
+              />
+            )}
             <RemoteCursorLayer
               client={client}
               boardId={(board?.board_id as BoardID | null) ?? null}
@@ -3126,17 +3935,43 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
           <Modal
             open={true}
             title={markdownModal.objectId ? 'Edit Markdown Note' : 'Add Markdown Note'}
-            onCancel={() => {
-              setMarkdownModal(null);
-              setMarkdownContent('');
-              setMarkdownWidth(500);
-              setActiveTool('select');
-            }}
+            onCancel={closeMarkdownModal}
             onOk={handleCreateMarkdownNote}
             okText={markdownModal.objectId ? 'Save' : 'Create'}
-            okButtonProps={{ disabled: !markdownContent.trim() || !canMutateBoard }}
+            okButtonProps={{
+              disabled: markdownModal.stale || !markdownContent.trim() || !canMutateBoard,
+            }}
             width={1000}
           >
+            {markdownModal.saveError && !markdownModal.stale && (
+              <ActionErrorNotice error={markdownModal.saveError} style={{ marginBottom: 16 }} />
+            )}
+            {markdownModal.stale && (
+              <Alert
+                type="warning"
+                showIcon
+                title={STALE_DRAFT_TITLE}
+                description={
+                  !markdownModal.objectId ||
+                  (markdownModal.createUnconfirmed && !board?.objects?.[markdownModal.objectId])
+                    ? 'This board reloaded while the note was open, so it was not created. Copy your draft to keep it, then add the note again.'
+                    : !board?.objects?.[markdownModal.objectId]
+                      ? 'This note no longer exists on the reloaded board, so your draft was not saved. Copy your draft to keep it.'
+                      : 'This board reloaded while the note was open, so your draft was not saved over it. Copy your draft to keep it, then reopen the note to edit the reloaded one.'
+                }
+                action={
+                  <Space orientation="vertical" size="small">
+                    <Button size="small" onClick={() => void copyDraft(markdownContent)}>
+                      Copy draft
+                    </Button>
+                    <Button size="small" type="text" onClick={closeMarkdownModal}>
+                      Discard
+                    </Button>
+                  </Space>
+                }
+                style={{ marginBottom: 16 }}
+              />
+            )}
             <div style={{ display: 'flex', flexDirection: 'column', gap: 16, marginBottom: 16 }}>
               {/* Width selector */}
               <div>
@@ -3199,6 +4034,50 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
           </Modal>
         )}
 
+        {/* Unsaved zone drafts whose zone left the canvas: copy or discard */}
+        {lostZoneDrafts.length > 0 && (
+          <Modal
+            open={true}
+            title="Zone changes not saved"
+            onCancel={() => setLostZoneDrafts([])}
+            footer={[
+              <Button
+                key="copy"
+                onClick={() =>
+                  void copyDraft(lostZoneDrafts.map((draft) => draft.text).join('\n\n'))
+                }
+              >
+                Copy draft
+              </Button>,
+              <Button key="discard" onClick={() => setLostZoneDrafts([])}>
+                Discard
+              </Button>,
+            ]}
+          >
+            {lostZoneDrafts.map((draft) => (
+              <div key={draft.key} style={{ marginBottom: 16 }}>
+                <Alert
+                  type="warning"
+                  showIcon
+                  title={
+                    board?.objects?.[draft.objectId]
+                      ? `Zone "${draft.zoneName}" was reloaded while you were editing it.`
+                      : `Zone "${draft.zoneName}" no longer exists.`
+                  }
+                  description="Your changes were not saved. Copy your draft to keep it."
+                  style={{ marginBottom: 8 }}
+                />
+                <Input.TextArea
+                  aria-label={`Unsaved draft for zone ${draft.zoneName}`}
+                  value={draft.text}
+                  readOnly
+                  autoSize={{ minRows: 2, maxRows: 10 }}
+                />
+              </div>
+            ))}
+          </Modal>
+        )}
+
         {/* Branch Zone Trigger Modal */}
         {branchTriggerModal && (
           <BranchZoneTriggerModal
@@ -3208,7 +4087,7 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
             branch={branches.find((branch) => branch.branch_id === branchTriggerModal.branchId)}
             board={board}
             availableAgents={availableAgents}
-            currentUser={currentUserId ? userById.get(currentUserId) || null : null}
+            currentUser={getSignedInUserRow(userById, currentUserId) ?? null}
             onExecute={handleExecuteBranchTrigger}
           />
         )}
@@ -3219,6 +4098,8 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
             open={cardModalOpen}
             card={selectedCard}
             board={board}
+            readOnlyReason={boardReady ? undefined : 'This board is still loading.'}
+            requireLoadedBoard
             zoneName={
               selectedCard
                 ? (() => {

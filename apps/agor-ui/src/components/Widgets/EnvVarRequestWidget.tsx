@@ -14,11 +14,9 @@
  *   - submitted        ✅ NAME saved (scope)
  *   - dismissed        ⊘ NAME dismissed
  *   - already_present  ✓ NAME already configured
- *
- * See `docs/internal/in-conversation-widgets-design-2026-05-19.md`.
  */
 
-import type { AgorClient, EnvVarScope, Message, WidgetMessageMetadata } from '@agor-live/client';
+import type { AgorClient, EnvVarScope, WidgetMessageMetadata } from '@agor-live/client';
 import {
   CheckCircleOutlined,
   LockOutlined,
@@ -27,9 +25,16 @@ import {
 } from '@ant-design/icons';
 import { Button, Card, Checkbox, Input, Select, Space, Typography, theme } from 'antd';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type ActionErrorCopy,
+  CLIENT_NOT_CONNECTED_ERROR,
+  describeActionError,
+} from '@/utils/connectionErrors';
 import { useThemedMessage } from '@/utils/message';
+import { ActionErrorNotice, CompactNotice } from '../CompactNotice';
 import { registerWidgetComponent, type WidgetComponentProps } from '../MessageBlock/WidgetBlock';
 import { Tag } from '../Tag';
+import { useWidgetReplay, WIDGET_ALREADY_ANSWERED_MESSAGE } from './widgetReplay';
 
 const { Text } = Typography;
 
@@ -90,6 +95,16 @@ function buildSubmittedSummaryText(input: {
   ].filter(Boolean);
   return parts.join('; ');
 }
+
+type LocalResolution =
+  | {
+      kind: 'submitted';
+      names: string[];
+      scope: EnvVarScope;
+      usedExisting?: string[];
+      submitted?: string[];
+    }
+  | { kind: 'dismissed'; names: string[] };
 
 interface VarRowProps {
   name: string;
@@ -192,14 +207,15 @@ const VarRow: React.FC<VarRowProps> = ({
 
 interface PendingFormProps {
   widgetId: string;
-  message: Message;
   params: EnvVarsParams;
   client: AgorClient | null;
+  viewerUserId?: string;
 }
 
-const PendingForm: React.FC<PendingFormProps> = ({ widgetId, message, params, client }) => {
+const PendingForm: React.FC<PendingFormProps> = ({ widgetId, params, client, viewerUserId }) => {
   const { token } = theme.useToken();
-  const { showSuccess, showError } = useThemedMessage();
+  const { showSuccess, showInfo } = useThemedMessage();
+  const classifyFailure = useWidgetReplay<LocalResolution>();
   const orderedNames = useMemo(() => orderedEnvVarNames(params.names), [params.names]);
   const [existingByName, setExistingByName] = useState<Record<string, EnvVarExistingStatus>>({});
 
@@ -216,40 +232,29 @@ const PendingForm: React.FC<PendingFormProps> = ({ widgetId, message, params, cl
   const [submitting, setSubmitting] = useState(false);
   const [dismissing, setDismissing] = useState(false);
   const [validationMessage, setValidationMessage] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<ActionErrorCopy | null>(null);
+  const [answeredElsewhere, setAnsweredElsewhere] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [useExisting, setUseExisting] = useState<Record<string, boolean>>(() => {
     const initial: Record<string, boolean> = {};
     for (const name of orderedNames) initial[name] = false;
     return initial;
   });
-  const [localResolution, setLocalResolution] = useState<
-    | {
-        kind: 'submitted';
-        names: string[];
-        scope: EnvVarScope;
-        usedExisting?: string[];
-        submitted?: string[];
-      }
-    | { kind: 'dismissed'; names: string[] }
-    | null
-  >(null);
+  const [localResolution, setLocalResolution] = useState<LocalResolution | null>(null);
   const resolvingRef = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
 
     const loadExisting = async () => {
-      if (!client) return;
-      const session = (await client.service('sessions').get(message.session_id)) as {
-        created_by?: string;
-      };
-      if (!session.created_by) return;
-      const creator = (await client.service('users').get(session.created_by)) as {
+      if (!client || !viewerUserId) return;
+      // The daemon resolves "use saved value" against the submitter, so offer the viewer's own.
+      const viewer = (await client.service('users').get(viewerUserId)) as {
         env_vars?: Record<string, EnvVarExistingStatus>;
       };
       const next: Record<string, EnvVarExistingStatus> = {};
       for (const name of orderedNames) {
-        const existing = creator.env_vars?.[name];
+        const existing = viewer.env_vars?.[name];
         if (existing?.set) next[name] = existing;
       }
       if (!cancelled) setExistingByName(next);
@@ -262,7 +267,7 @@ const PendingForm: React.FC<PendingFormProps> = ({ widgetId, message, params, cl
     return () => {
       cancelled = true;
     };
-  }, [client, message.session_id, orderedNames]);
+  }, [client, viewerUserId, orderedNames]);
 
   const allFilled = useMemo(
     () => orderedNames.every((name) => useExisting[name] || values[name]?.trim().length > 0),
@@ -277,7 +282,7 @@ const PendingForm: React.FC<PendingFormProps> = ({ widgetId, message, params, cl
   // on token expiry rather than a raw 401 surfacing as a save failure.
   const post = async (path: 'submit' | 'dismiss', body: unknown) => {
     if (!client) {
-      throw new Error('No client available — refresh and try again');
+      throw new Error(CLIENT_NOT_CONNECTED_ERROR);
     }
     return client.service(`widgets/${encodeURIComponent(widgetId)}/${path}`).create(body ?? {});
   };
@@ -293,6 +298,27 @@ const PendingForm: React.FC<PendingFormProps> = ({ widgetId, message, params, cl
     return out;
   };
 
+  /** Handles a failure the server reports as already answered; returns false for a real failure. */
+  const resolveFailure = (
+    action: 'submit' | 'dismiss',
+    resolution: LocalResolution,
+    err: unknown
+  ): boolean => {
+    const outcome = classifyFailure(action, resolution, err);
+    if (outcome.kind === 'failed') return false;
+    if (outcome.kind === 'answered') {
+      resolvingRef.current = true;
+      setAnsweredElsewhere(true);
+      return true;
+    }
+    resolvingRef.current = true;
+    setLocalResolution(outcome.resolution);
+    if (outcome.resolution.kind === 'submitted') {
+      showInfo(buildSubmittedSummaryText(outcome.resolution));
+    }
+    return true;
+  };
+
   const handleSubmit = async () => {
     if (resolvingRef.current || localResolution) return;
     if (!allFilled) {
@@ -305,6 +331,7 @@ const PendingForm: React.FC<PendingFormProps> = ({ widgetId, message, params, cl
     resolvingRef.current = true;
     setSubmitting(true);
     setValidationMessage(null);
+    setActionError(null);
     setFieldErrors({});
     const useExistingNames = orderedNames.filter((name) => useExisting[name]);
     const valueNames = orderedNames.filter((name) => !useExisting[name]);
@@ -313,28 +340,23 @@ const PendingForm: React.FC<PendingFormProps> = ({ widgetId, message, params, cl
       use_existing: useExistingNames,
       scope,
     };
+    const resolution: LocalResolution = {
+      kind: 'submitted',
+      names: orderedNames,
+      scope,
+      submitted: valueNames,
+      usedExisting: useExistingNames,
+    };
     try {
       await post('submit', submitBody);
-      setLocalResolution({
-        kind: 'submitted',
-        names: orderedNames,
-        scope,
-        submitted: valueNames,
-        usedExisting: useExistingNames,
-      });
-      showSuccess(
-        buildSubmittedSummaryText({
-          submitted: valueNames,
-          usedExisting: useExistingNames,
-          scope,
-        })
-      );
+      setLocalResolution(resolution);
+      showSuccess(buildSubmittedSummaryText(resolution));
     } catch (err) {
       resolvingRef.current = false;
-      const message = `Save failed: ${err instanceof Error ? err.message : String(err)}`;
-      setFieldErrors(extractFieldErrors(err));
-      setValidationMessage(`${message}. Check the requested names and try again.`);
-      showError(message);
+      if (!resolveFailure('submit', resolution, err)) {
+        setFieldErrors(extractFieldErrors(err));
+        setActionError(describeActionError('save the variables', err, { idempotent: true }));
+      }
     } finally {
       setSubmitting(false);
     }
@@ -345,15 +367,17 @@ const PendingForm: React.FC<PendingFormProps> = ({ widgetId, message, params, cl
     resolvingRef.current = true;
     setDismissing(true);
     setValidationMessage(null);
+    setActionError(null);
     setFieldErrors({});
+    const resolution: LocalResolution = { kind: 'dismissed', names: orderedNames };
     try {
       await post('dismiss', {});
-      setLocalResolution({ kind: 'dismissed', names: orderedNames });
+      setLocalResolution(resolution);
     } catch (err) {
       resolvingRef.current = false;
-      const message = `Dismiss failed: ${err instanceof Error ? err.message : String(err)}`;
-      setValidationMessage(`${message}. Try again.`);
-      showError(message);
+      if (!resolveFailure('dismiss', resolution, err)) {
+        setActionError(describeActionError('dismiss this request', err, { idempotent: true }));
+      }
     } finally {
       setDismissing(false);
     }
@@ -432,7 +456,11 @@ const PendingForm: React.FC<PendingFormProps> = ({ widgetId, message, params, cl
           />
         ))}
 
-        {validationMessage ? (
+        {answeredElsewhere ? (
+          <CompactNotice type="neutral" role="status" message={WIDGET_ALREADY_ANSWERED_MESSAGE} />
+        ) : actionError ? (
+          <ActionErrorNotice error={actionError} />
+        ) : validationMessage ? (
           <Text type="danger" style={{ fontSize: token.fontSizeSM }}>
             {validationMessage}
           </Text>
@@ -460,7 +488,12 @@ const PendingForm: React.FC<PendingFormProps> = ({ widgetId, message, params, cl
             />
           </Space>
           <Space size="small">
-            <Button size="small" onClick={handleDismiss} loading={dismissing} disabled={submitting}>
+            <Button
+              size="small"
+              onClick={handleDismiss}
+              loading={dismissing}
+              disabled={submitting || answeredElsewhere}
+            >
               Dismiss
             </Button>
             <Button
@@ -468,7 +501,7 @@ const PendingForm: React.FC<PendingFormProps> = ({ widgetId, message, params, cl
               type="primary"
               onClick={handleSubmit}
               loading={submitting}
-              disabled={!allFilled || dismissing}
+              disabled={!allFilled || dismissing || answeredElsewhere}
             >
               Save
             </Button>
@@ -566,9 +599,9 @@ const AlreadyPresentSummary: React.FC<{ widget: WidgetMessageMetadata }> = ({ wi
 };
 
 export const EnvVarRequestWidget: React.FC<WidgetComponentProps> = ({
-  message,
   widget,
   client,
+  viewerUserId,
 }) => {
   const params = readParams(widget);
   const widgetId = widget.widget_id as unknown as string;
@@ -581,7 +614,14 @@ export const EnvVarRequestWidget: React.FC<WidgetComponentProps> = ({
     case 'already_present':
       return <AlreadyPresentSummary widget={widget} />;
     default:
-      return <PendingForm widgetId={widgetId} message={message} params={params} client={client} />;
+      return (
+        <PendingForm
+          widgetId={widgetId}
+          params={params}
+          client={client}
+          viewerUserId={viewerUserId}
+        />
+      );
   }
 };
 

@@ -7,7 +7,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
 import fs from 'node:fs/promises';
-import { createRequire } from 'node:module';
+import { isIP } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import * as yaml from 'js-yaml';
@@ -37,11 +37,12 @@ import {
   assertValidRawExternalLaunchConfig,
   resolveEffectiveExternalLaunchConfig,
 } from './external-launch';
-import { assertValidMultiTenancyConfig } from './multitenancy';
+import { assertValidMultiTenancyConfig, resolveMultiTenancyConfig } from './multitenancy';
 import { AgorPasswordPolicyProfile } from './password-policy';
 import { isPlainConfigRecord } from './plain-record';
 import {
   type AgorApmSettings,
+  AgorAvatarAuthority,
   type AgorConfig,
   AgorExternalIdentityProvider,
   AgorExternalIdentityProvisioning,
@@ -57,9 +58,6 @@ import {
   type UnixUserMode,
   type UnknownJson,
 } from './types';
-
-// Set only by the core artifact build; source execution uses ESM imports.
-declare const __AGOR_CORE_CJS__: boolean;
 
 export const RETIRED_CONFIG_KEYS = {
   daemon: ['allowAnonymous', 'requireAuth'],
@@ -170,7 +168,7 @@ function configLoadError(configPath: string, error: unknown): Error {
       `${configPath} is masked by Agor's executor sandbox and is intentionally out of reach. ` +
         'Code inside the sandbox must not read the daemon config — it receives configuration ' +
         'via payload.resolvedConfig and DAEMON_URL. Run this on the daemon host instead. ' +
-        `See context/explorations/executor-sandboxing.md. (underlying error: ${detail})`
+        `See https://agor.live/guide/multiplayer-unix-isolation. (underlying error: ${detail})`
     );
   }
   return new Error(`Failed to load config: ${detail}`);
@@ -407,6 +405,82 @@ function parseOptionalPortEnvironmentValue(
   return port;
 }
 
+function parseOptionalBoundedIntegerEnvironmentValue(
+  value: string | undefined,
+  name: string,
+  min: number,
+  max: number
+): number | undefined {
+  if (value === undefined || value === '') return undefined;
+  const parsed = /^\d+$/.test(value) ? Number(value) : Number.NaN;
+  if (!Number.isSafeInteger(parsed) || parsed < min || parsed > max) {
+    throw new Error(`Config error: ${name} must be an integer between ${min} and ${max}`);
+  }
+  return parsed;
+}
+
+/** Default browser refresh-token lifetime (30 days) when `daemon.refresh_token_ttl_seconds` is unset. */
+export const DEFAULT_REFRESH_TOKEN_TTL_SECONDS = 2_592_000;
+// Lower bound keeps the refresh token longer than the 15-minute access token;
+// upper bound stops a typo (an extra zero) from issuing year-long tokens.
+const MIN_REFRESH_TOKEN_TTL_SECONDS = 3_600;
+const MAX_REFRESH_TOKEN_TTL_SECONDS = 7_776_000;
+
+function assertValidRefreshTokenTtlSeconds(value: unknown): void {
+  if (
+    value !== undefined &&
+    (!Number.isSafeInteger(value) ||
+      (value as number) < MIN_REFRESH_TOKEN_TTL_SECONDS ||
+      (value as number) > MAX_REFRESH_TOKEN_TTL_SECONDS)
+  ) {
+    throw new Error(
+      `Config error: daemon.refresh_token_ttl_seconds must be an integer between ${MIN_REFRESH_TOKEN_TTL_SECONDS} and ${MAX_REFRESH_TOKEN_TTL_SECONDS}`
+    );
+  }
+}
+
+/** Default absolute launched-session lifetime (30 days) when `daemon.session_max_lifetime_seconds` is unset. */
+export const DEFAULT_SESSION_MAX_LIFETIME_SECONDS = 2_592_000;
+const MIN_SESSION_MAX_LIFETIME_SECONDS = 3_600;
+const MAX_SESSION_MAX_LIFETIME_SECONDS = 7_776_000;
+
+function assertValidSessionMaxLifetimeSeconds(value: unknown): void {
+  if (
+    value !== undefined &&
+    (!Number.isSafeInteger(value) ||
+      (value as number) < MIN_SESSION_MAX_LIFETIME_SECONDS ||
+      (value as number) > MAX_SESSION_MAX_LIFETIME_SECONDS)
+  ) {
+    throw new Error(
+      `Config error: daemon.session_max_lifetime_seconds must be an integer between ${MIN_SESSION_MAX_LIFETIME_SECONDS} and ${MAX_SESSION_MAX_LIFETIME_SECONDS}`
+    );
+  }
+}
+
+/**
+ * Absolute lifetime in seconds of a session signed in through external launch,
+ * counted from the launch. Refresh and JWT re-authentication never extend one past it.
+ * Unset, it is 30 days or the configured refresh lifetime, whichever is longer.
+ */
+export function resolveSessionMaxLifetimeSeconds(config: AgorConfig): number {
+  const value = config.daemon?.session_max_lifetime_seconds;
+  assertValidSessionMaxLifetimeSeconds(value);
+  return (
+    value ?? Math.max(DEFAULT_SESSION_MAX_LIFETIME_SECONDS, resolveRefreshTokenTtlSeconds(config))
+  );
+}
+
+/**
+ * Browser refresh-token lifetime in seconds for an effective (env-resolved)
+ * config. The single source for every refresh-token issuer. Re-checks bounds so
+ * a config that skipped load-time validation still fails closed.
+ */
+export function resolveRefreshTokenTtlSeconds(config: AgorConfig): number {
+  const value = config.daemon?.refresh_token_ttl_seconds;
+  assertValidRefreshTokenTtlSeconds(value);
+  return value ?? DEFAULT_REFRESH_TOKEN_TTL_SECONDS;
+}
+
 function parseOptionalSdkHomeModeEnvironmentValue(
   value: string | undefined
 ): 'inherit' | 'per_branch' | undefined {
@@ -459,6 +533,97 @@ function assertBranchRbacNotDisabled(config: AgorConfig): void {
     throw new Error(
       'Config error: execution.branch_rbac: false is no longer supported; board and branch RBAC is always enabled. Remove the key (recommended) or set it to true temporarily.'
     );
+  }
+}
+
+const PRIVATE_OUTBOUND_MAX_DESTINATIONS = 64;
+const PRIVATE_OUTBOUND_MAX_CIDRS = 8;
+/** Parent ranges a pinned destination CIDR must sit wholly inside. */
+const PRIVATE_OUTBOUND_PARENT_RANGES = [
+  ['10.0.0.0', 8],
+  ['172.16.0.0', 12],
+  ['192.168.0.0', 16],
+  ['100.64.0.0', 10],
+] as const;
+const DNS_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+function ipv4ToUint32(address: string): number {
+  return address.split('.').reduce((value, octet) => value * 256 + Number(octet), 0);
+}
+
+function isContainedPrivateIpv4Cidr(cidr: string): boolean {
+  const match = /^(\d{1,3}(?:\.\d{1,3}){3})\/(\d{1,2})$/.exec(cidr);
+  if (!match || isIP(match[1] ?? '') !== 4) return false;
+  const prefix = Number(match[2]);
+  if (prefix > 32) return false;
+  const size = 2 ** (32 - prefix);
+  const start = ipv4ToUint32(match[1] ?? '');
+  // Reject host bits so the written range is exactly the enforced range.
+  if (start % size !== 0) return false;
+  const end = start + size - 1;
+  return PRIVATE_OUTBOUND_PARENT_RANGES.some(([network, parentPrefix]) => {
+    const parentStart = ipv4ToUint32(network);
+    const parentEnd = parentStart + 2 ** (32 - parentPrefix) - 1;
+    return start >= parentStart && end <= parentEnd;
+  });
+}
+
+/**
+ * `security.private_outbound_destinations` widens the daemon's SSRF guard, so
+ * every entry is validated strictly and startup fails closed on any mistake.
+ */
+function validatePrivateOutboundDestinations(value: unknown): void {
+  if (value === undefined) return;
+  const basePath = 'security.private_outbound_destinations';
+  if (!Array.isArray(value) || value.length > PRIVATE_OUTBOUND_MAX_DESTINATIONS) {
+    throw new Error(
+      `Config error: ${basePath} must be an array of at most ${PRIVATE_OUTBOUND_MAX_DESTINATIONS} entries`
+    );
+  }
+  const seenHosts = new Set<string>();
+  for (const [index, entry] of value.entries()) {
+    const entryPath = `${basePath}[${index}]`;
+    requirePlainConfigRecord(entry, entryPath);
+    const record = entry as Record<string, unknown>;
+    const unknownKeys = Object.keys(record).filter((key) => key !== 'host' && key !== 'cidrs');
+    if (unknownKeys.length > 0) {
+      throw new Error(
+        `Config error: ${entryPath} has unrecognized key(s): ${unknownKeys.join(', ')}`
+      );
+    }
+    const { host, cidrs } = record;
+    const labels = typeof host === 'string' ? host.split('.') : [];
+    if (
+      typeof host !== 'string' ||
+      host.length > 253 ||
+      labels.length < 2 ||
+      !labels.every((label) => DNS_LABEL.test(label)) ||
+      isIP(host) !== 0 ||
+      host === 'localhost' ||
+      host.endsWith('.localhost') ||
+      host.endsWith('.local') ||
+      host === 'metadata.google.internal'
+    ) {
+      throw new Error(
+        `Config error: ${entryPath}.host must be a lowercase DNS name with at least two labels (not an IP address, localhost, *.local, or a metadata host)`
+      );
+    }
+    if (seenHosts.has(host)) {
+      throw new Error(`Config error: ${entryPath}.host '${host}' is listed more than once`);
+    }
+    seenHosts.add(host);
+    if (!Array.isArray(cidrs) || cidrs.length < 1 || cidrs.length > PRIVATE_OUTBOUND_MAX_CIDRS) {
+      throw new Error(
+        `Config error: ${entryPath}.cidrs must be an array of 1 to ${PRIVATE_OUTBOUND_MAX_CIDRS} IPv4 CIDRs`
+      );
+    }
+    for (const [cidrIndex, cidr] of cidrs.entries()) {
+      if (typeof cidr !== 'string' || !isContainedPrivateIpv4Cidr(cidr)) {
+        throw new Error(
+          `Config error: ${entryPath}.cidrs[${cidrIndex}] must be an IPv4 network/prefix inside 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, or 100.64.0.0/10 (received ${JSON.stringify(cidr)})`
+        );
+      }
+    }
   }
 }
 
@@ -549,6 +714,7 @@ function validateConfig(config: AgorConfig): void {
     'ui',
     'database',
     'external_launch',
+    'mcp_oauth_relay',
     'identity',
     'execution',
     'security',
@@ -590,12 +756,24 @@ function validateConfig(config: AgorConfig): void {
     }
   };
   const legacyConfig = config as LegacyConfig;
-  only(config.agentic_tools, 'agentic_tools', ['installed', 'claude_subscription_oauth']);
+  only(config.agentic_tools, 'agentic_tools', [
+    'installed',
+    'claude_subscription_oauth',
+    'opencode_hosted_native_state',
+  ]);
   if (
     config.agentic_tools?.claude_subscription_oauth !== undefined &&
     typeof config.agentic_tools.claude_subscription_oauth !== 'boolean'
   ) {
     throw new Error('Config error: agentic_tools.claude_subscription_oauth must be a boolean');
+  }
+  if (
+    config.agentic_tools?.opencode_hosted_native_state !== undefined &&
+    !['checkpointed', 'disabled'].includes(config.agentic_tools.opencode_hosted_native_state)
+  ) {
+    throw new Error(
+      "Config error: agentic_tools.opencode_hosted_native_state must be 'checkpointed' or 'disabled'"
+    );
   }
   if (config.agentic_tools?.installed !== undefined) {
     if (!Array.isArray(config.agentic_tools.installed)) {
@@ -715,17 +893,31 @@ function validateConfig(config: AgorConfig): void {
     'mcpToolSearch',
     'instanceLabel',
     'instanceDescription',
+    'externalAppLink',
+    'externalAppLabel',
     'impersonation_token_expiry_ms',
+    'refresh_token_ttl_seconds',
+    'session_max_lifetime_seconds',
     'cors_allow_sandpack',
     'cors_origins',
     'trust_proxy_hops',
+    'websocket_compression',
     ...RETIRED_CONFIG_KEYS.daemon,
   ]);
+  if (
+    config.daemon?.websocket_compression !== undefined &&
+    typeof config.daemon.websocket_compression !== 'boolean'
+  ) {
+    throw new Error('Config error: daemon.websocket_compression must be a boolean');
+  }
+  assertValidRefreshTokenTtlSeconds(config.daemon?.refresh_token_ttl_seconds);
+  assertValidSessionMaxLifetimeSeconds(config.daemon?.session_max_lifetime_seconds);
   only(config.ui, 'ui', ['base_url', 'port', 'host']);
   only(config.uploads, 'uploads', ['location', 'max_age_days', 'max_file_size_mb']);
   only(config.external_launch, 'external_launch', [
     'enabled',
     'exchange_url',
+    'session_revalidation_url',
     'issuer',
     'audience',
     'instance_id',
@@ -746,8 +938,10 @@ function validateConfig(config: AgorConfig): void {
     'return_host_param',
   ]);
   assertValidRawExternalLaunchConfig(config.external_launch);
+  only(config.mcp_oauth_relay, 'mcp_oauth_relay', ['callback_origin']);
   only(config.identity, 'identity', [
     'user_lifecycle',
+    'avatar_authority',
     'role_authority',
     'local_auth',
     'password_policy',
@@ -759,6 +953,12 @@ function validateConfig(config: AgorConfig): void {
     !Object.values(AgorUserLifecycleAuthority).includes(config.identity.user_lifecycle)
   ) {
     throw new Error('Config error: identity.user_lifecycle must be internal or external');
+  }
+  if (
+    config.identity?.avatar_authority !== undefined &&
+    !Object.values(AgorAvatarAuthority).includes(config.identity.avatar_authority)
+  ) {
+    throw new Error('Config error: identity.avatar_authority must be internal or external');
   }
   if (
     config.identity?.role_authority !== undefined &&
@@ -856,6 +1056,8 @@ function validateConfig(config: AgorConfig): void {
     'daemon_writes_user_message',
     'permission_timeout_ms',
     'executor_command_template',
+    'executor_cleanup_command_template',
+    'executor_cleanup_timeout_ms',
     'executor_storage',
     'delegated_branch_deletion',
     'executor_command_nonzero_may_have_dispatched',
@@ -1003,7 +1205,13 @@ function validateConfig(config: AgorConfig): void {
   ) {
     throw new Error('Config error: execution.branch_storage.borrow_base_objects must be a boolean');
   }
-  only(config.security, 'security', ['csp', 'cors', 'git_config_parameters']);
+  only(config.security, 'security', [
+    'csp',
+    'cors',
+    'git_config_parameters',
+    'private_outbound_destinations',
+  ]);
+  validatePrivateOutboundDestinations(config.security?.private_outbound_destinations);
   only(config.security?.csp, 'security.csp', [
     'extras',
     'override',
@@ -1519,6 +1727,22 @@ export function resolveEffectiveConfig(
     'AGOR_STATSD_ENABLED'
   );
   const statsdPort = parseOptionalPortEnvironmentValue(env.AGOR_STATSD_PORT, 'AGOR_STATSD_PORT');
+  const websocketCompression = parseOptionalBooleanEnvironmentValue(
+    env.AGOR_WEBSOCKET_COMPRESSION,
+    'AGOR_WEBSOCKET_COMPRESSION'
+  );
+  const refreshTokenTtlSeconds = parseOptionalBoundedIntegerEnvironmentValue(
+    env.AGOR_REFRESH_TOKEN_TTL_SECONDS,
+    'AGOR_REFRESH_TOKEN_TTL_SECONDS',
+    MIN_REFRESH_TOKEN_TTL_SECONDS,
+    MAX_REFRESH_TOKEN_TTL_SECONDS
+  );
+  const sessionMaxLifetimeSeconds = parseOptionalBoundedIntegerEnvironmentValue(
+    env.AGOR_SESSION_MAX_LIFETIME_SECONDS,
+    'AGOR_SESSION_MAX_LIFETIME_SECONDS',
+    MIN_SESSION_MAX_LIFETIME_SECONDS,
+    MAX_SESSION_MAX_LIFETIME_SECONDS
+  );
   const apmTraceServices = parseOptionalApmTraceDepthEnvironmentValue(env.AGOR_APM_TRACE_SERVICES);
   const externalLaunch = resolveEffectiveExternalLaunchConfig(config.external_launch, env);
 
@@ -1597,6 +1821,17 @@ export function resolveEffectiveConfig(
       ...(env.AGOR_JWT_SECRET ? { jwtSecret: env.AGOR_JWT_SECRET } : {}),
       ...(env.AGOR_MASTER_SECRET ? { masterSecret: env.AGOR_MASTER_SECRET } : {}),
       ...(env.INSTANCE_LABEL ? { instanceLabel: env.INSTANCE_LABEL } : {}),
+      ...(env.EXTERNAL_APP_LINK ? { externalAppLink: env.EXTERNAL_APP_LINK } : {}),
+      ...(env.EXTERNAL_APP_LABEL ? { externalAppLabel: env.EXTERNAL_APP_LABEL } : {}),
+      ...(websocketCompression !== undefined
+        ? { websocket_compression: websocketCompression }
+        : {}),
+      ...(refreshTokenTtlSeconds !== undefined
+        ? { refresh_token_ttl_seconds: refreshTokenTtlSeconds }
+        : {}),
+      ...(sessionMaxLifetimeSeconds !== undefined
+        ? { session_max_lifetime_seconds: sessionMaxLifetimeSeconds }
+        : {}),
     },
     ui: { ...defaults.ui, ...config.ui },
     deployment: {
@@ -1613,6 +1848,7 @@ export function resolveEffectiveConfig(
     },
     identity: { ...defaults.identity, ...config.identity },
     ...(externalLaunch ? { external_launch: externalLaunch } : {}),
+    ...(config.mcp_oauth_relay ? { mcp_oauth_relay: { ...config.mcp_oauth_relay } } : {}),
     execution: {
       ...defaults.execution,
       ...config.execution,
@@ -1684,6 +1920,24 @@ export function assertValidEffectiveExecutionConfig(config: AgorConfig): void {
 
   if (!execution) return;
 
+  if (
+    execution.executor_cleanup_command_template !== undefined &&
+    (typeof execution.executor_cleanup_command_template !== 'string' ||
+      !execution.executor_cleanup_command_template.trim() ||
+      !execution.executor_command_template)
+  ) {
+    throw new Error(
+      'execution.executor_cleanup_command_template requires a nonempty command and executor_command_template'
+    );
+  }
+  if (
+    execution.executor_cleanup_timeout_ms !== undefined &&
+    (!Number.isInteger(execution.executor_cleanup_timeout_ms) ||
+      execution.executor_cleanup_timeout_ms < 1000 ||
+      execution.executor_cleanup_timeout_ms > 120000)
+  ) {
+    throw new Error('execution.executor_cleanup_timeout_ms must be an integer from 1000 to 120000');
+  }
   const response = resolveExecutorResponseConfig(execution.executor_response);
 
   // Enforced here, NOT in the raw config.yaml parse: one shared config.yaml
@@ -1947,17 +2201,28 @@ function resolveBaseUrl(
  * Distinct from {@link getDaemonUrl}, which uses `DAEMON_URL` for internal
  * backend-to-backend communication.
  *
- * Resolution order:
+ * Hosted (`required_from_auth`): delegates to {@link getBaseUrl}, i.e. the
+ * current trusted tenant's durable public origin, or `''` before its first
+ * verified launch. The API is tenant-scoped there — personal API keys resolve
+ * to a tenant by request Host — so a cell-wide origin would point a workspace
+ * at another workspace's API. `db` is required for the same reason as on
+ * {@link getBaseUrl}: no caller can forget the tenant read.
+ *
+ * Static/local resolution order (the handle is untouched):
  * 1. AGOR_BASE_URL environment variable (highest priority)
  * 2. daemon.base_url from config.yaml
  * 3. ui.base_url from legacy one-origin configs
  * 4. Default daemon host and port
  */
-export async function getDaemonBaseUrl(): Promise<string> {
+export async function getDaemonBaseUrl(db: Database): Promise<string> {
+  const config = await loadConfig();
+  if (config.multi_tenancy?.mode === 'required_from_auth') {
+    return getBaseUrl(db);
+  }
   if (process.env.AGOR_BASE_URL) {
     return validateBaseUrl(process.env.AGOR_BASE_URL);
   }
-  return resolveBaseUrl(await loadConfig(), 'daemon');
+  return resolveBaseUrl(config, 'daemon');
 }
 
 /**
@@ -1998,12 +2263,7 @@ export async function getBaseUrl(db: Database): Promise<string> {
   if (config.multi_tenancy?.mode === 'required_from_auth') {
     // Use the canonical DB entrypoint: separately bundled config/DB artifacts
     // must not create separate AsyncLocalStorage instances for tenant identity.
-    // Native import() in CJS would select the ESM DB and lose the CJS caller's
-    // scope. Keep loading lazy, but select the matching package export format.
-    const { getTenantPublicBaseUrl } =
-      typeof __AGOR_CORE_CJS__ !== 'undefined' && __AGOR_CORE_CJS__
-        ? (createRequire(import.meta.url)('@agor/core/db') as typeof import('@agor/core/db'))
-        : await import('@agor/core/db');
+    const { getTenantPublicBaseUrl } = await import('@agor/core/db');
     return getTenantPublicBaseUrl(db);
   }
   if (process.env.AGOR_BASE_URL) {
@@ -2149,6 +2409,42 @@ export function unixUserModeRequiresExecutionHomeKey(
 }
 
 /**
+ * Whether outbound managed-environment **static** health probes must be
+ * restricted to public destinations.
+ *
+ * A branch's `health_check_url` is attacker-controllable configuration that the
+ * daemon probes from its own network position. On any isolated, multi-tenant, or
+ * HA deployment — `sandbox`/`delegated` execution, `required_from_auth` tenancy,
+ * or `deployment.mode: ha` — probing a loopback/private/metadata address lets a
+ * caller drive the shared daemon into internal services (an SSRF / port-scan
+ * oracle), so health egress is public-only and DNS-pinned there. HA is multi-pod
+ * shared infrastructure by definition, so its authenticated `/branches/:id/health`
+ * probe is treated the same as the automatic distributed monitor (already
+ * pinned), even under `simple`/static tenancy.
+ *
+ * Private destinations stay allowed ONLY on a genuinely trusted-local install:
+ * `simple` execution mode, static tenancy, and non-HA. There the daemon and a
+ * branch's dev server share a host, probing a loopback/private address is the
+ * documented, legitimate use (see the environment-configuration guide's
+ * `health: http://localhost:.../health` example), and no tenant boundary exists
+ * for an SSRF to cross.
+ *
+ * Dynamic (provider-reported) health and the HA distributed health monitor are
+ * always public-only regardless of this flag. Deployment-mode precedence matches
+ * {@link resolveDeploymentConfig} (env then config); any HA signal fails closed.
+ */
+export function enforcesPublicHealthEgress(
+  config: AgorConfig = loadConfigSync(),
+  env: NodeJS.ProcessEnv = process.env
+): boolean {
+  const { unixUserMode } = resolveExecutionSecurityMode(config);
+  const multiTenant = resolveMultiTenancyConfig(config).mode === 'required_from_auth';
+  const haDeployment =
+    (env.AGOR_DEPLOYMENT_MODE ?? config.deployment?.mode ?? 'standalone') === 'ha';
+  return unixUserMode !== 'simple' || multiTenant || haDeployment;
+}
+
+/**
  * Resolve `execution.branch_storage` with defaults applied.
  *
  * Default posture (v0.20+): both storage modes are enabled out of the box so
@@ -2245,7 +2541,6 @@ export function ensureBranchCloneDepthAllowed(
 //   2. paths.data_home in config.yaml
 //   3. AGOR_HOME (backward compatible default)
 //
-// @see context/explorations/executor-expansion.md
 // =============================================================================
 
 /**
@@ -2390,7 +2685,75 @@ export function getBranchesDir(tenantId?: string): string {
  * @returns Absolute path to the branch
  */
 export function getBranchPath(repoSlug: string, branchName: string, tenantId?: string): string {
+  assertSafeWorkspaceSegments(repoSlug, 'Repository slug');
+  assertSafeWorkspaceSegments(branchName, 'Branch name');
   return path.join(getBranchesDir(tenantId), repoSlug, branchName);
+}
+
+/**
+ * Reject a relative path component sequence that could leave its parent once
+ * joined: absolute values, backslashes, NULs, and empty, `.` or `..` segments.
+ */
+export function assertSafeWorkspaceSegments(value: string, label: string): void {
+  if (
+    typeof value !== 'string' ||
+    !value ||
+    value.startsWith('/') ||
+    value.includes('\\') ||
+    value.includes('\0') ||
+    value.split('/').some((segment) => !segment || segment === '.' || segment === '..')
+  ) {
+    throw new Error(`${label} ${JSON.stringify(value)} is not a valid workspace path segment`);
+  }
+}
+
+/**
+ * Pure containment rule for a stored branch path: an absolute, normalized
+ * directory at least `<repoSlug>/<branchName>` deep below `branchesRoot`.
+ */
+export function isManagedBranchPath(branchPath: unknown, branchesRoot: string): boolean {
+  if (typeof branchPath !== 'string' || !path.isAbsolute(branchPath)) return false;
+  if (
+    branchPath.includes('\0') ||
+    branchPath.endsWith(path.sep) ||
+    path.normalize(branchPath) !== branchPath
+  )
+    return false;
+  const relative = path.relative(path.resolve(branchesRoot), branchPath);
+  if (!relative || path.isAbsolute(relative)) return false;
+  const segments = relative.split(path.sep);
+  // `<org>/<repo>/<branch...>`: a repo directory holds every branch of that repo.
+  return segments.length >= 3 && segments.every((segment) => segment && segment !== '..');
+}
+
+/**
+ * The pre-`data_home` branches location. The documented local-to-containerized
+ * migration leaves it as a symlink to the new root, so older rows still name it.
+ */
+export function getLegacyBranchesDir(): string {
+  return path.join(getAgorHome(), 'worktrees');
+}
+
+/**
+ * Every stored spelling of one workspace: `branchPath` under the tenant root
+ * and under the legacy alias. Overlap checks compare strings, so they must try
+ * both; an alias that does not resolve to the root only over-refuses.
+ */
+export function branchPathSpellings(branchPath: string, tenantId?: string): string[] {
+  const roots = [getLegacyBranchesDir()];
+  try {
+    roots.unshift(getBranchesDir(tenantId));
+  } catch {
+    // Filesystem isolation without a tenant derives no root; sinks refuse such rows.
+  }
+  const spellings = new Set([branchPath]);
+  for (const root of roots) {
+    const relative = path.relative(root, branchPath);
+    if (!relative || relative === '..' || relative.startsWith(`..${path.sep}`)) continue;
+    if (path.isAbsolute(relative)) continue;
+    for (const other of roots) spellings.add(path.join(other, relative));
+  }
+  return [...spellings];
 }
 
 /**

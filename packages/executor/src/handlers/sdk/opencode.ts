@@ -6,12 +6,16 @@
  */
 
 import {
+  isOpenCodeManagedExecutorContext,
   OPENCODE_MODEL_CONFIG_PAIR_ERROR,
   parseOpenCodeExecutorContext,
 } from '@agor/agentic-tool-opencode';
 import {
+  discardOpenCodeScratch,
   isOpenCodeCleanupUnverifiedError,
+  type OpenCodePermissionRejection,
   OpenCodeTool,
+  openCodePartialMessage,
 } from '@agor/agentic-tool-opencode/runtime';
 import { generateId, shortId } from '@agor/core';
 import { getMcpServersForSession } from '@agor/core/mcp';
@@ -25,7 +29,10 @@ import type {
 } from '@agor/core/types';
 import { MessageRole } from '@agor/core/types';
 import { getDaemonUrl } from '../../config.js';
-import { createFeathersBackedRepositories } from '../../db/feathers-repositories.js';
+import {
+  createFeathersBackedRepositories,
+  type MessagesRepository,
+} from '../../db/feathers-repositories.js';
 import type { ResolvedConfigSlice } from '../../payload-types.js';
 import { globalPermissionManager } from '../../permissions/permission-manager.js';
 import { PermissionService } from '../../permissions/permission-service.js';
@@ -39,7 +46,41 @@ import {
 } from '../../sdk-handlers/base/withheld-mcp-report.js';
 import { createUserMessage } from '../../sdk-handlers/claude/message-builder.js';
 import type { AgorClient } from '../../services/feathers-client.js';
+import { markExecutorCleanupUnverified } from '../../termination-state.js';
 import { createStreamingCallbacks, settleTaskFailure } from './base-executor.js';
+import {
+  completeManagedOpenCodeTurn,
+  type ManagedOpenCodeTurn,
+  prepareManagedOpenCodeTurn,
+} from './opencode-managed.js';
+
+/**
+ * Tell the transcript which permissions Agor refused during a turn that went on.
+ * A user's own denial is already on its permission card, so it is not repeated.
+ */
+async function reportPermissionRejections(
+  messagesRepo: MessagesRepository,
+  args: { sessionId: SessionID; taskId: TaskID; rejections: OpenCodePermissionRejection[] }
+): Promise<void> {
+  for (const { permission, reason } of args.rejections) {
+    if (reason === 'user_denied') continue;
+    try {
+      await messagesRepo.create({
+        message_id: generateId() as MessageID,
+        session_id: args.sessionId,
+        task_id: args.taskId,
+        type: 'system',
+        role: MessageRole.SYSTEM,
+        index: await messagesRepo.getNextIndexBySessionId(args.sessionId),
+        timestamp: new Date().toISOString(),
+        content_preview: `OpenCode permission "${permission}" rejected (${reason})`,
+        content: `Agor rejected the OpenCode permission "${permission}" (${reason}). The agent was told why and the turn continued.`,
+      });
+    } catch {
+      console.warn(`[opencode] could not report rejected permission "${permission}" (${reason})`);
+    }
+  }
+}
 
 export async function executeOpenCodeTask(params: {
   client: AgorClient;
@@ -62,13 +103,33 @@ export async function executeOpenCodeTask(params: {
     client.service('sessions').emit(event, data);
   }, params.resolvedConfig?.execution?.permission_timeout_ms ?? 600_000);
   globalPermissionManager.register(sessionId, permissionService);
+  let managed: ManagedOpenCodeTurn | null | undefined;
+  let persistPartialAssistantMessage: ((error: unknown) => Promise<void>) | undefined;
 
   try {
     const session = await client.service('sessions').get(sessionId);
     if (!session.model_config?.provider?.trim() || !session.model_config.model?.trim()) {
       throw new Error(OPENCODE_MODEL_CONFIG_PAIR_ERROR);
     }
-    const { dataHome } = parseOpenCodeExecutorContext(params.agenticToolContext);
+    const context = parseOpenCodeExecutorContext(params.agenticToolContext);
+    const dataHome = 'dataHome' in context ? context.dataHome : undefined;
+    if (isOpenCodeManagedExecutorContext(context)) {
+      if (context.sessionId !== sessionId || context.taskId !== taskId) {
+        throw new Error('OpenCode managed executor context does not belong to this task');
+      }
+      managed = await prepareManagedOpenCodeTurn({
+        client,
+        sessionId,
+        taskId,
+        sdkHomeScope: session.sdk_home_scope,
+        provider: session.model_config.provider,
+      });
+      if (!managed) {
+        // Another executor holds this Task; leave its transcript and status untouched.
+        console.warn('[opencode] event=managed_duplicate_executor');
+        return;
+      }
+    }
 
     const repos = createFeathersBackedRepositories(client);
     const contextUserId = await resolveContextUserId({
@@ -89,6 +150,25 @@ export async function executeOpenCodeTask(params: {
     });
 
     const assistantMessageId = generateId() as MessageID;
+    persistPartialAssistantMessage = async (error) => {
+      const partial = openCodePartialMessage(error);
+      if (!partial) return;
+      try {
+        await repos.messagesService.create({
+          message_id: assistantMessageId,
+          session_id: sessionId,
+          task_id: taskId,
+          type: 'assistant' as const,
+          role: MessageRole.ASSISTANT,
+          index: await repos.messages.getNextIndexBySessionId(sessionId),
+          timestamp: new Date().toISOString(),
+          content_preview: partial.content.substring(0, 200),
+          content: partial.contentBlocks,
+        });
+      } catch {
+        console.warn('[opencode] could not persist partial assistant output');
+      }
+    };
     const permissionLocks = new Map<SessionID, Promise<void>>();
     const tool = new OpenCodeTool({
       resolveMcpServers: async (targetSessionId) => {
@@ -150,7 +230,10 @@ export async function executeOpenCodeTask(params: {
         taskId,
         prompt,
         agorAssistantMessageId: assistantMessageId,
-        existingOpenCodeSessionId: session.sdk_session_id,
+        // Hosted turns resume only the accepted checkpoint's native session.
+        existingOpenCodeSessionId: managed
+          ? managed.input?.openCodeSessionId
+          : session.sdk_session_id,
         title: session.title || `Task ${shortId(taskId)}`,
         directory: branch.path,
         provider: session.model_config.provider,
@@ -160,7 +243,10 @@ export async function executeOpenCodeTask(params: {
         permissionMode: params.permissionMode,
         signal: params.abortController.signal,
         dataHome,
+        managed: managed ?? undefined,
         persistOpenCodeSessionId: async (openCodeSessionId) => {
+          // Hosted native ids travel only inside the accepted checkpoint.
+          if (managed) return;
           await client.service('sessions').patch(sessionId, { sdk_session_id: openCodeSessionId });
         },
       },
@@ -183,29 +269,60 @@ export async function executeOpenCodeTask(params: {
       tool_uses: result.finalMessage.toolUses.length > 0 ? result.finalMessage.toolUses : undefined,
       metadata: result.finalMessage.metadata,
     });
-    await client.service('tasks').patch(taskId, {
-      status: 'completed',
+    await reportPermissionRejections(repos.messages, {
+      sessionId,
+      taskId,
+      rejections: result.permissionRejections,
+    });
+    // Stop can win while the final message is persisted; never publish completion then.
+    if (params.abortController.signal.aborted) return;
+    const completion = {
+      status: 'completed' as const,
       completed_at: new Date().toISOString(),
       model: `${session.model_config.provider}/${session.model_config.model}`,
-    });
+    };
+    if (managed) {
+      if (!result.checkpoint) throw new Error('Hosted OpenCode turn produced no checkpoint');
+      await completeManagedOpenCodeTurn(
+        client,
+        taskId,
+        completion,
+        managed,
+        result.checkpoint,
+        () => params.abortController.signal.aborted
+      );
+    } else {
+      await client.service('tasks').patch(taskId, completion);
+    }
   } catch (error) {
     const failure = error instanceof Error ? error : new Error(String(error));
     console.error('[opencode] execution failed category=task_execution');
 
     if (isOpenCodeCleanupUnverifiedError(failure)) {
+      markExecutorCleanupUnverified(params.abortController);
       // Keep the task active. Executor exit hands containment to the daemon;
       // making it terminal here would release the session before absence is proven.
       return;
     }
     if (!params.abortController.signal.aborted) {
-      await settleTaskFailure(client, sessionId, taskId, failure, {
-        status: 'failed',
-        completed_at: new Date().toISOString(),
-        error_message: failure.message,
-      });
+      // Keep what was streamed before the failure; it sits ahead of the failure notice.
+      await persistPartialAssistantMessage?.(failure);
+      await settleTaskFailure(
+        client,
+        sessionId,
+        taskId,
+        failure,
+        {
+          status: 'failed',
+          completed_at: new Date().toISOString(),
+          error_message: failure.message,
+        },
+        () => params.abortController.signal.aborted
+      );
     }
     throw failure;
   } finally {
     globalPermissionManager.unregister(sessionId);
+    if (managed) await discardOpenCodeScratch(managed.layout).catch(() => undefined);
   }
 }

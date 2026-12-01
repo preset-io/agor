@@ -3,6 +3,7 @@ import {
   agenticToolRequiresModelSelection,
   getAgenticToolModelSelectionError,
 } from '@agor/agentic-tools';
+import { GEMINI_MANUAL_MESSAGE, isGeminiManualMode } from '@agor/core/utils/permission-mode-mapper';
 import type {
   AgenticToolName,
   AgorClient,
@@ -12,7 +13,11 @@ import type {
   PermissionMode,
   User,
 } from '@agor-live/client';
-import { getDefaultModelForTool, getDefaultPermissionMode } from '@agor-live/client';
+import {
+  getClaudeAdvisorPairingIssue,
+  getDefaultModelForTool,
+  getDefaultPermissionMode,
+} from '@agor-live/client';
 import {
   ApiOutlined,
   DownOutlined,
@@ -63,6 +68,13 @@ export interface AgenticConfigChipRowProps {
   branchId?: string;
   /** Display-only defaults. Undefined form value still means inherit on the server. */
   inheritedMcpServerIds?: string[];
+  /**
+   * The MCP selection is still loading (an existing session's links): the
+   * chip is read-only until the form holds the complete selection.
+   */
+  mcpLoading?: boolean;
+  mcpLoadFailed?: boolean;
+  onMcpRetry?: () => void;
   catalogEnabled?: boolean;
   /** Require integration-owned exact model selection on direct create/edit surfaces. */
   validateModelSelection?: boolean;
@@ -127,6 +139,9 @@ export const AgenticConfigChipRow: React.FC<AgenticConfigChipRowProps> = ({
   currentUser,
   branchId,
   inheritedMcpServerIds,
+  mcpLoading = false,
+  mcpLoadFailed = false,
+  onMcpRetry,
   catalogEnabled = true,
   validateModelSelection = false,
   fieldName = 'agenticToolPresetId',
@@ -217,10 +232,16 @@ export const AgenticConfigChipRow: React.FC<AgenticConfigChipRowProps> = ({
     : shortModelName(tool, resolvedModel);
   const permissionLabel = getPermissionModeLabel(tool, resolvedPermission);
   const effortLabel = `Effort: ${resolvedEffort ? EFFORT_LABELS[resolvedEffort] : 'Inherited'}`;
-  const mcpLabel =
-    mcpCount > 0 ? `${mcpCount} MCP server${mcpCount === 1 ? '' : 's'}` : 'No MCP servers';
+  const mcpLabel = mcpLoadFailed
+    ? 'MCP servers unavailable'
+    : mcpLoading
+      ? 'Loading MCP servers…'
+      : mcpCount > 0
+        ? `${mcpCount} MCP server${mcpCount === 1 ? '' : 's'}`
+        : 'No MCP servers';
+  const advisorInactive = Boolean(getClaudeAdvisorPairingIssue(resolvedModel, advisorModel));
   const advisorLabel = advisorModel
-    ? `Advisor: ${shortModelName(tool, advisorModel)}`
+    ? `Advisor: ${shortModelName(tool, advisorModel)}${advisorInactive ? ' (inactive)' : ''}`
     : 'Advisor: Off';
 
   const chipSummary = [
@@ -247,6 +268,7 @@ export const AgenticConfigChipRow: React.FC<AgenticConfigChipRowProps> = ({
       codexSandboxMode: current.codexSandboxMode,
       codexApprovalPolicy: current.codexApprovalPolicy,
       codexNetworkAccess: current.codexNetworkAccess,
+      codexIncludePlugins: current.codexIncludePlugins ?? false,
     });
   };
   const ensureCustom = () => {
@@ -351,7 +373,15 @@ export const AgenticConfigChipRow: React.FC<AgenticConfigChipRowProps> = ({
         label={permissionLabel}
         title="Permission mode"
         editable={inlineAllowed}
-        managedNote={managedNote}
+        managedNote={
+          tool === 'gemini' && isGeminiManualMode(resolvedPermission) ? (
+            <Typography.Text type="warning">
+              {GEMINI_MANUAL_MESSAGE} Ask a workspace admin to update the preset.
+            </Typography.Text>
+          ) : (
+            managedNote
+          )
+        }
         color={permissionColor}
         width={340}
         testid="permission-chip"
@@ -398,7 +428,19 @@ export const AgenticConfigChipRow: React.FC<AgenticConfigChipRowProps> = ({
         icon={<ApiOutlined />}
         label={mcpLabel}
         title="MCP servers"
-        editable
+        editable={!mcpLoading && !mcpLoadFailed}
+        managedNote={
+          mcpLoadFailed ? (
+            <Space orientation="vertical">
+              <Typography.Text type="secondary">
+                Could not load attached MCP servers.
+              </Typography.Text>
+              <Button onClick={onMcpRetry}>Retry</Button>
+            </Space>
+          ) : (
+            <Typography.Text type="secondary">Loading attached MCP servers…</Typography.Text>
+          )
+        }
         width={360}
         testid="mcp-chip"
         renderContent={() => (
@@ -432,6 +474,7 @@ export const AgenticConfigChipRow: React.FC<AgenticConfigChipRowProps> = ({
           renderContent={(close) => (
             <AdvisorModelSelect
               value={advisorModel}
+              model={resolvedModel}
               onChange={(next) => {
                 onAdvisorChange(next);
                 close();
@@ -582,31 +625,17 @@ const EditableChip: React.FC<EditableChipProps> = ({
     </Button>
   );
 
-  if (!editable) {
-    return (
-      <Popover
-        open={open}
-        onOpenChange={setOpen}
-        trigger="click"
-        placement="bottomLeft"
-        title={title}
-        content={managedNote}
-      >
-        {chip}
-      </Popover>
-    );
-  }
-
   return (
     <Popover
       open={open}
       onOpenChange={setOpen}
       trigger="click"
       placement="bottomLeft"
+      align={editable ? undefined : { overflow: { adjustX: true, adjustY: true, shiftX: true } }}
       title={title}
       content={
         <div style={{ width, maxWidth: `calc(100vw - ${token.marginLG * 2}px)` }}>
-          {renderContent(() => setOpen(false))}
+          {editable ? renderContent(() => setOpen(false)) : managedNote}
         </div>
       }
     >

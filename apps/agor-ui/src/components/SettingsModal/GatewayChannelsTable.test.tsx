@@ -3,18 +3,32 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { App as AntdApp } from 'antd';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
+import { ACCESS_TOKEN_KEY } from '@/utils/tokenRefresh';
 import { ConnectionProvider } from '../../contexts/ConnectionContext';
 import { GatewayChannelsTable } from './GatewayChannelsTable';
+import { StandaloneSettingsDrillProvider } from './SettingsDrill';
 
 // The real branch/user pickers are antd v6 `Select`s; opening their dropdowns in
 // jsdom is pathologically slow. Replace them with trivial native inputs so the
 // wizard's required identity fields can be filled instantly and deterministically.
 vi.mock('./BranchSelect', () => ({
-  BranchSelect: ({ value, onChange }: { value?: string; onChange?: (value: string) => void }) => (
+  BranchSelect: ({
+    value,
+    onChange,
+  }: {
+    value?: string;
+    onChange?: (value: string, branch?: Branch) => void;
+  }) => (
     <input
       aria-label="branch-select"
       value={value ?? ''}
-      onChange={(e) => onChange?.(e.target.value)}
+      onChange={(e) =>
+        onChange?.(e.target.value, {
+          branch_id: e.target.value,
+          name: 'main',
+          ref: 'main',
+        } as Branch)
+      }
     />
   ),
 }));
@@ -95,10 +109,12 @@ vi.mock('../AgenticToolConfigurationPicker', async () => {
   };
 });
 
-function renderWithProviders(ui: React.ReactElement) {
+function renderWithProviders(ui: React.ReactElement, section?: 'gateway') {
   return render(
     <MemoryRouter>
-      <AntdApp>{ui}</AntdApp>
+      <AntdApp>
+        <StandaloneSettingsDrillProvider section={section}>{ui}</StandaloneSettingsDrillProvider>
+      </AntdApp>
     </MemoryRouter>
   );
 }
@@ -243,11 +259,16 @@ function selectChannelType(label: string) {
 }
 
 /** Fill the universal "Channel" step (step 0) and advance to "Options" (step 1). */
-async function advanceToOptions() {
-  fireEvent.change(screen.getByPlaceholderText('e.g., Team Slack, Personal Discord'), {
-    target: { value: 'My Slack' },
+async function advanceToOptions(displayName?: string) {
+  await act(async () => {
+    fireEvent.change(screen.getByLabelText('branch-select'), { target: { value: 'branch-1' } });
   });
-  fireEvent.change(screen.getByLabelText('branch-select'), { target: { value: 'branch-1' } });
+  if (displayName !== undefined) {
+    fireEvent.click(screen.getByLabelText('Rename gateway'));
+    fireEvent.change(screen.getByLabelText('Channel name'), {
+      target: { value: displayName },
+    });
+  }
   clickButton(/^Continue$/);
   await waitFor(() => expect(getButton(/^Back$/).disabled).toBe(false));
 }
@@ -256,15 +277,15 @@ async function advanceToOptions() {
  * Advance from "Options" to the "Create app" step (step 2). Slack defaults to
  * aligning Slack users, so no run-as user is required and no user-select renders.
  */
-async function advanceToCreateAppStep() {
-  await advanceToOptions();
+async function advanceToCreateAppStep(displayName?: string) {
+  await advanceToOptions(displayName);
   clickButton(/^Continue$/);
   await waitForStep('Create app');
 }
 
 /** Advance all the way to the final "Tokens & test" step (step 3). */
-async function advanceToTokensStep() {
-  await advanceToCreateAppStep();
+async function advanceToTokensStep(displayName?: string) {
+  await advanceToCreateAppStep(displayName);
   clickButton(/^Continue$/);
   await waitForStep('Tokens & test');
 }
@@ -282,13 +303,34 @@ describe('GatewayChannelsTable Slack create wizard', () => {
 
     // Step 0 owns the universal basics; platform options live on later steps.
     expect(screen.getByText('Channel Type')).toBeInTheDocument();
-    expect(screen.getByText('Name')).toBeInTheDocument();
-    expect(screen.getByText('Target Branch')).toBeInTheDocument();
+    expect(
+      screen.queryByPlaceholderText('e.g., Team Slack, Personal Discord')
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'AI Teammate' })).toBeChecked();
+    expect(screen.getByRole('radio', { name: 'Specific branch' })).not.toBeChecked();
     expect(screen.getByText('Enabled')).toBeInTheDocument();
-    // Slack-specific options (App Name / Surfaces) are not shown yet.
-    expect(screen.queryByText('Surfaces')).not.toBeInTheDocument();
+    // Slack-specific options (App Name / listening surfaces) are not shown yet.
+    expect(screen.queryByText('Where it listens')).not.toBeInTheDocument();
     // Slack owns identity later — no generic "Post messages as".
     expect(screen.queryByText('Post messages as')).not.toBeInTheDocument();
+  });
+
+  it('preserves the chosen target on Back and resets it when creation is cancelled', async () => {
+    renderTable(makeClient().client);
+    clickButton(/Add Channel/);
+    fireEvent.click(screen.getByRole('radio', { name: 'Specific branch' }));
+    await advanceToOptions();
+    clickButton(/^Back$/);
+    await waitForStep('Channel');
+    expect(screen.getByRole('radio', { name: 'Specific branch' })).toBeChecked();
+    expect(screen.getByLabelText('branch-select')).toHaveValue('branch-1');
+    clickButton(/^Cancel$/);
+    await waitFor(() => expect(queryButton(/^Discard$/)).toBeDefined());
+    clickButton(/^Discard$/);
+    await waitFor(() => expect(queryButton(/Add Channel/)).toBeDefined());
+    clickButton(/Add Channel/);
+    expect(screen.getByRole('radio', { name: 'AI Teammate' })).toBeChecked();
+    expect(screen.getByLabelText('branch-select')).toHaveValue('');
   });
 
   it('keeps one footer on every step: Back disabled on step 0, primary verb on the last step', async () => {
@@ -306,8 +348,8 @@ describe('GatewayChannelsTable Slack create wizard', () => {
     expect(getButton(/^Back$/).disabled).toBe(false);
     expect(getButton(/^Continue$/)).toBeInTheDocument();
 
-    // Surfaces appear on the Options step.
-    expect(screen.getByText('Surfaces')).toBeInTheDocument();
+    // Listening surfaces appear on the Options step.
+    expect(screen.getByText('Where it listens')).toBeInTheDocument();
     expect(screen.getByText('Align Slack users')).toBeInTheDocument();
 
     // Slack aligns users by default, so no run-as user is required to advance.
@@ -325,7 +367,7 @@ describe('GatewayChannelsTable Slack create wizard', () => {
   it('updates the derived scope/event list as surfaces change, without the raw manifest', async () => {
     renderTable(null);
     clickButton(/Add Channel/);
-    // Surfaces live on the Options step (step 1).
+    // Listening surfaces live on the Options step (step 1).
     await advanceToOptions();
 
     // The Options step configures; the raw JSON manifest is reserved for the
@@ -336,16 +378,91 @@ describe('GatewayChannelsTable Slack create wizard', () => {
     expect(manifestBlocks).toHaveLength(1);
     expect(manifestBlocks[0]).not.toBeVisible();
 
-    // Public-channel scopes/events are absent until the surface is enabled.
-    expect(scopeTagTexts()).not.toContain('channels:history');
-    expect(scopeTagTexts()).not.toContain('app_mention');
+    // Guided setup listens on every surface by default.
+    await waitFor(() => expect(scopeTagTexts()).toContain('channels:history'));
+    expect(scopeTagTexts()).toContain('groups:history');
+    expect(scopeTagTexts()).toContain('mpim:history');
+    expect(scopeTagTexts()).toContain('app_mention');
 
     fireEvent.click(screen.getByText('Public channels'));
 
-    // Now they appear in the derived scope/event list (Form.useWatch flush).
-    await waitFor(() => expect(scopeTagTexts()).toContain('channels:history'));
+    // Dropping public channels removes only its scopes (Form.useWatch flush).
+    await waitFor(() => expect(scopeTagTexts()).not.toContain('channels:history'));
+    expect(scopeTagTexts()).toContain('groups:history');
     expect(scopeTagTexts()).toContain('app_mentions:read');
     expect(scopeTagTexts()).toContain('app_mention');
+  });
+
+  it('starts every listening surface checked', async () => {
+    renderTable(null);
+    clickButton(/Add Channel/);
+    await advanceToOptions();
+
+    expect(document.querySelector('#enable_channels')).toBeChecked();
+    expect(document.querySelector('#enable_groups')).toBeChecked();
+    expect(document.querySelector('#enable_mpim')).toBeChecked();
+    expect(document.querySelector('#slack_limit_channels')).not.toBeChecked();
+  });
+
+  it('requires channel IDs for a channel limit and keeps it when public channels are off', async () => {
+    const { client, channelCreate } = makeClient();
+    renderTable(client);
+    clickButton(/Add Channel/);
+    await advanceToOptions();
+
+    fireEvent.click(screen.getByText('Public channels'));
+    fireEvent.click(screen.getByText('Limit to specific channels'));
+    await waitFor(() => expect(document.querySelector('#allowed_channel_ids')).not.toBeNull());
+    clickButton(/^Continue$/);
+    expect(
+      await screen.findByText('Add at least one Slack channel ID, or turn off the limit.')
+    ).toBeInTheDocument();
+
+    const idInput = document.querySelector('#allowed_channel_ids') as HTMLInputElement;
+    fireEvent.change(idInput, { target: { value: 'G01PRIVATE' } });
+    fireEvent.keyDown(idInput, { key: 'Enter', code: 'Enter', keyCode: 13 });
+    clickButton(/^Continue$/);
+    await waitForStep('Create app');
+    clickButton(/^Continue$/);
+    await waitForStep('Tokens & test');
+    fireEvent.change(screen.getByPlaceholderText('xoxb-...'), { target: { value: 'xoxb-test' } });
+    fireEvent.change(screen.getByPlaceholderText('xapp-...'), { target: { value: 'xapp-test' } });
+    clickButton(/Create channel/);
+
+    await waitFor(() => expect(channelCreate).toHaveBeenCalledTimes(1));
+    expect(channelCreate.mock.calls[0][0].config).toMatchObject({
+      enable_channels: false,
+      enable_groups: true,
+      enable_mpim: true,
+      allowed_channel_ids: ['G01PRIVATE'],
+    });
+  });
+
+  it('resets the channel limit when creation is cancelled', async () => {
+    renderTable(makeClient().client);
+    clickButton(/Add Channel/);
+    await advanceToOptions();
+
+    fireEvent.click(screen.getByText('Limit to specific channels'));
+    await waitFor(() => expect(document.querySelector('#allowed_channel_ids')).not.toBeNull());
+    const idInput = document.querySelector('#allowed_channel_ids') as HTMLInputElement;
+    fireEvent.change(idInput, { target: { value: 'C01LIMIT' } });
+    fireEvent.keyDown(idInput, { key: 'Enter', code: 'Enter', keyCode: 13 });
+    const limitTags = () => document.querySelectorAll('.ant-select-selection-item-content');
+    await waitFor(() => expect(limitTags()).toHaveLength(1));
+
+    clickButton(/^Cancel$/);
+    await waitFor(() => expect(queryButton(/^Discard$/)).toBeDefined());
+    clickButton(/^Discard$/);
+    await waitFor(() => expect(queryButton(/Add Channel/)).toBeDefined());
+    clickButton(/Add Channel/);
+    await advanceToOptions();
+
+    expect(document.querySelector('#slack_limit_channels')).not.toBeChecked();
+    expect(document.querySelector('#allowed_channel_ids')).toBeNull();
+    fireEvent.click(screen.getByText('Limit to specific channels'));
+    await waitFor(() => expect(document.querySelector('#allowed_channel_ids')).not.toBeNull());
+    expect(limitTags()).toHaveLength(0);
   });
 
   it('runs the connection probe and renders team/bot/notVerifiable honestly', async () => {
@@ -380,34 +497,68 @@ describe('GatewayChannelsTable Slack create wizard', () => {
     ).toBeInTheDocument();
   });
 
-  it('creates the channel from the final step', async () => {
+  it.each([
+    { targetMode: 'AI Teammate', displayName: undefined },
+    { targetMode: 'Specific branch', displayName: undefined },
+    { targetMode: 'AI Teammate', displayName: 'Support inbox' },
+  ])(
+    'creates the channel targeting $targetMode with display name $displayName',
+    async ({ targetMode, displayName }) => {
+      const { client, channelCreate } = makeClient();
+      renderTable(client);
+      clickButton(/Add Channel/);
+
+      fireEvent.click(screen.getByRole('radio', { name: targetMode }));
+      await advanceToTokensStep(displayName);
+      expect(screen.getByLabelText('App Name')).toHaveValue('Agor');
+      fireEvent.change(screen.getByPlaceholderText('xoxb-...'), { target: { value: 'xoxb-test' } });
+      fireEvent.change(screen.getByPlaceholderText('xapp-...'), { target: { value: 'xapp-test' } });
+
+      // The submit verb appears only on the final step; it drives the create call.
+      clickButton(/Create channel/);
+
+      await waitFor(() => expect(channelCreate).toHaveBeenCalledTimes(1));
+      // Slack defaults to aligning users, so the channel is valid with no run-as
+      // user: align_slack_users is true and no agor_user_id was collected.
+      expect(channelCreate.mock.calls[0][0]).toMatchObject({
+        channel_type: 'slack',
+        config: {
+          bot_token: 'xoxb-test',
+          app_token: 'xapp-test',
+          align_slack_users: true,
+          enable_channels: true,
+          enable_groups: true,
+          enable_mpim: true,
+          allowed_channel_ids: [],
+          // The wizard only creates inbound/Socket-Mode Slack channels, so it
+          // records connection_mode:'socket' — this is what makes
+          // getRequiredSecretFields require app_token for UI-created channels.
+          connection_mode: 'socket',
+        },
+      });
+      expect(channelCreate.mock.calls[0][0].name).toBe(displayName ?? 'main · Slack');
+      expect(channelCreate.mock.calls[0][0].target_branch_id).toBe('branch-1');
+      expect(channelCreate.mock.calls[0][0]).not.toHaveProperty('target_kind');
+      expect(channelCreate.mock.calls[0][0].agor_user_id).toBeFalsy();
+    }
+  );
+
+  it('blocks a second create after a lost reply until the form changes', async () => {
     const { client, channelCreate } = makeClient();
+    channelCreate.mockRejectedValue(new Error('socket has been disconnected'));
     renderTable(client);
     clickButton(/Add Channel/);
-
     await advanceToTokensStep();
     fireEvent.change(screen.getByPlaceholderText('xoxb-...'), { target: { value: 'xoxb-test' } });
     fireEvent.change(screen.getByPlaceholderText('xapp-...'), { target: { value: 'xapp-test' } });
-
-    // The submit verb appears only on the final step; it drives the create call.
     clickButton(/Create channel/);
-
-    await waitFor(() => expect(channelCreate).toHaveBeenCalledTimes(1));
-    // Slack defaults to aligning users, so the channel is valid with no run-as
-    // user: align_slack_users is true and no agor_user_id was collected.
-    expect(channelCreate.mock.calls[0][0]).toMatchObject({
-      channel_type: 'slack',
-      config: {
-        bot_token: 'xoxb-test',
-        app_token: 'xapp-test',
-        align_slack_users: true,
-        // The wizard only creates inbound/Socket-Mode Slack channels, so it
-        // records connection_mode:'socket' — this is what makes
-        // getRequiredSecretFields require app_token for UI-created channels.
-        connection_mode: 'socket',
-      },
-    });
-    expect(channelCreate.mock.calls[0][0].agor_user_id).toBeFalsy();
+    await screen.findByText(
+      /Refresh to see if it went through before you try to create the channel again/
+    );
+    expect(getButton(/Create channel/)).toBeDisabled();
+    fireEvent.change(screen.getByPlaceholderText('xoxb-...'), { target: { value: 'xoxb-test2' } });
+    expect(getButton(/Create channel/)).toBeEnabled();
+    expect(channelCreate).toHaveBeenCalledTimes(1);
   });
 
   it('erases create secrets and cancels validation continuation on admin A -> admin B', async () => {
@@ -422,14 +573,16 @@ describe('GatewayChannelsTable Slack create wizard', () => {
     const table = (currentUser: User) => (
       <MemoryRouter>
         <AntdApp>
-          <GatewayChannelsTable
-            client={client}
-            gatewayChannelById={new Map()}
-            branchById={new Map([[branch.branch_id, branch]])}
-            userById={users}
-            mcpServerById={new Map()}
-            currentUser={currentUser}
-          />
+          <StandaloneSettingsDrillProvider>
+            <GatewayChannelsTable
+              client={client}
+              gatewayChannelById={new Map()}
+              branchById={new Map([[branch.branch_id, branch]])}
+              userById={users}
+              mcpServerById={new Map()}
+              currentUser={currentUser}
+            />
+          </StandaloneSettingsDrillProvider>
         </AntdApp>
       </MemoryRouter>
     );
@@ -460,9 +613,7 @@ describe('GatewayChannelsTable Slack create wizard', () => {
     renderTable(client);
     clickButton(/Add Channel/);
 
-    // Enable a public-channel surface (Options step) so the scope option is in play.
     await advanceToOptions();
-    fireEvent.click(screen.getByText('Public channels'));
 
     // Slack aligns users by default — no run-as user needed. Walk to Tokens step.
     clickButton(/^Continue$/);
@@ -475,9 +626,9 @@ describe('GatewayChannelsTable Slack create wizard', () => {
 
     expect(await screen.findByText('Connection succeeded')).toBeInTheDocument();
 
-    // Narrowing public channels to a specific set changes the probe config and
+    // Limiting listening to specific channels changes the probe config and
     // must clear the now-stale green result.
-    fireEvent.click(screen.getByText('Specific channels only'));
+    fireEvent.click(screen.getByText('Limit to specific channels'));
 
     await waitFor(() => expect(screen.queryByText('Connection succeeded')).toBeNull());
   });
@@ -494,6 +645,7 @@ function renderEditTable(
   opts: {
     currentUser?: User;
     onUpdate?: (channelId: string, updates: Partial<GatewayChannel>) => void;
+    section?: 'gateway';
   } = {}
 ) {
   const branch = makeBranch();
@@ -513,7 +665,8 @@ function renderEditTable(
       mcpServerById={new Map<string, MCPServer>()}
       currentUser={currentUser}
       onUpdate={opts.onUpdate}
-    />
+    />,
+    opts.section
   );
   fireEvent.click(screen.getByTitle('Edit'));
 }
@@ -524,6 +677,38 @@ function expandPanel(title: string) {
 }
 
 describe('GatewayChannelsTable Slack edit mode', () => {
+  it.each(['Team Slack', 'main · Slack'])(
+    'preserves saved name %s on target changes and allows explicit renaming',
+    async (savedName) => {
+      const onUpdate = vi.fn().mockResolvedValue(undefined);
+      renderEditTable(
+        makeClient().client,
+        { ...makeSlackChannel(), name: savedName },
+        { onUpdate }
+      );
+      expect(screen.queryByRole('button', { name: 'Rename gateway' })).not.toBeInTheDocument();
+      const name = screen.getByLabelText('Name');
+      expect(name).toHaveValue(savedName);
+      fireEvent.change(screen.getByLabelText('branch-select'), { target: { value: 'branch-2' } });
+      expect(name).toHaveValue(savedName);
+      fireEvent.change(name, { target: { value: 'Support route' } });
+      clickButton(/^Save$/);
+      await waitFor(() =>
+        expect(onUpdate).toHaveBeenCalledWith(
+          'channel-1',
+          expect.objectContaining({ name: 'Support route', target_branch_id: 'branch-2' }),
+          expect.any(Function)
+        )
+      );
+    }
+  );
+
+  it('leaves an existing branch target unchanged without showing the creation mode selector', () => {
+    renderEditTable(makeClient().client, makeSlackChannel());
+    expect(screen.queryByRole('radio', { name: 'AI Teammate' })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('branch-select')).toHaveValue('branch-1');
+  });
+
   it('renders the OpenCode model catalog for a stable self-owned gateway', () => {
     const { client } = makeClient();
     renderEditTable(client, {
@@ -564,7 +749,7 @@ describe('GatewayChannelsTable Slack edit mode', () => {
 
     // Edit keeps the collapsible sections; the create-only wizard is absent.
     expect(screen.getByText('Credentials')).toBeInTheDocument();
-    expect(screen.getByText('Message Sources')).toBeInTheDocument();
+    expect(screen.getByText('Where it listens')).toBeInTheDocument();
     // No unified step indicator and no wizard footer in edit mode.
     expect(screen.queryByText('Tokens & test')).not.toBeInTheDocument();
     expect(queryButton(/^Continue$/)).toBeUndefined();
@@ -579,15 +764,17 @@ describe('GatewayChannelsTable Slack edit mode', () => {
     const table = (currentUser: User) => (
       <MemoryRouter>
         <AntdApp>
-          <GatewayChannelsTable
-            client={null}
-            gatewayChannelById={new Map([[channel.id, channel]])}
-            branchById={new Map([[branch.branch_id, branch]])}
-            userById={new Map([[currentUser.user_id, currentUser]])}
-            mcpServerById={new Map()}
-            currentUser={currentUser}
-            onUpdate={onUpdate}
-          />
+          <StandaloneSettingsDrillProvider>
+            <GatewayChannelsTable
+              client={null}
+              gatewayChannelById={new Map([[channel.id, channel]])}
+              branchById={new Map([[branch.branch_id, branch]])}
+              userById={new Map([[currentUser.user_id, currentUser]])}
+              mcpServerById={new Map()}
+              currentUser={currentUser}
+              onUpdate={onUpdate}
+            />
+          </StandaloneSettingsDrillProvider>
         </AntdApp>
       </MemoryRouter>
     );
@@ -634,7 +821,7 @@ describe('GatewayChannelsTable Slack edit mode', () => {
     );
     const manifest = document.querySelector('pre')?.textContent ?? '';
     expect(manifest).toContain('"app_mention"');
-    // Channel surfaces trigger on app_mention, never message.* channel events.
+    // Slack filters both prompts and commands by bot mention.
     expect(manifest).not.toContain('message.channels');
 
     clickButton(/Copy app manifest/);
@@ -705,9 +892,33 @@ describe('GatewayChannelsTable Slack edit mode', () => {
     expect(onUpdate.mock.calls[0][1].config).toMatchObject(tokens);
   });
 
-  it('derives the Message Sources scope/event list (no stale message.* events)', async () => {
+  it('keeps the edit form open with its edits when the save is rejected', async () => {
+    const { client } = makeClient();
+    // authorization.ts via register-hooks.ts
+    const onUpdate = vi.fn().mockRejectedValue(
+      Object.assign(new Error('You need admin access to update gateway channels'), {
+        name: 'Forbidden',
+        code: 403,
+      })
+    );
+    renderEditTable(client, makeSlackChannel(), { onUpdate });
+    expandPanel('Credentials');
+    fireEvent.change(screen.getByPlaceholderText('xapp-...'), {
+      target: { value: 'xapp-kept' },
+    });
+
+    clickButton(/^Save$/);
+
+    expect(
+      await screen.findByText("Couldn't save the channel. You don't have permission to do this.")
+    ).toBeVisible();
+    expect(screen.getByText('Edit Gateway Channel')).toBeVisible();
+    expect(screen.getByPlaceholderText('xapp-...')).toHaveValue('xapp-kept');
+  });
+
+  it('derives the scope/event list without broad message subscriptions', async () => {
     renderEditTable(null, makeSlackChannel());
-    expandPanel('Message Sources');
+    expandPanel('App Manifest');
 
     // Derived from requiredBotScopes/requiredBotEvents for public channels; the
     // watched enable_channels value propagates on the next tick.
@@ -716,8 +927,8 @@ describe('GatewayChannelsTable Slack edit mode', () => {
     );
     expect(screen.queryAllByText('app_mentions:read').length).toBeGreaterThan(0);
     expect(screen.queryAllByText('app_mention').length).toBeGreaterThan(0);
-    // Channel surfaces subscribe to app_mention, never message.* channel events.
-    expect(screen.queryByText('message.channels')).toBeNull();
+    // Do not subscribe every bot to all channel chatter.
+    expect(screen.queryAllByText('message.channels')).toHaveLength(0);
   });
 
   it('shows stored vs not-set status for the token fields', () => {
@@ -834,7 +1045,7 @@ describe('GatewayChannelsTable Slack edit mode', () => {
   it('warns with the added scope when a capability toggle needs a scope the saved config lacks', async () => {
     const { client } = makeClient(undefined, { appId: 'A0123ABC', teamId: 'T1' });
     renderEditTable(client, makeSlackChannel());
-    expandPanel('Message Sources');
+    expandPanel('What agents can do');
 
     // Nothing has changed yet — no scope-change warning.
     expect(screen.queryByText(/This change adds the/)).toBeNull();
@@ -849,9 +1060,47 @@ describe('GatewayChannelsTable Slack edit mode', () => {
     expect(queryButton(/Copy manifest/)).toBeDefined();
   });
 
+  it('warns that delivering reactions adds reactions:read and subscribes to reaction events', async () => {
+    const { client } = makeClient(undefined, { appId: 'A0123ABC', teamId: 'T1' });
+    renderEditTable(client, makeSlackChannel());
+    expandPanel('What it receives');
+    expandPanel('App Manifest');
+
+    expect(screen.queryAllByText('reaction_added')).toHaveLength(0);
+    fireEvent.click(document.querySelector('#inbound_reactions') as HTMLElement);
+
+    expect(await screen.findByText(/This change adds the/)).toBeInTheDocument();
+    expect(screen.queryAllByText('reactions:read').length).toBeGreaterThan(0);
+    expect(screen.queryAllByText('reaction_added').length).toBeGreaterThan(0);
+    expect(screen.queryAllByText('reaction_removed').length).toBeGreaterThan(0);
+  });
+
+  it('persists inbound_reactions on save and rehydrates it on edit', async () => {
+    const onUpdate = vi.fn();
+    renderEditTable(
+      null,
+      {
+        ...makeSlackChannel(),
+        agentic_config: { agent: 'claude-code' },
+        config: { ...makeSlackChannel().config, inbound_reactions: true },
+      },
+      { onUpdate }
+    );
+    expandPanel('What it receives');
+    expect(document.querySelector('#inbound_reactions')).toBeChecked();
+
+    clickButton(/^Save$/);
+
+    await waitFor(() => expect(onUpdate).toHaveBeenCalledTimes(1));
+    expect(onUpdate.mock.calls[0][1]).toMatchObject({
+      config: expect.objectContaining({ inbound_reactions: true }),
+    });
+  });
+
   it('does not warn on unrelated edits or on toggles that only remove scopes', async () => {
     renderEditTable(null, makeSlackChannel());
-    expandPanel('Message Sources');
+    expandPanel('What agents can do');
+    expandPanel('App Manifest');
 
     // Turning OFF thread history removes nothing scope-wise (it has no scopes)…
     fireEvent.click(document.querySelector('#agent_thread_history') as HTMLElement);
@@ -861,6 +1110,83 @@ describe('GatewayChannelsTable Slack edit mode', () => {
     // The scope list re-derives (drop of channels:history) before we assert.
     await waitFor(() => expect(screen.queryAllByText('channels:history').length).toBe(0));
     expect(screen.queryByText(/This change adds the/)).toBeNull();
+  });
+
+  it('keeps omitted surfaces off when an older channel is saved untouched', async () => {
+    const onUpdate = vi.fn();
+    renderEditTable(
+      null,
+      { ...makeSlackChannel(), config: { bot_token: '••••••••' } },
+      { onUpdate }
+    );
+
+    // The create-only all-on defaults never reach the edit form.
+    expect(screen.getByText('DMs')).toBeInTheDocument();
+    expect(document.querySelector('#enable_channels')).not.toBeChecked();
+    expect(document.querySelector('#enable_groups')).not.toBeChecked();
+    expect(document.querySelector('#enable_mpim')).not.toBeChecked();
+
+    clickButton(/^Save$/);
+
+    await waitFor(() => expect(onUpdate).toHaveBeenCalledTimes(1));
+    expect(onUpdate.mock.calls[0][1]).toMatchObject({
+      config: expect.objectContaining({
+        enable_channels: false,
+        enable_groups: false,
+        enable_mpim: false,
+        allowed_channel_ids: [],
+      }),
+    });
+  });
+
+  it('summarizes a stored channel limit and clears it when the limit is turned off', async () => {
+    const onUpdate = vi.fn();
+    renderEditTable(
+      null,
+      {
+        ...makeSlackChannel(),
+        config: { ...makeSlackChannel().config, enable_groups: true, allowed_channel_ids: ['C1'] },
+      },
+      { onUpdate }
+    );
+
+    expect(screen.getByText('DMs, public, private · 1 channel only')).toBeInTheDocument();
+    expect(document.querySelector('#slack_limit_channels')).toBeChecked();
+
+    fireEvent.click(screen.getByText('Limit to specific channels'));
+    clickButton(/^Save$/);
+
+    await waitFor(() => expect(onUpdate).toHaveBeenCalledTimes(1));
+    expect(onUpdate.mock.calls[0][1]).toMatchObject({
+      config: expect.objectContaining({ allowed_channel_ids: [] }),
+    });
+  });
+
+  it.each([
+    ['an array', ['C1']],
+    ['a single string', 'C1'],
+  ])('keeps a stored channel limit stored as %s when saved untouched', async (_label, stored) => {
+    const onUpdate = vi.fn();
+    renderEditTable(
+      null,
+      {
+        ...makeSlackChannel(),
+        config: {
+          ...makeSlackChannel().config,
+          enable_channels: true,
+          allowed_channel_ids: stored,
+        },
+      },
+      { onUpdate }
+    );
+
+    expect(screen.getByText('DMs, public · 1 channel only')).toBeInTheDocument();
+    clickButton(/^Save$/);
+
+    await waitFor(() => expect(onUpdate).toHaveBeenCalledTimes(1));
+    expect(onUpdate.mock.calls[0][1]).toMatchObject({
+      config: expect.objectContaining({ allowed_channel_ids: ['C1'] }),
+    });
   });
 
   it("preserves a channel's stored mcpServerIds on save, even when the current user has their own agent defaults", async () => {
@@ -898,7 +1224,11 @@ describe('GatewayChannelsTable Slack edit mode', () => {
 
     renderEditTable(null, channel, { onUpdate });
 
-    expect(screen.getByText('This channel uses a removed agentic tool')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "This channel's agent is no longer available. Choose another agent before you save."
+      )
+    ).toBeInTheDocument();
     expect(queryButton(/^Save$/)).toBeDisabled();
     expect(onUpdate).not.toHaveBeenCalled();
 
@@ -1028,18 +1358,20 @@ describe('GatewayChannelsTable socket authority generations', () => {
     const view = (generation: number) => (
       <MemoryRouter>
         <AntdApp>
-          <ConnectionProvider
-            value={{
-              connected: true,
-              connecting: false,
-              authGeneration: generation,
-              outOfSync: false,
-              capturedSha: null,
-              currentSha: null,
-            }}
-          >
-            {table}
-          </ConnectionProvider>
+          <StandaloneSettingsDrillProvider>
+            <ConnectionProvider
+              value={{
+                connected: true,
+                connecting: false,
+                authGeneration: generation,
+                outOfSync: false,
+                capturedSha: null,
+                currentSha: null,
+              }}
+            >
+              {table}
+            </ConnectionProvider>
+          </StandaloneSettingsDrillProvider>
         </AntdApp>
       </MemoryRouter>
     );
@@ -1064,6 +1396,51 @@ describe('GatewayChannelsTable socket authority generations', () => {
 });
 
 describe('GatewayChannelsTable GitHub create wizard', () => {
+  async function openGithubCreateApp() {
+    renderTable(makeClient().client);
+    clickButton(/Add Channel/);
+    selectChannelType('GitHub');
+    await waitForAvailableStep('Credentials');
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('branch-select'), { target: { value: 'branch-1' } });
+    });
+    clickButton(/^Continue$/);
+    await waitForStep('Create app');
+  }
+
+  it('asks the user to sign in again when the install has no access token', async () => {
+    localStorage.removeItem(ACCESS_TOKEN_KEY);
+    await openGithubCreateApp();
+    clickButton(/Create GitHub App on GitHub/);
+    expect(
+      await screen.findByText("Couldn't start the GitHub App install. Sign in again first.")
+    ).toBeInTheDocument();
+  });
+
+  it('explains a refused install state request', async () => {
+    localStorage.setItem(ACCESS_TOKEN_KEY, 'token');
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({ error: 'Admin role required to initiate GitHub App install' }),
+        {
+          status: 403,
+        }
+      )
+    );
+    try {
+      await openGithubCreateApp();
+      clickButton(/Create GitHub App on GitHub/);
+      expect(
+        await screen.findByText(
+          "Couldn't start the GitHub App install. You don't have permission to do this. (Admin role required to initiate GitHub App install)"
+        )
+      ).toBeInTheDocument();
+    } finally {
+      fetchMock.mockRestore();
+      localStorage.removeItem(ACCESS_TOKEN_KEY);
+    }
+  });
+
   it('walks Channel → Create app → Credentials → Configure and builds a github payload', async () => {
     const { client, channelCreate } = makeClient();
     renderTable(client);
@@ -1073,11 +1450,10 @@ describe('GatewayChannelsTable GitHub create wizard', () => {
     selectChannelType('GitHub');
     await waitForAvailableStep('Credentials');
 
-    // Step 0 (Channel): GitHub picks identity later, so only name + branch here.
-    fireEvent.change(screen.getByPlaceholderText('e.g., Team Slack, Personal Discord'), {
-      target: { value: 'My GH' },
+    // Step 0 (Channel): GitHub picks identity later; selecting a target supplies the name.
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('branch-select'), { target: { value: 'branch-1' } });
     });
-    fireEvent.change(screen.getByLabelText('branch-select'), { target: { value: 'branch-1' } });
     clickButton(/^Continue$/);
     await waitForStep('Create app');
 
@@ -1105,7 +1481,7 @@ describe('GatewayChannelsTable GitHub create wizard', () => {
     await waitFor(() => expect(channelCreate).toHaveBeenCalledTimes(1));
     expect(channelCreate.mock.calls[0][0]).toMatchObject({
       channel_type: 'github',
-      name: 'My GH',
+      name: 'main · GitHub',
       target_branch_id: 'branch-1',
       config: { app_id: 111, watch_repos: ['preset-io/agor'] },
     });
@@ -1117,50 +1493,174 @@ describe('GatewayChannelsTable GitHub create wizard', () => {
 });
 
 describe('GatewayChannelsTable Teams create wizard', () => {
-  it('walks Channel → Setup and builds a teams payload', async () => {
-    const { client, channelCreate } = makeClient();
+  it('walks Channel → Access → Credentials & test with aligned identity by default', async () => {
+    const { client, channelCreate, testCreate } = makeClient();
     renderTable(client);
     clickButton(/Add Channel/);
 
     // Switch the channel type to Microsoft Teams via the (real) antd Select.
     selectChannelType('Microsoft Teams');
-    await waitForAvailableStep('Setup');
+    await waitForAvailableStep('Credentials & test');
+    // Teams is enabled on creation once its credentials verify.
+    expect(screen.getByRole('switch', { name: 'Enabled' })).toBeChecked();
 
-    // Step 0 for Teams includes the generic "Post messages as" identity.
-    fireEvent.change(screen.getByPlaceholderText('e.g., Team Slack, Personal Discord'), {
-      target: { value: 'My Teams' },
+    // Step 0: identity moved to the Access step, so no "Post messages as" here.
+    expect(screen.queryByLabelText('user-select')).toBeNull();
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('branch-select'), { target: { value: 'branch-1' } });
     });
-    fireEvent.change(screen.getByLabelText('branch-select'), { target: { value: 'branch-1' } });
-    fireEvent.change(screen.getByLabelText('user-select'), { target: { value: 'user-1' } });
     clickButton(/^Continue$/);
-    await waitForStep('Setup');
+    await waitForStep('Access');
 
-    // Setup step (final): Azure Bot credentials.
+    // Fixed identity shows the shared-account warning; alignment is the default.
+    fireEvent.click(screen.getByText('Run as selected user'));
+    expect(await screen.findByText('Every sender runs as this user')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Align Teams users'));
+    await waitFor(() => expect(screen.queryByText('Every sender runs as this user')).toBeNull());
+
+    const userMap = screen.getByLabelText('User map override (optional)');
+    fireEvent.change(userMap, { target: { value: '{"aad-object-1":"user@example.com"}' } });
+    clickButton(/^Continue$/);
+    await waitFor(() =>
+      expect(document.querySelector('.ant-form-item-explain-error')?.textContent).toContain(
+        'full lowercase UUIDv7 Agor User IDs'
+      )
+    );
+    fireEvent.change(userMap, {
+      target: { value: '{"aad-object-1":"01933e4a-7b89-7c35-a8f3-9d2e1c4b5a6f"}' },
+    });
+    clickButton(/^Continue$/);
+    await waitForStep('Credentials & test');
+
     fireEvent.change(document.querySelector('#teams_app_id') as HTMLInputElement, {
       target: { value: 'app-123' },
     });
     fireEvent.change(screen.getByPlaceholderText('Client secret value'), {
-      target: { value: 'secret' },
+      target: { value: 's e c r e t' },
     });
     fireEvent.change(document.querySelector('#teams_tenant_id') as HTMLInputElement, {
       target: { value: 'tenant-123' },
+    });
+    clickButton(/^Test connection$/);
+    await waitFor(() => expect(testCreate).toHaveBeenCalledTimes(1));
+    expect(testCreate.mock.calls[0][0]).toEqual({
+      channelType: 'teams',
+      config: { app_id: 'app-123', app_password: 'secret', microsoft_tenant_id: 'tenant-123' },
     });
 
     clickButton(/Create channel/);
     await waitFor(() => expect(channelCreate).toHaveBeenCalledTimes(1));
     expect(channelCreate.mock.calls[0][0]).toMatchObject({
       channel_type: 'teams',
-      name: 'My Teams',
+      enabled: true,
+      name: 'main · Microsoft Teams',
       target_branch_id: 'branch-1',
-      agor_user_id: 'user-1',
-      config: { app_id: 'app-123', tenant_id: 'tenant-123' },
+      agor_user_id: null,
+      config: {
+        app_id: 'app-123',
+        app_password: 'secret',
+        microsoft_tenant_id: 'tenant-123',
+        align_teams_users: true,
+        allowed_team_ids: [],
+        user_map: { 'aad-object-1': '01933e4a-7b89-7c35-a8f3-9d2e1c4b5a6f' },
+        catch_up: { mode: 'best_effort' },
+        agent_tools: { channel_history: false },
+        files: false,
+        outbound_enabled: false,
+        default_outbound_target: null,
+      },
     });
+    expect(channelCreate.mock.calls[0][0].config).not.toHaveProperty('require_mention');
+    // Catch-up is on by default and the daemon owns the bounded request timeout default.
+    expect(channelCreate.mock.calls[0][0].config.catch_up).not.toHaveProperty('request_timeout_ms');
     // Same headroom rationale as the GitHub wizard test above: opens the real
     // channel-type Select, so it's among the heaviest tests in this file.
   }, 30_000);
 });
 
+describe('GatewayChannelsTable Teams edit mode', () => {
+  it('shows the callback URL and probes stored credentials by channel id', async () => {
+    const { client, testCreate } = makeClient();
+    renderEditTable(client, {
+      ...makeSlackChannel(),
+      id: 'teams-channel-1',
+      channel_type: 'teams',
+      agor_user_id: null,
+      config: {
+        app_id: 'app-123',
+        app_password: '••••••••',
+        microsoft_tenant_id: 'tenant-123',
+        align_teams_users: true,
+      },
+    } as unknown as GatewayChannel);
+    expandPanel('Azure Bot Credentials');
+    expect(
+      await screen.findByText(
+        'https://your-agor-host.example/gateway/teams/teams-channel-1/activities'
+      )
+    ).toBeInTheDocument();
+    clickButton(/^Test connection$/);
+    await waitFor(() => expect(testCreate).toHaveBeenCalledTimes(1));
+    expect(testCreate.mock.calls[0][0]).toEqual({
+      gatewayChannelId: 'teams-channel-1',
+      config: { app_id: 'app-123', microsoft_tenant_id: 'tenant-123' },
+    });
+  });
+});
+
+describe('GatewayChannelsTable Teams identity edits', () => {
+  it('sends an empty user_map when the override is cleared, so the stored map is replaced', async () => {
+    const onUpdate = vi.fn();
+    renderEditTable(
+      null,
+      {
+        ...makeSlackChannel(),
+        id: 'teams-channel-1',
+        channel_type: 'teams',
+        agor_user_id: null,
+        config: {
+          app_id: 'app-123',
+          app_password: '••••••••',
+          microsoft_tenant_id: 'tenant-123',
+          align_teams_users: true,
+          user_map: { 'aad-object-1': '01933e4a-7b89-7c35-a8f3-9d2e1c4b5a6f' },
+        },
+      } as unknown as GatewayChannel,
+      { onUpdate }
+    );
+    expandPanel('Identity');
+    fireEvent.change(await screen.findByLabelText('User map override (optional)'), {
+      target: { value: '' },
+    });
+    clickButton(/^Save$/);
+    await waitFor(() => expect(onUpdate).toHaveBeenCalledTimes(1));
+    expect(onUpdate.mock.calls[0][1].config.user_map).toEqual({});
+  });
+});
+
 describe('gateway inventory boundaries', () => {
+  it('lists a disabled Teams channel in the merged inventory', () => {
+    const user = makeUser();
+    const channel = {
+      ...makeSlackChannel(),
+      channel_type: 'teams',
+      enabled: false,
+      created_by: user.user_id,
+    } as GatewayChannel;
+    renderWithProviders(
+      <GatewayChannelsTable
+        client={null}
+        gatewayChannelById={new Map([[channel.id, channel]])}
+        branchById={new Map()}
+        userById={new Map([[user.user_id, user]])}
+        mcpServerById={new Map()}
+        currentUser={user}
+      />
+    );
+    expect(screen.getByText('teams')).toBeInTheDocument();
+    expect(screen.getByText('Disabled')).toBeInTheDocument();
+  });
+
   it('does not resolve a branch or user per row, including after filtering', () => {
     const service = vi.fn(() => ({ get: vi.fn() }));
     const user = makeUser();
@@ -1221,42 +1721,57 @@ describe('gateway inventory boundaries', () => {
   });
 });
 
-it.each([false, true])(
-  'does not repeat editor lookup on unrelated inventory changes (denied=%s)',
-  async (denied) => {
-    const get = denied
-      ? vi.fn().mockRejectedValue(new Error('Forbidden'))
-      : vi.fn().mockResolvedValue({ ...makeBranch(), branch_id: 'hidden-target' });
-    const client = { service: vi.fn(() => ({ get })) } as unknown as AgorClient;
-    const user = makeUser();
-    const channel = {
-      ...makeSlackChannel(),
-      channel_type: 'discord',
-      target_branch_id: 'hidden-target',
-    } as GatewayChannel;
-    const table = (branches: Map<string, Branch>) => (
+describe('GatewayChannelsTable unsaved-changes guard', () => {
+  const confirms = () => document.querySelectorAll('.ant-modal-confirm').length;
+
+  it('asks before leaving a dirty edit, from the breadcrumb and the footer Cancel', async () => {
+    renderEditTable(null, makeSlackChannel(), { section: 'gateway' });
+    fireEvent.change(screen.getByDisplayValue('Team Slack'), { target: { value: 'Renamed' } });
+
+    fireEvent.click(screen.getByText('Gateway Channels'));
+    await waitFor(() => expect(confirms()).toBe(1));
+    clickButton(/^Keep editing$/);
+    expect(screen.getByDisplayValue('Renamed')).toBeInTheDocument();
+    await waitFor(() => expect(confirms()).toBe(0));
+
+    clickButton(/^Cancel$/);
+    await waitFor(() => expect(confirms()).toBe(1));
+    clickButton(/^Discard$/);
+    await waitFor(() => expect(queryButton(/Add Channel/)).toBeDefined());
+  });
+
+  it('asks before the create wizard Cancel discards a typed name', async () => {
+    renderTable(null);
+    clickButton(/Add Channel/);
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('branch-select'), { target: { value: 'branch-1' } });
+    });
+    fireEvent.click(screen.getByLabelText('Rename gateway'));
+    fireEvent.change(screen.getByLabelText('Channel name'), {
+      target: { value: 'Draft channel' },
+    });
+    clickButton(/^Cancel$/);
+    await waitFor(() => expect(confirms()).toBe(1));
+    clickButton(/^Keep editing$/);
+    expect(screen.getByDisplayValue('Draft channel')).toBeInTheDocument();
+  });
+
+  it('leaves an untouched create wizard without asking, despite its seeded defaults', async () => {
+    const user = makeUser({ default_mcp_server_ids: ['mcp-1'] } as Partial<User>);
+    const branch = makeBranch();
+    renderWithProviders(
       <GatewayChannelsTable
-        client={client}
-        gatewayChannelById={new Map([[channel.id, channel]])}
-        branchById={branches}
+        client={null}
+        gatewayChannelById={new Map<string, GatewayChannel>()}
+        branchById={new Map([[branch.branch_id, branch]])}
         userById={new Map([[user.user_id, user]])}
-        mcpServerById={new Map()}
+        mcpServerById={new Map<string, MCPServer>()}
         currentUser={user}
       />
     );
-    const { rerender } = renderWithProviders(table(new Map()));
-    expect(get).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByLabelText('Edit'));
-    await waitFor(() => expect(get).toHaveBeenCalledExactlyOnceWith('hidden-target'));
-    expect(screen.getByLabelText('branch-select')).toHaveValue('hidden-target');
-    rerender(
-      <MemoryRouter>
-        <AntdApp>
-          {table(new Map([['unrelated', { ...makeBranch(), branch_id: 'unrelated' } as Branch]]))}
-        </AntdApp>
-      </MemoryRouter>
-    );
-    expect(get).toHaveBeenCalledExactlyOnceWith('hidden-target');
-    expect(screen.getByLabelText('branch-select')).toHaveValue('hidden-target');
-  }
-);
+    clickButton(/Add Channel/);
+    clickButton(/^Cancel$/);
+    await waitFor(() => expect(queryButton(/Add Channel/)).toBeDefined());
+    expect(confirms()).toBe(0);
+  });
+});

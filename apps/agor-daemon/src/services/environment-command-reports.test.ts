@@ -1,3 +1,5 @@
+import { join } from 'node:path';
+import { getBranchesDir } from '@agor/core/config';
 import {
   BranchRepository,
   EnvironmentCommandRepository,
@@ -8,12 +10,14 @@ import type { Application } from '@agor/core/feathers';
 import {
   type AuthenticatedParams,
   ENVIRONMENT_COMMAND_BUDGET,
+  EXECUTOR_LAUNCH_REFUSED_MESSAGE,
   environmentCommandTokenId,
   type TenantID,
 } from '@agor/core/types';
 import { afterEach, describe, expect, vi } from 'vitest';
 import { seedEnvironmentCommandBranch } from '../../../../packages/core/src/db/repositories/environment-commands.test-support';
 import { dbTest } from '../../../../packages/core/src/db/test-helpers';
+import { ExecutorLaunchRefusedError } from '../utils/environment-command-dispatch.js';
 import { BranchesService } from './branches';
 import { EnvironmentCommandReportsService } from './environment-command-reports';
 
@@ -27,11 +31,16 @@ vi.mock('../utils/spawn-executor.js', async (importOriginal) => ({
   requestExecutor: query,
   spawnExecutor: spawn,
 }));
-vi.mock('../utils/environment-command-dispatch.js', () => ({
+vi.mock('../utils/environment-command-dispatch.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../utils/environment-command-dispatch.js')>()),
   dispatchEnvironmentCommand: dispatch,
 }));
 afterEach(() => vi.clearAllMocks());
 const tenantId = 'environment-service-test' as TenantID;
+const seedManagedBranch = (db: Parameters<typeof seedEnvironmentCommandBranch>[0]) =>
+  seedEnvironmentCommandBranch(db, {
+    path: join(getBranchesDir(), 'fixture', 'repo', `env-${generateId()}`),
+  });
 const config = {
   deployment: { mode: 'ha', ha: { execution_topology: 'external' } },
   execution: {
@@ -44,7 +53,7 @@ const config = {
 
 describe('executor-owned command reports', () => {
   dbTest('uses the same attempt-scoped report protocol for a local executor', async ({ db }) => {
-    const { branch, user } = await seedEnvironmentCommandBranch(db);
+    const { branch, user } = await seedManagedBranch(db);
     const app = {
       get: () => ({
         deployment: { mode: 'single' },
@@ -108,7 +117,7 @@ describe('executor-owned command reports', () => {
   });
 
   dbTest('settles a JSON webhook through the same typed lifecycle result', async ({ db }) => {
-    const { branch, user } = await seedEnvironmentCommandBranch(db);
+    const { branch, user } = await seedManagedBranch(db);
     const app = {
       get: () => ({
         deployment: { mode: 'single' },
@@ -151,9 +160,191 @@ describe('executor-owned command reports', () => {
   });
 
   dbTest(
+    'maps a superseded (stale) report to a coded 409 instead of an uncoded 5xx',
+    async ({ db }) => {
+      const { branch, user } = await seedManagedBranch(db);
+      // A live attempt exists; the executor reports on an attempt that is no longer it.
+      const liveId = generateId();
+      await new EnvironmentCommandRepository(db).admit({
+        branch,
+        userId: user.user_id,
+        action: 'start',
+        attemptId: liveId,
+      });
+      const staleId = generateId();
+      const reporter = new EnvironmentCommandReportsService(db, {
+        service: () => ({ emit: vi.fn() }),
+      } as unknown as Application);
+      const params = {
+        provider: 'rest',
+        tenant: { tenant_id: tenantId, source: 'explicit' },
+        user: { ...user, role: 'member' },
+        authentication: {
+          strategy: 'jwt',
+          payload: {
+            type: 'executor-session',
+            purpose: 'executor-command',
+            session_id: environmentCommandTokenId('start', staleId),
+            branch_id: branch.branch_id,
+            tenant_id: tenantId,
+            sub: user.user_id,
+          },
+        },
+      } as AuthenticatedParams;
+      await runWithTenantContext(tenantId, async () => {
+        // A 409 is a coded client error: the executor stops retrying and the
+        // metric reads status_code:409, never the uncoded status that pages on-call.
+        await expect(
+          reporter.create(
+            {
+              branch_id: branch.branch_id,
+              attempt_id: staleId,
+              action: 'start',
+              kind: 'result',
+              outcome: 'succeeded',
+              message: 'late result for a superseded attempt',
+            },
+            params
+          )
+        ).rejects.toMatchObject({ code: 409, name: 'Conflict' });
+      });
+    }
+  );
+
+  dbTest(
+    'maps other permanent report conflicts (a result before claim) to a coded 409 too',
+    async ({ db }) => {
+      const { branch, user } = await seedManagedBranch(db);
+      const id = generateId();
+      await new EnvironmentCommandRepository(db).admit({
+        branch,
+        userId: user.user_id,
+        action: 'start',
+        attemptId: id,
+      });
+      const reporter = new EnvironmentCommandReportsService(db, {
+        service: () => ({ emit: vi.fn() }),
+      } as unknown as Application);
+      const params = {
+        provider: 'rest',
+        tenant: { tenant_id: tenantId, source: 'explicit' },
+        user: { ...user, role: 'member' },
+        authentication: {
+          strategy: 'jwt',
+          payload: {
+            type: 'executor-session',
+            purpose: 'executor-command',
+            session_id: environmentCommandTokenId('start', id),
+            branch_id: branch.branch_id,
+            tenant_id: tenantId,
+            sub: user.user_id,
+          },
+        },
+      } as AuthenticatedParams;
+      await runWithTenantContext(tenantId, async () => {
+        // A result before the claim is a permanent protocol conflict: coded 409,
+        // not an uncoded throw the executor would retry into a storm.
+        await expect(
+          reporter.create(
+            {
+              branch_id: branch.branch_id,
+              attempt_id: id,
+              action: 'start',
+              kind: 'result',
+              outcome: 'succeeded',
+              message: 'result arrived before any claim',
+            },
+            params
+          )
+        ).rejects.toMatchObject({ code: 409, name: 'Conflict' });
+      });
+    }
+  );
+
+  dbTest(
+    'records a refused launch as failed and unclaimed, and any other handoff failure as unknown',
+    async ({ db }) => {
+      const { branch, user } = await seedManagedBranch(db);
+      const app = {
+        get: () => config,
+        sessionTokenService: { generateCommandToken: vi.fn(async () => 'test-credential') },
+        service: () => ({ emit: vi.fn() }),
+      } as unknown as Application;
+      const service = new BranchesService(db, app);
+      vi.spyOn(service, 'get').mockImplementation(
+        async () => (await new BranchRepository(db).findById(branch.branch_id))! as never
+      );
+      vi.spyOn(service as never, 'resolveEnvironmentExecutorContext').mockResolvedValue({
+        env: {},
+        branchFsAccess: 'write',
+        delegatedHomeKey: 'opaque-test-home',
+      } as never);
+      const params = {
+        provider: 'rest',
+        tenant: { tenant_id: tenantId, source: 'explicit' },
+        user: { ...user, role: 'member' },
+      } as AuthenticatedParams;
+      await runWithTenantContext(tenantId, async () => {
+        dispatch.mockRejectedValueOnce(new ExecutorLaunchRefusedError());
+        const refused = (await service.startEnvironment(branch.branch_id, params))
+          .environment_instance!;
+        expect(refused).toMatchObject({
+          status: 'error',
+          last_error: EXECUTOR_LAUNCH_REFUSED_MESSAGE,
+          last_command: {
+            action: 'start',
+            status: 'failed',
+            message: EXECUTOR_LAUNCH_REFUSED_MESSAGE,
+          },
+          command_attempt: { finished_at: expect.any(String) },
+        });
+        expect(refused.command_attempt?.claimed_at).toBeUndefined();
+
+        dispatch.mockRejectedValueOnce(new Error('Environment launcher did not confirm admission'));
+        const lost = (await service.stopEnvironment(branch.branch_id, params))
+          .environment_instance!;
+        expect(lost.last_command).toMatchObject({ action: 'stop', status: 'unknown' });
+        expect(lost.last_error).toContain('Remote outcome is unknown');
+      });
+    }
+  );
+
+  dbTest('refuses an out-of-root row before admitting a command attempt', async ({ db }) => {
+    const { branch, user } = await seedEnvironmentCommandBranch(db);
+    const app = {
+      get: () => config,
+      sessionTokenService: { generateCommandToken: vi.fn(async () => 'test-credential') },
+      service: () => ({ emit: vi.fn() }),
+    } as unknown as Application;
+    const service = new BranchesService(db, app);
+    vi.spyOn(service, 'get').mockImplementation(
+      async () => (await new BranchRepository(db).findById(branch.branch_id))! as never
+    );
+    vi.spyOn(service as never, 'resolveEnvironmentExecutorContext').mockResolvedValue({
+      env: {},
+      branchFsAccess: 'write',
+    } as never);
+    const params = {
+      provider: 'rest',
+      tenant: { tenant_id: tenantId, source: 'explicit' },
+      user: { ...user, role: 'member' },
+    } as AuthenticatedParams;
+    await runWithTenantContext(tenantId, async () => {
+      await expect(service.startEnvironment(branch.branch_id, params)).rejects.toThrow(
+        'managed branch directory'
+      );
+    });
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(spawn).not.toHaveBeenCalled();
+    const stored = await new BranchRepository(db).findById(branch.branch_id);
+    expect(stored?.environment_instance).toMatchObject({ status: 'stopped' });
+    expect(stored?.environment_instance?.command_attempt).toBeUndefined();
+  });
+
+  dbTest(
     'returns admitted state without a claim/result waiter and settles through another service instance',
     async ({ db }) => {
-      const { branch, user } = await seedEnvironmentCommandBranch(db);
+      const { branch, user } = await seedManagedBranch(db);
       const emit = vi.fn();
       const instanceConfig = { ...config, execution: { ...config.execution } };
       const app = {
@@ -280,7 +471,7 @@ describe('executor-owned command reports', () => {
   dbTest(
     'rejects ordinary/task/foreign-scope credentials and untrusted or oversized report data',
     async ({ db }) => {
-      const { branch, user } = await seedEnvironmentCommandBranch(db);
+      const { branch, user } = await seedManagedBranch(db);
       const id = generateId();
       await new EnvironmentCommandRepository(db).admit({
         branch,

@@ -2,7 +2,10 @@ import { loadCatalog } from '@agor/core/mcp-catalog';
 import type { MCPCatalogEntry, MCPCatalogServerCandidate, MCPServer } from '@agor/core/types';
 import { describe, expect, it } from 'vitest';
 import { compatibleCatalogOAuthPeers } from './mcp-catalog-credential-match.js';
+import { catalogOAuthConfig } from './mcp-catalog-install-policy.js';
 import {
+  catalogInstallRelayIssuer,
+  catalogTokenEndpointAuthMethod,
   presentMCPOAuthCompatibilityPolicy,
   presentMCPOAuthEffectivePolicy,
   resolveMCPOAuthCompatibilityPolicy,
@@ -224,12 +227,21 @@ describe('resolveMCPOAuthCompatibilityPolicy', () => {
 });
 
 it('resolves actual hidden saved installs through the full runtime catalog, without mutation', async () => {
-  const definitions = (await loadCatalog()).filter((entry) => entry.hidden);
-  expect(definitions).toHaveLength(7);
+  const definitions = (await loadCatalog()).filter(
+    (entry) => entry.hidden && entry.auth_type === 'oauth'
+  );
+  // Five 2026-09 provider holds plus Shortcut (2026-10-07).
+  expect(definitions).toHaveLength(6);
   for (const definition of definitions) {
     const server = catalogServer({
       catalog_entry_name: definition.name,
       url: definition.remote_url,
+      auth: {
+        ...catalogOAuthConfig(definition),
+        ...(definition.oauth?.configured_client
+          ? { oauth_client_id: 'customer-app', oauth_client_secret: 'test-secret' }
+          : {}),
+      },
     });
     const before = structuredClone(server);
     expect(await resolveMCPOAuthCompatibilityPolicy(server)).toEqual(
@@ -238,4 +250,137 @@ it('resolves actual hidden saved installs through the full runtime catalog, with
     expect(await resolveMCPOAuthCompatibilityPolicy(server)).toMatchObject({ mode: 'marketplace' });
     expect(server).toEqual(before);
   }
+});
+
+it('pins reviewed configured-client issuer and refuses recipe drift', async () => {
+  const configured = {
+    ...entry,
+    oauth: {
+      dcr_mode: 'disabled' as const,
+      configured_client: {
+        issuer: 'https://issuer.example',
+        setup_url: 'https://issuer.example/apps',
+        secret_required: true,
+      },
+    },
+  };
+  const server = catalogServer({
+    auth: {
+      type: 'oauth',
+      oauth_mode: 'per_user',
+      oauth_dcr_mode: 'disabled',
+      oauth_client_id: 'customer-app',
+      oauth_client_secret: 'test-secret',
+    },
+  });
+  await expect(catalogInstallRelayIssuer(server, true, [configured])).resolves.toBe(
+    'https://issuer.example'
+  );
+  await expect(
+    catalogInstallRelayIssuer({ ...server, url: 'https://other.example/mcp' }, true, [configured])
+  ).rejects.toThrow('reviewed recipe');
+  await expect(
+    catalogInstallRelayIssuer({ ...server, source: 'user' }, true, [configured])
+  ).resolves.toBeUndefined();
+});
+
+it('uses an allowlisted DCR issuer only with the relay, and only for a current install', async () => {
+  const allowlisted = {
+    ...entry,
+    oauth: { stable_callback: { issuer: 'https://issuer.example' } },
+  };
+  const server = catalogServer();
+  await expect(catalogInstallRelayIssuer(server, true, [allowlisted])).resolves.toBe(
+    'https://issuer.example'
+  );
+  // Relay off: the direct callback, exactly as before the flag existed.
+  await expect(catalogInstallRelayIssuer(server, false, [allowlisted])).resolves.toBeUndefined();
+  // A drifted row is an ordinary server: direct callback, not a hard failure.
+  await expect(
+    catalogInstallRelayIssuer({ ...server, url: 'https://other.example/mcp' }, true, [allowlisted])
+  ).resolves.toBeUndefined();
+  await expect(catalogInstallRelayIssuer(server, true, [entry])).resolves.toBeUndefined();
+});
+
+it.each(['per_user', 'shared'] as const)(
+  'accepts a %s-mode install of the shipped Asana recipe and still pins everything else',
+  async (oauthMode) => {
+    // The real curated entry and loader, not a fixture or stub.
+    const asana = (await loadCatalog()).find((candidate) => candidate.name === 'com.asana/mcp')!;
+    expect(asana.oauth?.configured_client).toBeDefined();
+    const server = catalogServer({
+      catalog_entry_name: asana.name,
+      url: asana.remote_url,
+      auth: {
+        type: 'oauth',
+        oauth_mode: oauthMode,
+        oauth_dcr_mode: 'disabled',
+        oauth_client_id: 'customer-app',
+        oauth_client_secret: 'test-secret',
+      },
+    });
+    await expect(catalogInstallRelayIssuer(server, true)).resolves.toBe('https://app.asana.com');
+    // The customer app pins its issuer whether or not the runtime has the relay.
+    await expect(catalogInstallRelayIssuer(server, false)).resolves.toBe('https://app.asana.com');
+    await expect(resolveMCPOAuthCompatibilityPolicy(server)).resolves.toMatchObject({
+      catalogEntryName: asana.name,
+      reason: 'current_catalog_marketplace',
+    });
+    for (const drift of [
+      { url: 'https://mcp.asana.com/v1/mcp' },
+      { auth: { ...server.auth!, oauth_dcr_mode: 'advertised' as const } },
+      { auth: { ...server.auth!, oauth_token_url: 'https://attacker.example/token' } },
+    ]) {
+      await expect(catalogInstallRelayIssuer({ ...server, ...drift }, true)).rejects.toThrow(
+        'reviewed recipe'
+      );
+    }
+  }
+);
+
+describe('catalogTokenEndpointAuthMethod', () => {
+  const recipe = {
+    name: 'com.example/post-only',
+    remote_url: 'https://mcp.example.com/mcp',
+    oauth: { token_endpoint_auth_method: 'client_secret_post' },
+  } as unknown as MCPCatalogEntry;
+  const install = {
+    source: 'catalog' as const,
+    catalog_entry_name: recipe.name,
+    url: 'https://mcp.example.com/mcp/',
+  };
+
+  it('returns the recipe method for an install of the entry', async () => {
+    await expect(catalogTokenEndpointAuthMethod(install, [recipe])).resolves.toBe(
+      'client_secret_post'
+    );
+  });
+
+  it.each([
+    ['a manual server', { ...install, source: 'user' as const }],
+    ['a row whose entry is gone', { ...install, catalog_entry_name: 'com.example/removed' }],
+    ['a row pointed elsewhere', { ...install, url: 'https://other.example.com/mcp' }],
+    ['no server', undefined],
+  ])('keeps HTTP Basic (undefined) for %s', async (_label, server) => {
+    await expect(catalogTokenEndpointAuthMethod(server, [recipe])).resolves.toBeUndefined();
+  });
+
+  it('names the two shipped recipes whose token endpoint requires form-body auth', async () => {
+    const entries = await loadCatalog();
+    const methods = await Promise.all(
+      entries.map(async (entry) => ({
+        name: entry.name,
+        method: await catalogTokenEndpointAuthMethod(
+          { source: 'catalog', catalog_entry_name: entry.name, url: entry.remote_url },
+          entries
+        ),
+      }))
+    );
+    expect(
+      methods
+        .filter(({ method }) => method === 'client_secret_post')
+        .map(({ name }) => name)
+        .sort()
+    ).toEqual(['com.hubspot/mcp', 'com.slack/mcp']);
+  });
 });

@@ -6,6 +6,7 @@ import {
   ENVIRONMENT_COMMAND_BUDGET as BUDGET,
   type EnvironmentCommandAction,
   type EnvironmentCommandReport,
+  EXECUTOR_LAUNCH_REFUSED_MESSAGE,
   environmentStartConfirmation,
   hasActiveEnvironmentCommand,
   type UserID,
@@ -23,6 +24,21 @@ import { branches } from '../schema';
 import { EntityNotFoundError, RepositoryError } from './base';
 
 type Environment = BranchEnvironmentInstance;
+
+/**
+ * A report (claim/output/result) that cannot be applied to the live attempt — it
+ * was superseded, archived, expired, already settled, already claimed, not yet
+ * claimed, or sent by a different actor. Every case is a permanent client
+ * condition (map to 409 Conflict), never a server fault: the executor must stop
+ * retrying rather than storm the daemon, and an uncoded throw must never read as a
+ * 5xx that pages on-call.
+ */
+export class EnvironmentCommandConflictError extends RepositoryError {
+  constructor(message: string) {
+    super(message);
+    this.name = 'EnvironmentCommandConflictError';
+  }
+}
 
 /** All transitions serialize on the existing tenant-owned branch row. No provider work here. */
 export class EnvironmentCommandRepository {
@@ -179,21 +195,24 @@ export class EnvironmentCommandRepository {
         attempt.id !== report.attempt_id ||
         attempt.action !== report.action
       ) {
-        throw new RepositoryError('Stale environment command report');
+        throw new EnvironmentCommandConflictError('Stale environment command report');
       }
       if (options?.expectedRequester && attempt.requested_by !== options.expectedRequester) {
-        throw new RepositoryError('Environment command actor changed');
+        throw new EnvironmentCommandConflictError('Environment command actor changed');
       }
       if (report.kind === 'result' && attempt.finished_at) {
         // Duplicate delivery is harmless; it never overwrites the first settlement.
         return { value: environment };
       }
       if (attempt.finished_at || expireEnvironmentCommand(environment, now) !== environment) {
-        throw new RepositoryError('Environment command attempt expired or already completed');
+        throw new EnvironmentCommandConflictError(
+          'Environment command attempt expired or already completed'
+        );
       }
       const next: Environment = { ...environment, command_attempt: { ...attempt } };
       if (report.kind === 'claim') {
-        if (attempt.claimed_at) throw new RepositoryError('Environment command already claimed');
+        if (attempt.claimed_at)
+          throw new EnvironmentCommandConflictError('Environment command already claimed');
         next.command_attempt!.claimed_at = now.toISOString();
         // The command receives a full budget from claim, never past the hard admission deadline.
         next.command_attempt!.command_deadline = new Date(
@@ -204,7 +223,7 @@ export class EnvironmentCommandRepository {
         ).toISOString();
       } else {
         if (!attempt.claimed_at)
-          throw new RepositoryError('Environment command must be claimed first');
+          throw new EnvironmentCommandConflictError('Environment command must be claimed first');
         if (report.kind === 'output') {
           if (report.sequence <= (attempt.output_sequence ?? 0)) return { value: environment };
           next.command_attempt!.output = report.output;
@@ -261,7 +280,15 @@ export class EnvironmentCommandRepository {
     });
   }
 
-  async dispatchFailed(branchId: BranchID, attemptId: string): Promise<void> {
+  /**
+   * `launch_refused`: an opted-in launcher refused admission before creating
+   * anything, so the unclaimed attempt failed rather than ended unknown.
+   */
+  async dispatchFailed(
+    branchId: BranchID,
+    attemptId: string,
+    cause: 'unknown' | 'launch_refused' = 'unknown'
+  ): Promise<void> {
     return this.mutate(branchId, (environment, now) => {
       const attempt = environment.command_attempt;
       // A lost launcher response is not evidence against a claimed runner.
@@ -269,12 +296,15 @@ export class EnvironmentCommandRepository {
         return { value: undefined };
       return {
         value: undefined,
-        environment: settleEnvironmentCommand(
-          environment,
-          'unknown',
-          'Launch handoff failed or timed out. Remote outcome is unknown; output may be missing. No automatic retry.',
-          now
-        ),
+        environment:
+          cause === 'launch_refused'
+            ? settleEnvironmentCommand(environment, 'failed', EXECUTOR_LAUNCH_REFUSED_MESSAGE, now)
+            : settleEnvironmentCommand(
+                environment,
+                'unknown',
+                'Launch handoff failed or timed out. Remote outcome is unknown; output may be missing. No automatic retry.',
+                now
+              ),
       };
     });
   }

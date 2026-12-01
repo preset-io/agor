@@ -23,7 +23,7 @@ import { requestExecutorTermination } from '../termination-coordinator.js';
 import { withFreshTenantWrite } from '../utils/tenant-db-scope.js';
 
 export const EXECUTOR_HEARTBEAT_LOST_MESSAGE =
-  'Executor heartbeat lost; the executor may have crashed or disconnected.';
+  'Executor heartbeat lost; the executor may have crashed or disconnected. This can happen when the agent hits its memory limit.';
 
 type RuntimeCandidateKind = 'dispatch_timeout' | 'heartbeat_stale' | 'termination_stranded';
 
@@ -375,6 +375,8 @@ export class TaskRuntimeReconciler {
       cause: request.cause,
       errorMessage: request.error_message ?? 'Resuming durable executor termination.',
       params,
+      // Only a verified templated-launcher refusal persists `launch_refused`.
+      absenceVerified: request.cause === 'launch_refused',
       ...(awaitingRemoteExecutor ? { remoteConnectDeadlineExpired: true } : {}),
       allowUnownedLocalContainment: localMode && !ownsLocalHandle,
       ...(localMode && !ownsLocalHandle

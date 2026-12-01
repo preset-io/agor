@@ -99,6 +99,10 @@ notices. Rolling back to a binary without gateway support also restores direct
 credentials even if the saved mode says `enforced`; treat it as the same security
 downgrade, not a way to retain enforcement on an older binary.
 
+## When a user hasn't connected a server
+
+Agor checks MCP credentials for the user who sent each prompt, including prompts from Slack and other gateways. If that user hasn't signed in to an OAuth server, or hasn't set the environment variable a token server reads (for example `{{ user.env.LINEAR_API_KEY }}`), the agent still runs without that server. Agor tells the agent which servers are unavailable and how to fix it: a Connect card for OAuth, or a secure form for the missing variable. Variable names are shown, never their values. Gemini and OpenCode never get these servers. Claude Code, Codex, Copilot and Cursor still get servers that use Dynamic Client Registration, but mark them as needing sign-in. Other users' credentials are never used.
+
 ## Recovering a provider-deleted OAuth client (administrators)
 
 If sign-in repeatedly fails at the provider with an unknown/deleted client, ordinary reconnect may keep selecting the same saved Dynamic Client Registration (DCR). Agor automatically retires that exact registration only when the provider's token endpoint returns a structured `invalid_client` or `unauthorized_client` error. A browser/authorization-page error alone does not authorize retirement.
@@ -118,6 +122,28 @@ Use your existing authenticated API client and the saved server's `mcp_server_id
 **Coordinate this reset with affected users:** it advances the server's configuration epoch and atomically retires the current DCR material, pending sign-in attempts, and **all users' Agor-stored OAuth grants for that server**. It does not delete the server or revoke tokens at the provider. Close old sign-in windows, reload any open settings form, then reconnect/sign in again to register a fresh client. Configured/static client IDs must instead be repaired in the server configuration; reset does not replace them. SQLite intentionally uses process-local DCR and rejects this durable reset endpoint.
 
 DCR requests identify standalone HTTP loopback callbacks as `native` and public HTTPS callbacks as `web`. That choice is part of the durable credential binding, so a registration created under an older or different binding is not reused. HA activation and upgrades still require the public callback origin and offline cutover described in [Daemon HA](/guide/daemon-ha).
+
+## Turning off the Slack connect card (administrators)
+
+When an agent asks a Slack user to connect an MCP server, Agor posts a Connect card into the
+thread. If that card misbehaves during an incident, an administrator can turn it off per tenant:
+
+```http
+GET   /mcp-slack-connect/card                      → { "tenant_id": "...", "enabled": true }
+PATCH /mcp-slack-connect/card  {"enabled": false}
+```
+
+The `PATCH` response is a fresh read of the effective setting, so it confirms the change took
+effect. Repeat the call for each affected tenant, and `PATCH {"enabled": true}` to restore. The
+card is on by default, and an unrecognized stored value leaves it on.
+
+While off, unposted cards are not posted, existing card links are refused without being consumed,
+and a sign-in already returning from the provider is refused before its grant is saved. Users can
+still connect from the in-app Connect button or the link the agent relays. After you restore it:
+
+- an unposted card is delivered within about five minutes if it is less than 24 hours old;
+- a refused, unconsumed link works again unchanged;
+- a sign-in refused mid-flight shows as expired; asking again in the thread produces a new card.
 
 ## Upgrade: shared-grant attribution (`0105`, both databases)
 

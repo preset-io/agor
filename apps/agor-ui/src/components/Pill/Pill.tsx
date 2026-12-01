@@ -1,13 +1,10 @@
 import type { ContextUsageSnapshot } from '@agor/core/types';
-import type { SessionStatus, TaskStatus } from '@agor-live/client';
-import { shortId } from '@agor-live/client';
+import { type Session, shortId } from '@agor-live/client';
 // TODO: Move normalization to DB or daemon API
 import {
   ApartmentOutlined,
   BranchesOutlined,
-  CheckCircleOutlined,
   ClockCircleOutlined,
-  CloseCircleOutlined,
   CodeOutlined,
   CopyOutlined,
   EditOutlined,
@@ -27,13 +24,16 @@ import {
 import { Badge, Button, Collapse, Popover, Tooltip, theme } from 'antd';
 import type React from 'react';
 import { useRef, useState } from 'react';
+import { useIsTouchInput } from '../../hooks/useCanHover';
 import { copyToClipboard } from '../../utils/clipboard';
 import { resolveContextWindowPercentage } from '../../utils/contextWindow';
 import { parseGitStateSha } from '../../utils/gitState';
+import type { SessionStatusInput } from '../../utils/sessionStatus';
 import { NeutralBoardIcon } from '../BoardTile/BoardTile';
 import { type SessionForIds, SessionIdsList } from '../SessionIds';
 import { Tag } from '../Tag';
 import { getModelDisplayName } from './modelDisplay';
+import { getSessionStatusPresentation } from './SessionStatusIcon';
 import { getUrlDisplayLabel, isGitHubUrl, type UrlDisplayRepo } from './url-helpers';
 
 /**
@@ -348,7 +348,7 @@ const ContextWindowPopoverContent: React.FC<{
     <div
       onKeyDown={(event) => {
         if (event.key !== 'Escape') return;
-        event.stopPropagation();
+        // Let AntD handle dismissal so it also cancels pending hover timers.
         onEscape();
       }}
       style={{ width: 400, maxWidth: '90vw' }}
@@ -438,8 +438,7 @@ export const ContextWindowPill: React.FC<ContextWindowPillProps> = ({
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   // Restore focus only for keyboard dismissal, never for hover or outside clicks.
-  const closeWithKeyboard = () => {
-    setOpen(false);
+  const restoreTriggerFocus = () => {
     triggerRef.current?.focus();
   };
   // Prefer the executor-supplied snapshot — its totalTokens/maxTokens are
@@ -477,7 +476,7 @@ export const ContextWindowPill: React.FC<ContextWindowPillProps> = ({
           limit={effectiveLimit}
           percentage={percentage}
           taskMetadata={taskMetadata}
-          onEscape={closeWithKeyboard}
+          onEscape={restoreTriggerFocus}
         />
       }
       title={null}
@@ -492,12 +491,6 @@ export const ContextWindowPill: React.FC<ContextWindowPillProps> = ({
         type="text"
         aria-label={`Context window ${hasLimit ? `${percentage}% used` : 'usage unknown'}; show token breakdown`}
         aria-expanded={open}
-        onKeyDown={(event) => {
-          if (event.key === 'Escape') {
-            event.stopPropagation();
-            closeWithKeyboard();
-          }
-        }}
         style={{
           padding: 0,
           height: 'auto',
@@ -637,6 +630,7 @@ export const SessionIdPill: React.FC<SessionIdPillProps> = ({
   style,
 }) => {
   const { token } = theme.useToken();
+  const touchInput = useIsTouchInput();
   // Prefer SDK session ID (more useful for CLI/logs) over Agor internal ID
   const displayId = sdkSessionId || sessionId;
   const idShort = shortId(displayId);
@@ -676,7 +670,8 @@ export const SessionIdPill: React.FC<SessionIdPillProps> = ({
           />
         </div>
       }
-      trigger="hover"
+      // A tap emulates hover; on touch the IDs open and close on tap instead.
+      trigger={touchInput ? 'click' : 'hover'}
       placement="top"
       mouseEnterDelay={0.3}
     >
@@ -686,57 +681,15 @@ export const SessionIdPill: React.FC<SessionIdPillProps> = ({
 };
 
 interface StatusPillProps extends BasePillProps {
-  status:
-    | (typeof TaskStatus)[keyof typeof TaskStatus]
-    | (typeof SessionStatus)[keyof typeof SessionStatus]
-    | 'pending';
+  session: SessionStatusInput & Pick<Session, 'ready_for_prompt'>;
 }
 
-export const StatusPill: React.FC<StatusPillProps> = ({ status, style }) => {
-  // Both TaskStatus and SessionStatus share the same values (completed, failed, running)
-  // So we can use a single config object without duplicates
-  const config: Record<string, { icon: React.ReactElement; color: string; text: string }> = {
-    completed: {
-      icon: <CheckCircleOutlined />,
-      color: PILL_COLORS.success,
-      text: 'Completed',
-    },
-    failed: {
-      icon: <CloseCircleOutlined />,
-      color: PILL_COLORS.error,
-      text: 'Failed',
-    },
-    running: {
-      icon: <ToolOutlined />,
-      color: PILL_COLORS.processing,
-      text: 'Running',
-    },
-    timed_out: {
-      icon: <ClockCircleOutlined />,
-      color: PILL_COLORS.warning,
-      text: 'Timed Out',
-    },
-    idle: {
-      icon: <ToolOutlined />,
-      color: PILL_COLORS.session,
-      text: 'Idle',
-    },
-    pending: { icon: <ToolOutlined />, color: PILL_COLORS.session, text: 'Pending' },
-  };
-
-  const statusConfig = config[status];
-  if (!statusConfig) {
-    // Fallback for unknown status
-    return (
-      <Tag icon={<ToolOutlined />} color={PILL_COLORS.session} style={style}>
-        {status}
-      </Tag>
-    );
-  }
-
+/** Session status in the shared vocabulary from `utils/sessionStatus`. */
+export const StatusPill: React.FC<StatusPillProps> = ({ session, style }) => {
+  const { label, description, color, Icon } = getSessionStatusPresentation(session);
   return (
-    <Tag icon={statusConfig.icon} color={statusConfig.color} style={style}>
-      {statusConfig.text}
+    <Tag icon={<Icon aria-hidden />} color={color} title={description} style={style}>
+      {label}
     </Tag>
   );
 };
@@ -874,6 +827,8 @@ interface EntityPillProps extends BasePillProps {
   code?: boolean;
   ariaLabel?: string;
   'aria-label'?: string;
+  /** Neutral fill for dense lists where the pill sits below the row title. */
+  quiet?: boolean;
 }
 
 export const EntityPill: React.FC<EntityPillProps> = ({
@@ -888,6 +843,7 @@ export const EntityPill: React.FC<EntityPillProps> = ({
   code = false,
   ariaLabel,
   'aria-label': ariaLabelProp,
+  quiet = false,
   style,
 }) => {
   const { token } = theme.useToken();
@@ -904,7 +860,8 @@ export const EntityPill: React.FC<EntityPillProps> = ({
   return (
     <Tag
       icon={emoji ? undefined : icon}
-      color={color}
+      color={quiet ? undefined : color}
+      variant={quiet ? 'filled' : undefined}
       title={title}
       aria-label={resolvedAriaLabel}
       role={interactive ? 'button' : undefined}
@@ -914,6 +871,7 @@ export const EntityPill: React.FC<EntityPillProps> = ({
         maxWidth: compact ? '100%' : undefined,
         marginInlineEnd: compact ? 0 : undefined,
         cursor: interactive ? 'pointer' : 'default',
+        color: quiet ? token.colorTextSecondary : undefined,
         ...style,
       }}
       onClick={onClick}
@@ -941,11 +899,13 @@ export const EntityPill: React.FC<EntityPillProps> = ({
 };
 
 interface BranchPillProps extends BasePillProps {
+  quiet?: boolean;
   branch: string;
   compact?: boolean;
   title?: string;
   emoji?: string | null;
   onClick?: (e: EntityPillInteractionEvent) => void;
+  maxWidth?: number;
 }
 
 export const BranchPill: React.FC<BranchPillProps> = ({
@@ -954,9 +914,12 @@ export const BranchPill: React.FC<BranchPillProps> = ({
   title,
   emoji,
   onClick,
+  maxWidth,
+  quiet,
   style,
 }) => (
   <EntityPill
+    quiet={quiet}
     icon={<BranchesOutlined />}
     color={ENTITY_PILL_COLORS.branch}
     label={branch}
@@ -964,12 +927,15 @@ export const BranchPill: React.FC<BranchPillProps> = ({
     compact={compact}
     title={title}
     onClick={onClick}
+    maxWidth={maxWidth}
     code
     style={style}
   />
 );
 
 interface BoardPillProps extends BasePillProps {
+  quiet?: boolean;
+  maxWidth?: number;
   board: {
     name: string;
   };
@@ -987,9 +953,13 @@ export const BoardPill: React.FC<BoardPillProps> = ({
   compact = false,
   title,
   onClick,
+  maxWidth,
+  quiet,
   style,
 }) => (
   <EntityPill
+    quiet={quiet}
+    maxWidth={maxWidth}
     icon={<NeutralBoardIcon />}
     color={ENTITY_PILL_COLORS.board}
     label={board.name}
@@ -1035,11 +1005,13 @@ export const UserPill: React.FC<UserPillProps> = ({
 };
 
 interface TeammatePillProps extends BasePillProps {
+  quiet?: boolean;
   name: string;
   emoji?: string | null;
   compact?: boolean;
   title?: string;
   onClick?: (e: EntityPillInteractionEvent) => void;
+  maxWidth?: number;
 }
 
 export const TeammatePill: React.FC<TeammatePillProps> = ({
@@ -1048,9 +1020,12 @@ export const TeammatePill: React.FC<TeammatePillProps> = ({
   compact = false,
   title,
   onClick,
+  maxWidth,
+  quiet,
   style,
 }) => (
   <EntityPill
+    quiet={quiet}
     icon={<RobotOutlined />}
     color={ENTITY_PILL_COLORS.teammate}
     label={name}
@@ -1058,6 +1033,7 @@ export const TeammatePill: React.FC<TeammatePillProps> = ({
     compact={compact}
     title={title ?? name}
     onClick={onClick}
+    maxWidth={maxWidth}
     code
     style={style}
   />

@@ -9,12 +9,21 @@ import {
   StopOutlined,
 } from '@ant-design/icons';
 import { Button, Space, Tooltip, theme } from 'antd';
+import { useAuthConfigSnapshot } from '../../hooks/useAuthConfig';
 import { useConfirmNukeEnvironment } from '../../hooks/useConfirmNukeEnvironment';
 import { getEnvironmentAccessUrls } from '../../utils/environmentAccessUrls';
+import { hasEnvironmentLogs } from '../../utils/environmentCommand';
 import { getEffectiveEnv } from '../../utils/environmentConfig';
 import { getEnvironmentState } from '../../utils/environmentState';
 import { Tag } from '../Tag';
 import { EnvironmentStatusIcon } from './EnvironmentStatusIcon';
+import {
+  ENVIRONMENT_NO_CONTROL,
+  ENVIRONMENT_NOT_CONFIGURED,
+  getEnvironmentProblemLine,
+  getEnvironmentStopTooltip,
+  isEnvironmentUnconfirmed,
+} from './environmentStatusCopy';
 
 interface EnvironmentPillProps {
   repo: Repo; // Need repo for environment_config
@@ -47,14 +56,18 @@ export function EnvironmentPill({
   const effectiveEnv = getEffectiveEnv(repo);
   const hasConfig = effectiveEnv.hasConfig;
   const env = branch.environment_instance;
+  const { featuresConfig } = useAuthConfigSnapshot();
+  const canViewLogs = hasEnvironmentLogs(
+    env,
+    branch.logs_command,
+    featuresConfig?.environmentCommands?.shellLogs
+  );
   // If a parent has loaded effective branch access (e.g. BranchModal), honor
   // that explicit decision. Otherwise do not try to infer from direct owners or
   // `others_can`: group grants are not present on the branch payload, and the
   // daemon is the source of truth for environment authorization.
   const resolvedCanControlEnvironment = canControlEnvironment ?? true;
-  const controlDisabledTooltip = resolvedCanControlEnvironment
-    ? undefined
-    : "Requires branch 'all' permission or admin access";
+  const controlDisabledTooltip = resolvedCanControlEnvironment ? undefined : ENVIRONMENT_NO_CONTROL;
 
   // Prefer reported access links, retaining the user-editable static fallback.
   const environmentUrl = getEnvironmentAccessUrls(env, branch.app_url)[0]?.url;
@@ -75,7 +88,7 @@ export function EnvironmentPill({
   // Case 1: No config at all - show grayed discovery pill
   if (!hasConfig) {
     return (
-      <Tooltip title="Click to configure environment (optional)">
+      <Tooltip title={ENVIRONMENT_NOT_CONFIGURED}>
         <Button
           size="small"
           aria-label="Configure environment"
@@ -103,6 +116,7 @@ export function EnvironmentPill({
 
   // Infer environment state by combining runtime status + health check
   const inferredState = getEnvironmentState(env);
+  const unconfirmed = isEnvironmentUnconfirmed(env);
 
   const handleEdit = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -134,12 +148,7 @@ export function EnvironmentPill({
     isStopping ||
     !canStop;
 
-  // Build helpful tooltip based on inferred state
   const getTooltipText = () => {
-    if (!hasConfig) {
-      return 'Click to configure environment';
-    }
-
     const healthCheck = env?.last_health_check;
     const healthMessage = healthCheck?.message ? ` - ${healthCheck.message}` : '';
 
@@ -148,22 +157,19 @@ export function EnvironmentPill({
         return environmentUrl
           ? `Healthy - ${environmentUrl}${healthMessage}`
           : `Healthy${healthMessage}`;
-      case 'unhealthy':
-        return environmentUrl
-          ? `Unhealthy - ${environmentUrl}${healthMessage}`
-          : `Unhealthy - check failed${healthMessage}`;
       case 'running':
         return environmentUrl
           ? `Started - ${environmentUrl} (health unavailable${healthMessage})`
           : `Started (health unavailable${healthMessage})`;
       case 'starting':
-        return environmentUrl ? `Starting... - ${environmentUrl}` : 'Starting...';
+        return environmentUrl ? `Starting… - ${environmentUrl}` : 'Starting…';
       case 'stopping':
-        return 'Stopping...';
+        return 'Stopping…';
+      case 'unhealthy':
       case 'error':
-        return 'Failed to start - click to configure';
+        return getEnvironmentProblemLine(env) ?? '';
       default:
-        return 'Stopped - click to configure';
+        return 'Stopped';
     }
   };
 
@@ -180,7 +186,7 @@ export function EnvironmentPill({
       case 'stopping':
         return 'blue'; // Blue for transitioning
       case 'error':
-        return 'red'; // Red for errors
+        return unconfirmed ? 'orange' : 'red';
       default:
         return 'default'; // Gray for stopped
     }
@@ -222,7 +228,7 @@ export function EnvironmentPill({
               }}
             >
               <Space size={4} align="center">
-                <EnvironmentStatusIcon state={inferredState} size={12} />
+                <EnvironmentStatusIcon state={inferredState} unconfirmed={unconfirmed} size={12} />
                 <span style={{ fontFamily: token.fontFamilyCode, lineHeight: 1 }}>{envLabel}</span>
               </Space>
             </a>
@@ -239,7 +245,7 @@ export function EnvironmentPill({
               }}
             >
               <Space size={4} align="center">
-                <EnvironmentStatusIcon state={inferredState} size={12} />
+                <EnvironmentStatusIcon state={inferredState} unconfirmed={unconfirmed} size={12} />
                 <span style={{ fontFamily: token.fontFamilyCode, lineHeight: 1 }}>{envLabel}</span>
               </Space>
             </div>
@@ -287,20 +293,7 @@ export function EnvironmentPill({
               </Tooltip>
             )}
             {onStopEnvironment && (
-              <Tooltip
-                title={
-                  controlDisabledTooltip ??
-                  (status === 'running'
-                    ? 'Stop environment'
-                    : status === 'starting'
-                      ? 'Stop environment (cancel startup)'
-                      : status === 'stopping'
-                        ? 'Environment is stopping'
-                        : status === 'error' && env?.command_attempt
-                          ? 'Retry Stop (previous outcome unconfirmed)'
-                          : 'Environment not running')
-                }
-              >
+              <Tooltip title={controlDisabledTooltip ?? getEnvironmentStopTooltip(env)}>
                 <Button
                   type="text"
                   size="small"
@@ -325,10 +318,7 @@ export function EnvironmentPill({
             {onViewLogs && (
               <Tooltip
                 title={
-                  controlDisabledTooltip ??
-                  (!effectiveEnv.logs
-                    ? 'Configure logs command to enable'
-                    : 'View environment logs')
+                  controlDisabledTooltip ?? (canViewLogs ? 'View environment logs' : 'No logs yet.')
                 }
               >
                 <Button
@@ -338,11 +328,11 @@ export function EnvironmentPill({
                   icon={<FileTextOutlined />}
                   onClick={(event) => {
                     event.stopPropagation();
-                    if (resolvedCanControlEnvironment && effectiveEnv.logs) {
+                    if (resolvedCanControlEnvironment && canViewLogs) {
                       onViewLogs(branch.branch_id);
                     }
                   }}
-                  disabled={!resolvedCanControlEnvironment || !effectiveEnv.logs}
+                  disabled={!resolvedCanControlEnvironment || !canViewLogs}
                   style={{
                     height: 22,
                     width: 22,
@@ -356,7 +346,7 @@ export function EnvironmentPill({
               <Tooltip
                 title={
                   controlDisabledTooltip ??
-                  'Nuke environment (destructive - removes all data and volumes)'
+                  'Nuke environment. This removes all its data and volumes.'
                 }
               >
                 <Button

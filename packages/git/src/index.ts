@@ -7,9 +7,19 @@
 
 import { randomUUID } from 'node:crypto';
 import { constants, existsSync, readdirSync } from 'node:fs';
-import { lstat, mkdir, mkdtemp, open, readdir, readFile, rm, stat } from 'node:fs/promises';
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  open,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  stat,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { simpleGit } from 'simple-git';
 import { resolveGitBinary } from './git-binary';
 import {
@@ -724,6 +734,8 @@ export function categorizeGitError(stderr: string): RepoCloneErrorCategory {
     s.includes('authentication failed') ||
     s.includes('could not read username') ||
     s.includes('could not read password') ||
+    // Git with credential.interactive=false and no credential, e.g. a private remote without a token.
+    s.includes('unable to get password from user') ||
     s.includes('terminal prompts disabled') ||
     s.includes('fatal: authentication') ||
     s.includes('http basic') ||
@@ -965,6 +977,11 @@ function createGitClient(
     binary: getGitBinary(),
     abort,
     config: [],
+    // simple-git 4 rejects explicitly supplied GIT_* (and editor/pager) keys
+    // unless named here. `spawnEnv` is the exact child environment built by
+    // this module, so admit precisely its keys; the unsafe flags below remain
+    // the second opt-in for any vulnerability category those keys touch.
+    allowEnvironment: Object.keys(spawnEnv),
     ...(timeoutMs === undefined ? {} : { timeout: { block: timeoutMs } }),
     unsafe: {
       // simple-git's scanner cannot distinguish Agor's fixed defensive
@@ -1270,6 +1287,29 @@ export async function cloneRepo(options: CloneOptions): Promise<CloneResult> {
     const isValid = await isGitRepo(targetPath);
 
     if (isValid) {
+      const origin = await getRemoteUrl(targetPath);
+      const canonical = (url: string) =>
+        stripGitUrlCredentials(url)
+          .replace(/\/+$/, '')
+          .replace(/\.git$/, '');
+      if (!origin || canonical(origin) !== canonical(cloneUrl)) {
+        throw new Error(
+          'The existing repository directory belongs to a different remote. Ask an administrator to inspect repository storage; no files were changed.'
+        );
+      }
+      // A previous user's successful clone is not this user's authorization.
+      // Probe in the clean credential-only transport, never inside cached Git config.
+      const refs = await listRemoteRef(
+        cloneUrl,
+        options.branch ? `refs/heads/${options.branch}` : '*',
+        options.env,
+        'heads'
+      );
+      if (options.branch && !refs.trim()) {
+        throw new Error(
+          `Remote branch '${options.branch}' was not found. Check repository access and the default branch.`
+        );
+      }
       await scrubGitConfigRemoteCredentials(targetPath);
       // Repository already exists and is valid — reuse it. If the caller
       // pinned a branch, the working tree has to actually be on that branch
@@ -1281,6 +1321,17 @@ export async function cloneRepo(options: CloneOptions): Promise<CloneResult> {
       console.log(`Repository already exists at ${targetPath}, using existing clone`);
 
       const existingGit = createGit(targetPath).git;
+      // A clone interrupted between object transfer and checkout still has .git.
+      // Never call that ready or reset it over potential user work on retry.
+      await existingGit.revparse(['--verify', 'HEAD^{commit}']);
+      if (
+        !options.bare &&
+        (await existingGit.status()).files.some((file) => file.index !== ' ' && file.index !== '?')
+      ) {
+        throw new Error(
+          'The existing repository checkout is incomplete or has staged changes. Ask an administrator to inspect and recover it; no files were removed or reset.'
+        );
+      }
 
       if (options.branch) {
         const branches = await existingGit.branch();
@@ -1331,7 +1382,7 @@ export async function cloneRepo(options: CloneOptions): Promise<CloneResult> {
       // Directory exists but is not a valid git repo
       throw new Error(
         `Directory exists but is not a valid git repository: ${targetPath}\n` +
-          `Please delete this directory manually and try again.`
+          `Ask an administrator to inspect the repository storage and recover the clone. No files were removed.`
       );
     }
     // Git supports retrying a clone into an existing empty real directory.
@@ -1491,6 +1542,30 @@ export async function getRemoteUrl(
 export interface EnsureRemoteUrlResult {
   changed: boolean;
   previousUrl: string | undefined;
+}
+
+function isStrictlyInsideDirectory(root: string, candidate: string): boolean {
+  const rel = relative(root, candidate);
+  return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+}
+
+/**
+ * Canonicalize a managed repository path and prove it lies strictly inside
+ * `allowedRoot` after resolving symlinks, so a stored path cannot select a
+ * repository outside the caller's tenant.
+ */
+export async function resolveContainedRepoPath(
+  repoPath: string,
+  allowedRoot: string
+): Promise<string> {
+  if (!isAbsolute(repoPath)) {
+    throw new Error('Repository path is outside the managed repositories root');
+  }
+  const [root, repository] = await Promise.all([realpath(allowedRoot), realpath(repoPath)]);
+  if (!isStrictlyInsideDirectory(root, repository)) {
+    throw new Error('Repository path is outside the managed repositories root');
+  }
+  return repository;
 }
 
 /**
@@ -1829,8 +1904,7 @@ export async function createBranch(
  * Branch storage mode = 'clone' produces a working directory whose `.git/`
  * is a real directory (not a `gitdir:` pointer file), with its own
  * `.git/config`, refs, and credentials surface. Closes the cross-branch
- * leak vectors that the Layer A defenses exist to mitigate. See
- * `context/explorations/clone-redesign.md` §1.
+ * leak vectors that the Layer A defenses exist to mitigate.
  */
 export interface CreateBranchAsCloneOptions {
   /** Remote URL to clone from (https://, ssh://, git@host:path, file://, or local path). */
@@ -2084,9 +2158,14 @@ export async function createBranchAsClone(
   }
 
   // Refuse a NON-EMPTY target only. `git clone <url> <dir>` accepts an empty
-  // existing directory, and a prior failed provisioning attempt leaves exactly
-  // such an empty directory behind — allowing it through is what makes retry
-  // idempotent and repairable rather than permanently wedged.
+  // existing directory, so a leftover empty dir from an attempt that failed
+  // before writing anything doesn't wedge retries. A non-empty target means
+  // either a real adoptable checkout (handled earlier by the caller via
+  // `isBranchAlreadyMaterialized`) or debris from a prior attempt that failed
+  // mid-materialization (this function pre-creates `targetPath` and can write
+  // real content via `reset --hard HEAD` before a later step, e.g. the
+  // post-clone branch/remote setup, can still fail) — refuse rather than
+  // clone over either case.
   if (directoryHasEntries(targetPath)) {
     throw new Error(
       `Target directory '${targetPath}' already exists and is not empty. ` +
@@ -2560,7 +2639,11 @@ export async function cleanBranch(branchPath: string): Promise<{ filesRemoved: n
 }
 
 /** Ignored-only cleanup. No preview, file list, output parser, or warning-as-success. */
-export async function cleanIgnoredWorkspace(branchPath: string, timeoutMs: number): Promise<void> {
+export async function cleanIgnoredWorkspace(
+  branchPath: string,
+  timeoutMs: number,
+  options: { selfContainedClone?: boolean } = {}
+): Promise<void> {
   const { git } = createGit(branchPath, timeoutMs);
   git.outputHandler((_command, stdout, stderr) => {
     // simple-git normally buffers every chunk before invoking its parser. This
@@ -2571,7 +2654,16 @@ export async function cleanIgnoredWorkspace(branchPath: string, timeoutMs: numbe
       stream.resume();
     }
   });
-  await git.raw(['clean', '-fdX']);
+  // External cleanup runs outside the branch-shell sandbox. Pin the worktree
+  // explicitly so mutable core.worktree configuration cannot redirect deletion.
+  // The caller verifies that .git is a real in-branch directory before entry.
+  await git.raw([
+    ...(options.selfContainedClone
+      ? [`--git-dir=${join(branchPath, '.git')}`, `--work-tree=${branchPath}`]
+      : []),
+    'clean',
+    '-fdX',
+  ]);
 }
 
 /**
@@ -2730,6 +2822,63 @@ export async function deleteBranchDirectory(
   throw new Error('Branch directory still exists after removal');
 }
 
+/**
+ * Pre-removal check, before any destructive call: unlinking a directory's
+ * entries needs write and search permission on that directory. Restores u+rwx
+ * on directories the current user owns (read-only caches), and counts non-empty
+ * directories it cannot unlink from, e.g. created by a container running as
+ * root. Never follows symlinks. A missing target needs no preparation.
+ */
+export async function prepareBranchDirectoryForRemoval(
+  branchPath: string,
+  allowedBranchesDir: string
+): Promise<{ blockedDirectories: number; blockedOwnerUids: number[] }> {
+  const { access, chmod, constants, lstat, readdir } = await import('node:fs/promises');
+  const result = { blockedDirectories: 0, blockedOwnerUids: [] as number[] };
+  const uid = process.getuid?.();
+  if (uid === undefined) return result;
+  const target = await resolveManagedBranchDeletionPath(branchPath, allowedBranchesDir);
+  const pending = [target];
+  while (pending.length > 0) {
+    const directory = pending.pop()!;
+    let info: Awaited<ReturnType<typeof lstat>>;
+    try {
+      info = await lstat(directory);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+      throw error;
+    }
+    if (!info.isDirectory()) continue;
+    if (info.uid === uid && (info.mode & 0o700) !== 0o700) {
+      await chmod(directory, (info.mode & 0o7777) | 0o700);
+    }
+    let entries: import('node:fs').Dirent[] | undefined;
+    try {
+      entries = await readdir(directory, { withFileTypes: true });
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT') continue;
+      if (code !== 'EACCES' && code !== 'EPERM') throw error;
+    }
+    if (info.uid !== uid && (entries === undefined || entries.length > 0)) {
+      const writable = await access(directory, constants.W_OK | constants.X_OK).then(
+        () => true,
+        () => false
+      );
+      if (!writable || entries === undefined) {
+        result.blockedDirectories++;
+        if (!result.blockedOwnerUids.includes(info.uid) && result.blockedOwnerUids.length < 5)
+          result.blockedOwnerUids.push(info.uid);
+        continue;
+      }
+    }
+    for (const entry of entries ?? []) {
+      if (entry.isDirectory()) pending.push(join(directory, entry.name));
+    }
+  }
+  return result;
+}
+
 /** Validate before invoking Git, as well as before recursively removing residual files. */
 export async function resolveManagedBranchDeletionPath(
   branchPath: string,
@@ -2771,6 +2920,54 @@ export async function resolveManagedBranchDeletionPath(
 }
 
 /**
+ * {@link resolveManagedBranchDeletionPath} for a branch workspace, which is at
+ * least `<org>/<repo>/<branch>` below the root: never an org or repo directory.
+ */
+export async function resolveManagedBranchWorkspacePath(
+  branchPath: string,
+  branchesRoot: string
+): Promise<string> {
+  if (relative(resolve(branchesRoot), resolve(branchPath)).split(sep).length < 3) {
+    throw new Error(
+      `Safety check failed: Branch path must be at least <org>/<repo>/<branch> below ${branchesRoot}. Got: ${branchPath}`
+    );
+  }
+  return resolveManagedBranchDeletionPath(branchPath, branchesRoot);
+}
+
+/**
+ * Refuse a workspace whose `agor-branch-id` marker names another branch: a row
+ * that shares another branch's directory must never remove it. Workspaces
+ * materialized before markers existed have none, and stay removable.
+ */
+export async function assertBranchWorkspaceMarker(target: string, branchId: string): Promise<void> {
+  const { lstat, readFile } = await import('node:fs/promises');
+  const dotGit = join(target, '.git');
+  let gitDir: string;
+  try {
+    const info = await lstat(dotGit);
+    if (info.isDirectory()) gitDir = dotGit;
+    else if (info.isFile()) {
+      const pointer = /^gitdir:\s*(.+)$/m.exec(await readFile(dotGit, 'utf8'))?.[1]?.trim();
+      if (!pointer) return;
+      gitDir = resolve(target, pointer);
+    } else throw new Error('Safety check failed: Branch workspace .git is a symlink');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+    throw error;
+  }
+  let marker: string;
+  try {
+    marker = (await readFile(join(gitDir, 'agor-branch-id'), 'utf8')).trim();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+    throw error;
+  }
+  if (marker !== branchId)
+    throw new Error('Safety check failed: Branch workspace belongs to another branch');
+}
+
+/**
  * Remove only a branch workspace, retaining SDK homes and database metadata.
  * Both archive and permanent deletion use this verified storage primitive.
  * Paths/mode must come from authoritative records, never the checkout's .git.
@@ -2781,9 +2978,12 @@ export async function removeBranchWorkspace(options: {
   branchesRoot: string;
   repoPath: string;
   storageMode: 'clone' | 'worktree';
+  /** Owner of the row being removed; a workspace marked for another branch is refused. */
+  branchId: string;
 }): Promise<void> {
-  const { branchPath, branchesRoot, repoPath, storageMode } = options;
-  const target = await resolveManagedBranchDeletionPath(branchPath, branchesRoot);
+  const { branchPath, branchesRoot, repoPath, storageMode, branchId } = options;
+  const target = await resolveManagedBranchWorkspacePath(branchPath, branchesRoot);
+  await assertBranchWorkspaceMarker(target, branchId);
   const { realpath } = await import('node:fs/promises');
   // A clone is self-contained, so its base checkout may be absent from an
   // external executor. Worktrees still require it to remove Git registration.

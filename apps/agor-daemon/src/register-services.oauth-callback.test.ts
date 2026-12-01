@@ -200,7 +200,10 @@ describe('register-services OAuth callback URL regression', () => {
   });
 
   it('uses durable hashed state claims on PostgreSQL and never broadcasts raw flow state', () => {
-    expect(codeOnly).toMatch(/durableOAuthFlows\.claimForCallback\s*\(\s*state\s*\)/);
+    expect(codeOnly).toMatch(
+      /durableOAuthFlows\.claimForUser\s*\(\s*activeTenantId,\s*activeUserId,\s*state\s*\)/
+    );
+    expect(codeOnly).not.toMatch(/claimForCallback/);
     expect(codeOnly).toMatch(/cacheToken:\s*false/);
     expect(codeOnly).toMatch(/attempt_id:\s*pendingFlow\.attemptId/);
     expect(codeOnly).toMatch(/reservation_token:\s*opts\.browserReservation\.reservationToken/);
@@ -214,9 +217,31 @@ describe('register-services OAuth callback URL regression', () => {
     expect(codeOnly).not.toMatch(/emit\s*\(\s*['"]oauth:completed['"][\s\S]{0,300}\bstate\b/);
   });
 
+  it('only forwards the direct provider redirect to the signed-in UI', () => {
+    const directBody = codeOnly.slice(
+      codeOnly.indexOf('const handleDirectOAuthCallback'),
+      codeOnly.indexOf('const handleOAuthCallback')
+    );
+    expect(directBody).toMatch(/durableOAuthFlows\.findForCallback\s*\(\s*state\s*\)/);
+    // One trusted resolver, shared with the start precheck.
+    expect(directBody).toMatch(/resolveMcpOAuthReturnUrl\s*\(\s*flow\.tenantId\s*\)/);
+    expect(codeOnly).toMatch(
+      /if \(!relayFlow\) \{\s*await runWithinOAuthAuthority\(assertFlowAuthority, \(\) =>\s*resolveMcpOAuthReturnUrl\(/
+    );
+    expect(directBody).toMatch(/res\.redirect\s*\(\s*303/);
+    // Completion, failure transitions and the provider exchange all belong to
+    // the authenticated oauth-complete path, and the destination never comes
+    // from the request.
+    expect(directBody).not.toMatch(
+      /\b(?:claimFor\w*|failPending\w*|finish|openClaim|completeMCPOAuthFlow|persistOAuthTokenForPendingFlow)\s*\(/
+    );
+    expect(directBody).not.toMatch(/req\.(?:headers|get|hostname|host|protocol)\b/);
+    expect(directBody).not.toMatch(/pendingOAuthFlows\.delete/);
+  });
+
   it('keeps provider capability material out of callback logs', () => {
     const callbackBody = rawSource.slice(
-      rawSource.indexOf('const oauthCallbackHandler'),
+      rawSource.indexOf('const handleDirectOAuthCallback'),
       rawSource.indexOf("app.use('/mcp-servers',")
     );
     const loggedExpressions = [...callbackBody.matchAll(/console\.(?:log|warn|error)\(([^;]+)\)/g)]
@@ -227,7 +252,7 @@ describe('register-services OAuth callback URL regression', () => {
 
   it('persists the grant and notifies the initiating UI before serving the closing page', () => {
     const callbackBody = rawSource.slice(
-      rawSource.indexOf('const oauthCallbackHandler'),
+      rawSource.indexOf('const handleOAuthCallback'),
       rawSource.indexOf("app.use('/mcp-servers',")
     );
     const successBody = callbackBody.slice(
@@ -241,7 +266,7 @@ describe('register-services OAuth callback URL regression', () => {
     const hintIndex = successBody.indexOf("code: 'runtime_authority_hint'");
     const notifyIndex = successBody.indexOf('emitOAuthCompletion(pendingFlow, true)');
     const resolveIndex = successBody.indexOf('pendingFlow.tokenResolve?.(tokenResponse)');
-    const renderIndex = successBody.indexOf('sendOAuthResultPage(');
+    const renderIndex = successBody.indexOf('sendResult(');
 
     expect(persistIndex).toBeGreaterThanOrEqual(0);
     expect(hintIndex).toBeGreaterThan(persistIndex);
@@ -253,24 +278,22 @@ describe('register-services OAuth callback URL regression', () => {
 
   it('marks callback responses no-store and renders denied/error states without success mode', () => {
     const callbackBody = codeOnly.slice(
-      codeOnly.indexOf('const oauthCallbackHandler'),
+      codeOnly.indexOf('const handleOAuthCallback'),
       codeOnly.indexOf("app.use('/mcp-servers',")
     );
 
     expect(callbackBody).toMatch(
       /setHeader\s*\(\s*['"]Cache-Control['"]\s*,\s*['"]no-store['"]\s*\)/
     );
+    expect(callbackBody).toMatch(/if\s*\(\s*error\s*\)[\s\S]*sendResult\s*\(\s*res\s*,\s*false/);
     expect(callbackBody).toMatch(
-      /if\s*\(\s*error\s*\)[\s\S]*sendOAuthResultPage\s*\(\s*res\s*,\s*false/
-    );
-    expect(callbackBody).toMatch(
-      /if\s*\(\s*!code\s*\|\|\s*!state\s*\)[\s\S]*sendOAuthResultPage\s*\(\s*res\s*,\s*false/
+      /if\s*\(\s*!code\s*\|\|\s*!state\s*\)[\s\S]*sendResult\s*\(\s*res\s*,\s*false/
     );
   });
 
   it('never treats a browser error parameter as DCR invalidation evidence', () => {
     const callbackBody = codeOnly.slice(
-      codeOnly.indexOf('const oauthCallbackHandler'),
+      codeOnly.indexOf('const handleOAuthCallback'),
       codeOnly.indexOf("app.use('/mcp-servers',")
     );
     const frontChannelErrorBranch = callbackBody.slice(
@@ -278,9 +301,7 @@ describe('register-services OAuth callback URL regression', () => {
       callbackBody.indexOf('if (!code || !state)')
     );
 
-    expect(frontChannelErrorBranch).toMatch(
-      /durableOAuthFlows\.claimForCallback\s*\(\s*state\s*\)/
-    );
+    expect(frontChannelErrorBranch).toMatch(/claim\s*\(\s*state\s*\)/);
     expect(frontChannelErrorBranch).toMatch(
       /durableOAuthFlows\.finish\s*\(\s*claimed\.flow\s*,\s*['"]failed['"]\s*,\s*['"]authorization_denied['"]/
     );

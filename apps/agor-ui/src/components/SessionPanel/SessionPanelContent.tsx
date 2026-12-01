@@ -8,12 +8,15 @@ import {
 } from '@ant-design/icons';
 import { Alert, Button, Divider, Space, Tooltip, Typography, theme } from 'antd';
 import React from 'react';
+import { getSignedInUserRow } from '@/utils/currentUserAuthority';
 import { useAppActions } from '../../contexts/AppActionsContext';
 import { useIsMobileViewport } from '../../hooks/useIsMobileViewport';
 import { useAgorStore } from '../../store/agorStore';
 import { selectMcpServerById, selectRepoById, selectUserById } from '../../store/selectors';
 import { copyToClipboard } from '../../utils/clipboard';
+import { formatActionError } from '../../utils/connectionErrors';
 import { useThemedMessage } from '../../utils/message';
+import { canSessionStartTurn } from '../../utils/sessionTurn';
 import { BranchHeaderPill } from '../BranchHeaderPill';
 import { BranchMetadataRow } from '../BranchMetadataRow';
 import { ConversationView } from '../ConversationView';
@@ -70,9 +73,7 @@ export const SessionPanelContent = React.memo<SessionPanelContentProps>(
         await client.service('sessions').patch(session.session_id, { ready_for_prompt: true });
         showSuccess('Resuming queued prompts');
       } catch (error) {
-        showError(
-          `Failed to resume queue: ${error instanceof Error ? error.message : String(error)}`
-        );
+        showError(formatActionError('resume the queue', error, { idempotent: true }));
       } finally {
         setResumeQueueInFlight(false);
       }
@@ -151,6 +152,7 @@ export const SessionPanelContent = React.memo<SessionPanelContentProps>(
               <Button
                 type="text"
                 size="small"
+                aria-label="Scroll to top of conversation"
                 icon={<VerticalAlignTopOutlined />}
                 onClick={() => scrollToTop?.()}
                 disabled={!scrollToTop}
@@ -160,6 +162,7 @@ export const SessionPanelContent = React.memo<SessionPanelContentProps>(
               <Button
                 type="text"
                 size="small"
+                aria-label="Scroll to bottom of conversation"
                 icon={<VerticalAlignBottomOutlined />}
                 onClick={() => scrollToBottom?.()}
                 disabled={!scrollToBottom}
@@ -179,11 +182,9 @@ export const SessionPanelContent = React.memo<SessionPanelContentProps>(
                 display: 'block',
                 marginBottom: token.sizeUnit,
                 fontWeight: 500,
-                textTransform: 'uppercase',
-                letterSpacing: '0.5px',
               }}
             >
-              Queued Tasks ({queuedTasks.length})
+              Queued tasks ({queuedTasks.length})
             </Typography.Text>
           }
           queue={
@@ -274,7 +275,9 @@ export const SessionPanelContent = React.memo<SessionPanelContentProps>(
                               await client.service('tasks').remove(task.task_id);
                             } catch (error) {
                               showError(
-                                `Failed to remove queued task: ${error instanceof Error ? error.message : String(error)}`
+                                formatActionError('remove the queued message', error, {
+                                  idempotent: true,
+                                })
                               );
                             } finally {
                               setRemovingQueuedTaskId(null);
@@ -307,6 +310,7 @@ export const SessionPanelContent = React.memo<SessionPanelContentProps>(
               branch && isTeammate(branch) ? getTeammateConfig(branch)?.emoji : undefined
             }
             onOpenAgenticToolSettings={onOpenAgenticToolSettings}
+            canStartTurn={canSessionStartTurn(session, queuedTasks.length)}
           />
         </SessionConversationLayout>
 
@@ -315,7 +319,7 @@ export const SessionPanelContent = React.memo<SessionPanelContentProps>(
           open={spawnModalOpen}
           action="spawn"
           session={session}
-          currentUser={currentUserId ? userById.get(currentUserId) || null : null}
+          currentUser={getSignedInUserRow(userById, currentUserId) ?? null}
           mcpServerById={mcpServerById}
           initialPrompt={inputValueRef.current ?? ''}
           onConfirm={onSpawnModalConfirm}

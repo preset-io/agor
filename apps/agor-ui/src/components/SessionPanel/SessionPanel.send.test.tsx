@@ -2,12 +2,15 @@ import type { AgorClient, Session } from '@agor-live/client';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { App } from 'antd';
 import { StrictMode } from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { AppActionsProvider } from '../../contexts/AppActionsContext';
 import { ConnectionProvider } from '../../contexts/ConnectionContext';
+import { TOUCH_INPUT_QUERY } from '../../hooks/useCanHover';
 import { agorStore } from '../../store/agorStore';
+import { SOCKET_DISCONNECTED_ERROR } from '../../utils/connectionErrors';
 import { getPromptDraft, savePromptDraft, stagePromptDraftSeed } from '../../utils/promptDrafts';
 import type { UploadFilesToSessionResult } from '../FileUpload/upload';
+import { sendPromptWithReconciliation } from './promptReconciliation';
 import SessionPanel from './SessionPanel';
 
 const uploadMockState = vi.hoisted(() => ({
@@ -16,7 +19,8 @@ const uploadMockState = vi.hoisted(() => ({
 
 // Accounting transport has dedicated hook tests; these suites exercise panel actions/composer.
 
-vi.mock('../FileUpload/upload', () => ({
+vi.mock('../FileUpload/upload', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../FileUpload/upload')>()),
   uploadFilesToSession: uploadMockState.uploadFilesToSession,
 }));
 
@@ -398,6 +402,92 @@ describe('SessionPanel composer send', () => {
     expect(screen.getByLabelText('Preview user-b.txt')).toBeInTheDocument();
   });
 
+  it('drops the sent prompt but keeps text typed on while admission was pending', async () => {
+    const send = deferred<boolean>();
+    const onSendPrompt = vi.fn().mockReturnValue(send.promise);
+    renderSessionPanel({ onSendPrompt });
+    const textarea = screen.getByPlaceholderText(/Prompt here/i);
+
+    fireEvent.change(textarea, { target: { value: 'First prompt' } });
+    fireEvent.keyDown(textarea, { key: 'Enter' });
+    await waitFor(() => expect(onSendPrompt).toHaveBeenCalledOnce());
+    fireEvent.change(textarea, { target: { value: 'First prompt\nand a follow-up' } });
+    await act(async () => {
+      send.resolve(true);
+    });
+
+    expect(textarea).toHaveValue('and a follow-up');
+    await waitFor(() => expect(getPromptDraft('user-a', 'session-1')).toBe('and a follow-up'));
+  });
+
+  function asTouch() {
+    const matchMedia = window.matchMedia;
+    vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+      ...matchMedia(query),
+      matches: query === TOUCH_INPUT_QUERY,
+    }));
+    onTestFinished(() => vi.mocked(window.matchMedia).mockRestore());
+  }
+
+  // A touch device with a hardware keyboard (iPad): soft keyboards never send these modifiers.
+  it.each([
+    ['Cmd', { metaKey: true }],
+    ['Ctrl', { ctrlKey: true }],
+  ])('sends on %s+Enter from a hardware keyboard on a touch device', async (_name, modifier) => {
+    asTouch();
+    const { onSendPrompt } = renderSessionPanel();
+    const textarea = screen.getByPlaceholderText(/Prompt here/i);
+    fireEvent.change(textarea, { target: { value: 'Line one' } });
+    expect(fireEvent.keyDown(textarea, { key: 'Enter', ...modifier })).toBe(false);
+    await waitFor(() =>
+      expect(onSendPrompt).toHaveBeenCalledWith('session-1', 'Line one', 'allow-all')
+    );
+  });
+
+  // iOS Return fires a real Enter keydown, which sent multi-line prompts mid-typing.
+  it('lets Return on a touch keyboard insert a newline; only Send sends', async () => {
+    asTouch();
+    const { onSendPrompt } = renderSessionPanel();
+    const textarea = screen.getByPlaceholderText(/Prompt here/i);
+    fireEvent.change(textarea, { target: { value: 'Line one\nline two' } });
+
+    // Not prevented, so the browser inserts the newline.
+    expect(fireEvent.keyDown(textarea, { key: 'Enter' })).toBe(true);
+    expect(onSendPrompt).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() =>
+      expect(onSendPrompt).toHaveBeenCalledWith('session-1', 'Line one\nline two', 'allow-all')
+    );
+  });
+
+  it('does not send on the Enter that commits an IME composition', () => {
+    const { onSendPrompt } = renderSessionPanel();
+    const textarea = screen.getByPlaceholderText(/Prompt here/i);
+    fireEvent.change(textarea, { target: { value: 'にほんご' } });
+    fireEvent.keyDown(textarea, { key: 'Enter', isComposing: true });
+    // Safari reports the committing Enter as keyCode 229 after compositionend.
+    fireEvent.keyDown(textarea, { key: 'Enter', keyCode: 229 });
+    expect(onSendPrompt).not.toHaveBeenCalled();
+  });
+
+  it('keeps an edited prompt intact when admission completes', async () => {
+    const send = deferred<boolean>();
+    const onSendPrompt = vi.fn().mockReturnValue(send.promise);
+    renderSessionPanel({ onSendPrompt });
+    const textarea = screen.getByPlaceholderText(/Prompt here/i);
+
+    fireEvent.change(textarea, { target: { value: 'First prompt' } });
+    fireEvent.keyDown(textarea, { key: 'Enter' });
+    await waitFor(() => expect(onSendPrompt).toHaveBeenCalledOnce());
+    fireEvent.change(textarea, { target: { value: 'First draft, rewritten' } });
+    await act(async () => {
+      send.resolve(true);
+    });
+
+    expect(textarea).toHaveValue('First draft, rewritten');
+  });
+
   it('ignores a rapid second send while the first attachment upload is still in flight', async () => {
     const upload = deferred<UploadFilesToSessionResult>();
     const onSendPrompt = vi.fn();
@@ -525,9 +615,12 @@ describe('SessionPanel composer send', () => {
     fireEvent.click(sendButton as HTMLButtonElement);
 
     expect(await screen.findByText(`chart.png: ${reason}`)).toBeVisible();
+    expect(await screen.findByText(`Couldn't upload chart.png. (${reason})`)).toBeVisible();
     fireEvent.click(sendButton as HTMLButtonElement);
     expect(
-      await screen.findByText(`chart.png: ${reason}. Remove failed files before sending.`)
+      await screen.findByText(
+        `Couldn't send, because chart.png didn't upload (${reason}). Remove it, then send again.`
+      )
     ).toBeVisible();
     expect(uploadMockState.uploadFilesToSession).toHaveBeenCalledTimes(1);
     expect(onSendPrompt).not.toHaveBeenCalled();
@@ -702,12 +795,13 @@ describe('SessionPanel composer send', () => {
 });
 
 describe('responsive shared prompt input', () => {
-  it('retains the mobile no-autozoom font and matching mention overlay metrics', () => {
+  // iOS focus zoom below 16px is handled by the viewport (preventIosInputZoom).
+  it('uses body-size text on phones with matching mention overlay metrics', () => {
     const viewport = vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(390);
     try {
       renderSessionPanel();
       const textarea = screen.getByPlaceholderText(/Prompt here/);
-      expect(textarea.style.fontSize).toBe('16px');
+      expect(textarea.style.fontSize).toBe('14px');
       fireEvent.change(textarea, { target: { value: 'Ask @alice about the fictional project' } });
       const overlay = textarea.parentElement?.querySelector<HTMLElement>('div[aria-hidden="true"]');
       expect(overlay).not.toBeNull();
@@ -715,5 +809,57 @@ describe('responsive shared prompt input', () => {
     } finally {
       viewport.mockRestore();
     }
+  });
+});
+
+describe('SessionPanel send after a lost connection', () => {
+  beforeEach(() => {
+    agorStore.getState().reset();
+    localStorage.clear();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+  });
+
+  // Outcome matrix lives in promptReconciliation.test.ts; this proves the composer wiring.
+  function sendThroughLostConnection(landed: boolean) {
+    const showError = vi.fn();
+    const find = vi.fn(async ({ query }: { query: { $limit: number } }) => ({
+      data:
+        query.$limit === 1 || !landed
+          ? []
+          : [
+              {
+                task_id: 'task-1',
+                session_id: 'session-1',
+                created_by: 'user-a',
+                full_prompt: 'Ship it',
+              },
+            ],
+    }));
+    const client = { io: { connected: true }, service: () => ({ find }) } as unknown as AgorClient;
+    const onSendPrompt = (sessionId: string, prompt: string) =>
+      sendPromptWithReconciliation({
+        send: () => Promise.reject(new Error(SOCKET_DISCONNECTED_ERROR)),
+        getClient: () => client,
+        attempt: { sessionId, userId: 'user-a', prompt },
+        showError,
+        reconnectTimeoutMs: 50,
+      });
+    const view = renderSessionPanel({ onSendPrompt });
+    const textarea = screen.getByPlaceholderText(/Prompt here/i);
+    fireEvent.change(textarea, { target: { value: 'Ship it' } });
+    fireEvent.click(view.container.querySelector('button.ant-btn-primary') as HTMLButtonElement);
+    return { showError, textarea };
+  }
+
+  it('clears the composer without a toast when the prompt landed', async () => {
+    const { showError, textarea } = sendThroughLostConnection(true);
+    await waitFor(() => expect(textarea).toHaveValue(''));
+    expect(showError).not.toHaveBeenCalled();
+  });
+
+  it('keeps the text with one toast when the outcome is unknown', async () => {
+    const { showError, textarea } = sendThroughLostConnection(false);
+    await waitFor(() => expect(showError).toHaveBeenCalledOnce());
+    expect(textarea).toHaveValue('Ship it');
   });
 });

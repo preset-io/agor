@@ -1,17 +1,25 @@
 import type {
   AgorClient,
+  CreateMCPServerInput,
   MCPScope,
   MCPServer,
   MCPTransport,
   UpdateMCPServerInput,
+  UserID,
 } from '@agor-live/client';
-import { Alert, Button, Form, Modal, Space, Tooltip } from 'antd';
+import { Alert, Button, Flex, Form, Modal, Space, Tooltip } from 'antd';
 import { useEffect, useRef, useState } from 'react';
 import {
   type AuthorityOperationGuard,
   useAuthorityOperationGuard,
 } from '@/hooks/useAuthorityOperationGuard';
+import {
+  type ActionErrorCopy,
+  describeActionError,
+  isInFlightConnectionLossError,
+} from '@/utils/connectionErrors';
 import { useThemedMessage } from '@/utils/message';
+import { ActionErrorNotice } from '../CompactNotice';
 import { MCPOAuthPolicySummary } from './MCPOAuthPolicySummary';
 import { MCPServerFormFields } from './MCPServerFormFields';
 import {
@@ -25,7 +33,7 @@ import { useMCPServerDiscovery } from './useMCPServerDiscovery';
 import { useSavedMCPOAuthPolicy } from './useSavedMCPOAuthPolicy';
 
 export interface MCPServerEditModalProps {
-  /** The server being edited. Modal opens when this is non-null and `open` is true. */
+  /** The server being edited. `null` with `open` adds a new server instead. */
   server: MCPServer | null;
   open: boolean;
   client: AgorClient | null;
@@ -43,6 +51,13 @@ export interface MCPServerEditModalProps {
   offeredTransports?: MCPTransport[];
   /** The scopes this editor may switch to, on the same terms. */
   offeredScopes?: MCPScope[];
+  /** Create mode only: whether Shared (workspace) ownership may be chosen. */
+  allowSharedOwnership?: boolean;
+  /**
+   * Create mode only: runs once, when the server is first persisted — on Save,
+   * or earlier, before an OAuth start — even if the form is then cancelled.
+   */
+  onCreated?: (server: MCPServer) => void;
   /** Current server-side capability/connection decision from the owner. */
   mutationAllowed: boolean;
   mutationBlockedReason?: string;
@@ -51,15 +66,25 @@ export interface MCPServerEditModalProps {
   afterClose?: () => void;
   /** Delegates focus restoration to an owner when the original trigger was unmounted. */
   focusTriggerAfterClose?: boolean;
+  /**
+   * Render the form and its actions in place (no Modal), like BoardEditModal's
+   * Settings drill-in. The host supplies the breadcrumb and the way back.
+   */
+  embedded?: boolean;
 }
 
+const SHARED_NO_LONGER_ALLOWED =
+  'You can no longer add shared servers, so choose Private or ask an administrator.';
+
 /**
- * Self-contained "Edit MCP Server" modal.
+ * Self-contained "Edit MCP Server" modal, which also adds a server when opened
+ * without one.
  *
  * Hydrates its own form from `server`, owns transport/authType/test state,
- * and persists updates via the `mcp-servers` Feathers service. Used by
- * both `MCPServersTable` (settings) and `SessionMcpFooterControl` (admin
- * shortcut).
+ * and persists via the `mcp-servers` Feathers service. A create persists once
+ * (on Save, or before an OAuth start) and later saves patch that new row.
+ * Used in place (`embedded`) by the MCP Catalog's custom-server editor and as a
+ * modal by `SessionMcpFooterControl` (admin shortcut).
  */
 const MCPServerEditModalForIdentity: React.FC<MCPServerEditModalProps> = ({
   server,
@@ -70,21 +95,33 @@ const MCPServerEditModalForIdentity: React.FC<MCPServerEditModalProps> = ({
   authorityKey,
   offeredTransports,
   offeredScopes,
+  allowSharedOwnership,
+  onCreated,
   mutationAllowed,
   mutationBlockedReason = 'You can no longer change this MCP server.',
   onClose,
   afterClose,
   focusTriggerAfterClose,
+  embedded = false,
 }) => {
-  const { showSuccess, showError } = useThemedMessage();
+  const { showSuccess } = useThemedMessage();
   const [modal, modalContextHolder] = Modal.useModal();
   const [form] = Form.useForm();
   const [policySnapshot, setPolicySnapshot] = useState<MCPServer | null>(null);
+  // Create mode: the row this form added, which later saves patch.
+  const [createdServer, setCreatedServer] = useState<MCPServer | null>(null);
+  // The form revision whose create lost its reply: Create stays off until the form changes.
+  const [unconfirmedCreateRevision, setUnconfirmedCreateRevision] = useState<number | null>(null);
+  // One save at a time, from Create/Save, Save & Test, and the OAuth start alike:
+  // until a create replies there is no row to patch, so a second save would add another.
+  const saveInFlightRef = useRef(false);
+  const [saving, setSaving] = useState(false);
+  const target = server ?? createdServer;
   const newestServer =
-    policySnapshot?.mcp_server_id === server?.mcp_server_id &&
-    (policySnapshot?.config_version ?? 0) > (server?.config_version ?? 1)
+    policySnapshot?.mcp_server_id === target?.mcp_server_id &&
+    (policySnapshot?.config_version ?? 0) > (target?.config_version ?? 1)
       ? policySnapshot
-      : server;
+      : target;
   const { policyServer, policyUnavailable, retryPolicy } = useSavedMCPOAuthPolicy({
     server: newestServer,
     client,
@@ -101,6 +138,7 @@ const MCPServerEditModalForIdentity: React.FC<MCPServerEditModalProps> = ({
   // animates in.
   const [formHydrated, setFormHydrated] = useState(false);
   const [configConflict, setConfigConflict] = useState(false);
+  const [saveError, setSaveError] = useState<ActionErrorCopy | null>(null);
   const [reloadScope, setReloadScope] = useState<AuthorityOperationGuard | null>(null);
   const [managedOAuthCompatibilityMode, setManagedOAuthCompatibilityMode] = useState<
     'strict' | 'marketplace' | undefined
@@ -118,19 +156,26 @@ const MCPServerEditModalForIdentity: React.FC<MCPServerEditModalProps> = ({
     currentUserId: identityKey,
     authGeneration,
     formRevision,
-    contextKey: open ? (server?.mcp_server_id ?? null) : null,
+    contextKey: open ? (server?.mcp_server_id ?? 'create') : null,
   });
+  const createUnconfirmed = !target && unconfirmedCreateRevision === formRevision;
 
   // Only ask the form once it is rendered and filled — an unmounted instance
   // warns, and a half-hydrated one would flash Save disabled.
   const missingRequiredFields =
     open && formHydrated
-      ? missingMCPFieldLabels(form.getFieldsValue(true), { mode: 'edit', transport, authType })
+      ? missingMCPFieldLabels(form.getFieldsValue(true), {
+          mode: target ? 'edit' : 'create',
+          transport,
+          authType,
+        })
       : [];
   const saveBlocked =
     !mutationAllowed ||
     !authorityKey ||
     configConflict ||
+    createUnconfirmed ||
+    saving ||
     testing ||
     reloadingLatest ||
     missingRequiredFields.length > 0;
@@ -144,10 +189,26 @@ const MCPServerEditModalForIdentity: React.FC<MCPServerEditModalProps> = ({
   // record.
   // biome-ignore lint/correctness/useExhaustiveDependencies: see comment above
   useEffect(() => {
-    if (!open || !server) return;
+    if (!open) return;
+    if (!server) {
+      // Create: start from the field defaults every time the modal opens.
+      setPolicySnapshot(null);
+      setCreatedServer(null);
+      setUnconfirmedCreateRevision(null);
+      setConfigConflict(false);
+      setSaveError(null);
+      configVersionRef.current = 1;
+      setAuthType('none');
+      setTransport(offeredTransports?.[0] ?? 'stdio');
+      form.resetFields();
+      setFormHydrated(true);
+      bumpFormRevision();
+      return;
+    }
 
     setPolicySnapshot(null);
     setConfigConflict(false);
+    setSaveError(null);
     configVersionRef.current = server.config_version ?? 1;
     setPreserveAbsentDcrMode(false);
     setPreserveAbsentCompatibilityMode(false);
@@ -220,36 +281,115 @@ const MCPServerEditModalForIdentity: React.FC<MCPServerEditModalProps> = ({
     setPreserveAbsentGrantType(false);
     setFormHydrated(false);
     setConfigConflict(false);
+    setSaveError(null);
     setReloadScope(null);
     setManagedOAuthCompatibilityMode(undefined);
+    setCreatedServer(null);
+    setUnconfirmedCreateRevision(null);
     onClose();
   };
 
   // A saved ID is authoritative at the daemon. Save the draft first rather
   // than sending ignored inline credentials and claiming that they were tested.
+  // An unsaved non-OAuth draft is tested inline so a test never adds a server.
   const handleTestConnection = () =>
     testConnection(async (operation) => {
-      if (!server || !(await saveFormValues(operation))) return null;
-      return { mcp_server_id: server.mcp_server_id };
+      const values = form.getFieldsValue(true);
+      if (!target && values.auth_type !== 'oauth') {
+        setSaveError(null);
+        try {
+          await form.validateFields(['url', 'headers']);
+        } catch (error) {
+          if (operation.isCurrent()) setSaveError(describeFormError('test the connection', error));
+          return null;
+        }
+        if (!values.url || values.transport === 'stdio') return null;
+        return {
+          url: values.url,
+          transport: values.transport || 'http',
+          auth: buildAuthFromValues(values),
+          headers: parseHeadersJSON(values.headers),
+        };
+      }
+      const saved = await saveFormValues(operation);
+      return saved ? { mcp_server_id: server?.mcp_server_id ?? saved.mcp_server_id } : null;
     });
+
+  const describeFormError = (action: string, error: unknown): ActionErrorCopy => {
+    // Name the field: some sit in collapsed panels.
+    const fieldError = firstFormErrorMessage(error);
+    return fieldError
+      ? { message: `Couldn't ${action}. ${fieldError}`, raw: null }
+      : describeActionError(action, error, { idempotent: Boolean(target) });
+  };
+
+  const createServer = async (
+    operation: ReturnType<typeof operationGuard.begin>,
+    values: Record<string, unknown>
+  ): Promise<MCPServer | null> => {
+    if (!client || !identityKey || createUnconfirmed) return null;
+    if (values.ownership === 'shared' && !allowSharedOwnership) {
+      setSaveError({ message: SHARED_NO_LONGER_ALLOWED, raw: null });
+      return null;
+    }
+    const data: CreateMCPServerInput = {
+      owner_user_id: values.ownership === 'shared' ? null : (identityKey as UserID),
+      name: values.name as string,
+      display_name: values.display_name as string | undefined,
+      description: values.description as string | undefined,
+      transport: values.transport as MCPTransport,
+      scope: (values.scope as MCPScope | undefined) ?? offeredScopes?.[0] ?? 'session',
+      enabled: (values.enabled as boolean | undefined) ?? true,
+    };
+    if (values.transport === 'stdio') {
+      data.command = values.command as string;
+      data.args = (values.args as string)?.split(',').map((arg: string) => arg.trim()) || [];
+    } else {
+      data.url = values.url as string;
+      const headers = parseHeadersJSON(values.headers);
+      if (headers) data.headers = headers;
+    }
+    const auth = buildAuthFromValues(values);
+    if (auth) data.auth = auth;
+    const env = parseEnvJSON(values.env);
+    if (env) data.env = env;
+
+    if (!operation.isCurrent() || !mutationStateRef.current.allowed) return null;
+    const created = await client.service('mcp-servers').create(data);
+    if (!operation.isCurrent()) return null;
+    configVersionRef.current = created.config_version ?? 1;
+    setCreatedServer(created);
+    onCreated?.(created);
+    return created;
+  };
 
   const saveFormValues = async (
     operation: ReturnType<typeof operationGuard.begin>
-  ): Promise<boolean> => {
-    if (!server || !client || configConflict || !operation.isCurrent()) return false;
-    if (!mutationStateRef.current.allowed) {
-      showError(mutationStateRef.current.reason);
-      return false;
+  ): Promise<MCPServer | null> => {
+    if (saveInFlightRef.current) return null;
+    saveInFlightRef.current = true;
+    setSaving(true);
+    try {
+      return await persistFormValues(operation);
+    } finally {
+      saveInFlightRef.current = false;
+      setSaving(false);
     }
+  };
+
+  const persistFormValues = async (
+    operation: ReturnType<typeof operationGuard.begin>
+  ): Promise<MCPServer | null> => {
+    // A lost edit permission shows as the form's policy notice and a disabled Save.
+    if (!client || configConflict || !operation.isCurrent()) return null;
+    if (!mutationStateRef.current.allowed) return null;
+    setSaveError(null);
 
     try {
       await form.validateFields();
-      if (!operation.isCurrent()) return false;
-      if (!mutationStateRef.current.allowed) {
-        showError(mutationStateRef.current.reason);
-        return false;
-      }
+      if (!operation.isCurrent() || !mutationStateRef.current.allowed) return null;
       const values = form.getFieldsValue(true);
+      if (!target) return await createServer(operation, values);
 
       const updates: UpdateMCPServerInput = {
         display_name: values.display_name,
@@ -277,34 +417,29 @@ const MCPServerEditModalForIdentity: React.FC<MCPServerEditModalProps> = ({
         forPatch: true,
       });
 
-      if (!operation.isCurrent()) return false;
-      if (!mutationStateRef.current.allowed) {
-        showError(mutationStateRef.current.reason);
-        return false;
-      }
-      const updated = await client.service('mcp-servers').patch(server.mcp_server_id, updates);
-      if (!operation.isCurrent()) return false;
+      if (!operation.isCurrent() || !mutationStateRef.current.allowed) return null;
+      const updated = await client.service('mcp-servers').patch(target.mcp_server_id, updates);
+      if (!operation.isCurrent()) return null;
       setPolicySnapshot(updated);
       configVersionRef.current = updated.config_version ?? configVersionRef.current + 1;
-      return operation.isCurrent();
+      return updated;
     } catch (error) {
-      if (!operation.isCurrent()) return false;
+      if (!operation.isCurrent()) return null;
+      if (!target) {
+        // A create retried after a lost reply could add the server twice.
+        if (isInFlightConnectionLossError(error)) setUnconfirmedCreateRevision(formRevision);
+        setSaveError(describeFormError('add the MCP server', error));
+        return null;
+      }
       const conflictData = (error as { code?: number; data?: { current_config_version?: number } })
         ?.data;
       if ((error as { code?: number })?.code === 409 || conflictData?.current_config_version) {
         setConfigConflict(true);
-        showError(
-          'This MCP server changed on another device. Reload the latest version before saving again.'
-        );
-        return false;
+        return null;
       }
-      // Name the field, rather than letting a rejected validation surface as
-      // the generic message its non-Error shape would produce.
-      const errorMessage =
-        firstFormErrorMessage(error) ??
-        (error instanceof Error ? error.message : 'Failed to update server');
-      showError(errorMessage);
-      return false;
+      // The patch is version-fenced, so a retry is safe.
+      setSaveError(describeFormError('save the MCP server', error));
+      return null;
     }
   };
 
@@ -336,19 +471,21 @@ const MCPServerEditModalForIdentity: React.FC<MCPServerEditModalProps> = ({
       if (!confirmed) return;
     }
     const operation = operationGuard.begin();
-    if (await saveFormValues(operation)) {
+    const saved = await saveFormValues(operation);
+    if (saved) {
       if (!operation.isCurrent()) return;
-      showSuccess('MCP server updated successfully');
+      showSuccess(server ? 'MCP server saved.' : 'MCP server added.');
       closeAndReset();
     }
   };
 
   const reloadLatest = async () => {
     const operation = operationGuard.begin();
-    if (!client || !server || !operation.isCurrent()) return;
+    if (!client || !target || !operation.isCurrent()) return;
     setReloadScope(operationGuard);
+    setSaveError(null);
     try {
-      const latest = await client.service('mcp-servers').get(server.mcp_server_id);
+      const latest = await client.service('mcp-servers').get(target.mcp_server_id);
       if (!operation.isCurrent()) return;
       setPolicySnapshot(latest);
       configVersionRef.current = latest.config_version ?? 1;
@@ -401,7 +538,7 @@ const MCPServerEditModalForIdentity: React.FC<MCPServerEditModalProps> = ({
       bumpFormRevision();
     } catch (error) {
       if (!operation.isCurrent()) return;
-      showError(error instanceof Error ? error.message : 'Failed to reload the latest MCP server');
+      setSaveError(describeActionError('load the latest version', error, { idempotent: true }));
     } finally {
       if (operation.isCurrent()) setReloadScope(null);
     }
@@ -409,130 +546,157 @@ const MCPServerEditModalForIdentity: React.FC<MCPServerEditModalProps> = ({
 
   const prepareOAuthStart = async (): Promise<string | null> => {
     const operation = operationGuard.begin();
-    if (!(await saveFormValues(operation)) || !operation.isCurrent()) return null;
-    return server?.mcp_server_id ?? null;
+    const saved = await saveFormValues(operation);
+    if (!saved || !operation.isCurrent()) return null;
+    return server?.mcp_server_id ?? saved.mcp_server_id;
   };
+
+  const footer = (
+    <Space>
+      <Button onClick={closeAndReset}>Cancel</Button>
+      {/* A disabled button can't host a tooltip of its own — hence the span. */}
+      <Tooltip
+        title={
+          !mutationAllowed
+            ? mutationBlockedReason
+            : configConflict
+              ? 'Load the latest version before you save again.'
+              : testing || reloadingLatest
+                ? 'Wait for the current connection operation to finish.'
+                : createUnconfirmed
+                  ? 'Refresh to see if the server was added before you create it again.'
+                  : !authorityKey
+                    ? 'Reconnect before saving.'
+                    : missingRequiredFields.length > 0
+                      ? describeMissingForSave(missingRequiredFields)
+                      : undefined
+        }
+      >
+        <span>
+          <Button type="primary" loading={saving} disabled={saveBlocked} onClick={handleSave}>
+            {target ? 'Save' : 'Create'}
+          </Button>
+        </span>
+      </Tooltip>
+    </Space>
+  );
+  const body = (
+    <>
+      {policyServer?.auth?.type === 'oauth' && policyServer.oauth_compatibility_policy && (
+        <MCPOAuthPolicySummary
+          policy={policyServer.oauth_compatibility_policy}
+          label="Saved OAuth policy"
+        />
+      )}
+      {policyServer?.auth?.type === 'oauth' && !policyServer.oauth_compatibility_policy && (
+        <Alert
+          type={policyUnavailable ? 'warning' : 'info'}
+          title={
+            policyUnavailable ? 'Saved OAuth policy is unavailable' : 'Loading saved OAuth policy…'
+          }
+          action={policyUnavailable && <Button onClick={retryPolicy}>Retry policy read</Button>}
+        />
+      )}
+      {!mutationAllowed && (
+        <Alert
+          type="warning"
+          showIcon
+          title="MCP server changes are unavailable"
+          description={mutationBlockedReason}
+          style={{ marginTop: 16 }}
+        />
+      )}
+      {configConflict && (
+        <Alert
+          type="warning"
+          showIcon
+          title="This MCP server was changed somewhere else. Load the latest version before you save again."
+          description="Loading it discards your unsaved edits."
+          action={
+            <Button loading={reloadingLatest} onClick={() => void reloadLatest()}>
+              Load latest
+            </Button>
+          }
+          style={{ marginTop: 16 }}
+        />
+      )}
+      {saveError && <ActionErrorNotice error={saveError} style={{ marginTop: 16 }} />}
+      <Form
+        form={form}
+        layout="vertical"
+        style={{ marginTop: 16 }}
+        onValuesChange={(changedValues) => {
+          if ('oauth_dcr_mode' in changedValues) setPreserveAbsentDcrMode(false);
+          if ('oauth_compatibility_mode' in changedValues) {
+            setPreserveAbsentCompatibilityMode(false);
+          }
+          if ('oauth_grant_type' in changedValues) setPreserveAbsentGrantType(false);
+          bumpFormRevision();
+        }}
+      >
+        <MCPServerFormFields
+          offeredTransports={offeredTransports}
+          offeredScopes={offeredScopes}
+          allowSharedOwnership={allowSharedOwnership}
+          mode={target ? 'edit' : 'create'}
+          savedOwnership={target?.owner_user_id ? 'private' : 'shared'}
+          transport={transport}
+          onTransportChange={setTransport}
+          authType={authType}
+          onAuthTypeChange={setAuthType}
+          form={form}
+          client={client}
+          authorityKey={authorityKey}
+          serverId={target?.mcp_server_id}
+          onTestConnection={handleTestConnection}
+          testing={testing}
+          testResult={testResult}
+          saving={saving}
+          onPrepareOAuthStart={prepareOAuthStart}
+          mutationAllowed={mutationAllowed && !configConflict && !reloadingLatest}
+          mutationBlockedReason={
+            configConflict
+              ? 'Load the latest version before you try again.'
+              : reloadingLatest
+                ? 'Wait for the latest settings to load.'
+                : mutationBlockedReason
+          }
+          formRevision={formRevision}
+          managedOAuthCompatibilityMode={managedOAuthCompatibilityMode}
+        />
+      </Form>
+    </>
+  );
+
+  // In place of a host's content (the MCP Catalog), not stacked over it; the
+  // host renders the breadcrumb and decides what Back returns to.
+  if (embedded) {
+    if (!open) return null;
+    return (
+      <>
+        {modalContextHolder}
+        {body}
+        <Flex justify="flex-end" style={{ marginTop: 16 }}>
+          {footer}
+        </Flex>
+      </>
+    );
+  }
 
   return (
     <>
       {modalContextHolder}
       <Modal
-        title="Edit MCP Server"
+        title={server ? 'Edit MCP Server' : 'Add MCP Server'}
         open={open}
         onCancel={closeAndReset}
         afterClose={afterClose}
         focusable={focusTriggerAfterClose === undefined ? undefined : { focusTriggerAfterClose }}
         width={600}
         destroyOnHidden
-        footer={
-          <Space>
-            <Button onClick={closeAndReset}>Cancel</Button>
-            {/* A disabled button can't host a tooltip of its own — hence the span. */}
-            <Tooltip
-              title={
-                !mutationAllowed
-                  ? mutationBlockedReason
-                  : configConflict
-                    ? 'Reload the latest settings before saving again.'
-                    : testing || reloadingLatest
-                      ? 'Wait for the current connection operation to finish.'
-                      : !authorityKey
-                        ? 'Reconnect before saving.'
-                        : missingRequiredFields.length > 0
-                          ? describeMissingForSave(missingRequiredFields)
-                          : undefined
-              }
-            >
-              <span>
-                <Button type="primary" disabled={saveBlocked} onClick={handleSave}>
-                  Save
-                </Button>
-              </span>
-            </Tooltip>
-          </Space>
-        }
+        footer={footer}
       >
-        {policyServer?.auth?.type === 'oauth' && policyServer.oauth_compatibility_policy && (
-          <MCPOAuthPolicySummary
-            policy={policyServer.oauth_compatibility_policy}
-            label="Saved OAuth policy"
-          />
-        )}
-        {policyServer?.auth?.type === 'oauth' && !policyServer.oauth_compatibility_policy && (
-          <Alert
-            type={policyUnavailable ? 'warning' : 'info'}
-            title={
-              policyUnavailable
-                ? 'Saved OAuth policy is unavailable'
-                : 'Loading saved OAuth policy…'
-            }
-            action={policyUnavailable && <Button onClick={retryPolicy}>Retry policy read</Button>}
-          />
-        )}
-        {!mutationAllowed && (
-          <Alert
-            type="warning"
-            showIcon
-            title="MCP server changes are unavailable"
-            description={mutationBlockedReason}
-            style={{ marginTop: 16 }}
-          />
-        )}
-        {configConflict && (
-          <Alert
-            type="warning"
-            showIcon
-            title="Newer MCP settings are available"
-            description="Reloading fetches the current server and discards your unsaved edits."
-            action={
-              <Button loading={reloadingLatest} onClick={() => void reloadLatest()}>
-                Reload latest
-              </Button>
-            }
-            style={{ marginTop: 16 }}
-          />
-        )}
-        <Form
-          form={form}
-          layout="vertical"
-          style={{ marginTop: 16 }}
-          onValuesChange={(changedValues) => {
-            if ('oauth_dcr_mode' in changedValues) setPreserveAbsentDcrMode(false);
-            if ('oauth_compatibility_mode' in changedValues) {
-              setPreserveAbsentCompatibilityMode(false);
-            }
-            if ('oauth_grant_type' in changedValues) setPreserveAbsentGrantType(false);
-            bumpFormRevision();
-          }}
-        >
-          <MCPServerFormFields
-            offeredTransports={offeredTransports}
-            offeredScopes={offeredScopes}
-            mode="edit"
-            transport={transport}
-            onTransportChange={setTransport}
-            authType={authType}
-            onAuthTypeChange={setAuthType}
-            form={form}
-            client={client}
-            authorityKey={authorityKey}
-            serverId={server?.mcp_server_id}
-            onTestConnection={handleTestConnection}
-            testing={testing}
-            testResult={testResult}
-            onPrepareOAuthStart={prepareOAuthStart}
-            mutationAllowed={mutationAllowed && !configConflict && !reloadingLatest}
-            mutationBlockedReason={
-              configConflict
-                ? 'Reload the latest settings before trying again.'
-                : reloadingLatest
-                  ? 'Wait for the latest settings to load.'
-                  : mutationBlockedReason
-            }
-            formRevision={formRevision}
-            managedOAuthCompatibilityMode={managedOAuthCompatibilityMode}
-          />
-        </Form>
+        {body}
       </Modal>
     </>
   );

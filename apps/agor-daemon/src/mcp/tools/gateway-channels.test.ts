@@ -2,15 +2,18 @@ import fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
+import { getBranchPath } from '@agor/core/config';
 import {
   BranchRepository,
   GatewayChannelRepository,
   SessionRepository,
+  TeamsConversationAddressRepository,
   ThreadSessionMapRepository,
   UsersRepository,
 } from '@agor/core/db';
 import {
   buildSlackManifest,
+  DiscordDirectMessageError,
   getConnector,
   requiredBotEvents,
   requiredBotScopes,
@@ -198,10 +201,13 @@ const slackChannel = {
   last_message_at: null,
 };
 
+// A managed path below the test HOME's branch root so daemon containment passes.
+const BRANCH_PATH = getBranchPath('org/repo', 'branch-1', 'tenant-test');
+
 const branch = {
   branch_id: 'branch-1',
   name: 'slack-work',
-  path: '/tenant-test/branch-1',
+  path: BRANCH_PATH,
   primary_owner_user_id: 'branch-owner',
   others_can: 'view',
 };
@@ -395,6 +401,20 @@ describe('agor_gateway_channels MCP tools', () => {
     expect(String(teamsDraft.error)).toContain('config.app_id is required for Teams');
     expect(String(teamsDraft.error)).not.toContain('config.app_password is required for Teams');
 
+    const teamsDraftWithInvalidMap = tools.agor_gateway_channels_create.cfg.inputSchema.safeParse({
+      name: 'Draft Teams with invalid map',
+      targetBranchId: 'branch-1',
+      channelType: 'teams',
+      enabled: false,
+      config: {
+        app_id: 'teams-app',
+        microsoft_tenant_id: 'tenant-1',
+        user_map: { 'aad-object-1': 'user@example.com' },
+      },
+    });
+    expect(teamsDraftWithInvalidMap.success).toBe(false);
+    expect(String(teamsDraftWithInvalidMap.error)).toContain('full lowercase UUIDv7 Agor User IDs');
+
     const slackDraft = tools.agor_gateway_channels_create.cfg.inputSchema.safeParse({
       name: 'Draft Slack',
       targetBranchId: 'branch-1',
@@ -511,6 +531,48 @@ describe('agor_gateway_channels MCP tools', () => {
       config: { align_slack_users: true },
     });
     expect(aligned.success).toBe(true);
+  });
+
+  it('creates Teams enabled by default and validates identity with the shared setup rules', async () => {
+    const create = vi.fn(async (data: Record<string, unknown>) => ({
+      ...data,
+      id: 'teams-channel',
+      config: data.config,
+    }));
+    const tools = await captureTools('admin', makeFakeApp({ 'gateway-channels': { create } }));
+    const input = {
+      name: 'Teams',
+      channelType: 'teams',
+      targetBranchId: 'branch-1',
+      config: {
+        app_id: 'teams-app',
+        app_password: 'secret',
+        microsoft_tenant_id: 'tenant-1',
+        align_teams_users: true,
+      },
+    };
+    const schema = tools.agor_gateway_channels_create.cfg.inputSchema;
+    expect(schema.safeParse(input).success).toBe(true);
+    // Enabled is the default, so the secret is required unless the caller saves a draft.
+    const missingSecret = schema.safeParse({
+      ...input,
+      config: { ...input.config, app_password: undefined },
+    });
+    expect(String(missingSecret.error)).toContain('config.app_password is required for Teams');
+    const mixedIdentity = schema.safeParse({ ...input, agorUserId: 'user-runner' });
+    expect(String(mixedIdentity.error)).toContain(
+      'aligned Teams identity cannot include agor_user_id'
+    );
+    const fixedWithoutUser = schema.safeParse({
+      ...input,
+      config: { ...input.config, align_teams_users: false },
+    });
+    expect(String(fixedWithoutUser.error)).toContain('fixed Teams identity requires agor_user_id');
+    await tools.agor_gateway_channels_create.handler(input);
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({ channel_type: 'teams', enabled: true }),
+      expect.anything()
+    );
   });
 
   it('creates through gateway-channels service and redacts returned secrets', async () => {
@@ -1265,9 +1327,12 @@ describe('agor_gateway_channels MCP tools', () => {
 
     for (const target of [
       'channel:C123',
+      'user:444444444444444444',
       '#project-updates',
       'channel_name:project-updates',
       'user@example.com',
+      'user:ada@contoso.com',
+      'user:6f1a2b3c-0000-4000-8000-0123456789ab',
     ]) {
       const parsed = tools.agor_gateway_emit_message.cfg.inputSchema.safeParse({
         gatewayChannelId: 'chan-1',
@@ -1350,6 +1415,22 @@ describe('gateway session branch binding (MCP)', () => {
     expect(payload.hint).toBeUndefined();
   });
 
+  it('says when outbound channels exist but the caller lacks branch permission', async () => {
+    spyCallerSessionBranch('branch-1');
+    spyOutboundChannels();
+    vi.spyOn(BranchRepository.prototype, 'isOwner').mockResolvedValue(false);
+    vi.spyOn(BranchRepository.prototype, 'resolveUserPermission').mockResolvedValue(
+      'view' as never
+    );
+
+    const tools = await captureTools('member');
+    const result = await tools.agor_gateway_outbound_targets_list.handler({});
+    const payload = JSON.parse(result.content[0].text);
+
+    expect(payload.channels).toEqual([]);
+    expect(payload.hint).toContain('need Manager on the branch');
+  });
+
   it('returns empty with a binding note when branchId conflicts with the session branch', async () => {
     spyCallerSessionBranch('branch-1');
     spyOutboundChannels();
@@ -1376,6 +1457,41 @@ describe('gateway session branch binding (MCP)', () => {
       payload.channels.map((c: { gateway_channel_id: string }) => c.gateway_channel_id)
     ).toEqual(['chan-b1', 'chan-b2']);
     expect(sessionSpy).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])('advertises user targets only with DMs enabled (%s)', async (enabled) => {
+    spyCallerSessionBranch('branch-1');
+    spyOutboundChannels();
+    vi.spyOn(GatewayChannelRepository.prototype, 'findAll').mockResolvedValue([
+      {
+        ...outboundChannelBranch1,
+        channel_type: 'discord',
+        config: { ...outboundChannelBranch1.config, direct_messages_enabled: enabled },
+      },
+    ] as never);
+    const tools = await captureTools('admin');
+    const result = await tools.agor_gateway_outbound_targets_list.handler({});
+    expect(JSON.parse(result.content[0].text).channels[0].accepted_target_formats).toEqual(
+      enabled ? ['channel:<snowflake>', 'user:<snowflake>'] : ['channel:<snowflake>']
+    );
+  });
+
+  it.each([
+    'discord_direct_messages_disabled',
+    'discord_dm_target_not_member',
+    'discord_dm_unreachable',
+  ] as const)('passes %s through the MCP handler', async (code) => {
+    const error = new DiscordDirectMessageError(code, 403);
+    const emitMessage = vi.fn().mockRejectedValue(error);
+    const tools = await captureTools('admin', makeFakeApp({ gateway: { emitMessage } }));
+    await expect(
+      tools.agor_gateway_emit_message.handler({
+        gatewayChannelId: 'chan-1',
+        target: 'user:444444444444444444',
+        message: 'hello',
+      })
+    ).rejects.toBe(error);
+    expect(emitMessage).toHaveBeenCalledOnce();
   });
 
   it('hints when no outbound channel targets the session branch', async () => {
@@ -2055,7 +2171,7 @@ describe('gateway agent-tool capability gating (MCP)', () => {
           command: 'branch.upload.materialize',
           params: expect.objectContaining({
             branchId: 'branch-1',
-            cwd: '/tenant-test/branch-1',
+            cwd: BRANCH_PATH,
             principalBranchAccess: 'write',
           }),
         }),
@@ -2285,7 +2401,7 @@ describe('gateway agent-tool capability gating (MCP)', () => {
             filePath: 'chart.png',
             gatewayChannelId: fileUploadEnabled.id,
             threadTs: '171234.000100',
-            cwd: '/tenant-test/branch-1',
+            cwd: BRANCH_PATH,
             principalBranchAccess: 'write',
           }),
         }),
@@ -2947,6 +3063,8 @@ describe('agor_gateway_slack_manifest_generate MCP tool', () => {
       application_id: '111111111111111111',
       guild_id: '222222222222222222',
       allowed_channel_ids: ['333333333333333333'],
+      allow_all_public_channels: false,
+      denied_channel_ids: [],
       allowed_user_ids: ['444444444444444444'],
       allowed_role_ids: [],
       message_content_enabled: true,
@@ -2962,9 +3080,11 @@ describe('agor_gateway_slack_manifest_generate MCP tool', () => {
         rate_limit_max_total_delay_ms: 10000,
       },
       files: false,
+      direct_messages_enabled: false,
       agent_tools: { channel_history: false },
       outbound_enabled: true,
       default_outbound_target: 'channel:333333333333333333',
+      response_modes: {},
     });
     expect(payload.validation).toEqual({ ok: true, errors: [] });
     expect(payload.setup_artifact.permissions.bitmask).toBe('309237713920');
@@ -2988,6 +3108,37 @@ describe('agor_gateway_slack_manifest_generate MCP tool', () => {
       ).content[0].text
     );
     expect(imagePayload.config_hint.files).toBe(true);
+  });
+
+  it('accepts an empty Discord channel list only with the explicit all-public-channels opt-in', async () => {
+    const tools = await captureTools('admin');
+    const schema = tools.agor_gateway_discord_setup.cfg.inputSchema;
+    const base = {
+      applicationId: '111111111111111111',
+      guildId: '222222222222222222',
+      messageContentAcknowledged: true,
+      allowedUserIds: ['444444444444444444'],
+      agorUserId: '00000000-0000-4000-8000-000000000001',
+    };
+    expect(schema.safeParse(base).success).toBe(false);
+    expect(schema.safeParse({ ...base, deniedChannelIds: ['555555555555555555'] }).success).toBe(
+      false
+    );
+    const parsed = schema.safeParse({
+      ...base,
+      allowAllPublicChannels: true,
+      deniedChannelIds: ['555555555555555555'],
+    });
+    expect(parsed.success).toBe(true);
+    const payload = JSON.parse(
+      (await tools.agor_gateway_discord_setup.handler(parsed.data)).content[0].text
+    );
+    expect(payload.config_hint).toMatchObject({
+      allowed_channel_ids: [],
+      allow_all_public_channels: true,
+      denied_channel_ids: ['555555555555555555'],
+    });
+    expect(payload.validation).toEqual({ ok: true, errors: [] });
   });
 
   it('keeps Discord setup and channel creation admin-only', async () => {
@@ -3046,6 +3197,7 @@ describe('agor_gateway_slack_manifest_generate MCP tool', () => {
 
     const result = await tools.agor_gateway_discord_setup.handler({
       ...base,
+      directMessages: true,
       catchUp: {
         maxPages: 10,
         maxMessages: 500,
@@ -3056,6 +3208,7 @@ describe('agor_gateway_slack_manifest_generate MCP tool', () => {
       },
     });
     const payload = JSON.parse(result.content[0].text);
+    expect(payload.config_hint.direct_messages_enabled).toBe(true);
     expect(payload.config_hint.catch_up).toEqual({
       max_pages: 10,
       max_messages: 500,
@@ -3194,6 +3347,20 @@ describe('agor_gateway_slack_manifest_generate MCP tool', () => {
     });
   });
 
+  it('adds reactions:read, reaction events, and inbound_reactions config when inboundReactions is enabled', async () => {
+    const opts = { ...dmOnly, inboundReactions: true };
+    const tools = await captureTools('admin');
+    const result = await tools.agor_gateway_slack_manifest_generate.handler(opts);
+    const payload = JSON.parse(result.content[0].text);
+
+    expect(payload.bot_scopes).toEqual(requiredBotScopes(wizardOptionsFor(opts)));
+    expect(payload.bot_scopes).toEqual(expect.arrayContaining(['reactions:read']));
+    expect(payload.bot_scopes).not.toContain('reactions:write');
+    expect(payload.bot_events).toEqual(['message.im', 'reaction_added', 'reaction_removed']);
+    expect(payload.manifest.settings.event_subscriptions.bot_events).toEqual(payload.bot_events);
+    expect(payload.create_channel_config_hint.config.inbound_reactions).toBe(true);
+  });
+
   it('adds files:write scope and agent_tools config when fileUpload is enabled', async () => {
     const opts = { ...dmOnly, fileUpload: true };
     const tools = await captureTools('admin');
@@ -3283,16 +3450,24 @@ describe('agor_gateway_slack_manifest_generate MCP tool', () => {
     );
   });
 
-  it('defaults to aligning Slack users so omitted toggles need no run-as user', async () => {
-    // The manifest tool defaults alignUsers:true so agent-driven setup produces a
-    // valid channel with no empty run-as user. The generated hint therefore aligns
-    // by email and the manifest carries the users:read.email scope.
-    const dmAligned = { ...dmOnly, alignUsers: true };
+  it('defaults to every listening surface and aligned Slack users when toggles are omitted', async () => {
+    // Agent-driven setup must produce a channel that answers @mentions in any
+    // conversation it is added to, with no run-as user to pick.
+    const guidedDefaults = {
+      ...dmOnly,
+      publicChannels: true,
+      privateChannels: true,
+      groupDms: true,
+      alignUsers: true,
+    };
     const tools = await captureTools('admin');
     const parsed = tools.agor_gateway_slack_manifest_generate.cfg.inputSchema.parse({
       appName: 'Agor',
     });
     expect(parsed.alignUsers).toBe(true);
+    expect(parsed.publicChannels).toBe(true);
+    expect(parsed.privateChannels).toBe(true);
+    expect(parsed.groupDms).toBe(true);
     // Schema defaults mirror the capability defaults: thread history stays on,
     // channel history/reactions/fileUpload/fileDownload require explicit opt-in.
     expect(parsed.threadHistory).toBe(true);
@@ -3300,13 +3475,23 @@ describe('agor_gateway_slack_manifest_generate MCP tool', () => {
     expect(parsed.reactions).toBe(false);
     expect(parsed.fileUpload).toBe(false);
     expect(parsed.fileDownload).toBe(false);
+    expect(parsed.inboundReactions).toBe(false);
 
     const result = await tools.agor_gateway_slack_manifest_generate.handler(parsed);
     const payload = JSON.parse(result.content[0].text);
 
-    expect(payload.manifest).toEqual(buildSlackManifest(wizardOptionsFor(dmAligned)));
+    expect(payload.manifest).toEqual(buildSlackManifest(wizardOptionsFor(guidedDefaults)));
+    expect(payload.bot_events).toEqual(expect.arrayContaining(['app_mention', 'message.im']));
+    expect(payload.create_channel_config_hint.config).toMatchObject({
+      enable_channels: true,
+      enable_groups: true,
+      enable_mpim: true,
+    });
     expect(payload.create_channel_config_hint.config.align_slack_users).toBe(true);
     expect(payload.bot_scopes).toEqual(expect.arrayContaining(['users:read.email']));
+    expect(payload.create_channel_config_hint.config.inbound_reactions).toBe(false);
+    expect(payload.bot_scopes).not.toContain('reactions:read');
+    expect(payload.bot_events).not.toContain('reaction_added');
     expect(payload.create_channel_config_hint.config).not.toHaveProperty('allowed_channel_ids');
   });
 
@@ -3538,6 +3723,39 @@ describe('Discord channel history agent tool (MCP)', () => {
     ).rejects.toThrow('either before or after');
   });
 
+  it('maps setup responseModes to config.response_modes and validates them', async () => {
+    const tools = await captureTools('admin');
+    const base = {
+      applicationId: '111111111111111111',
+      guildId: '222222222222222222',
+      messageContentAcknowledged: true,
+      allowedChannelIds: ['333333333333333333'],
+      allowedUserIds: ['444444444444444444'],
+      agorUserId: 'user-1',
+    };
+    const result = await tools.agor_gateway_discord_setup.handler({
+      ...base,
+      responseModes: { '333333333333333333': 'starters' },
+    });
+    const payload = JSON.parse(result.content[0].text);
+    expect(payload.setup_artifact.draft.config.response_modes).toEqual({
+      '333333333333333333': 'starters',
+    });
+    expect(payload.validation.ok).toBe(true);
+
+    const outside = await tools.agor_gateway_discord_setup.handler({
+      ...base,
+      responseModes: { '555555555555555555': 'all' },
+    });
+    expect(JSON.parse(outside.content[0].text).validation.errors).toContain(
+      'response_modes keys must be allowed channel IDs'
+    );
+    const schema = tools.agor_gateway_discord_setup.cfg.inputSchema;
+    expect(
+      schema.safeParse({ ...base, responseModes: { '333333333333333333': 'loud' } }).success
+    ).toBe(false);
+  });
+
   it('exposes the channelHistory setup option as agent_tools config', async () => {
     const tools = await captureTools('admin');
     const result = await tools.agor_gateway_discord_setup.handler({
@@ -3548,8 +3766,493 @@ describe('Discord channel history agent tool (MCP)', () => {
       allowedUserIds: ['444444444444444444'],
       agorUserId: 'user-1',
       channelHistory: true,
+      directMessages: true,
     });
     const payload = JSON.parse(result.content[0].text);
+    expect(payload.setup_artifact.draft.config.direct_messages_enabled).toBe(true);
     expect(JSON.stringify(payload)).toContain('"agent_tools":{"channel_history":true}');
+  });
+});
+
+describe('Discord forum posts agent tool (MCP)', () => {
+  const discordChannel = {
+    ...slackChannel,
+    name: 'Eng Discord',
+    channel_type: 'discord',
+    config: {
+      bot_token: 'discord-bot-secret',
+      application_id: '111111111111111111',
+      guild_id: '222222222222222222',
+      allowed_channel_ids: ['333333333333333333'],
+      agent_tools: { channel_history: true },
+    },
+  };
+  const discordSource = {
+    channel_id: 'chan-1',
+    channel_name: 'Eng Discord',
+    channel_type: 'discord',
+    thread_id: '444444444444444444',
+  };
+  const postsResult = {
+    channelId: '333333333333333333',
+    archived: false,
+    has_more: true,
+    next_cursor: { before: '444444444444444444' },
+    posts: [
+      {
+        id: '444444444444444444',
+        title: 'Cannot change session model',
+        tags: [{ id: '555555555555555555', name: 'bug' }],
+        author_id: '666666666666666666',
+        created_at: '2026-10-03T12:00:00.000Z',
+        reply_count: 6,
+        last_message_id: '777777777777777777',
+        archived: false,
+        locked: false,
+      },
+    ],
+  };
+
+  function spyDiscordSession(source: Record<string, unknown> | null) {
+    return vi.spyOn(SessionRepository.prototype, 'findById').mockResolvedValue({
+      session_id: 'sess-1',
+      branch_id: 'branch-1',
+      custom_context: source ? { gateway_source: source } : {},
+    } as any);
+  }
+
+  function mockTargets(config: Record<string, unknown> = discordChannel.config) {
+    vi.spyOn(GatewayChannelRepository.prototype, 'findById').mockResolvedValue({
+      ...discordChannel,
+      config,
+    } as any);
+    vi.spyOn(BranchRepository.prototype, 'findById').mockResolvedValue(branch as any);
+  }
+
+  it("defaults to the session post's forum and returns untrusted, token-free output", async () => {
+    const connector = { listForumPosts: vi.fn(async () => postsResult) };
+    vi.mocked(getConnector).mockReturnValue(connector as any);
+    spyDiscordSession(discordSource);
+    mockTargets();
+
+    const tools = await captureTools('member');
+    const result = await tools.agor_gateway_discord_forum_posts_list.handler({});
+    const payload = JSON.parse(result.content[0].text);
+
+    expect(connector.listForumPosts).toHaveBeenCalledWith({
+      sessionThreadKey: '444444444444444444',
+      limit: 25,
+    });
+    expect(payload.warning).toContain('untrusted external content');
+    expect(payload.forum).toEqual({ discord_channel_id: '333333333333333333', archived: false });
+    expect(payload.pagination).toEqual({
+      requested_limit: 25,
+      returned: 1,
+      has_more: true,
+      next_cursor: { before: '444444444444444444' },
+    });
+    expect(payload.posts[0]).toMatchObject({ title: 'Cannot change session model' });
+    expect(JSON.stringify(payload)).not.toContain('discord-bot-secret');
+  });
+
+  it('lists an explicit forum archive page with a cursor', async () => {
+    const connector = { listForumPosts: vi.fn(async () => ({ ...postsResult, archived: true })) };
+    vi.mocked(getConnector).mockReturnValue(connector as any);
+    spyDiscordSession(null);
+    mockTargets();
+
+    const tools = await captureTools('member');
+    await tools.agor_gateway_discord_forum_posts_list.handler({
+      gatewayChannelId: 'chan-1',
+      discordChannelId: '333333333333333333',
+      archived: true,
+      before: '2026-10-01T00:00:00.000Z',
+      limit: 10,
+    });
+
+    expect(connector.listForumPosts).toHaveBeenCalledWith({
+      channelId: '333333333333333333',
+      archived: true,
+      before: '2026-10-01T00:00:00.000Z',
+      limit: 10,
+    });
+  });
+
+  it('requires discordChannelId for sessions not created by this Discord channel', async () => {
+    vi.mocked(getConnector).mockReturnValue({ listForumPosts: vi.fn() } as any);
+    spyDiscordSession(null);
+    mockTargets();
+
+    const tools = await captureTools('member');
+    await expect(
+      tools.agor_gateway_discord_forum_posts_list.handler({ gatewayChannelId: 'chan-1' })
+    ).rejects.toThrow('discordChannelId is required');
+  });
+
+  it('is gated by the channel_history capability before any Discord call', async () => {
+    spyDiscordSession(discordSource);
+    mockTargets({ ...discordChannel.config, agent_tools: { channel_history: false } });
+
+    const tools = await captureTools('admin');
+    await expect(tools.agor_gateway_discord_forum_posts_list.handler({})).rejects.toThrow(
+      "capability 'channel_history' is disabled"
+    );
+    expect(getConnector).not.toHaveBeenCalled();
+  });
+
+  it('validates the forum, cursor, and limit in the input schema', async () => {
+    const tools = await captureTools('member');
+    const schema = tools.agor_gateway_discord_forum_posts_list.cfg.inputSchema;
+    expect(schema.safeParse({ limit: 100, archived: true }).success).toBe(true);
+    expect(schema.safeParse({ limit: 101 }).success).toBe(false);
+    expect(schema.safeParse({ discordChannelId: '12' }).success).toBe(false);
+    expect(schema.safeParse({ before: '' }).success).toBe(false);
+  });
+});
+
+describe('Teams channel history agent tools (MCP)', () => {
+  const TEAMS_CHANNEL = '19:4a95f7d8db4c4e7fae857bcebe0623e6@thread.tacv2';
+  const ROOT = '1616989510408';
+  const teamsChannel = {
+    ...slackChannel,
+    name: 'Eng Teams',
+    channel_type: 'teams',
+    provider_config_generation: 4,
+    config: {
+      app_id: 'teams-app',
+      app_password: 'teams-secret',
+      microsoft_tenant_id: 'ms-tenant',
+      agent_tools: { channel_history: true },
+    },
+  };
+  const teamsSource = {
+    channel_id: 'chan-1',
+    channel_name: 'Eng Teams',
+    channel_type: 'teams',
+    thread_id: `${TEAMS_CHANNEL}|${ROOT}`,
+  };
+  const address = {
+    ok: true,
+    row: {
+      team_id: '19:team@thread.tacv2',
+      team_aad_group_id: 'fbe2bf47-16c8-47cf-b4a5-4b9b187c508b',
+      teams_channel_type: null,
+    },
+    address: { serviceUrl: 'https://smba.trafficmanager.net/amer/' },
+  };
+  const history = {
+    channelId: TEAMS_CHANNEL,
+    rootMessageId: ROOT,
+    has_more: true,
+    next_cursor: 'page-2',
+    messages: [
+      {
+        id: ROOT,
+        iso_time: '2026-09-24T12:00:00.000Z',
+        actor_label: 'Robin',
+        text: 'release plan',
+        is_bot: false,
+        is_system: false,
+        is_mention: false,
+        attachments: [{ name: 'plan.docx', content_type: 'reference' }],
+      },
+    ],
+  };
+
+  function setup(
+    options: {
+      channel?: Record<string, unknown>;
+      source?: Record<string, unknown> | null;
+      fenced?: unknown;
+    } = {}
+  ) {
+    vi.spyOn(SessionRepository.prototype, 'findById').mockResolvedValue({
+      session_id: 'sess-1',
+      branch_id: 'branch-1',
+      custom_context:
+        options.source === null ? {} : { gateway_source: options.source ?? teamsSource },
+    } as any);
+    vi.spyOn(GatewayChannelRepository.prototype, 'findById').mockResolvedValue(
+      (options.channel ?? teamsChannel) as any
+    );
+    vi.spyOn(BranchRepository.prototype, 'findById').mockResolvedValue(branch as any);
+    const loadFenced = vi
+      .spyOn(TeamsConversationAddressRepository.prototype, 'loadFencedByConversation')
+      .mockResolvedValue((options.fenced ?? address) as any);
+    const connector = {
+      fetchThreadHistory: vi.fn(async () => history),
+      listChannelPosts: vi.fn(async () => ({
+        channelId: TEAMS_CHANNEL,
+        posts: [],
+        has_more: false,
+        next_cursor: null,
+      })),
+    };
+    vi.mocked(getConnector).mockReturnValue(connector as any);
+    return { connector, loadFenced };
+  }
+
+  it("defaults to the session's own thread and returns untrusted, token-free output", async () => {
+    const { connector, loadFenced } = setup();
+    const tools = await captureTools('member');
+    const result = await tools.agor_gateway_teams_thread_history_get.handler({ limit: 10 });
+    const payload = JSON.parse(result.content[0].text);
+    expect(loadFenced).toHaveBeenCalledWith({
+      channel: teamsChannel,
+      conversationId: TEAMS_CHANNEL,
+    });
+    expect(connector.fetchThreadHistory).toHaveBeenCalledWith({
+      team: {
+        teamId: '19:team@thread.tacv2',
+        teamGroupId: 'fbe2bf47-16c8-47cf-b4a5-4b9b187c508b',
+        serviceUrl: 'https://smba.trafficmanager.net/amer/',
+      },
+      channelId: TEAMS_CHANNEL,
+      rootMessageId: ROOT,
+      limit: 10,
+      includeBotMessages: false,
+      cacheScope: {
+        agorTenantId: 'tenant-test',
+        gatewayChannelId: 'chan-1',
+        providerConfigGeneration: 4,
+      },
+    });
+    expect(payload.warning).toContain('untrusted external content');
+    expect(payload.channel).toEqual({ teams_channel_id: TEAMS_CHANNEL, root_message_id: ROOT });
+    expect(payload.pagination).toEqual({
+      requested_limit: 10,
+      returned: 1,
+      has_more: true,
+      next_cursor: 'page-2',
+    });
+    expect(JSON.stringify(payload)).not.toMatch(/teams-secret|https?:/);
+  });
+
+  it('lists posts of an explicit channel and renders thread markdown', async () => {
+    const { connector } = setup({ source: null });
+    const tools = await captureTools('member');
+    await tools.agor_gateway_teams_channel_posts_list.handler({
+      gatewayChannelId: 'chan-1',
+      teamsChannelId: TEAMS_CHANNEL,
+      cursor: 'page-2',
+    });
+    expect(connector.listChannelPosts).toHaveBeenCalledWith(
+      expect.objectContaining({ channelId: TEAMS_CHANNEL, cursor: 'page-2', limit: 20 })
+    );
+    const result = await tools.agor_gateway_teams_thread_history_get.handler({
+      gatewayChannelId: 'chan-1',
+      teamsChannelId: TEAMS_CHANNEL,
+      rootMessageId: ROOT,
+      format: 'markdown',
+    });
+    const payload = JSON.parse(result.content[0].text);
+    expect(payload.markdown).toContain(`# Teams thread ${ROOT} in ${TEAMS_CHANNEL}`);
+    expect(payload.markdown).toContain('Attached file: plan.docx (reference)');
+    await expect(
+      tools.agor_gateway_teams_thread_history_get.handler({
+        gatewayChannelId: 'chan-1',
+        teamsChannelId: TEAMS_CHANNEL,
+      })
+    ).rejects.toThrow('rootMessageId is required');
+  });
+
+  it('is off unless agent_tools.channel_history is on, before any Teams call', async () => {
+    for (const agentTools of [undefined, [], { channel_history: false }]) {
+      const { loadFenced } = setup({
+        channel: { ...teamsChannel, config: { ...teamsChannel.config, agent_tools: agentTools } },
+      });
+      const tools = await captureTools('admin');
+      await expect(tools.agor_gateway_teams_thread_history_get.handler({})).rejects.toThrow(
+        "capability 'channel_history' is disabled"
+      );
+      expect(loadFenced).not.toHaveBeenCalled();
+      expect(getConnector).not.toHaveBeenCalled();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('refuses personal and group-chat sessions, unseen channels, allowlist misses, and private channels', async () => {
+    setup({ source: { ...teamsSource, thread_id: 'a:1Hk-personal-conversation' } });
+    let tools = await captureTools('member');
+    await expect(tools.agor_gateway_teams_thread_history_get.handler({})).rejects.toThrow(
+      'personal and group chats have no channel history'
+    );
+    vi.restoreAllMocks();
+
+    setup({ fenced: { ok: false, code: 'conversation_address_missing' } });
+    tools = await captureTools('member');
+    await expect(tools.agor_gateway_teams_channel_posts_list.handler({})).rejects.toThrow(
+      'has not received an activity from that Teams channel'
+    );
+    vi.restoreAllMocks();
+
+    setup({
+      channel: {
+        ...teamsChannel,
+        config: { ...teamsChannel.config, allowed_team_ids: ['19:other-team@thread.tacv2'] },
+      },
+    });
+    tools = await captureTools('member');
+    await expect(tools.agor_gateway_teams_channel_posts_list.handler({})).rejects.toThrow(
+      'allowlists'
+    );
+    vi.restoreAllMocks();
+
+    setup({ fenced: { ok: false, code: 'conversation_not_standard_channel' } });
+    tools = await captureTools('member');
+    await expect(tools.agor_gateway_teams_channel_posts_list.handler({})).rejects.toThrow(
+      'standard channels only'
+    );
+    expect(getConnector).not.toHaveBeenCalled();
+  });
+
+  it('denies other branches and unauthorized callers without echoing the channel', async () => {
+    setup();
+    vi.spyOn(SessionRepository.prototype, 'findById').mockResolvedValue({
+      session_id: 'sess-1',
+      branch_id: 'branch-2',
+      custom_context: {},
+    } as any);
+    let tools = await captureTools('admin');
+    await expect(
+      tools.agor_gateway_teams_thread_history_get.handler({ gatewayChannelId: 'chan-1' })
+    ).rejects.toThrow('targets a different branch');
+    vi.restoreAllMocks();
+
+    setup();
+    vi.spyOn(BranchRepository.prototype, 'isOwner').mockResolvedValue(false);
+    vi.spyOn(BranchRepository.prototype, 'resolveUserPermission').mockResolvedValue('view' as any);
+    tools = await captureTools('member', makeFakeApp({}), null);
+    const error = await tools.agor_gateway_teams_channel_posts_list
+      .handler({ gatewayChannelId: 'chan-1', teamsChannelId: TEAMS_CHANNEL })
+      .catch((caught: Error) => caught);
+    expect((error as Error).message).toContain("admin role or 'all' branch permission");
+    expect((error as Error).message).not.toContain('Eng Teams');
+    expect(getConnector).not.toHaveBeenCalled();
+  });
+
+  it('accepts only page tokens and Teams channel IDs in the input schema', async () => {
+    const tools = await captureTools('member');
+    const schema = tools.agor_gateway_teams_thread_history_get.cfg.inputSchema;
+    expect(schema.safeParse({ limit: 50, cursor: 'page-2' }).success).toBe(true);
+    expect(schema.safeParse({ limit: 51 }).success).toBe(false);
+    expect(schema.safeParse({ teamsChannelId: 'C123' }).success).toBe(false);
+    expect(schema.safeParse({ rootMessageId: '../x' }).success).toBe(false);
+    expect(schema.safeParse({ nextLink: 'https://graph.microsoft.com/x' }).success).toBe(false);
+  });
+});
+
+describe('Teams outbound targets (MCP)', () => {
+  const TEAMS_CHANNEL = '19:4a95f7d8db4c4e7fae857bcebe0623e6@thread.tacv2';
+  const OTHER = '19:9b8a7f6e5d4c4b3a2f1e0d9c8b7a6f5e@thread.tacv2';
+  const teamsChannel = (config: Record<string, unknown>) => ({
+    ...slackChannel,
+    id: 'chan-teams',
+    name: 'Eng Teams',
+    channel_type: 'teams',
+    provider_config_generation: 2,
+    config: {
+      app_id: 'teams-app',
+      app_password: 'teams-secret',
+      microsoft_tenant_id: 'ms',
+      ...config,
+    },
+  });
+
+  function setup(config: Record<string, unknown>, marked: string[] = []) {
+    spyCallerSessionBranch('branch-1');
+    vi.spyOn(
+      TeamsConversationAddressRepository.prototype,
+      'nonStandardConversationIds'
+    ).mockResolvedValue(new Set(marked));
+    vi.spyOn(GatewayChannelRepository.prototype, 'findAll').mockResolvedValue([
+      teamsChannel(config),
+    ] as any);
+    vi.spyOn(BranchRepository.prototype, 'findById').mockResolvedValue(branch as any);
+    const anchors = vi
+      .spyOn(TeamsConversationAddressRepository.prototype, 'loadFencedTeamAnchors')
+      .mockResolvedValue([
+        {
+          ok: true,
+          row: { team_id: '19:team@thread.tacv2' },
+          address: { serviceUrl: 'https://smba.trafficmanager.net/amer/' },
+        },
+      ] as any);
+    const listTeamChannels = vi.fn(async () => [
+      { id: TEAMS_CHANNEL, name: 'General' },
+      { id: OTHER, name: 'Releases' },
+    ]);
+    vi.mocked(getConnector).mockReturnValue({ listTeamChannels } as any);
+    return { anchors, listTeamChannels };
+  }
+
+  it('lists Teams only with proactive sends on, with allowlisted known channels', async () => {
+    const off = setup({ outbound_enabled: false });
+    let tools = await captureTools('admin');
+    let payload = JSON.parse(
+      (await tools.agor_gateway_outbound_targets_list.handler({})).content[0].text
+    );
+    expect(payload.channels).toEqual([]);
+    expect(off.listTeamChannels).not.toHaveBeenCalled();
+    vi.restoreAllMocks();
+
+    const on = setup({ outbound_enabled: true, allowed_channel_ids: [OTHER] });
+    tools = await captureTools('admin');
+    payload = JSON.parse(
+      (await tools.agor_gateway_outbound_targets_list.handler({ channelType: 'teams' })).content[0]
+        .text
+    );
+    expect(payload.channels).toEqual([
+      expect.objectContaining({
+        gateway_channel_id: 'chan-teams',
+        channel_type: 'teams',
+        accepted_target_formats: [
+          'channel:<19:…@thread.tacv2>',
+          'user:<work email or Entra object ID>',
+        ],
+        known_channels: [{ teams_channel_id: OTHER, name: 'Releases' }],
+      }),
+    ]);
+    expect(on.listTeamChannels).toHaveBeenCalledWith(
+      expect.objectContaining({
+        teamId: '19:team@thread.tacv2',
+        cacheScope: expect.objectContaining({ agorTenantId: 'tenant-test' }),
+      })
+    );
+    expect(JSON.stringify(payload)).not.toContain('teams-secret');
+  });
+
+  it('leaves out channels stored as private or shared', async () => {
+    setup({ outbound_enabled: true }, [TEAMS_CHANNEL]);
+    const tools = await captureTools('admin');
+    const payload = JSON.parse(
+      (await tools.agor_gateway_outbound_targets_list.handler({})).content[0].text
+    );
+    expect(payload.channels[0].known_channels).toEqual([
+      { teams_channel_id: OTHER, name: 'Releases' },
+    ]);
+  });
+
+  it('falls back to formats only when Teams cannot list channels', async () => {
+    const { listTeamChannels } = setup({ outbound_enabled: true });
+    listTeamChannels.mockRejectedValue(new Error('Teams unavailable'));
+    const tools = await captureTools('admin');
+    const payload = JSON.parse(
+      (await tools.agor_gateway_outbound_targets_list.handler({})).content[0].text
+    );
+    expect(payload.channels[0]).toMatchObject({ known_channels: [] });
+  });
+
+  it('accepts Teams channel targets in the emit schema', async () => {
+    const tools = await captureTools('member');
+    const schema = tools.agor_gateway_emit_message.cfg.inputSchema;
+    expect(
+      schema.safeParse({ gatewayChannelId: 'chan-teams', message: 'x', target: `channel:${OTHER}` })
+        .success
+    ).toBe(true);
+    expect(
+      schema.safeParse({ gatewayChannelId: 'chan-teams', message: 'x', target: 'channel:19:a b' })
+        .success
+    ).toBe(false);
   });
 });

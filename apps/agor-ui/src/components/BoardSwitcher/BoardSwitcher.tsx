@@ -16,7 +16,10 @@ import {
 } from 'antd';
 import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useBranchCounts } from '../../hooks/useBranchCounts';
+import { useIsTouchInput } from '../../hooks/useCanHover';
 import { useCanManageBoard } from '../../hooks/useCanManageBoard';
+import { OPEN_BOARD_SWITCHER_EVENT, onShellPicker } from '../../utils/shellEvents';
 import { BoardEditModal } from '../BoardEditModal';
 import { BoardTile, getBoardEmoji } from '../BoardTile';
 
@@ -24,23 +27,6 @@ const { Text } = Typography;
 const { useToken } = theme;
 
 const FILTER_THRESHOLD = 8;
-
-function useCoarsePointer() {
-  const [coarse, setCoarse] = useState(
-    () =>
-      typeof window !== 'undefined' &&
-      window.matchMedia?.('(hover: none), (pointer: coarse)').matches
-  );
-  useEffect(() => {
-    const query = window.matchMedia?.('(hover: none), (pointer: coarse)');
-    if (!query) return;
-    const update = () => setCoarse(query.matches);
-    update();
-    query.addEventListener?.('change', update);
-    return () => query.removeEventListener?.('change', update);
-  }, []);
-  return coarse;
-}
 
 interface BoardSwitcherProps {
   boards: Board[];
@@ -74,29 +60,44 @@ export const BoardSwitcher: React.FC<BoardSwitcherProps> = ({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popupRef = useRef<HTMLDivElement>(null);
   const screens = Grid.useBreakpoint();
-  const coarsePointer = useCoarsePointer();
+  const coarsePointer = useIsTouchInput();
 
   const currentBoard = boards.find((b) => b.board_id === currentBoardId);
   const canManage = useCanManageBoard(client, currentBoard, currentUser);
 
-  const branchCountByBoard = useMemo(() => {
-    const counts = new Map<string, number>();
-    boards.forEach((board) => {
-      counts.set(board.board_id, 0);
-    });
-    for (const branch of branchById.values()) {
-      if (branch.board_id) counts.set(branch.board_id, (counts.get(branch.board_id) || 0) + 1);
-    }
-    return counts;
-  }, [boards, branchById]);
+  const { counts: branchCountByBoard, loaded: branchCountsLoaded } = useBranchCounts(client);
 
-  const showFilter = boards.length >= FILTER_THRESHOLD;
+  // Touch has no type-ahead, so phones and tablets always get the search box.
+  const showFilter = boards.length >= FILTER_THRESHOLD || coarsePointer;
+
+  useEffect(
+    () =>
+      onShellPicker(OPEN_BOARD_SWITCHER_EVENT, () => {
+        triggerRef.current?.focus();
+        setDropdownOpen(true);
+      }),
+    []
+  );
 
   const closeDropdown = useCallback(() => {
     setDropdownOpen(false);
     setFilterText('');
     setKeyboardTooltipBoardId(null);
   }, []);
+
+  // The Dropdown closes on an outside mousedown, which iOS Safari never fires
+  // for a tap on a non-clickable element (the board tabs, the canvas). Every
+  // tap does fire pointerdown, so close on that too.
+  useEffect(() => {
+    if (!dropdownOpen) return;
+    const closeOnOutsidePointer = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (popupRef.current?.contains(target) || triggerRef.current?.contains(target)) return;
+      closeDropdown();
+    };
+    window.addEventListener('pointerdown', closeOnOutsidePointer, true);
+    return () => window.removeEventListener('pointerdown', closeOnOutsidePointer, true);
+  }, [dropdownOpen, closeDropdown]);
 
   const handleHomeClick = useCallback(() => {
     onHomeClick?.();
@@ -119,13 +120,13 @@ export const BoardSwitcher: React.FC<BoardSwitcherProps> = ({
       ? sortedBoards.filter((board) => board.name.toLowerCase().includes(filterText.toLowerCase()))
       : sortedBoards;
 
-    if (showFilter && filteredBoards.length === 0) {
+    if (filteredBoards.length === 0) {
       return [
         {
           key: '__empty__',
           label: (
             <Text type="secondary" style={{ fontStyle: 'italic' }}>
-              No boards found
+              {sortedBoards.length > 0 ? `No boards match “${filterText}”.` : 'No boards yet.'}
             </Text>
           ),
           disabled: true,
@@ -134,7 +135,7 @@ export const BoardSwitcher: React.FC<BoardSwitcherProps> = ({
     }
 
     return filteredBoards.map((board) => {
-      const branchCount = branchCountByBoard.get(board.board_id) || 0;
+      const branchCount = branchCountByBoard.get(board.board_id) ?? 0;
       const isActive = board.board_id === currentBoardId;
       return {
         key: board.board_id,
@@ -159,7 +160,7 @@ export const BoardSwitcher: React.FC<BoardSwitcherProps> = ({
             </Flex>
             <Badge
               count={branchCount}
-              showZero
+              showZero={branchCountsLoaded}
               styles={{
                 root: { flexShrink: 0 },
                 indicator: {
@@ -183,11 +184,11 @@ export const BoardSwitcher: React.FC<BoardSwitcherProps> = ({
     boards,
     currentBoardId,
     branchCountByBoard,
+    branchCountsLoaded,
     branchById,
     handleBoardClick,
     token,
     filterText,
-    showFilter,
     keyboardTooltipBoardId,
   ]);
 
@@ -306,9 +307,10 @@ export const BoardSwitcher: React.FC<BoardSwitcherProps> = ({
                       prefix={<SearchOutlined style={{ color: token.colorTextQuaternary }} />}
                       value={filterText}
                       onChange={(e) => setFilterText(e.target.value)}
-                      size="small"
+                      // Large keeps 16px text on touch so iOS does not zoom on focus.
+                      size={coarsePointer ? 'large' : 'small'}
                       allowClear
-                      autoFocus
+                      autoFocus={!coarsePointer}
                       aria-label="Filter boards"
                     />
                   </div>

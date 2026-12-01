@@ -2,8 +2,9 @@ import type {
   MCPMarketplaceAttachment,
   MCPMarketplaceCredential,
   MCPMarketplaceServer,
+  SessionID,
 } from '@agor/core/types';
-import { DeleteOutlined, KeyOutlined, ReloadOutlined } from '@ant-design/icons';
+import { DeleteOutlined, EditOutlined, KeyOutlined, ReloadOutlined } from '@ant-design/icons';
 import {
   Alert,
   Avatar,
@@ -21,7 +22,9 @@ import {
   Typography,
   theme,
 } from 'antd';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
+import type { ActionErrorCopy } from '../../utils/connectionErrors';
+import { ActionErrorNotice } from '../CompactNotice';
 import { MARKETPLACE_SERVER_DRAWER_WIDTH } from './marketplaceLayout';
 import {
   type MarketplaceCredentialPresentation,
@@ -43,9 +46,11 @@ export interface ServerSettingsDrawerProps {
   canRefresh: boolean;
   canChangeTools: boolean;
   canReconnect: boolean;
+  /** Defaults to `canChangeTools`; narrower when the OAuth grant is admin-only. */
+  canDisconnect?: boolean;
   canRemove: boolean;
   busy: ReadonlySet<string>;
-  toolDiscoveryError?: string;
+  toolDiscoveryError?: ActionErrorCopy;
   onClose: () => void;
   onAfterOpenChange: (open: boolean) => void;
   reconnectingOAuth?: boolean;
@@ -54,6 +59,14 @@ export interface ServerSettingsDrawerProps {
   onReconnectOAuth?: () => void;
   onDisconnectOAuth?: () => void;
   onEditCredential?: () => void;
+  /** Present only for a custom (non-Catalog) server; opens the full server form. */
+  onEditConfiguration?: () => void;
+  editingConfiguration?: boolean;
+  /** Makes each session attachment a link to its session. */
+  onOpenSession?: (sessionId: SessionID) => void;
+  /** Present only for a customer-owned OAuth app install the caller may edit. */
+  onEditOAuthApp?: () => void;
+  editingOAuthApp?: boolean;
   onRefreshTools: (server: MCPMarketplaceServer) => void;
   onToggleTool: (
     server: MCPMarketplaceServer,
@@ -72,6 +85,7 @@ export const ServerSettingsDrawer: React.FC<ServerSettingsDrawerProps> = ({
   canRefresh,
   canChangeTools,
   canReconnect,
+  canDisconnect = canChangeTools,
   canRemove,
   busy,
   toolDiscoveryError,
@@ -83,16 +97,40 @@ export const ServerSettingsDrawer: React.FC<ServerSettingsDrawerProps> = ({
   onReconnectOAuth,
   onDisconnectOAuth,
   onEditCredential,
+  onEditConfiguration,
+  editingConfiguration = false,
+  onOpenSession,
+  onEditOAuthApp,
+  editingOAuthApp = false,
   onRefreshTools,
   onToggleTool,
   onRemove,
 }) => {
   const { token } = theme.useToken();
   const titleId = useId();
-  const [removeConfirm, setRemoveConfirm] = useState(false);
+  const removeTriggerRef = useRef<HTMLButtonElement>(null);
+  const [changedCountServerId, setChangedCountServerId] = useState<string | null>(null);
+  const [removeConfirm, setRemoveConfirm] = useState<{ serverId: string; count: number } | null>(
+    null
+  );
+  const confirmationCurrent =
+    !!removeConfirm &&
+    !!server &&
+    removeConfirm.serverId === server.mcp_server_id &&
+    removeConfirm.count === server.session_count;
   useEffect(() => {
-    if (!server || !canRemove) setRemoveConfirm(false);
-  }, [canRemove, server]);
+    if (
+      removeConfirm &&
+      server &&
+      removeConfirm.serverId === server.mcp_server_id &&
+      removeConfirm.count !== server.session_count &&
+      canRemove
+    ) {
+      setChangedCountServerId(server.mcp_server_id);
+      removeTriggerRef.current?.focus();
+    }
+    if (!confirmationCurrent || !canRemove) setRemoveConfirm(null);
+  }, [canRemove, confirmationCurrent, removeConfirm, server]);
   const discoveringTools = Boolean(server && busy.has(`discover:${server.mcp_server_id}`));
   const toolMutationActive = Boolean(
     server && Array.from(busy).some((key) => key.startsWith(`tool:${server.mcp_server_id}:`))
@@ -142,6 +180,18 @@ export const ServerSettingsDrawer: React.FC<ServerSettingsDrawerProps> = ({
               { key: 'sessions', label: 'Session attachments', children: server.session_count },
             ]}
           />
+          {onEditConfiguration && (
+            <Button
+              icon={<EditOutlined />}
+              disabled={!canChangeTools || toolWorkActive}
+              loading={editingConfiguration}
+              onClick={onEditConfiguration}
+              aria-label={`Edit ${marketplaceServerTitle(server)} configuration`}
+              style={{ alignSelf: 'flex-start' }}
+            >
+              Edit configuration
+            </Button>
+          )}
 
           <Flex vertical gap={token.marginXS}>
             <Title level={5} style={{ margin: 0 }}>
@@ -179,6 +229,16 @@ export const ServerSettingsDrawer: React.FC<ServerSettingsDrawerProps> = ({
                       Edit credential
                     </Button>
                   )}
+                  {credential.method === 'oauth' && onEditOAuthApp && (
+                    <Button
+                      disabled={!canChangeTools || toolWorkActive}
+                      loading={editingOAuthApp}
+                      onClick={onEditOAuthApp}
+                      aria-label={`Edit ${marketplaceServerTitle(server)} OAuth app credentials`}
+                    >
+                      Edit OAuth app
+                    </Button>
+                  )}
                   {credential.method === 'oauth' && onDisconnectOAuth && (
                     <Popconfirm
                       title={`Disconnect ${marketplaceServerTitle(server)}?`}
@@ -189,7 +249,7 @@ export const ServerSettingsDrawer: React.FC<ServerSettingsDrawerProps> = ({
                     >
                       <Button
                         danger
-                        disabled={!canChangeTools || toolWorkActive}
+                        disabled={!canDisconnect || toolWorkActive}
                         loading={disconnectingOAuth}
                         aria-label={`Disconnect ${marketplaceServerTitle(server)} OAuth connection`}
                       >
@@ -207,7 +267,8 @@ export const ServerSettingsDrawer: React.FC<ServerSettingsDrawerProps> = ({
             </Text>
             <Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
               Credential values are never displayed here. OAuth recovery uses the existing secure
-              provider flow; API keys and JWT credentials open the existing secure editor.
+              provider flow; API keys, JWT credentials, and your own OAuth app's Client ID and
+              secret open a secure editor.
             </Text>
           </Flex>
 
@@ -248,11 +309,13 @@ export const ServerSettingsDrawer: React.FC<ServerSettingsDrawerProps> = ({
               />
             )}
             {toolDiscoveryError && (
-              <Alert
-                type="error"
-                showIcon
-                title="Could not discover tools"
-                description={toolDiscoveryError}
+              <ActionErrorNotice
+                error={toolDiscoveryError}
+                action={
+                  canRefresh && !toolMutationActive
+                    ? { label: 'Try again', onClick: () => onRefreshTools(server) }
+                    : undefined
+                }
               />
             )}
             {server.tools.length ? (
@@ -311,18 +374,34 @@ export const ServerSettingsDrawer: React.FC<ServerSettingsDrawerProps> = ({
             </Title>
             {attachments.length ? (
               <Space wrap>
-                {attachments.map((attachment) => (
-                  <Tag
-                    key={attachment.session_id}
-                    color={attachment.enabled ? undefined : 'default'}
-                  >
-                    {marketplaceSessionTitle(attachment)}
-                    {!attachment.enabled && ' · Disabled'}
-                  </Tag>
-                ))}
+                {attachments.map((attachment) => {
+                  const label = `${marketplaceSessionTitle(attachment)}${attachment.enabled ? '' : ' · Disabled'}`;
+                  return onOpenSession ? (
+                    <Button
+                      key={attachment.session_id}
+                      size="small"
+                      type={attachment.enabled ? 'default' : 'dashed'}
+                      aria-label={`Open session ${label}`}
+                      onClick={() => onOpenSession(attachment.session_id)}
+                    >
+                      {label}
+                    </Button>
+                  ) : (
+                    <Tag
+                      key={attachment.session_id}
+                      color={attachment.enabled ? undefined : 'default'}
+                    >
+                      {label}
+                    </Tag>
+                  );
+                })}
               </Space>
             ) : (
-              <Text type="secondary">No sessions are attached.</Text>
+              <Text type="secondary">
+                {server.session_count > 0
+                  ? 'No visible session attachments.'
+                  : 'No sessions are attached.'}
+              </Text>
             )}
           </Flex>
 
@@ -340,29 +419,48 @@ export const ServerSettingsDrawer: React.FC<ServerSettingsDrawerProps> = ({
               Remove server
             </Title>
             <Text type="secondary">
-              A server can be removed only after it is detached from every session.
+              Deleting a server also detaches it from all sessions and removes its saved connection.
             </Text>
             <Popconfirm
-              open={removeConfirm && canRemove}
-              title={`Remove ${marketplaceServerTitle(server)}?`}
-              description="Agor checks attachments again before removing the server and its saved connection."
-              okText="Remove"
+              open={confirmationCurrent && canRemove}
+              title={`Delete ${marketplaceServerTitle(server)}?`}
+              description={
+                server.session_count === 0
+                  ? 'Delete this server and its saved connection? No sessions are attached. Saved defaults are not changed.'
+                  : `${server.session_count} ${server.session_count === 1 ? 'session is' : 'sessions are'} attached to this server (including disabled attachments). Delete and detach it from all of them? Future turns omit this server; active tool calls may be interrupted. Saved defaults are not changed.`
+              }
+              okText={server.session_count === 0 ? 'Delete' : 'Delete and detach'}
               okButtonProps={{ danger: true }}
-              disabled={server.session_count > 0 || !canRemove}
-              onOpenChange={(next) => setRemoveConfirm(next && canRemove)}
-              onConfirm={() => onRemove(server)}
+              disabled={!canRemove}
+              onOpenChange={(next) => {
+                if (next) setChangedCountServerId(null);
+                setRemoveConfirm(
+                  next && canRemove
+                    ? { serverId: server.mcp_server_id, count: server.session_count }
+                    : null
+                );
+              }}
+              onConfirm={() => {
+                if (confirmationCurrent) onRemove(server);
+              }}
             >
               <Button
+                ref={removeTriggerRef}
                 aria-label={`Remove ${marketplaceServerTitle(server)} server`}
                 title={`Remove ${marketplaceServerTitle(server)} server`}
                 danger
                 icon={<DeleteOutlined />}
-                disabled={server.session_count > 0 || !canRemove}
+                disabled={!canRemove}
                 loading={busy.has(`remove:${server.mcp_server_id}`)}
               >
                 Remove server
               </Button>
             </Popconfirm>
+            {changedCountServerId === server.mcp_server_id && (
+              <Text role="status" type="secondary">
+                Attachment count changed. Review the new count and confirm deletion again.
+              </Text>
+            )}
           </Flex>
         </Flex>
       )}

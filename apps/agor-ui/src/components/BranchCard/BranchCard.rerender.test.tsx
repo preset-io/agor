@@ -1,10 +1,13 @@
 import type { Artifact, Board, BoardEntityObject, Branch, Repo, Session } from '@agor-live/client';
 import { act, render, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConnectionProvider } from '../../contexts/ConnectionContext';
 import { EMPTY_MAPS } from '../../store/agorMaps';
 import { sessionPatched } from '../../store/agorRealtimeActions';
 import { agorStore } from '../../store/agorStore';
+import { setRealtimeAuthorityScope } from '../../store/realtimeBatch';
+import { markBoardLoaded } from '../../test/userScopeCoverage';
+import { CARD_WIDTH } from '../CardNode';
 import SessionCanvas from '../SessionCanvas/SessionCanvas';
 
 // ── Render counters ──────────────────────────────────────────────────────────
@@ -17,8 +20,9 @@ const branchCardRenders = new Map<string, number>();
 const branchCardSessions = new Map<string, Session[]>();
 
 vi.mock('../SessionCard', () => ({ __esModule: true, default: () => null }));
-vi.mock('../CardNode', () => ({
-  __esModule: true,
+// Keep layout constants real; only replace the leaf renderer.
+vi.mock('../CardNode', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../CardNode')>()),
   default: () => <div data-testid="card-node" />,
 }));
 
@@ -152,11 +156,23 @@ function seedStore() {
 }
 
 describe('BranchCard store-selector session isolation', () => {
+  it('preserves the real card width when mocking the leaf renderer', async () => {
+    const actual = await vi.importActual<typeof import('../CardNode')>('../CardNode');
+    expect(CARD_WIDTH).toBe(actual.CARD_WIDTH);
+  });
+
   beforeEach(() => {
     branchCardRenders.clear();
     branchCardSessions.clear();
     agorStore.setState({ ...EMPTY_MAPS });
     seedStore();
+    // The displayed board's loaded partition holds its rows.
+    setRealtimeAuthorityScope('user-1:member:1');
+    markBoardLoaded(BOARD_ID);
+  });
+  afterEach(() => {
+    setRealtimeAuthorityScope(null);
+    agorStore.getState().reset();
   });
 
   it('a session:patched for branch A re-renders only branch A’s card with the updated session', async () => {

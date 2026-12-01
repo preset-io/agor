@@ -1,27 +1,16 @@
 import type { AgenticToolName, AgorClient, Branch, User } from '@agor-live/client';
-import { DEFAULT_AGENTIC_TOOL_NAME, getTeammateConfig } from '@agor-live/client';
+import { DEFAULT_AGENTIC_TOOL_NAME } from '@agor-live/client';
 import { BulbOutlined, CloseOutlined, EditOutlined, RobotOutlined } from '@ant-design/icons';
-import {
-  Alert,
-  App as AntApp,
-  Button,
-  Flex,
-  Form,
-  Popover,
-  Spin,
-  Tooltip,
-  Typography,
-  theme,
-} from 'antd';
+import { Button, Flex, Form, Popover, Spin, Tooltip, Typography, theme } from 'antd';
 import { useCallback, useEffect, useState } from 'react';
+import { useConnectionState, useMutationGate } from '../../contexts/ConnectionContext';
 import type { NewSessionConfig, SessionCreationResult } from '../../domain/sessionCreation';
-import { useAppNavigation } from '../../hooks/useAppNavigation';
-import { useIdentityGuardedAsync } from '../../hooks/useIdentityGuardedAsync';
 import { useLocalStorage } from '../../hooks/useLocalStorage';
-import { usePrimaryTeammate } from '../../hooks/usePrimaryTeammate';
-import { useAgorStore } from '../../store/agorStore';
+import { agorStore, useAgorStore } from '../../store/agorStore';
 import { selectMcpServerById, selectUserById } from '../../store/selectors';
+import { useThemedMessage } from '../../utils/message';
 import { resolveSessionMcpServerIds } from '../../utils/resolveQuickStartMcpServerIds';
+import { DEFAULT_TEAMMATE_EMOJI, teammateEmoji, teammateLabel } from '../../utils/teammateLabels';
 import { AgenticConfigChipRow } from '../AgenticConfigChipRow';
 import {
   buildNewSessionConfig,
@@ -31,14 +20,14 @@ import {
 import { AgentSelectionGrid, AVAILABLE_AGENTS } from '../AgentSelectionGrid';
 import { resolveAvailableUserAgenticTool } from '../AgentSelectionGrid/availableAgents';
 import { AutocompleteTextarea } from '../AutocompleteTextarea';
+import { ComposeSendButtons, usePrimaryAssistantSend } from '../PrimaryAssistantCompose';
+import { PrimaryLookupFailedNotice } from '../PrimaryAssistantCompose/PrimaryLookupFailedNotice';
 import { SessionAttachmentTray } from '../SessionPanel/SessionAttachmentTray';
 import { SessionComposerDropZone } from '../SessionPanel/SessionComposerDropZone';
 import { useComposerAttachments } from '../SessionPanel/useComposerAttachments';
 import { PrimaryTeammatePicker } from '../SettingsModal/PrimaryTeammatePicker';
 
 const HINT_DISMISSED_KEY = 'agor:compose-hint-dismissed';
-
-type SendMode = 'open' | 'background';
 
 export interface NavbarComposeButtonProps {
   client: AgorClient | null;
@@ -54,19 +43,11 @@ export interface NavbarComposeButtonProps {
   disabled?: boolean;
 }
 
-function teammateName(branch: Branch): string {
-  return getTeammateConfig(branch)?.displayName ?? branch.name;
-}
-
-function teammateEmoji(branch: Branch): string | undefined {
-  return getTeammateConfig(branch)?.emoji;
-}
-
 /**
  * Global compose affordance: ask your primary assistant from anywhere. Resolves
  * the caller's primary teammate branch, mounts an agent picker + config chips +
- * prompt, and either navigates to the new session ("Send & Open") or leaves the
- * user in place ("Send in Background"). A null primary shows the Settings picker
+ * prompt, and either navigates to the new session ("Send & open") or leaves the
+ * user in place ("Send in background"). A null primary shows the Settings picker
  * inline and resumes the send once one is chosen, preserving the typed prompt.
  */
 export const NavbarComposeButton: React.FC<NavbarComposeButtonProps> = ({
@@ -79,23 +60,19 @@ export const NavbarComposeButton: React.FC<NavbarComposeButtonProps> = ({
   disabled = false,
 }) => {
   const { token } = theme.useToken();
-  const { message } = AntApp.useApp();
+  const { showError } = useThemedMessage();
+  const mutationGate = useMutationGate();
+  const { connected } = useConnectionState();
   const [form] = Form.useForm();
-  const navigation = useAppNavigation();
-  const sessionCreationGuard = useIdentityGuardedAsync([
-    currentUser?.user_id,
-    authenticationGeneration,
-  ]);
 
   const mcpServerById = useAgorStore(selectMcpServerById);
   const userById = useAgorStore(selectUserById);
+  const settingsHydrated = useAgorStore((state) => state.agenticToolSettingsHydrated);
   const agenticToolSettings = useAgorStore((state) => state.agenticToolSettingsByName);
 
   const [open, setOpen] = useState(false);
   const [selectedAgent, setSelectedAgent] = useState<string>(DEFAULT_AGENTIC_TOOL_NAME);
   const [prompt, setPrompt] = useState('');
-  const [pendingSend, setPendingSend] = useState<SendMode | null>(null);
-  const [submitting, setSubmitting] = useState<SendMode | null>(null);
   const [configValidity, setConfigValidity] = useState<{ valid: boolean; reason?: string }>({
     valid: true,
   });
@@ -104,8 +81,10 @@ export const NavbarComposeButton: React.FC<NavbarComposeButtonProps> = ({
     useComposerAttachments({
       sessionId: null,
       scopeKey: `navbar:${currentUser?.user_id ?? 'anonymous'}`,
-      showError: (msg) => message.error(msg),
+      showError,
     });
+
+  const hasContent = prompt.trim().length > 0 || attachments.length > 0;
 
   // One lightweight tinted-box treatment, shared by the tip and the no-primary banner.
   const bannerBox: React.CSSProperties = {
@@ -120,11 +99,46 @@ export const NavbarComposeButton: React.FC<NavbarComposeButtonProps> = ({
   // made elsewhere. The preference is optional; null asks for a target only
   // when the caller actually uses quick compose.
   const {
-    branch: primaryBranch,
-    setBranch: setPrimaryBranch,
+    primaryBranch,
+    setPrimaryBranch,
     resolving,
-    failed: resolveFailed,
-  } = usePrimaryTeammate(client, currentUser?.user_id, authenticationGeneration, open);
+    resolveFailed,
+    retryResolve,
+    pendingSend,
+    clearPendingSend,
+    submitting,
+    send,
+    pick,
+  } = usePrimaryAssistantSend({
+    client,
+    currentUser,
+    authenticationGeneration,
+    isAuthenticationGenerationCurrent,
+    currentBoardId,
+    onCreateSession,
+    refreshKey: open,
+    buildConfig: (branch: Branch): NewSessionConfig =>
+      buildNewSessionConfig({
+        user: currentUser,
+        tool: selectedAgent as AgenticToolName,
+        branch,
+        values: form.getFieldsValue(true),
+        initialPrompt: prompt,
+        attachmentFiles: attachments.map((attachment) => attachment.file),
+      }),
+    // Same conditions as the buttons' disabled state; also re-checked when picking a primary resumes a held send.
+    canSend: () =>
+      !disabled &&
+      agorStore.getState().agenticToolSettingsHydrated &&
+      configValidity.valid &&
+      hasContent,
+    validate: () =>
+      form.validateFields().then(
+        () => true,
+        () => false
+      ),
+    onSent: () => closeAndReset(),
+  });
 
   // Seed the chip-row form from the user's default on open. Only keyed on `open`
   // so a live user refresh can't wipe edits made while the popover is up.
@@ -151,7 +165,7 @@ export const NavbarComposeButton: React.FC<NavbarComposeButtonProps> = ({
   const closeAndReset = () => {
     setOpen(false);
     setPrompt('');
-    setPendingSend(null);
+    clearPendingSend();
     setPrimaryBranch(null);
     clearAttachments();
   };
@@ -162,88 +176,16 @@ export const NavbarComposeButton: React.FC<NavbarComposeButtonProps> = ({
     );
   }, []);
 
-  const buildConfig = (branch: Branch): NewSessionConfig =>
-    buildNewSessionConfig({
-      user: currentUser,
-      tool: selectedAgent as AgenticToolName,
-      branch,
-      values: form.getFieldsValue(true),
-      initialPrompt: prompt,
-      attachmentFiles: attachments.map((attachment) => attachment.file),
-    });
-
-  const doSend = async (mode: SendMode, branch: Branch) => {
-    if (!onCreateSession) return;
-    const operationAuthenticationGeneration = authenticationGeneration;
-    setSubmitting(mode);
-    try {
-      const outcome = await sessionCreationGuard.run(() =>
-        onCreateSession(buildConfig(branch), branch.board_id ?? currentBoardId ?? '')
-      );
-      if (!outcome) return; // onCreateSession already surfaced the failure
-      if (
-        isAuthenticationGenerationCurrent &&
-        !isAuthenticationGenerationCurrent(operationAuthenticationGeneration)
-      ) {
-        return;
-      }
-      const { sessionId } = outcome;
-      finishSuccessfulSend(mode, branch, sessionId);
-    } finally {
-      setSubmitting(null);
-    }
-  };
-
-  const finishSuccessfulSend = (mode: SendMode, branch: Branch, sessionId: string) => {
-    if (mode === 'background') {
-      message.success(`Sent to ${teammateName(branch)} in the background`);
-      closeAndReset();
-      return;
-    }
-
-    closeAndReset();
-    navigation.goToSession(sessionId);
-  };
-
-  const runSend = async (mode: SendMode, branch = primaryBranch) => {
-    if (disabled || resolveFailed || !configValidity.valid) return;
-    if (!branch) {
-      // Arm synchronously so a fast picker selection cannot outrun validation.
-      // The picked branch path validates immediately before creating.
-      setPendingSend(mode);
-      return;
-    }
-    try {
-      await form.validateFields();
-    } catch {
-      return;
-    }
-    await doSend(mode, branch);
-  };
-
-  const handlePicked = (branch: Branch) => {
-    setPrimaryBranch(branch);
-    if (pendingSend) {
-      const mode = pendingSend;
-      setPendingSend(null);
-      void runSend(mode, branch);
-    }
-  };
-
   const sendDisabled =
     disabled ||
+    !settingsHydrated ||
     resolving ||
     resolveFailed ||
     !configValidity.valid ||
     submitting !== null ||
-    (!prompt.trim() && attachments.length === 0);
+    !hasContent;
 
-  const triggerEmoji = (primaryBranch && teammateEmoji(primaryBranch)) || '🤖';
-  const boardPhrase = primaryBranch
-    ? `${teammateName(primaryBranch)}'s board`
-    : "your primary assistant's board";
-  const openTooltip = `Creates the session and takes you there now, on ${boardPhrase}.`;
-  const backgroundTooltip = `Creates the session in the background, on ${boardPhrase} — check on it anytime.`;
+  const triggerEmoji = (primaryBranch && teammateEmoji(primaryBranch)) || DEFAULT_TEAMMATE_EMOJI;
 
   const content = (
     <div style={{ width: 450, maxWidth: '90vw' }}>
@@ -256,7 +198,7 @@ export const NavbarComposeButton: React.FC<NavbarComposeButtonProps> = ({
             ) : (
               <RobotOutlined style={{ marginInlineEnd: token.marginXXS }} />
             )}
-            {teammateName(primaryBranch)}, your primary assistant
+            {teammateLabel(primaryBranch)}, your primary assistant
           </>
         ) : (
           'Ask your primary assistant'
@@ -289,11 +231,10 @@ export const NavbarComposeButton: React.FC<NavbarComposeButtonProps> = ({
           <Spin />
         </Flex>
       ) : resolveFailed ? (
-        <Alert
-          type="error"
-          showIcon
-          message="Couldn't load your primary assistant"
-          description="Check the connection and reopen this composer to retry."
+        <PrimaryLookupFailedNotice
+          connected={connected}
+          retrying={resolving}
+          onRetry={() => void retryResolve()}
         />
       ) : (
         <Form form={form} layout="vertical" requiredMark={false}>
@@ -313,7 +254,7 @@ export const NavbarComposeButton: React.FC<NavbarComposeButtonProps> = ({
                 authenticationGeneration={authenticationGeneration}
                 compact
                 disabled={disabled}
-                onPicked={handlePicked}
+                onPicked={pick}
               />
             </div>
           )}
@@ -384,25 +325,12 @@ export const NavbarComposeButton: React.FC<NavbarComposeButtonProps> = ({
             </Typography.Text>
           )}
           <Flex justify="flex-end" gap={token.marginXS}>
-            <Tooltip title={backgroundTooltip}>
-              <Button
-                onClick={() => void runSend('background')}
-                loading={submitting === 'background'}
-                disabled={sendDisabled}
-              >
-                Send in Background
-              </Button>
-            </Tooltip>
-            <Tooltip title={openTooltip}>
-              <Button
-                type="primary"
-                onClick={() => void runSend('open')}
-                loading={submitting === 'open'}
-                disabled={sendDisabled}
-              >
-                Send &amp; Open
-              </Button>
-            </Tooltip>
+            <ComposeSendButtons
+              branch={primaryBranch}
+              submitting={submitting}
+              disabled={sendDisabled}
+              onSend={send}
+            />
           </Flex>
         </Form>
       )}
@@ -413,28 +341,34 @@ export const NavbarComposeButton: React.FC<NavbarComposeButtonProps> = ({
     <Popover
       open={open}
       onOpenChange={(nextOpen) => {
-        if (!disabled) setOpen(nextOpen);
+        if (disabled) return;
+        setOpen(nextOpen);
+        // A held send belongs to this opening; a later pick must not send a stale draft.
+        if (!nextOpen) clearPendingSend();
       }}
       trigger="click"
       placement="bottomRight"
       destroyTooltipOnHide
       content={content}
     >
-      <Tooltip title="Start quick session">
-        <Button
-          type="default"
-          aria-label="Compose — ask your primary assistant"
-          disabled={disabled}
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: token.marginXXS,
-          }}
-        >
-          <span style={{ fontSize: token.fontSize, lineHeight: 1 }}>{triggerEmoji}</span>
-          <EditOutlined style={{ fontSize: token.fontSizeLG }} />
-        </Button>
+      <Tooltip title={(disabled && mutationGate.message) || 'Start quick session'}>
+        {/* A disabled button fires no hover events, so the wrapper carries the tooltip. */}
+        <span style={{ display: 'inline-flex' }}>
+          <Button
+            type="default"
+            aria-label="Compose — ask your primary assistant"
+            disabled={disabled}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: token.marginXXS,
+            }}
+          >
+            <span style={{ fontSize: token.fontSize, lineHeight: 1 }}>{triggerEmoji}</span>
+            <EditOutlined style={{ fontSize: token.fontSizeLG }} />
+          </Button>
+        </span>
       </Tooltip>
     </Popover>
   );

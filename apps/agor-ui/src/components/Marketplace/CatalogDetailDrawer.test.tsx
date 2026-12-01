@@ -37,6 +37,13 @@ const DEEPWIKI = {
   auth_type: 'none',
 } as unknown as MCPCatalogEntry;
 
+const POSTMANLIKE = {
+  ...DEEPWIKI,
+  name: 'com.postmanlike/mcp',
+  permission_disclosure:
+    'Reads and writes collections you authorise. Its hosted server collects product telemetry.',
+} as MCPCatalogEntry;
+
 const LINEAR = {
   ...DEEPWIKI,
   name: 'app.linear/linear',
@@ -50,7 +57,13 @@ const BRANCHES = [{ branch_id: 'branch-1', name: 'mkt-slice' }] as unknown as Br
 
 function renderDrawer(
   entry: MCPCatalogEntry,
-  options: { capability?: MCPServerCapabilityContext; policyPending?: boolean } = {}
+  options: {
+    capability?: MCPServerCapabilityContext;
+    policyPending?: boolean;
+    readiness?: import('@agor/core/types').MCPCatalogReadiness;
+    sharing?: import('@agor/core/types').MCPCatalogSharing;
+    readinessError?: string;
+  } = {}
 ) {
   const { capability = ALLOWED, policyPending = false } = options;
   const view = render(
@@ -62,12 +75,15 @@ function renderDrawer(
       teammates={BRANCHES}
       teammatesLoading={false}
       teammatesError={null}
-      defaultTeammateId="branch-1"
+      defaultTeammateId={BRANCHES[0].branch_id}
       startingSession={false}
       startSessionError={null}
       connecting={false}
       connectError={null}
       connectCapability={capability}
+      readiness={options.readiness}
+      sharing={options.sharing}
+      readinessError={options.readinessError}
       policyPending={policyPending}
       policyPendingHint={POLICY_LOADING_HINT}
       onConnect={vi.fn()}
@@ -83,7 +99,7 @@ function renderDrawer(
         teammates={BRANCHES}
         teammatesLoading={false}
         teammatesError={null}
-        defaultTeammateId="branch-1"
+        defaultTeammateId={BRANCHES[0].branch_id}
         startingSession={false}
         startSessionError={null}
         connecting={false}
@@ -121,7 +137,7 @@ describe('CatalogDetailDrawer connected state', () => {
       teammates: BRANCHES,
       teammatesLoading: false,
       teammatesError: null,
-      defaultTeammateId: 'branch-1',
+      defaultTeammateId: BRANCHES[0].branch_id,
       startingSession: false,
       startSessionError: null,
       connecting: false,
@@ -171,7 +187,7 @@ describe('CatalogDetailDrawer connected state', () => {
         teammates={BRANCHES}
         teammatesLoading={false}
         teammatesError={null}
-        defaultTeammateId="branch-1"
+        defaultTeammateId={BRANCHES[0].branch_id}
         startingSession={false}
         startSessionError={null}
         connecting={false}
@@ -202,45 +218,35 @@ describe('CatalogDetailDrawer connected state', () => {
 });
 
 describe('CatalogDetailDrawer consent', () => {
-  it('gates connect on the disclosure being acknowledged', () => {
-    renderDrawer(DEEPWIKI);
+  it('implies consent: the access summary sits above an enabled Connect, full text collapsed', () => {
+    renderDrawer(POSTMANLIKE);
 
-    expect(screen.getByText(DEEPWIKI.permission_disclosure as string)).toBeVisible();
-    expect(connectButton()).toBeDisabled();
-
-    fireEvent.click(screen.getByRole('checkbox'));
-
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(screen.getByTestId('catalog-access-summary')).toHaveTextContent(
+      'Reads and writes collections you authorise.'
+    );
+    expect(screen.getByTestId('catalog-access-summary')).not.toHaveTextContent('telemetry');
+    expect(screen.getByRole('button', { name: /What this can access/ })).toHaveAttribute(
+      'aria-expanded',
+      'false'
+    );
     expect(connectButton()).toBeEnabled();
   });
+});
 
-  it("does not carry one server's acknowledgement to the next one shown", () => {
-    const { show } = renderDrawer(DEEPWIKI);
-    fireEvent.click(screen.getByRole('checkbox'));
-    expect(connectButton()).toBeEnabled();
-
-    show(LINEAR);
-
-    expect(screen.getByText(LINEAR.permission_disclosure as string)).toBeVisible();
-    expect(screen.getByRole('checkbox')).not.toBeChecked();
-    expect(connectButton()).toBeDisabled();
-  });
-
-  it('withdraws consent when the disclosure it was given for is rewritten', () => {
-    // A reseed can rewrite what an entry discloses. Consent was given for the
-    // old words, and the endpoint's contract is the text — so the same entry
-    // saying something new has to be acknowledged again.
-    const { show } = renderDrawer(DEEPWIKI);
-    fireEvent.click(screen.getByRole('checkbox'));
-    expect(connectButton()).toBeEnabled();
-
-    show({
-      ...DEEPWIKI,
-      permission_disclosure: 'Now also writes to your repositories.',
-    } as MCPCatalogEntry);
-
-    expect(screen.getByText('Now also writes to your repositories.')).toBeVisible();
-    expect(screen.getByRole('checkbox')).not.toBeChecked();
-    expect(connectButton()).toBeDisabled();
+describe('CatalogDetailDrawer provider setup', () => {
+  it('shows the setup hint and the direct callback to allowlist before Connect', () => {
+    const callback = 'https://agor.example/mcp-servers/oauth-callback';
+    renderDrawer(
+      {
+        ...OAUTH_LINEAR,
+        setup_hint: 'An org admin must allowlist the callback URL below.',
+        oauth: { redirect_allowlist: true },
+      } as MCPCatalogEntry,
+      { readiness: { catalog_key: LINEAR.name, state: 'oauth_required', redirect_uri: callback } }
+    );
+    expect(screen.getByText('An org admin must allowlist the callback URL below.')).toBeVisible();
+    expect(screen.getByText(callback)).toBeVisible();
   });
 });
 
@@ -258,7 +264,7 @@ describe('CatalogDetailDrawer OAuth activation', () => {
         teammates={BRANCHES}
         teammatesLoading={false}
         teammatesError={null}
-        defaultTeammateId="branch-1"
+        defaultTeammateId={BRANCHES[0].branch_id}
         startingSession={false}
         startSessionError={null}
         connecting={false}
@@ -287,7 +293,6 @@ describe('CatalogDetailDrawer OAuth activation', () => {
     const open = vi.spyOn(window, 'open').mockReturnValue(popup);
     const onConnect = vi.fn();
     renderOAuth(onConnect);
-    fireEvent.click(screen.getByRole('checkbox'));
     fireEvent.click(connectButton());
     expect(open).toHaveBeenCalledWith(
       'about:blank',
@@ -314,7 +319,6 @@ describe('CatalogDetailDrawer OAuth activation', () => {
     const onConnect = vi.fn();
     renderOAuth(onConnect, { entry: DEEPWIKI, readinessLoading: true });
 
-    fireEvent.click(screen.getByRole('checkbox'));
     expect(connectButton()).toBeEnabled();
     fireEvent.click(connectButton());
 
@@ -331,7 +335,6 @@ describe('CatalogDetailDrawer OAuth activation', () => {
     const open = vi.spyOn(window, 'open').mockReturnValue(null);
     const onConnect = vi.fn();
     renderOAuth(onConnect);
-    fireEvent.click(screen.getByRole('checkbox'));
     fireEvent.click(connectButton());
     expect(onConnect).not.toHaveBeenCalled();
     expect(
@@ -361,25 +364,52 @@ describe('CatalogDetailDrawer connect capability', () => {
 
   it('refuses a viewer at the action and explains the role restriction', () => {
     renderDrawer(DEEPWIKI, { capability: VIEWER });
-    fireEvent.click(screen.getByRole('checkbox'));
 
     expect(connectButton()).toBeDisabled();
     expect(screen.getByText(/read-only access/i)).toBeInTheDocument();
   });
 
+  it('points a use-only member toward an available shared installation from Private', () => {
+    renderDrawer(OAUTH_LINEAR, {
+      capability: RESTRICTED_MEMBER,
+      readiness: {
+        catalog_key: OAUTH_LINEAR.name,
+        state: 'oauth_required',
+        shared_configuration_available: true,
+      },
+    });
+    expect(
+      screen.getByText('Choose Use existing shared to connect without adding a private server.')
+    ).toBeVisible();
+    expect(screen.getByRole('radio', { name: 'Use existing shared' })).toBeEnabled();
+  });
+
+  it('reports unknown shared availability honestly after a readiness failure', () => {
+    renderDrawer(OAUTH_LINEAR, {
+      capability: RESTRICTED_MEMBER,
+      sharing: 'shared',
+      readinessError: 'Network unavailable',
+    });
+    expect(
+      screen.getByText(
+        'Existing shared availability could not be verified. Reopen Catalog to try again.'
+      )
+    ).toBeVisible();
+    expect(screen.queryByText(/No eligible shared installation is available/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Connect' })).toBeDisabled();
+  });
+
   it('refuses a member when the workspace policy forbids new servers', () => {
     renderDrawer(DEEPWIKI, { capability: RESTRICTED_MEMBER });
-    fireEvent.click(screen.getByRole('checkbox'));
 
     expect(connectButton()).toBeDisabled();
-    expect(screen.getByText(/Use existing servers only/)).toBeInTheDocument();
+    expect(screen.getByText(/doesn't let you add servers/)).toBeInTheDocument();
   });
 
   it('enables the action for a member with server-provided capability', () => {
     renderDrawer(DEEPWIKI, {
       capability: { ...RESTRICTED_MEMBER, policy: 'allow_crud', canConfigure: true },
     });
-    fireEvent.click(screen.getByRole('checkbox'));
 
     expect(connectButton()).toBeEnabled();
   });
@@ -393,14 +423,12 @@ describe('CatalogDetailDrawer connect capability', () => {
         canConfigure: true,
       },
     });
-    fireEvent.click(screen.getByRole('checkbox'));
 
     expect(connectButton()).toBeDisabled();
   });
 
   it('fails closed without inventing a workspace policy while the read is pending', () => {
     renderDrawer(DEEPWIKI, { policyPending: true });
-    fireEvent.click(screen.getByRole('checkbox'));
 
     expect(connectButton()).toBeDisabled();
     expect(screen.getByText(POLICY_LOADING_HINT)).toBeInTheDocument();
@@ -463,10 +491,12 @@ function renderWithConnect(entry: MCPCatalogEntry) {
     teammates: BRANCHES,
     teammatesLoading: false,
     teammatesError: null,
-    defaultTeammateId: 'branch-1',
+    defaultTeammateId: BRANCHES[0].branch_id,
     connecting: false,
     connectError: null,
     credentialRequirement,
+    startingSession: false,
+    startSessionError: null,
     connectCapability: { ...ALLOWED, userId: identityKey ?? undefined },
     policyPending: false,
     policyPendingHint: POLICY_LOADING_HINT,
@@ -527,15 +557,13 @@ describe('CatalogDetailDrawer API key', () => {
     expect(connectButton()).toHaveTextContent('Connect');
   });
 
-  it('erases same-entry consent and the pasted key on same-role identity replacement', () => {
+  it('erases the pasted key on same-role identity replacement', () => {
     const { onConnect, replaceIdentity } = renderWithConnect(GITHUB);
-    fireEvent.click(screen.getByRole('checkbox'));
     fireEvent.change(keyField() as HTMLElement, { target: { value: 'admin-a-private-key' } });
     expect(connectButton()).toBeEnabled();
 
     replaceIdentity('user-admin-b');
 
-    expect(screen.getByRole('checkbox')).not.toBeChecked();
     expect(keyField()).toHaveValue('');
     expect(connectButton()).toBeDisabled();
     fireEvent.click(connectButton());
@@ -544,9 +572,8 @@ describe('CatalogDetailDrawer API key', () => {
 
   it('offers a key field for an entry that needs one, and gates connect on it', () => {
     renderWithConnect(GITHUB);
-    fireEvent.click(screen.getByRole('checkbox'));
 
-    // Acknowledged, branch chosen — and still not connectable, because the
+    // Branch chosen — and still not connectable, because the
     // endpoint will refuse an install without a key anyway. Finding that out
     // at the button beats finding it out from the daemon.
     expect(keyField()).toBeVisible();
@@ -561,7 +588,6 @@ describe('CatalogDetailDrawer API key', () => {
 
   it('hands the pasted key to the connect callback', () => {
     const { onConnect } = renderWithConnect(GITHUB);
-    fireEvent.click(screen.getByRole('checkbox'));
     fireEvent.change(keyField() as HTMLElement, { target: { value: '  fake-key-1111  ' } });
 
     fireEvent.click(connectButton());
@@ -576,7 +602,6 @@ describe('CatalogDetailDrawer API key', () => {
 
   it('does not enable connect for a field holding only whitespace', () => {
     renderWithConnect(GITHUB);
-    fireEvent.click(screen.getByRole('checkbox'));
 
     fireEvent.change(keyField() as HTMLElement, { target: { value: '   ' } });
 
@@ -588,7 +613,6 @@ describe('CatalogDetailDrawer API key', () => {
     // across a change of entry, so a bare string would leave GitHub's key in
     // the box for a connect to Sentry.
     const { show } = renderWithConnect(GITHUB);
-    fireEvent.click(screen.getByRole('checkbox'));
     fireEvent.change(keyField() as HTMLElement, { target: { value: 'fake-github-key' } });
 
     show(SENTRY);
@@ -603,7 +627,6 @@ describe('CatalogDetailDrawer API key', () => {
     // Marketplace is open. Without an explicit discard the pasted key sat in
     // React state indefinitely and came back, revealable, on reopening.
     const { setOpen } = renderWithConnect(GITHUB);
-    fireEvent.click(screen.getByRole('checkbox'));
     fireEvent.change(keyField() as HTMLElement, { target: { value: 'fake-github-key' } });
 
     setOpen(false);
@@ -618,7 +641,6 @@ describe('CatalogDetailDrawer API key', () => {
     // and a user who mistyped one character should not have to find the key
     // again to fix it.
     renderWithConnect(GITHUB);
-    fireEvent.click(screen.getByRole('checkbox'));
     fireEvent.change(keyField() as HTMLElement, { target: { value: 'fake-github-key' } });
 
     expect(keyField()).toHaveValue('fake-github-key');
@@ -627,7 +649,6 @@ describe('CatalogDetailDrawer API key', () => {
 
   it('discards the pasted key while the successful next step remains on screen', () => {
     const { succeed, answerFromEndpoint } = renderWithConnect(GITHUB);
-    fireEvent.click(screen.getByRole('checkbox'));
     fireEvent.change(keyField() as HTMLElement, { target: { value: 'fake-github-key' } });
 
     succeed();
@@ -651,7 +672,6 @@ describe('CatalogDetailDrawer API key', () => {
 
   it('keeps the prescribed bearer field when the endpoint confirms credentials', () => {
     const { answerFromEndpoint } = renderWithConnect(GITHUB);
-    fireEvent.click(screen.getByRole('checkbox'));
     answerFromEndpoint('required');
 
     expect(keyField()).toBeVisible();
@@ -664,7 +684,6 @@ describe('CatalogDetailDrawer API key', () => {
     // The whole point of one extra round trip: the second attempt carries what
     // the first was refused for lacking.
     const { answerFromEndpoint, onConnect } = renderWithConnect(GITHUB);
-    fireEvent.click(screen.getByRole('checkbox'));
     answerFromEndpoint('required');
     fireEvent.change(keyField() as HTMLElement, { target: { value: 'fake-key-1111' } });
 
@@ -680,7 +699,6 @@ describe('CatalogDetailDrawer API key', () => {
     // the endpoint up, and the daemon refuses every keyed request. The button
     // was unreachable because it demanded a key that guaranteed refusal.
     const { answerFromEndpoint } = renderWithConnect(GITHUB);
-    fireEvent.click(screen.getByRole('checkbox'));
     fireEvent.change(keyField() as HTMLElement, { target: { value: 'fake-github-key' } });
 
     answerFromEndpoint('not_accepted');
@@ -702,7 +720,6 @@ describe('CatalogDetailDrawer API key', () => {
     const open = vi.spyOn(window, 'open');
     const { answerFromEndpoint, onConnect } = renderWithConnect(OAUTH_LINEAR);
     answerFromEndpoint('not_accepted');
-    fireEvent.click(screen.getByRole('checkbox'));
     fireEvent.click(connectButton());
 
     expect(open).not.toHaveBeenCalled();
@@ -717,7 +734,6 @@ describe('CatalogDetailDrawer API key', () => {
     // retention bug one state further along, and submitting it would repeat the
     // refusal the retry exists to escape.
     const { answerFromEndpoint, onConnect } = renderWithConnect(GITHUB);
-    fireEvent.click(screen.getByRole('checkbox'));
     fireEvent.change(keyField() as HTMLElement, { target: { value: 'fake-github-key' } });
     answerFromEndpoint('not_accepted');
 
@@ -734,7 +750,6 @@ describe('CatalogDetailDrawer API key', () => {
 
   it('offers no key field for an entry that does not need one', () => {
     const { onConnect } = renderWithConnect(DEEPWIKI);
-    fireEvent.click(screen.getByRole('checkbox'));
 
     expect(keyField()).toBeNull();
 
@@ -754,5 +769,115 @@ describe('CatalogDetailDrawer API key', () => {
 
     expect(keyField()).toBeNull();
     expect(screen.queryByRole('button', { name: /Connect/ })).toBeNull();
+  });
+});
+
+describe('explicit ownership and no-write reuse', () => {
+  it('defaults admins to Private and offers Shared independently of scope', () => {
+    renderDrawer(DEEPWIKI);
+    expect(screen.getByRole('radio', { name: 'Private' })).toBeChecked();
+    expect(screen.getByRole('radio', { name: 'Shared' })).toBeEnabled();
+  });
+
+  it.each(['allow_private_only', 'use_existing_only'] as const)(
+    'does not offer Shared under %s',
+    (policy) => {
+      renderDrawer(DEEPWIKI, {
+        capability: { ...ALLOWED, role: 'member', isAdmin: false, policy },
+      });
+      expect(screen.queryByRole('radio', { name: 'Shared' })).toBeNull();
+    }
+  );
+
+  it.each(['installed_ready', 'reusable_oauth'] as const)(
+    'allows %s reuse under use_existing_only',
+    (state) => {
+      renderDrawer(DEEPWIKI, {
+        capability: {
+          ...ALLOWED,
+          role: 'member',
+          isAdmin: false,
+          canConfigure: false,
+          policy: 'use_existing_only',
+        },
+        readiness: { catalog_key: DEEPWIKI.name, state },
+      });
+      expect(screen.getByRole('button', { name: 'Connect' })).toBeEnabled();
+    }
+  );
+
+  it('does not let readiness grant viewers a Connect capability', () => {
+    renderDrawer(DEEPWIKI, {
+      capability: { ...ALLOWED, role: 'viewer', isAdmin: false, canConfigure: false },
+      readiness: { catalog_key: DEEPWIKI.name, state: 'installed_ready' },
+    });
+    expect(screen.getByRole('button', { name: 'Connect' })).toBeDisabled();
+    expect(screen.queryByRole('radio', { name: 'Shared' })).toBeNull();
+  });
+});
+
+describe('CatalogDetailDrawer vendor credential recipe', () => {
+  const DBT = {
+    ...GITHUB,
+    name: 'com.getdbt/mcp',
+    title: 'dbt',
+    permission_disclosure: 'Uses the dbt token you provide.',
+    credentials: {
+      scheme: 'bearer',
+      label: 'Service token',
+      acquisition_url: 'https://docs.getdbt.com/docs/dbt-cloud-apis/service-tokens',
+      prefix: 'Token ',
+      fields: [
+        {
+          key: 'prod_environment_id',
+          label: 'Production environment ID',
+          header: 'x-dbt-prod-environment-id',
+          secret: false,
+        },
+        { key: 'workspace_secret', label: 'Workspace secret', header: 'x-ws', secret: true },
+      ],
+    },
+  } as unknown as MCPCatalogEntry;
+  const tokenField = () => screen.getByPlaceholderText('Paste your dbt Service token');
+  const envField = () => screen.getByPlaceholderText('Enter your dbt Production environment ID');
+  const secretField = () => screen.getByPlaceholderText('Enter your dbt Workspace secret');
+
+  it('names the token by its label and renders every declared field', () => {
+    renderWithConnect(DBT);
+
+    expect(tokenField()).toHaveAttribute('type', 'password');
+    expect(envField()).toHaveAttribute('type', 'text');
+    expect(secretField()).toHaveAttribute('type', 'password');
+    expect(keyField()).not.toBeInTheDocument();
+  });
+
+  it('gates connect on every field and sends them with the token', () => {
+    const { onConnect } = renderWithConnect(DBT);
+    fireEvent.change(tokenField(), { target: { value: 'fake-dbt-token' } });
+    fireEvent.change(envField(), { target: { value: ' 4242 ' } });
+
+    expect(connectButton()).toBeDisabled();
+    fireEvent.change(secretField(), { target: { value: 'fake-ws-secret' } });
+    expect(connectButton()).toBeEnabled();
+
+    fireEvent.click(connectButton());
+    expect(onConnect).toHaveBeenCalledWith(
+      expect.objectContaining({
+        bearerToken: 'fake-dbt-token',
+        credentialFields: { prod_environment_id: '4242', workspace_secret: 'fake-ws-secret' },
+      })
+    );
+  });
+
+  it('discards the fields with the token when the drawer closes', () => {
+    const { setOpen } = renderWithConnect(DBT);
+    fireEvent.change(tokenField(), { target: { value: 'fake-dbt-token' } });
+    fireEvent.change(envField(), { target: { value: '4242' } });
+
+    setOpen(false);
+    setOpen(true);
+
+    expect(tokenField()).toHaveValue('');
+    expect(envField()).toHaveValue('');
   });
 });

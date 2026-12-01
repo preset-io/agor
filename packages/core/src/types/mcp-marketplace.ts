@@ -28,11 +28,13 @@ export interface MCPMarketplaceServer {
   /** Nonsecret transport discriminator used only to predict action capability. */
   transport: MCPTransport;
   catalog_entry_name?: string;
+  /** Shared (workspace) server with no owner; listed only to callers who may manage it. */
+  shared?: boolean;
   enabled: boolean;
   tools: MCPMarketplaceTool[];
   /** Last successful daemon capability discovery; absent means never discovered. */
   capabilities_discovered_at?: string;
-  /** Counted from the same visible attachment rows returned in `attachments`. */
+  /** All attachments to this owned server; hidden session metadata is never disclosed. */
   session_count: number;
   created_at: string;
   updated_at: string;
@@ -84,6 +86,8 @@ export interface MCPMarketplaceCredential {
   server_name: string;
   server_display_name?: string;
   method: MCPMarketplaceCredentialMethod;
+  /** Nonsecret OAuth grant mode; present only when `method` is `oauth`. */
+  oauth_mode?: 'per_user' | 'shared';
   /** Backward-compatible coarse status from the original Marketplace DTO. */
   status: MCPMarketplaceCredentialStatus;
   /** Optional, additive status used by newer Catalog clients. */
@@ -104,6 +108,10 @@ export interface MCPMarketplaceOverview {
 /** Narrow Marketplace mutation; no server configuration is accepted or returned. */
 export interface MCPMarketplaceRemoveServerData {
   mcp_server_id: MCPServerID;
+  /** Explicit confirmation; omission preserves unattached-only removal. */
+  detach?: boolean;
+  /** Count the user confirmed. Rechecked under the server lock. */
+  expected_session_count?: number;
 }
 
 export interface MCPMarketplaceRemoveServerResult {

@@ -25,18 +25,23 @@ import { buildZoneTriggerContext, isAgenticToolName } from '@agor-live/client';
 import { DownOutlined } from '@ant-design/icons';
 import { Alert, Collapse, Form, Input, Modal, Radio, Select, Space, Spin, Typography } from 'antd';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useFullSessionDetails } from '../../../hooks/useFullSessionDetails';
 import type { AgenticToolOption } from '../../../types';
+import { type ActionErrorCopy, errorMessage } from '../../../utils/connectionErrors';
 import { resolveSessionMcpServerIds } from '../../../utils/resolveQuickStartMcpServerIds';
 import { getSessionDisplayTitle } from '../../../utils/sessionTitle';
 // Async server-side renderer — keeps Handlebars out of the browser bundle so
 // the page doesn't need CSP `script-src 'unsafe-eval'`.
-import { renderTemplate } from '../../../utils/templates';
+import { isUnrenderedTemplate, renderTemplate } from '../../../utils/templates';
 import { AgenticToolConfigForm, buildModelConfigFromFormValues } from '../../AgenticToolConfigForm';
 import {
   AgenticToolConfigurationPicker,
   INLINE_AGENTIC_CONFIGURATION,
 } from '../../AgenticToolConfigurationPicker';
 import { AgentSelectionGrid } from '../../AgentSelectionGrid';
+import { ActionErrorNotice, CompactNotice } from '../../CompactNotice';
+
+type RenderFailure = { kind: 'request'; error: unknown } | { kind: 'template' };
 
 interface ZoneTriggerModalProps {
   /** Stable for one drop action; changes only when a new trigger action opens. */
@@ -54,6 +59,8 @@ interface ZoneTriggerModalProps {
   availableAgents: AgenticToolOption[];
   mcpServerById: Map<string, MCPServer>;
   currentUser?: User | null; // Optional - current user for default settings
+  /** The last run failed before any session started; the modal stays open to run again. */
+  runError?: ActionErrorCopy | null;
   onExecute: (params: {
     sessionId: string | 'new';
     action: 'prompt' | 'fork' | 'spawn';
@@ -81,6 +88,7 @@ const ZoneTriggerModalAction = ({
   availableAgents,
   mcpServerById,
   currentUser,
+  runError,
   onExecute,
 }: ZoneTriggerModalProps) => {
   const [form] = Form.useForm();
@@ -150,9 +158,17 @@ const ZoneTriggerModalAction = ({
   const templateEditRevisionRef = useRef(0);
   const templateRenderRequestRef = useRef<{
     target: string;
+    attempt: number;
     editRevision: number;
-    promise: Promise<string>;
+    promise: Promise<{ rendered: string; failure?: RenderFailure }>;
   } | null>(null);
+  // Rendering failed for this target: the prompt holds the template as written.
+  const [renderFailure, setRenderFailure] = useState<{
+    target: string;
+    failure: RenderFailure;
+  } | null>(null);
+  // Bumped by Try again: renders the current target again.
+  const [renderAttempt, setRenderAttempt] = useState(0);
 
   // Explicit state for session config (survives form mount/unmount cycles)
   const [sessionConfig, setSessionConfig] = useState<{
@@ -226,11 +242,30 @@ const ZoneTriggerModalAction = ({
     }
   }, [mode, selectedSession, form]);
 
+  // Store rows may be lean (withheld custom_context keys). A reused session's
+  // template renders only against its full record; if that cannot load, show
+  // an error + Retry and keep execution disabled rather than render from the
+  // partial row.
+  const needsSessionDetails = Boolean(initial.client) && mode === 'reuse_existing';
+  const sessionDetails = useFullSessionDetails(
+    initial.client,
+    selectedSession,
+    open && needsSessionDetails
+  );
+  const fullSelectedSession =
+    sessionDetails.status === 'ready' && sessionDetails.session.session_id === selectedSessionId
+      ? sessionDetails.session
+      : undefined;
+  const sessionDetailsFailed = needsSessionDetails && sessionDetails.status === 'error';
+  const sessionDetailsPending = needsSessionDetails && !fullSelectedSession;
+
   const templateTarget = mode === 'reuse_existing' ? `session:${selectedSessionId}` : 'new';
   const templateStateMatchesTarget = templateState.target === templateTarget;
   const editableTemplate = templateStateMatchesTarget ? templateState.value : '';
   const isRendering = Boolean(
-    initial.client && (!templateStateMatchesTarget || templateState.isRendering)
+    initial.client &&
+      !sessionDetailsFailed &&
+      (!templateStateMatchesTarget || templateState.isRendering)
   );
 
   // Render once for the initial target, and once for each deliberate target
@@ -250,33 +285,45 @@ const ZoneTriggerModalAction = ({
       return;
     }
 
-    const selectedSessionForCtx =
-      mode === 'reuse_existing' && selectedSessionId
-        ? branchSessions.find((s) => s.session_id === selectedSessionId)
-        : undefined;
-    const context = buildZoneTriggerContext({
-      branch: initial.branch,
-      board: {
-        name: initial.boardName,
-        description: initial.boardDescription,
-        custom_context: initial.boardCustomContext,
-      },
-      zone: { label: initial.zoneName },
-      session: selectedSessionForCtx
-        ? {
-            description: selectedSessionForCtx.description,
-            custom_context: selectedSessionForCtx.custom_context,
-          }
-        : undefined,
-    });
+    // A reuse target waits for the full session record (see above).
+    if (mode === 'reuse_existing' && selectedSessionId && !fullSelectedSession) return;
+    const client = initial.client;
+    const renderForSession = (session: Session | undefined) =>
+      renderTemplate(
+        client,
+        initial.trigger.template,
+        buildZoneTriggerContext({
+          branch: initial.branch,
+          board: {
+            name: initial.boardName,
+            description: initial.boardDescription,
+            custom_context: initial.boardCustomContext,
+          },
+          zone: { label: initial.zoneName },
+          session: session
+            ? { description: session.description, custom_context: session.custom_context }
+            : undefined,
+        }),
+        'raw'
+      ).then(
+        (rendered): { rendered: string; failure?: RenderFailure } =>
+          isUnrenderedTemplate(initial.trigger.template, rendered)
+            ? { rendered, failure: { kind: 'template' } }
+            : { rendered },
+        (error: unknown) => ({
+          rendered: initial.trigger.template,
+          failure: { kind: 'request', error } as const,
+        })
+      );
 
     let request = templateRenderRequestRef.current;
-    if (!request || request.target !== templateTarget) {
+    if (!request || request.target !== templateTarget || request.attempt !== renderAttempt) {
       templateEditRevisionRef.current += 1;
       request = {
         target: templateTarget,
+        attempt: renderAttempt,
         editRevision: templateEditRevisionRef.current,
-        promise: renderTemplate(initial.client, initial.trigger.template, context, 'raw'),
+        promise: renderForSession(fullSelectedSession),
       };
       templateRenderRequestRef.current = request;
       setTemplateState({ target: templateTarget, value: '', isRendering: true });
@@ -284,8 +331,9 @@ const ZoneTriggerModalAction = ({
 
     let active = true;
     const activeRequest = request;
-    void activeRequest.promise.then((rendered) => {
+    void activeRequest.promise.then(({ rendered, failure }) => {
       if (!active || templateRenderRequestRef.current !== activeRequest) return;
+      setRenderFailure(failure ? { target: templateTarget, failure } : null);
       setTemplateState((current) => ({
         target: templateTarget,
         value:
@@ -296,9 +344,10 @@ const ZoneTriggerModalAction = ({
     return () => {
       active = false;
     };
-  }, [initial, mode, selectedSessionId, branchSessions, templateTarget]);
+  }, [initial, mode, selectedSessionId, fullSelectedSession, templateTarget, renderAttempt]);
 
   const handleExecute = async () => {
+    if (sessionDetailsPending) return;
     if (mode === 'create_new') {
       if (!selectedAgent) return;
       // Use component state which is guaranteed to have the correct values
@@ -351,11 +400,14 @@ const ZoneTriggerModalAction = ({
       onCancel={onCancel}
       onOk={handleExecute}
       okText="Execute Trigger"
-      okButtonProps={{ disabled: isRendering || requiresSupportedToolSelection }}
+      okButtonProps={{
+        disabled: isRendering || requiresSupportedToolSelection || sessionDetailsPending,
+      }}
       cancelText="Cancel"
       width={700}
     >
       <Space orientation="vertical" size="large" style={{ width: '100%' }}>
+        {runError && <ActionErrorNotice error={runError} />}
         {/* Primary Choice: Create New or Reuse */}
         <div>
           <Radio.Group
@@ -441,8 +493,7 @@ const ZoneTriggerModalAction = ({
             <div>
               {requiresSupportedToolSelection && (
                 <Alert
-                  title="This zone uses a removed agentic tool"
-                  description="Choose a supported tool before creating a new session. Existing sessions remain available for reuse."
+                  title="This zone's agent is no longer available. Choose another agent to start a new session."
                   type="warning"
                   showIcon
                   style={{ marginBottom: 12 }}
@@ -516,6 +567,50 @@ const ZoneTriggerModalAction = ({
           <Typography.Text strong style={{ display: 'block', marginBottom: 8 }}>
             Prompt (editable)
           </Typography.Text>
+          {sessionDetails.status === 'error' && sessionDetailsFailed && (
+            <CompactNotice
+              type="error"
+              role="alert"
+              style={{ marginBottom: 8 }}
+              message="Couldn't load this session's details."
+              detailsLead="The template needs the full session. You can run the zone's trigger once it loads."
+              details={[
+                {
+                  label: 'Error',
+                  value: errorMessage(sessionDetails.error),
+                  code: true,
+                },
+              ]}
+              actions={[{ label: 'Try again', onClick: sessionDetails.retry }]}
+            />
+          )}
+          {renderFailure?.target === templateTarget &&
+            !isRendering &&
+            (renderFailure.failure.kind === 'request' ? (
+              <CompactNotice
+                type="warning"
+                role="alert"
+                style={{ marginBottom: 8 }}
+                message="Couldn't fill in the template, so the prompt shows it as written."
+                details={[
+                  {
+                    label: 'Error',
+                    value: errorMessage(renderFailure.failure.error),
+                    code: true,
+                  },
+                ]}
+                actions={[
+                  { label: 'Try again', onClick: () => setRenderAttempt((attempt) => attempt + 1) },
+                ]}
+              />
+            ) : (
+              <CompactNotice
+                type="warning"
+                role="alert"
+                style={{ marginBottom: 8 }}
+                message="The template has a mistake, so the prompt shows it as written. Edit the prompt before you run it, or fix the template in the zone's settings."
+              />
+            ))}
           <Spin spinning={isRendering} delay={200} description="Rendering template…">
             <Input.TextArea
               value={editableTemplate}

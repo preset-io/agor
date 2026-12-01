@@ -51,6 +51,9 @@ export class MigrationError extends Error {
   }
 }
 
+/** Stable diagnostic shared with PostgreSQL 0095; never exposes driver text. */
+export const OWNER_ATTRIBUTION_SQLSTATE = 'P0095';
+
 /** Maximum length of an automation-facing migration impact summary. */
 export const MIGRATION_IMPACT_SUMMARY_MAX_LENGTH = 200;
 
@@ -132,6 +135,41 @@ export function createMigrationImpactRegistry(
 }
 
 const MIGRATION_IMPACT_REGISTRY = createMigrationImpactRegistry([
+  // SQLite and PostgreSQL number the same Knowledge migration differently.
+  ...['0119_kb_namespace_others_can_tighten', '0120_kb_namespace_others_can_tighten'].map(
+    (name) =>
+      [
+        name,
+        {
+          // Older daemons still store write-for-everyone on new namespaces, so none may overlap.
+          requiresOfflineCutover: true,
+          impact: defineMigrationImpact({
+            classification: 'data',
+            userAction: 'required',
+            rollbackCompatibility: 'compatible',
+            summary:
+              'Stops Knowledge namespaces granting write to every member. Stop all daemons first: older ones keep creating member-writable namespaces. Owners can reopen access in settings.',
+          }),
+        },
+      ] as const
+  ),
+  // SQLite and PostgreSQL number the same Teams migration differently.
+  ...['0117_teams_gateway_ha', '0118_teams_gateway_ha'].map(
+    (name) =>
+      [
+        name,
+        {
+          requiresOfflineCutover: false,
+          impact: defineMigrationImpact({
+            classification: 'protocol',
+            userAction: 'required',
+            rollbackCompatibility: 'compatible',
+            summary:
+              'Disables existing Teams channels; re-enable them once every daemon runs this version. Other providers keep working on older daemons. Disable Teams before rollback; never replay ambiguous deliveries.',
+          }),
+        },
+      ] as const
+  ),
   [
     '0113_session_recency_not_null',
     {
@@ -332,14 +370,15 @@ export function pendingOfflineCutoverMigrations(
 /**
  * SQLite cannot interpolate object ids into a trigger/constraint error. Run a
  * readable preflight before the transactional migration so operators know
- * exactly which protected resources need manual cleanup or attribution.
+ * exactly which protected resources need explicit same-tenant attribution.
  */
 export async function preflightSQLiteCapabilityPolicyOwners(db: Database): Promise<void> {
   if (!isSQLiteDatabase(db)) return;
   const result = await db.run(sql`
     SELECT 'board' AS kind, b.board_id AS id
     FROM boards b
-    WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.user_id = b.created_by)
+    WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.role IN ('admin','superadmin'))
+      AND NOT EXISTS (SELECT 1 FROM users u WHERE u.user_id = b.created_by)
       AND NOT EXISTS (
         SELECT 1 FROM board_owners bo
         JOIN users u ON u.user_id = bo.user_id
@@ -348,7 +387,8 @@ export async function preflightSQLiteCapabilityPolicyOwners(db: Database): Promi
     UNION ALL
     SELECT 'branch' AS kind, br.branch_id AS id
     FROM branches br
-    WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.user_id = br.created_by)
+    WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.role IN ('admin','superadmin'))
+      AND NOT EXISTS (SELECT 1 FROM users u WHERE u.user_id = br.created_by)
       AND NOT EXISTS (
         SELECT 1 FROM branch_owners bo
         JOIN users u ON u.user_id = bo.user_id
@@ -360,7 +400,8 @@ export async function preflightSQLiteCapabilityPolicyOwners(db: Database): Promi
   if (result.rows.length === 0) return;
   const failures = result.rows.map((row) => `${String(row.kind)}:${String(row.id)}`).join(', ');
   throw new MigrationError(
-    `RBAC migration cannot attribute primary owners: ${failures}. Delete these resources or restore an existing creator/owner, then rerun the migration.`
+    `RBAC migration cannot attribute primary owners: ${failures}. No existing owner, creator, or admin/superadmin is available. Preserve the data: explicitly attribute each resource to a real user in this database using board_owners/branch_owners, then retry the offline migration. A zero-user database requires an operator identity/ownership decision; do not delete data to bypass this check.`,
+    { code: OWNER_ATTRIBUTION_SQLSTATE }
   );
 }
 
@@ -703,7 +744,8 @@ export async function seedInitialDataInTransaction(
       db,
       boardId as import('@agor/core/types').BoardID,
       createdBy as import('@agor/core/types').UserID,
-      { shared: true, defaultOthersCan: 'session', defaultOthersFsAccess: 'read' }
+      // Members see the shared canvas; branch access for Others is granted explicitly.
+      { shared: true }
     );
   }
   return inserted.rowsAffected;

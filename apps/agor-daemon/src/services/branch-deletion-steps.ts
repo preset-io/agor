@@ -14,11 +14,13 @@ import {
   type TenantScopeAwareDatabase,
   uploads,
 } from '@agor/core/db';
-import { type Application, BadRequest, Forbidden } from '@agor/core/feathers';
+import { type Application, BadRequest, Conflict, Forbidden } from '@agor/core/feathers';
 import {
   type AuthenticatedParams,
   BRANCH_DELETION_ACTIONS,
+  BRANCH_DELETION_FAILURE_REASONS,
   BRANCH_DELETION_STAGES,
+  type BranchDeletionFailureReason,
   type BranchID,
   type BranchMaintenanceClaim,
   branchDeletionCommandId,
@@ -34,6 +36,7 @@ import { captureBranchRemovalRealtimeVisibility } from '../utils/branch-removal-
 import { ensureBranchWorkspaceAccess } from '../utils/branch-workspace-path.js';
 import { emitServiceEvent } from '../utils/emit-service-event.js';
 import { getUploadStagingStore } from '../utils/upload-staging.js';
+import { deletionErrorCategory } from './branch-deletion-diagnostics';
 import { issueExecutorCommandToken } from './session-token-service';
 
 const reportSchema = z
@@ -45,14 +48,28 @@ const reportSchema = z
     action: z.enum(BRANCH_DELETION_ACTIONS),
     // This is a controlled stage summary, never a raw exception, path or token.
     stage: z.enum(BRANCH_DELETION_STAGES).optional(),
+    reason: z.enum(BRANCH_DELETION_FAILURE_REASONS).optional(),
   })
   .strict();
+
+const FAILURE_REASON_SUMMARIES: Record<BranchDeletionFailureReason, string> = {
+  storage_not_writable:
+    'Permanent deletion stopped before removing files: some branch directories belong to another user and are not writable by the Agor daemon user (often files a container wrote as root). Change their owner to the daemon user, then retry deletion.',
+};
+
+/**
+ * Wall-clock budget for one quiesce request, far below the executor's 30s
+ * request timeout. Each page commits in its own transaction, releasing the
+ * tenant reference lock so concurrent deletions and reference writers interleave.
+ */
+export const QUIESCE_REQUEST_BUDGET_MS = 2_500;
 
 /** Short independently authenticated DB steps; no replica-local response reservation. */
 export class BranchDeletionStepsService {
   constructor(
     private readonly db: TenantScopeAwareDatabase,
-    private readonly app: Application
+    private readonly app: Application,
+    private readonly quiesceBudgetMs = QUIESCE_REQUEST_BUDGET_MS
   ) {}
 
   async create(input: unknown, params?: AuthenticatedParams) {
@@ -76,6 +93,48 @@ export class BranchDeletionStepsService {
       params.authentication?.payload?.tenant_id !== tenantId
     )
       throw new Forbidden('Deletion tenant scope does not match');
+    const started = performance.now();
+    const correlation = `branch_id=${data.branch_id} operation_id=${data.operation_id} generation=${data.generation} invocation_id=${data.execution_id} action=${data.action}`;
+    try {
+      const result = await this.execute(data, params);
+      const duration = Math.round(performance.now() - started);
+      if (data.action === 'settled' || data.action === 'failed' || duration >= 5_000)
+        console.info(
+          `[branch.delete] event=daemon_step_complete ${correlation} category=committed duration_ms=${duration}`
+        );
+      return result;
+    } catch (error) {
+      // Status and exception text are not transaction evidence. Only the
+      // allowlisted database abort codes below identify a DB transaction abort;
+      // even those say nothing about previous batches or external storage.
+      const category = deletionErrorCategory(error);
+      // Only the settlement replay uses this delivery distinction. A failed
+      // exact-claim precondition is definitive rejection, not a transient DB
+      // outage. It may follow a lost committed response; never report success
+      // based on an absent/replaced claim or relax the invocation check.
+      const settlementRejected =
+        data.action === 'settled' && category === 'ownership_or_precondition';
+      const status =
+        error instanceof Forbidden
+          ? 403
+          : error instanceof BadRequest
+            ? 400
+            : settlementRejected
+              ? 409
+              : 500;
+      console.error(
+        `[branch.delete] event=daemon_step_failed ${correlation} category=${category} http_status=${status} duration_ms=${Math.round(performance.now() - started)}`
+      );
+      if (error instanceof Forbidden || error instanceof BadRequest) throw error;
+      if (settlementRejected) throw new Conflict('Deletion settlement ownership no longer matches');
+      throw new Error(
+        `Deletion step failed (${category}); inspect daemon diagnostics. No retry was started.`
+      );
+    }
+  }
+
+  private async execute(data: z.infer<typeof reportSchema>, params: AuthenticatedParams) {
+    const tenantId = requireCurrentTenantId();
     const claim: BranchMaintenanceClaim = {
       branch_id: data.branch_id as BranchID,
       operation_id: data.operation_id as UUID,
@@ -145,6 +204,24 @@ export class BranchDeletionStepsService {
       );
       return { remaining: true };
     }
+    if (data.action === 'quiesce') {
+      // Several short pages per request, each its own tenant transaction that
+      // re-validates the exact invocation under Reference-then-Branch locks.
+      // The durable cursor is committed per page, so a lost response or a
+      // replacement daemon resumes exactly where the last commit left off.
+      const started = performance.now();
+      const progress = { remaining: true, pages: 0, scanned: 0, updated: 0 };
+      do {
+        const page = await runWithTenantDatabaseScope(this.db, tenantId, (db) =>
+          new BranchDeletionRepository(db).quiescePage(claim, execution)
+        );
+        progress.remaining = page.remaining;
+        progress.pages++;
+        progress.scanned += page.scanned;
+        progress.updated += page.updated;
+      } while (progress.remaining && performance.now() - started < this.quiesceBudgetMs);
+      return progress;
+    }
     return runWithTenantDatabaseScope(this.db, tenantId, async (db) => {
       const maintenance = new BranchMaintenanceRepository(db);
       const deletion = new BranchDeletionRepository(db);
@@ -175,8 +252,7 @@ export class BranchDeletionStepsService {
           });
           return { ok: true, sessionToken };
         }
-      } else if (data.action === 'quiesce') return deletion.quiescePage(claim, execution);
-      else if (data.action === 'storage') await deletion.verifyStorage(claim, execution);
+      } else if (data.action === 'storage') await deletion.verifyStorage(claim, execution);
       else if (data.action === 'data') return deletion.deleteDataPage(claim, execution);
       else if (data.action === 'finalize') {
         const branch = await new BranchRepository(db).findById(claim.branch_id);
@@ -195,13 +271,19 @@ export class BranchDeletionStepsService {
           });
         });
         return { deleted: true };
-      } else if (data.action === 'failed') {
-        // The worker reports only AFTER all its awaited storage work settles.
-        // Unknown/lost reports cannot get here and retain their invocation.
+      } else if (data.action === 'failed' || data.action === 'settled') {
+        // The worker attests that all its direct storage work has stopped and
+        // every upload RPC was acknowledged. DB-only RPCs may still be unknown:
+        // failSettled takes their Branch lock, draining already-admitted work
+        // and fencing delayed requests atomically. No timeout/HTTP status is
+        // treated as storage containment. Legacy workers use "failed" only
+        // when every daemon request was acknowledged.
         await deletion.failSettled(
           claim,
           execution,
-          `Permanent deletion failed during ${data.stage ?? 'storage'}. Inspect executor logs and retry deletion.`
+          data.reason
+            ? FAILURE_REASON_SUMMARIES[data.reason]
+            : `Permanent deletion failed during ${data.stage ?? 'storage'}. Inspect executor logs and retry deletion.`
         );
       }
       const branch = await new BranchRepository(db).findById(claim.branch_id);

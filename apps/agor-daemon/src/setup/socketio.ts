@@ -22,6 +22,7 @@ import {
 } from '@agor/core/config';
 import { shortId } from '@agor/core/db';
 import type { Application } from '@agor/core/feathers';
+import { isValidUUID } from '@agor/core/ids';
 import {
   type Board,
   type BoardID,
@@ -50,6 +51,7 @@ import { getOrCreateExecutorConnectionRevocationFence } from '../auth/executor-c
 import type { ExecutorSessionTokenRevocation } from '../auth/executor-session-token.js';
 import { getDaemonOperationalMetrics } from '../metrics/operational.js';
 import {
+  BRANCH_REVOCATION_SCOPE,
   boardPresenceAssociationRoomName,
   boardPresenceRoomName,
   emitHaNativeSocketEvent,
@@ -62,6 +64,7 @@ import {
   tenantChannelName,
   tenantUserChannelName,
   terminalChannelName,
+  USER_REVOCATION_SCOPE,
 } from '../realtime/routing.js';
 import type { TerminalAttachmentIdentity } from '../services/terminals.js';
 import {
@@ -169,6 +172,11 @@ export interface SocketIOOptions {
   workIdentity?: { instanceId: string; bootId: string };
   /** Enables fail-closed tenant scoping for distributed invalidation messages. */
   multiTenancy?: ResolvedMultiTenancyConfig;
+  /**
+   * `daemon.websocket_compression`: negotiate permessage-deflate with
+   * `SOCKET_IO_PER_MESSAGE_DEFLATE` (default) or, when false, not at all.
+   */
+  websocketCompression?: boolean;
   /** Redis adapter constructor in explicit HA mode. */
   adapter?: ServerOptions['adapter'];
   /** Called as soon as Feathers creates the Socket.IO server. */
@@ -259,6 +267,28 @@ export function getSocketAuthState(socket: Socket): SocketAuthState {
     return socketAuthState(null, true, false, tenant);
   }
   return socketAuthState(authority.principal.userId, false, false, tenant);
+}
+
+/**
+ * The initiating user an executor socket acts for, read from the immutable
+ * Feathers projection bound at the handshake. Used only to match evictions
+ * about that user; it never grants native-socket authority.
+ */
+function executorUserId(socket: Socket): string | undefined {
+  const projection = (socket as FeathersSocket).feathers as
+    | { user?: { user_id?: unknown } }
+    | undefined;
+  const userId = projection?.user?.user_id;
+  return typeof userId === 'string' ? userId : undefined;
+}
+
+/** Whether a socket acts for this user: their browser, task executor or terminal executor. */
+function socketActsForUser(socket: Socket, auth: SocketAuthState, userId: string): boolean {
+  return (
+    auth.userId === userId ||
+    auth.terminalUserId === userId ||
+    (auth.isExecutor === true && executorUserId(socket) === userId)
+  );
 }
 
 /**
@@ -453,6 +483,41 @@ function bearerTokenFromHeader(value: string | string[] | undefined): string | u
 }
 
 /**
+ * WebSocket per-message compression (RFC 7692).
+ *
+ * Every UI service call and realtime event rides the socket, and engine.io
+ * leaves WebSocket frames uncompressed by default (its `httpCompression` only
+ * covers long-polling; REST gets the `compression` middleware). Workspace
+ * snapshots are repetitive JSON that deflates 4-5x, which matters most on
+ * slow links such as a VPN.
+ *
+ * - `threshold` skips small frames (streaming chunks, cursor presence) where
+ *   zlib overhead outweighs the saving.
+ * - No context takeover in either direction: each message is compressed
+ *   independently, so no compression dictionary spans two messages.
+ * - No `serverMaxWindowBits` / `clientMaxWindowBits`: ws turns a numeric
+ *   value into a hard requirement on the offer and answers a mismatch with
+ *   HTTP 400 instead of declining compression. A numeric client limit
+ *   rejects the parameterless `permessage-deflate` offer Firefox sends; a
+ *   numeric server limit rejects any client asking for a smaller server
+ *   window. Leaving both unset accepts every valid offer.
+ * - Cost: ws keeps a socket's zlib streams allocated (reset, not freed)
+ *   until it closes once it has compressed a frame. With memLevel 7 and the
+ *   default 15-bit windows that is ~192 KiB deflate + up to 32 KiB inflate
+ *   per socket (less when a client requests smaller windows). Broadcasts
+ *   above the threshold are compressed once per recipient (engine.io cannot
+ *   reuse a pre-encoded frame).
+ * - Operators switch it off with `daemon.websocket_compression: false`
+ *   (`AGOR_WEBSOCKET_COMPRESSION=0`); the profile itself is not configurable.
+ */
+export const SOCKET_IO_PER_MESSAGE_DEFLATE = {
+  threshold: 1024,
+  serverNoContextTakeover: true,
+  clientNoContextTakeover: true,
+  zlibDeflateOptions: { memLevel: 7 },
+} as const;
+
+/**
  * Create Socket.io configuration callback for FeathersJS
  *
  * This returns the configuration object and callback function that can be passed
@@ -498,6 +563,8 @@ export function createSocketIOConfig(
     pingInterval: 25000, // How often to ping clients
     maxHttpBufferSize: SOCKET_IO_MAX_BUFFER_SIZE_BYTES,
     transports: ['websocket', 'polling'], // Prefer WebSocket
+    perMessageDeflate:
+      options.websocketCompression === false ? false : SOCKET_IO_PER_MESSAGE_DEFLATE,
     ...(options.adapter ? { adapter: options.adapter } : {}),
   };
 
@@ -842,14 +909,68 @@ export function createSocketIOConfig(
         app.emit(LOCAL_AUTHORIZATION_CACHE_INVALIDATION_EVENT, { tenantId: data.tenantId });
         return;
       }
-      // Clear replica-local authorization capabilities before disconnecting.
-      // A reconnect can land on this same replica immediately and must not
-      // inherit a warmed pre-revocation ACL cache or terminal allocation.
-      app.emit(LOCAL_AUTHORIZATION_INVALIDATION_EVENT, { tenantId: data.tenantId });
+      const affectedBranchId =
+        typeof data.affectedBranchId === 'string' && isValidUUID(data.affectedBranchId)
+          ? data.affectedBranchId.toLowerCase()
+          : undefined;
+      const branchScoped =
+        affectedBranchId !== undefined && data.revocationScope === BRANCH_REVOCATION_SCOPE;
+      const changedUserId =
+        typeof data.userId === 'string' && data.userId.length > 0 ? data.userId : undefined;
+      const scopedUserId =
+        data.revocationScope === USER_REVOCATION_SCOPE ? changedUserId : undefined;
+      if (scopedUserId) {
+        // Only this user's authority changed: other members keep their rooms and terminals.
+        app.emit(LOCAL_AUTHORIZATION_CACHE_INVALIDATION_EVENT, { tenantId: data.tenantId });
+        app.emit('terminal:close-user', { tenantId: data.tenantId, userId: scopedUserId });
+      } else if (branchScoped) {
+        // Only this branch's ACL changed. Publication re-checks current branch
+        // visibility, so clearing caches retires stale event delivery; the
+        // branch's terminal attachments are the only passive browser rooms
+        // bound to it. Leave every other terminal and connection untouched.
+        app.emit(LOCAL_AUTHORIZATION_CACHE_INVALIDATION_EVENT, { tenantId: data.tenantId });
+        app.emit('terminal:close-branch', { tenantId: data.tenantId, branchId: affectedBranchId });
+      } else {
+        // Clear replica-local authorization capabilities before disconnecting.
+        // A reconnect can land on this same replica immediately and must not
+        // inherit a warmed pre-revocation ACL cache or terminal allocation.
+        app.emit(LOCAL_AUTHORIZATION_INVALIDATION_EVENT, { tenantId: data.tenantId });
+      }
       for (const socket of io.sockets.sockets.values()) {
-        if (getSocketAuthState(socket).tenant?.tenant_id === data.tenantId) {
-          socket.disconnect(true);
+        const auth = getSocketAuthState(socket);
+        if (auth.tenant?.tenant_id !== data.tenantId) continue;
+        if (scopedUserId) {
+          if (socketActsForUser(socket, auth, scopedUserId)) socket.disconnect(true);
+          continue;
         }
+        // Agent executors survive ordinary tenant evictions: dropping them
+        // fails every in-flight turn in the tenant with "socket has been
+        // disconnected" whenever any RBAC-relevant mutation (e.g. moving a
+        // branch between boards) happens. Branch/board ACL changes still
+        // apply to them because those checks hit the DB by user id on every
+        // call. Their projected role and credentials are frozen at the
+        // handshake, though, so an eviction about the executor's own user
+        // (role, credential, or removal) still disconnects it.
+        if (auth.isExecutor && (!changedUserId || executorUserId(socket) !== changedUserId)) {
+          continue;
+        }
+        if (branchScoped) {
+          const authority = getAuthenticatedConnectionAuthority(
+            (socket as FeathersSocket).feathers
+          );
+          const kind = authority?.principal.kind;
+          // Users and full service accounts hold no branch-bound passive
+          // capability that survives the cache clear above.
+          if (kind === 'user' || kind === 'service') continue;
+          // A terminal executor serves exactly one branch's attachment.
+          if (
+            authority?.principal.kind === 'terminal-executor' &&
+            isValidUUID(authority.principal.branchId) &&
+            authority.principal.branchId.toLowerCase() !== affectedBranchId
+          )
+            continue;
+        }
+        socket.disconnect(true);
       }
     };
 

@@ -16,7 +16,7 @@ configure({ asyncUtilTimeout: 10_000 });
 afterEach(cleanup);
 
 describe('app-owned MCP Catalog', () => {
-  it('mounts on demand, shares four tabs, releases subscriptions/timers and resets on reopen', async () => {
+  it('mounts on demand, shares three tabs, releases subscriptions/timers and resets on reopen', async () => {
     const api = makeCatalogClient();
     render(<CatalogHarness client={api.client} />);
     expect(api.listenerCount()).toBe(0);
@@ -30,7 +30,7 @@ describe('app-owned MCP Catalog', () => {
       within(modal)
         .getAllByRole('tab')
         .map((tab) => tab.textContent)
-    ).toEqual(['Catalog', 'My Servers (1)', 'Sessions (1)', 'Credentials (1)']);
+    ).toEqual(['Catalog', 'My Servers (1)', 'Credentials (1)']);
     // Schedule realtime revalidation just before closing; teardown cancels it.
     act(() => api.emit('socket:marketplace:changed'));
     fireEvent.click(within(modal).getByRole('button', { name: 'Close' }));
@@ -81,20 +81,23 @@ describe('app-owned MCP Catalog', () => {
     ).toBeInTheDocument();
   });
 
-  // Real Select, Modal and Sessions-tab mounts can exceed 15s under CI CPU contention.
+  // Real Select, Modal and My Servers-tab mounts can exceed 15s under CI CPU contention.
   it('closes the session disclosure before Catalog and restores the stable MCP trigger', async () => {
     const api = makeCatalogClient();
     render(<CatalogHarness client={api.client} />);
     const trigger = screen.getByRole('button', { name: /^MCP servers\./ });
     fireEvent.click(trigger);
     const disclosure = screen.getByRole('dialog', { name: 'Session MCP servers' });
-    fireEvent.change(within(disclosure).getByRole('combobox'), { target: { value: 'no-match' } });
+    const selector = within(disclosure).getByRole('combobox');
+    await waitFor(() => expect(selector).toBeEnabled());
+    expect(api.availableRead).toHaveBeenCalledWith({ query: { available: true } });
+    fireEvent.change(selector, { target: { value: 'no-match' } });
     fireEvent.click(
       await screen.findByRole('button', { name: 'Browse the MCP Catalog for all available MCPs' })
     );
     expect(screen.queryByRole('dialog', { name: 'Session MCP servers' })).not.toBeInTheDocument();
     const modal = await screen.findByRole('dialog', { name: 'MCP Catalog' });
-    fireEvent.click(within(modal).getByRole('tab', { name: /Sessions/ }));
+    fireEvent.click(within(modal).getByRole('tab', { name: /My Servers/ }));
     fireEvent.click(within(modal).getByRole('button', { name: 'Close' }));
     await waitFor(() => expect(trigger).toHaveFocus());
     expect(trigger).toHaveAttribute('aria-expanded', 'false');

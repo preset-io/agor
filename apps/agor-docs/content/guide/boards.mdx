@@ -6,7 +6,7 @@ heroImage: '/screenshots/board-hero.png'
 
 # Boards & Zones
 
-**Boards are 2D spatial canvases for organizing branches.** Like Figma for AI coding work. Drag, group, comment, collaborate in real time.
+**Boards are 2D spatial canvases for organizing branches.** See the work and shape it together: drag, group, comment, and collaborate in real time.
 
 Instead of linear lists or kanban columns, every [branch](/guide/branches) lives at an `(x, y)` coordinate on a board. Sessions appear as a genealogy tree on the branch card. Multiple users see the same canvas with live cursors.
 
@@ -26,7 +26,7 @@ _An Agor board staged for an active team: live cursors, roomy workflow zones, br
 
 This is location-based memory, the same reason you remember where you parked but forget a shopping list. A 2D board gives every branch and session a _place_. Linear lists discard that.
 
-**Like Figma did for design**, Agor brings spatial collaboration to AI coding:
+**The space is shared, too.** The same layout that keeps you oriented shows your team where the work stands:
 
 - Everyone sees the same board.
 - Real-time cursors show where teammates are working.
@@ -56,6 +56,19 @@ Select a zone to show its compact board toolbar:
 - **More → Delete zone** removes only the zone. Pinned branches, cards, and comments are unpinned at the same visible board positions; their content and sessions are kept.
 
 Locking a zone prevents moving and resizing it; it does not prevent renaming it or changing its settings. Viewers do not see editing controls. Editors, managers, and the board owner can edit zones.
+
+### Zone layout
+
+The **layout** button in the zone toolbar chooses how the zone places its branches and cards:
+
+- **Free** (default): cards stay wherever they are dropped.
+- **Row**: cards line up side by side.
+- **Column**: cards stack in one column.
+- **Grid**: cards fill rows and columns. Narrow zones use one column. Wider grids use at most the square root of the card count, rounded up, for their columns. This wraps larger rows when switching to Grid without changing the zone size.
+
+In Row, Column and Grid, cards keep their natural height and their order. When an agent adds a session and a card grows, only the cards below it in the same column move. A card dropped into the zone joins at the end. To reorder, drag a card onto the slot where you want it; the other cards shift to make room. Drag a card out of the zone to take it out of the layout.
+
+Choosing Row, Column or Grid never resizes the zone: it keeps the width and height you set, and cards that do not fit run past its edge. Resize the zone yourself to make room. Switching back to **Free** keeps every card where it was shown and expands the zone if needed to contain the cards. Agents can set a zone's layout with `agor_boards_update` (`layout: "free" | "row" | "column" | "grid"`).
 
 ### How zone triggers work
 
@@ -144,6 +157,12 @@ Every board has one primary owner and two intentionally separate permission sect
 2. **Branch defaults** define the complete permission package inherited by branches on this board.
 
 Board access uses Viewer, Editor, and Manager roles. Seeing a branch associated with a board does not make the board visible, and seeing a board does not reveal branch cards the person cannot access.
+
+A new board is private by default: **Others** get no access to the board or to the branches that inherit its defaults. Choose **Shared** when you create it to let other members view the canvas; only Editors and Managers can change its zones, notes, and cards. Branch defaults for **Others** start at no access and no file access, so viewing, starting sessions, file access, and terminals on your branches are granted only when you choose them. Branch defaults never hide a shared board itself.
+
+These defaults apply only to new boards and new workspaces. When you upgrade, existing boards, including Main Boards, keep their stored permissions and may still give **Others** Collaborator access with read access to files, which includes terminals. Owners and Managers can narrow **Others** by hand in **Branch defaults**. Cloning a board copies its sharing settings, so a clone of an older board starts with the same access for **Others** until you narrow it.
+
+API reads of boards and branches don't include the creation-time fields `access_mode`, `default_others_can`, `default_others_fs_access`, `others_can`, and `others_fs_access`. Read the stored policy from `boards/:id/permissions` or `branches/:id/permissions` instead. When a board is created through the API without `access_mode`, it is shared only if `default_others_can` grants something other than `none`.
 
 Branch defaults use the same roles, file-access choices, and session-sharing editor as a branch override. A branch inherits the entire package or overrides the entire package—session sharing never has its own separate inheritance switch.
 

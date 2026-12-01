@@ -10,10 +10,18 @@
 
 import { loadManagedAgenticToolSdk } from '@agor/core/agentic-integrations';
 import { generateId, shortId } from '@agor/core/db';
-import { getMcpServersForSession, resolveScopedMCPAuthHeaders } from '@agor/core/mcp';
+import {
+  getMcpServersForSession,
+  MCPOAuthAuthorityUnavailableError,
+  MCPSignInNoticeCollector,
+  resolveScopedMCPAuthHeaders,
+} from '@agor/core/mcp';
 import { DEFAULT_CURSOR_MODEL } from '@agor/core/models';
 import { renderAgorSessionIdentity } from '@agor/core/templates/session-context';
-import { mergeMCPRemoteHeaders } from '@agor/core/tools/mcp/http-headers';
+import {
+  hasPrescribedMCPAuthHeader,
+  mergeMCPRemoteHeaders,
+} from '@agor/core/tools/mcp/http-headers';
 import type {
   ContentBlock,
   Message,
@@ -36,6 +44,7 @@ import {
   reportWithheldMcpServers,
 } from '../../sdk-handlers/base/withheld-mcp-report.js';
 import type { AgorClient } from '../../services/feathers-client.js';
+import { isDaemonOwnedAbort, markExecutorCleanupUnverified } from '../../termination-state.js';
 import {
   captureGitStateAtTaskEnd,
   createStreamingCallbacks,
@@ -199,9 +208,10 @@ async function buildCursorMcpServers(args: {
   mcpToken?: string;
   repos: ReturnType<typeof createFeathersBackedRepositories>;
   forUserId?: string;
-}): Promise<Record<string, McpServerConfig> | undefined> {
+}): Promise<{ servers?: Record<string, McpServerConfig>; signInNotice?: string }> {
   const claimed = new Set<string>();
   const mcpServers: Record<string, McpServerConfig> = {};
+  const signIn = new MCPSignInNoticeCollector();
 
   if (args.mcpToken) {
     const daemonUrl = await getDaemonUrl();
@@ -254,7 +264,26 @@ async function buildCursorMcpServers(args: {
     }
 
     if ((server.transport === 'http' || server.transport === 'sse') && server.url) {
-      const authHeaders = await resolveScopedMCPAuthHeaders(scoped);
+      let authHeaders: Record<string, string> | undefined;
+      let lookupFailed = false;
+      try {
+        authHeaders = await resolveScopedMCPAuthHeaders(scoped, { surfaceAuthorityError: true });
+      } catch (error) {
+        // A failed credential lookup is not a missing sign-in: retry advice.
+        if (signIn.recordResolutionFailure(scoped)) continue;
+        // A DCR server keeps today's behavior: loaded without credentials.
+        if (!(error instanceof MCPOAuthAuthorityUnavailableError)) throw error;
+        lookupFailed = true;
+      }
+      // Withhold servers the acting user has no credential for (see the
+      // collector); the notice tells the agent how the user fixes it.
+      if (
+        !lookupFailed &&
+        !hasPrescribedMCPAuthHeader(server.auth, authHeaders) &&
+        signIn.recordMissingGrant(scoped)
+      ) {
+        continue;
+      }
       const headers = mergeMCPRemoteHeaders({ custom: server.headers, auth: authHeaders });
       mcpServers[name] = {
         type: server.transport,
@@ -266,7 +295,7 @@ async function buildCursorMcpServers(args: {
 
   const count = Object.keys(mcpServers).length;
   console.log(`[cursor] Configured ${count} MCP server(s)`);
-  return count > 0 ? mcpServers : undefined;
+  return { ...(count > 0 ? { servers: mcpServers } : {}), signInNotice: signIn.render() };
 }
 
 async function getInitialUserMessages(client: AgorClient, taskId: TaskID): Promise<Message[]> {
@@ -451,10 +480,21 @@ export async function executeCursorTask(params: {
 
   const { Agent } = await loadManagedAgenticToolSdk<typeof import('@cursor/sdk')>('cursor');
   let currentRun: Run | undefined;
+  let runSettled = false;
+  let listenerCancel: Promise<void> | undefined;
+  const daemonOwnsTerminality = () => isDaemonOwnedAbort(params.abortController);
+  const cancelRun = async (run: Run) => {
+    try {
+      await run.cancel();
+    } catch (error) {
+      markExecutorCleanupUnverified(params.abortController);
+      throw error;
+    }
+  };
   const abortHandler = () => {
     if (!currentRun) return;
     console.log(`[cursor] Abort signal received; cancelling Cursor run ${currentRun.id}`);
-    currentRun.cancel().catch((error) => {
+    listenerCancel = cancelRun(currentRun).catch((error) => {
       console.warn('[cursor] Failed to cancel Cursor run:', error);
     });
   };
@@ -485,7 +525,7 @@ export async function executeCursorTask(params: {
       taskId,
       tasksService: repos.tasksService,
     });
-    const mcpServers = await buildCursorMcpServers({
+    const { servers: mcpServers, signInNotice } = await buildCursorMcpServers({
       sessionId,
       taskId,
       mcpToken: session.mcp_token,
@@ -542,20 +582,25 @@ export async function executeCursorTask(params: {
       const toolCallMessageIdsByCallId = new Map<string, MessageID>();
       const rawMessages: SDKMessage[] = [];
 
-      currentRun = await agent.send(`${prompt}\n\n${renderAgorSessionIdentity(sessionId)}`, {
+      // Per-turn Agor context (identity, MCP sign-in state) rides on the
+      // provider prompt so a resumed agent sees the current state.
+      const providerPrompt = [prompt, renderAgorSessionIdentity(sessionId), signInNotice]
+        .filter(Boolean)
+        .join('\n\n');
+      currentRun = await agent.send(providerPrompt, {
         model,
         mcpServers,
         idempotencyKey: taskId,
       });
 
       if (params.abortController.signal.aborted) {
-        await currentRun.cancel();
+        await cancelRun(currentRun);
       }
 
       for await (const event of currentRun.stream()) {
         rawMessages.push(event);
         if (params.abortController.signal.aborted) {
-          await currentRun.cancel();
+          await cancelRun(currentRun);
           break;
         }
         await handleCursorEvent({
@@ -597,6 +642,7 @@ export async function executeCursorTask(params: {
       }
 
       const runResult = await currentRun.wait();
+      runSettled = true;
       const resultText = typeof runResult.result === 'string' ? runResult.result : '';
       const finalText = resultText.length > assistantText.length ? resultText : assistantText;
       const finalContent = buildCursorAssistantContent({ text: finalText, thinkingText });
@@ -636,11 +682,21 @@ export async function executeCursorTask(params: {
           sha_at_end: gitStateAtEnd.sha,
         };
       }
+      // Signal/Stop can win while transcript and git awaits above are in flight.
+      if (daemonOwnsTerminality()) return;
       await client.service('tasks').patch(taskId, taskPatch);
     } finally {
+      // Abort dispatch does not await the listener; its rejection must land before reporting.
+      await listenerCancel;
+      // @cursor/sdk exposes no exit evidence; only a settled wait() counts as teardown.
+      // Mark regardless of abort: a signal may still land during the outer catch.
+      if (currentRun && !runSettled) {
+        markExecutorCleanupUnverified(params.abortController);
+      }
       agent.close();
     }
   } catch (error) {
+    if (daemonOwnsTerminality()) return;
     const err = error instanceof Error ? error : new Error(String(error));
     console.error('[cursor] execution failed category=task_execution');
     const gitStateAtEnd = await captureGitStateAtTaskEnd(client, sessionId, taskId);
@@ -656,10 +712,20 @@ export async function executeCursorTask(params: {
         sha_at_end: gitStateAtEnd.sha,
       };
     }
-    await settleTaskFailure(client, sessionId, taskId, err, taskPatch);
+    const persisted = await settleTaskFailure(
+      client,
+      sessionId,
+      taskId,
+      err,
+      taskPatch,
+      daemonOwnsTerminality
+    );
+    if (!persisted) return;
     throw err;
   } finally {
     params.abortController.signal.removeEventListener('abort', abortHandler);
+    // A signal during the outer catch can start a cancel after the inner await.
+    await listenerCancel;
   }
 }
 

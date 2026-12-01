@@ -31,6 +31,7 @@ export default defineConfig({
     'ids/index': 'src/lib/ids.ts', // Canonical Node UUIDv7 generation and ID utilities
     'ids/browser': 'src/lib/ids.browser.ts', // Browser-safe UUIDv7 generation via Web Crypto
     'templates/handlebars-helpers': 'src/templates/handlebars-helpers.ts', // Handlebars helpers
+    'templates/prompt-provenance': 'src/templates/prompt-provenance.ts', // Server-stamped prompt provenance block
     'templates/session-context': 'src/templates/session-context.ts', // Agor system prompt rendering
     'templates/spawn-subsession-template': 'src/templates/spawn-subsession-template.ts', // Spawn-subsession meta-prompt
     'templates/teammate-welcome-note': 'src/templates/teammate-welcome-note.ts', // Teammate board welcome note renderer
@@ -49,9 +50,11 @@ export default defineConfig({
     'utils/cron': 'src/utils/cron.ts', // Cron validation and parsing utilities
     'utils/context-window': 'src/utils/context-window.ts', // Context window calculation utilities
     'utils/board-placement': 'src/utils/board-placement.ts', // Zone-relative positioning for branch cards
+    'utils/zone-layout': 'src/utils/zone-layout.ts', // Grid/list zone placement shared by UI and daemon
     'utils/host-ip': 'src/utils/host-ip.ts', // Host IP detection for {{host.ip_address}} template var
     'utils/path': 'src/utils/path.ts', // Path expansion utilities (tilde to home directory)
     'utils/logger': 'src/utils/logger.ts', // Console monkey-patch for log level filtering
+    'utils/log-context': 'src/utils/log-context.ts', // Run context attached to JSON log lines
     'utils/jwt': 'src/utils/jwt.ts', // Browser-safe JWT decode (no signature verification)
     'seed/index': 'src/seed/index.ts', // Development database seeding
     'callbacks/child-completion-template': 'src/callbacks/child-completion-template.ts', // Parent session callback templates
@@ -80,31 +83,32 @@ export default defineConfig({
     'gateway/index': 'src/gateway/index.ts', // Gateway platform connectors (Slack, etc.)
     'gateway/connectors/slack-manifest': 'src/gateway/connectors/slack-manifest.ts', // Browser-safe Slack manifest/scope derivation (no connector deps)
     'gateway/discord-setup': 'src/gateway/connectors/discord-setup.ts', // Browser-safe Discord setup artifact
+    'gateway/connectors/teams-manifest': 'src/gateway/connectors/teams-manifest.ts', // Browser-safe Teams setup artifact
     'yaml/index': 'src/yaml/index.ts', // Browser-safe js-yaml re-export
     'knowledge/index': 'src/knowledge/index.ts', // Knowledge editing helpers
     'mcp-catalog/index': 'src/mcp-catalog/index.ts', // MCP marketplace catalog: the checked-in file, and the connect probe
     'mcp-catalog/query': 'src/mcp-catalog/query.ts', // Browser-safe catalog filtering/ordering (no loader, no fs)
   },
-  format: ['cjs', 'esm'],
+  format: ['esm'],
   dts: false,
   clean: process.env.TSUP_CLEAN !== 'false',
-  splitting: false,
-  esbuildOptions(options) {
-    options.define = {
-      ...options.define,
-      __AGOR_CORE_CJS__: String(options.format === 'cjs'),
-    };
-  },
+  // Shared modules go to chunks evaluated once, so entries share one copy of
+  // tenant-scope stores and other module state (scripts/packaged-tenant-scope-
+  // smoke.mjs pins this). Under splitting, esbuild can't resolve names through
+  // `export * from '<external>'`; internal callers import @agor/git directly.
+  splitting: true,
   // These pure-JS, high-fanout feature dependencies are compiled into the
   // copied core artifact. Keeping them out of the consumer dependency graph
   // materially lowers cold-cache npm extraction concurrency and inode use.
   noExternal: [/^analytics$/, /^open$/, /^@octokit\/(auth-app|rest)$/],
-  shims: true, // Enable shims for import.meta.url in CJS builds
+  shims: true,
   // Don't bundle agent SDKs and Node.js-only dependencies
   external: [
     // Tenant-aware config resolution must use the DB entrypoint's ambient scope,
     // not an inlined copy.
     '@agor/core/db',
+    // The repository resolves curated.yaml through the catalog's own entry.
+    '@agor/core/mcp-catalog',
     '@anthropic-ai/claude-agent-sdk',
     '@openai/codex-sdk',
     '@google/gemini-cli-core',

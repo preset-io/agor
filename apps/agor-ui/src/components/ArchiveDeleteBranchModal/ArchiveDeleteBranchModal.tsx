@@ -14,12 +14,52 @@ import {
   useAuthenticatedAuthorityScope,
   useAuthorityOperationGuard,
 } from '../../hooks/useAuthorityOperationGuard';
+import {
+  CLIENT_NOT_CONNECTED_ERROR,
+  formatActionError,
+  isInFlightConnectionLossError,
+} from '../../utils/connectionErrors';
 import { useThemedMessage } from '../../utils/message';
 import { BranchCleanupWarning } from '../BranchCleanupWarning';
+import { describeBranchStatus } from '../BranchFilesystemRecovery/describeBranchStatus';
+import { CompactNotice } from '../CompactNotice';
 import { RepoCleanupSettingsModal } from './RepoCleanupSettingsModal';
 import { useArchiveDeleteEligibility } from './useArchiveDeleteEligibility';
 
 const { Text } = Typography;
+
+const PRIMARY_ACTION_LEADS = {
+  retire: "Couldn't retire the teammate.",
+  clear: "Couldn't remove this board's primary teammate.",
+} as const;
+
+const PRIMARY_ACTION_PHRASES = {
+  retire: 'retire the teammate',
+  clear: 'remove the primary teammate',
+} as const;
+
+interface PrimaryActionError {
+  message: string;
+  raw?: string;
+  /** `warning` when the connection dropped after sending, so the action may have gone through. */
+  type: 'error' | 'warning';
+}
+
+function describePrimaryActionError(
+  action: 'clear' | 'retire',
+  error: unknown
+): PrimaryActionError {
+  const inFlight = isInFlightConnectionLossError(error);
+  if (inFlight || (error instanceof Error && error.message === CLIENT_NOT_CONNECTED_ERROR)) {
+    return {
+      message: formatActionError(PRIMARY_ACTION_PHRASES[action], error, { idempotent: true }),
+      type: inFlight ? 'warning' : 'error',
+    };
+  }
+  return error instanceof Error && error.message
+    ? { message: PRIMARY_ACTION_LEADS[action], raw: error.message, type: 'error' }
+    : { message: "Couldn't update the teammate.", type: 'error' };
+}
 
 interface ArchiveDeleteBranchModalProps {
   client?: AgorClient | null;
@@ -63,7 +103,7 @@ export const ArchiveDeleteBranchModal: React.FC<ArchiveDeleteBranchModalProps> =
   const { showSuccess } = useThemedMessage();
   const [primaryAction, setPrimaryAction] = useState<'clear' | 'retire' | null>(null);
   const [confirmPrimary, setConfirmPrimary] = useState<'clear' | 'retire' | null>(null);
-  const [primaryError, setPrimaryError] = useState<string>();
+  const [primaryError, setPrimaryError] = useState<PrimaryActionError>();
   const teammate = isTeammate(branch) && !branch.archived;
   // Unavailable board data is unknown, not proof this teammate is non-primary.
   // The server independently enforces clearance before admitting retirement.
@@ -74,8 +114,12 @@ export const ArchiveDeleteBranchModal: React.FC<ArchiveDeleteBranchModalProps> =
   const primaryReason = teammate
     ? 'For an active teammate, use explicit file-preserving retirement below. Permanent deletion is available after retirement.'
     : undefined;
-  const primaryDisabled = !!eligibility.managementReason || connectionDisabled || !!primaryAction;
-  const boardActionDisabled = connectionDisabled || !!primaryAction || !eligibility.canEditBoard;
+  // While a deletion runs the modal is read-only: it shows status, nothing can be submitted.
+  const deleting = branch.deletion_status === 'deleting';
+  const primaryDisabled =
+    deleting || !!eligibility.managementReason || connectionDisabled || !!primaryAction;
+  const boardActionDisabled =
+    deleting || connectionDisabled || !!primaryAction || !eligibility.canEditBoard;
   const runPrimaryAction = async (action: 'clear' | 'retire') => {
     if (!client || (action === 'clear' ? boardActionDisabled : primaryDisabled || boardPrimary))
       return;
@@ -100,14 +144,14 @@ export const ArchiveDeleteBranchModal: React.FC<ArchiveDeleteBranchModalProps> =
       }
     } catch (error) {
       if (!operation.isCurrent()) return;
-      setPrimaryError(
-        error instanceof Error ? error.message : 'Teammate action failed. Refresh and try again.'
-      );
+      setPrimaryError(describePrimaryActionError(action, error));
       eligibility.refresh();
     } finally {
       if (operation.isCurrent()) setPrimaryAction(null);
     }
   };
+  // The modal itself is the retry path, so the notice needs no action or access lookup.
+  const deletionNotice = branch.deletion_status ? describeBranchStatus(branch, 'unknown') : null;
   const canConfigure = hasMinimumRole(currentUser?.role, ROLES.ADMIN);
   const [metadataAction, setMetadataAction] = useState<BranchMetadataAction>(initialMetadataAction);
 
@@ -147,10 +191,12 @@ export const ArchiveDeleteBranchModal: React.FC<ArchiveDeleteBranchModalProps> =
         : 'cleaned'
       : filesystemAction;
 
+  const filesystemDeletionReason =
+    metadataAction === 'delete' ? eligibility.deletionReason : eligibility.workspaceReason;
   const actionReason =
     primaryReason ??
     (metadataAction === 'delete' || selectedFilesystemAction === 'deleted'
-      ? eligibility.workspaceReason
+      ? filesystemDeletionReason
       : selectedFilesystemAction === 'cleaned'
         ? eligibility.cleanupReason
         : eligibility.managementReason);
@@ -167,7 +213,7 @@ export const ArchiveDeleteBranchModal: React.FC<ArchiveDeleteBranchModalProps> =
   const okText = metadataAction === 'archive' ? 'Archive Branch' : 'Delete Permanently';
   const okButtonProps = {
     danger: metadataAction === 'delete',
-    disabled: !!actionReason || connectionDisabled || !!primaryAction,
+    disabled: deleting || !!actionReason || connectionDisabled || !!primaryAction,
   };
 
   return (
@@ -222,8 +268,9 @@ export const ArchiveDeleteBranchModal: React.FC<ArchiveDeleteBranchModalProps> =
                 {boardPrimary && (
                   <>
                     <Text>
-                      First clear or replace this board's primary teammate. Nothing changes until
-                      you confirm.
+                      First clear this board's primary teammate. To choose a replacement afterward,
+                      open the board and use Assign in its Teammate panel. Nothing changes until you
+                      confirm.
                     </Text>
                     <Space wrap>
                       {eligibility.canEditBoard && (
@@ -240,9 +287,7 @@ export const ArchiveDeleteBranchModal: React.FC<ArchiveDeleteBranchModalProps> =
                         </Button>
                       )}
                       {!eligibility.boardUnavailable && (
-                        <Typography.Link href={eligibility.board?.url}>
-                          Open board to replace primary
-                        </Typography.Link>
+                        <Typography.Link href={eligibility.board?.url}>Open board</Typography.Link>
                       )}
                     </Space>
                     {!eligibility.canEditBoard && (
@@ -277,17 +322,12 @@ export const ArchiveDeleteBranchModal: React.FC<ArchiveDeleteBranchModalProps> =
           />
         )}
 
-        {branch.deletion_status && (
-          <Alert
-            type={branch.deletion_status === 'deletion_failed' ? 'error' : 'info'}
-            title={
-              branch.deletion_status === 'deletion_failed'
-                ? 'Deletion failed'
-                : 'Deletion in progress'
-            }
-            description={
-              branch.deletion_error || 'The branch remains unavailable until deletion finishes.'
-            }
+        {deletionNotice && (
+          <CompactNotice
+            type={deletionNotice.type}
+            role="status"
+            message={deletionNotice.message}
+            details={deletionNotice.details}
           />
         )}
         {metadataAction === 'delete' && actionReason && (
@@ -343,11 +383,14 @@ export const ArchiveDeleteBranchModal: React.FC<ArchiveDeleteBranchModalProps> =
                   </Text>
                 </div>
               </Radio>
-              <Radio value="deleted" disabled={!!eligibility.workspaceReason || !!primaryReason}>
+              <Radio value="deleted" disabled={!!filesystemDeletionReason || !!primaryReason}>
                 <div>
                   <div>Delete completely</div>
                   <Text type="secondary" style={{ fontSize: 12 }}>
-                    Removes entire branch directory from disk
+                    {filesystemDeletionReason ||
+                      (metadataAction === 'delete'
+                        ? 'Removes workspace, branch SDK home, and owned uploads'
+                        : 'Removes entire branch directory from disk')}
                   </Text>
                 </div>
               </Radio>
@@ -407,11 +450,11 @@ export const ArchiveDeleteBranchModal: React.FC<ArchiveDeleteBranchModalProps> =
                   </Text>
                 </div>
               </Radio>
-              <Radio value="delete" disabled={!!eligibility.workspaceReason}>
+              <Radio value="delete" disabled={!!eligibility.deletionReason || !!primaryReason}>
                 <div>
                   <div>Delete permanently</div>
                   <Text type="secondary" style={{ fontSize: 12 }}>
-                    Owned branch data and files deleted — no undo
+                    {eligibility.deletionReason || 'Owned branch data and files deleted — no undo'}
                   </Text>
                 </div>
               </Radio>
@@ -485,9 +528,16 @@ export const ArchiveDeleteBranchModal: React.FC<ArchiveDeleteBranchModalProps> =
             : 'Archives this teammate and its sessions and clears all personal primary preferences. All files stay intact. No replacement is selected.'}
         </p>
         {primaryError && (
-          <div role="alert" aria-label="Teammate action failed">
-            {primaryError}
-          </div>
+          <CompactNotice
+            role="alert"
+            type={primaryError.type}
+            message={primaryError.message}
+            details={
+              primaryError.raw
+                ? [{ label: 'Error', value: primaryError.raw, code: true }]
+                : undefined
+            }
+          />
         )}
       </Modal>
       {client && currentUser && settingsRepo && canConfigure && settingsOpen && (

@@ -1,4 +1,7 @@
-import { KNOWLEDGE_TRANSFER } from '@agor/core/types';
+import {
+  CODEX_SUBSCRIPTION_CREDENTIALS_UNAVAILABLE_MESSAGE,
+  KNOWLEDGE_TRANSFER,
+} from '@agor/core/types';
 import { BranchCleanupStepsService } from './services/branch-cleanup-steps.js';
 /**
  * Service Registration
@@ -20,6 +23,7 @@ import {
 } from '@agor/core/codex/credential-file';
 import {
   type AgorConfig,
+  getBaseUrl,
   getBranchHomePath,
   isDeploymentAgenticToolAvailable,
   MESSAGE_PAGINATION,
@@ -28,6 +32,7 @@ import {
   resolveClaudeOAuthCapability,
   resolveDeploymentAgenticToolPolicy,
   resolveExecutionSecurityMode,
+  resolveMcpOAuthCallbackUrlsForOrigin,
   resolveMultiTenancyConfig,
 } from '@agor/core/config';
 import {
@@ -66,9 +71,12 @@ import {
   sessions,
   shortId,
   TaskRepository,
+  TeamsMessageDeliveryRepository,
+  TenantPublicRoutingRepository,
   type TenantScopeAwareDatabase,
   type TenantScopedDatabase,
   ThreadSessionMapRepository,
+  UserExternalIdentitiesRepository,
   type UserMCPOAuthToken,
   UserMCPOAuthTokenRepository,
   UsersRepository,
@@ -76,6 +84,11 @@ import {
 } from '@agor/core/db';
 import type { Application } from '@agor/core/feathers';
 import { BadRequest, Conflict, Forbidden, NotAuthenticated } from '@agor/core/feathers';
+import {
+  branchCountsQueryValidator,
+  sessionCountsQueryValidator,
+  typedValidateQuery,
+} from '@agor/core/lib/feathers-validation';
 import {
   hasTemplateMarker,
   isMCPServerUsableBy,
@@ -87,6 +100,7 @@ import {
   normalizeDiscoveredMCPCapabilities,
   sanitizeMCPExternalError,
 } from '@agor/core/mcp';
+import { catalogRelayIssuer } from '@agor/core/mcp-catalog';
 import type {
   MCPOAuthDynamicClientRegistrationRequest,
   OAuthFlowContext,
@@ -95,6 +109,7 @@ import type {
 import {
   OAuthCodeExchangeError,
   OAuthConfigurationError,
+  oauthIssuerIdentifiersMatch,
 } from '@agor/core/tools/mcp/oauth-mcp-transport';
 import type { RefreshAndPersistDeps } from '@agor/core/tools/mcp/oauth-refresh';
 import type {
@@ -110,12 +125,14 @@ import type {
   MCPOAuthBrowserOperation,
   MCPOAuthBrowserReservation,
   MCPOAuthBrowserReservationRequest,
+  MCPOAuthClientRegistrationID,
   MCPOAuthClientRegistrationResetRequest,
   MCPOAuthClientRegistrationResetResult,
   MCPOAuthConnectTokenClaims,
   MCPOAuthDCRMode,
   MCPOAuthEffectivePolicy,
   MCPOAuthPendingFlowStatus,
+  MCPOAuthRelayCallback,
   MCPOAuthRuntimeCompatibilityMode,
   MCPOAuthStartFailure,
   MCPServer,
@@ -147,14 +164,18 @@ import {
   TaskStatus,
 } from '@agor/core/types';
 import type { UnixUserMode } from '@agor/core/unix';
+import { runWithLogContext } from '@agor/core/utils/log-context';
 import { type OutboundDnsLookup, safeOutboundFetch } from '@agor/core/utils/safe-outbound-fetch';
+import { getMcpOAuthReturnUrl } from '@agor/core/utils/url';
 import type express from 'express';
 import { getAgenticToolDaemonContribution } from './agentic-tool-daemon-contributions.js';
 import { authenticatedTaskExecutorRuntimeScope } from './auth/executor-runtime-scope.js';
 import {
   hasSecureLocalCredentialOverlay,
+  isHostedOpenCode,
   resolveBranchSdkHomeCompatibility,
   resolveBranchSdkHomeLaunch,
+  resolveExecutionSdkHomeEnv,
   sessionUsesBranchSdkHome,
 } from './branch-sdk-home.js';
 import { invalidateLiveBranchCodexCredentialBinds } from './codex-auth-bind-invalidation.js';
@@ -172,6 +193,7 @@ import {
   trackExecutorProcess,
 } from './executor-tracking.js';
 import { assertHaTaskPermissionSupported, isConstrainedHa } from './ha-support.js';
+import { createDeploymentToolUnsupportedGate } from './integrations/opencode/deployment-capabilities.js';
 import { registerOpenCodeServices } from './integrations/opencode/index.js';
 import {
   inOpenCodeNativeStateMutationSlot,
@@ -199,6 +221,7 @@ import { createBoardBranchMover } from './services/board-branch-move.js';
 import { createBoardCommentsService } from './services/board-comments.js';
 import { createBoardObjectsService } from './services/board-objects.js';
 import { createBoardsService } from './services/boards.js';
+import { createBranchCountsService } from './services/branch-counts.js';
 import { BranchDeletionStepsService } from './services/branch-deletion-steps.js';
 import { createBranchesService } from './services/branches.js';
 import { setupCapabilityPolicyServices } from './services/capability-policies.js';
@@ -268,7 +291,9 @@ import { createKnowledgeVersionsService } from './services/knowledge-versions.js
 import { createLeaderboardService } from './services/leaderboard.js';
 import {
   classifyMCPAuthRecovery,
+  MCPCloudIdentityRequiredError,
   MCPLinkAdmissionError,
+  MCPOAuthWorkspaceUrlUnavailableError,
   recoveryForOAuthAttemptFailure,
 } from './services/mcp-auth-recovery.js';
 import { createMCPCatalogService } from './services/mcp-catalog.js';
@@ -280,6 +305,9 @@ import {
 } from './services/mcp-marketplace-actions.js';
 import { MCPOAuthClientRegistrationAuthority } from './services/mcp-oauth-client-registration-authority.js';
 import {
+  catalogInstallDeclaresOAuth,
+  catalogInstallRelayIssuer,
+  catalogTokenEndpointAuthMethod,
   logMCPOAuthCompatibilityPolicy,
   presentMCPOAuthEffectivePolicy,
   resolveMCPOAuthCompatibilityPolicy,
@@ -310,6 +338,7 @@ import {
   resolveMCPOAuthGrantLiveness,
 } from './services/mcp-oauth-grant-liveness.js';
 import { MCPOAuthPendingFlowAuthority } from './services/mcp-oauth-pending-flow-authority.js';
+import { MCPOAuthRelay } from './services/mcp-oauth-relay.js';
 import {
   MCP_OAUTH_START_BUDGET_MS,
   mcpOAuthStartPhaseRunner,
@@ -340,6 +369,7 @@ import {
   createSchedulesService,
   SCHEDULES_SERVICE_TRANSPORT_METHODS,
 } from './services/schedules.js';
+import { createSessionCountsService } from './services/session-counts.js';
 import { createSessionEnvSelectionsService } from './services/session-env-selections.js';
 import { createSessionMCPServersService } from './services/session-mcp-servers.js';
 import { createSessionStreamsService } from './services/session-streams.js';
@@ -362,8 +392,10 @@ import {
 import { requestExecutorTermination } from './termination-coordinator.js';
 import { appendSystemMessage } from './utils/append-system-message.js';
 import { requireMinimumRole } from './utils/authorization.js';
+import { scopeFindToAccessibleBranchesSql } from './utils/branch-authorization.js';
 import { emitServiceEvent } from './utils/emit-service-event.js';
 import { renderOAuthResultPage } from './utils/html.js';
+import { assertManagedBranchPath } from './utils/managed-branch-path.js';
 import { emitMarketplaceChanged } from './utils/marketplace-invalidation.js';
 import { createAuthorityGuardedMCPFetch } from './utils/mcp-authority-fetch.js';
 import {
@@ -389,6 +421,7 @@ import {
   isMcpGrantOwnerEntitled,
   isSessionMcpServerLinkVisibleToCaller,
   loadMcpServerForCaller,
+  mayCallerManageSharedMcpServers,
   registerMcpCapabilityRoleFloor,
   resolveMcpCaller,
 } from './utils/mcp-server-authorization.js';
@@ -404,7 +437,7 @@ import {
   readSocketAuthorityId,
 } from './utils/socket-request-authority.js';
 import { type SpawnExecutorOptions, spawnExecutor } from './utils/spawn-executor.js';
-import { classifyExecutorExit } from './utils/task-launch-state.js';
+import { classifyExecutorExit, executorExitTermination } from './utils/task-launch-state.js';
 import { withFreshTenantWrite } from './utils/tenant-db-scope.js';
 import type { OAuthWidgetParams } from './widgets/oauth/index.js';
 
@@ -547,8 +580,11 @@ export async function registerServices(ctx: RegisterServicesContext): Promise<Re
   // Core services: sessions, tasks, messages
   // ============================================================================
 
-  const sessionsService = createSessionsService(db, app, (tool) =>
-    isDeploymentAgenticToolAvailable(tool, deploymentAgenticToolPolicy)
+  const sessionsService = createSessionsService(
+    db,
+    app,
+    (tool) => isDeploymentAgenticToolAvailable(tool, deploymentAgenticToolPolicy),
+    createDeploymentToolUnsupportedGate(config)
   ) as unknown as SessionsServiceImpl;
   const tasksService = createTasksService(db, app, sessionTokenService);
   app.use('/sessions', sessionsService, {
@@ -589,10 +625,33 @@ export async function registerServices(ctx: RegisterServicesContext): Promise<Re
     events: [...TASKS_SERVICE_CUSTOM_EVENTS],
   });
   app.use('/leaderboard', createLeaderboardService(db));
+  app.use('/branch-counts', createBranchCountsService(db), { methods: ['find'] });
+  // Per-board active branch counts: the same branch + board visibility as
+  // `branches.find`, pushed into SQL by the RBAC marker. Registered with the
+  // service (like `mcp-servers/oauth-status`) so `registerHooks` stays
+  // independent of it.
+  app.service('branch-counts').hooks({
+    before: {
+      // No filter is modelled: one sent (`board_id`) is rejected, not ignored.
+      all: [typedValidateQuery(branchCountsQueryValidator), ctx.requireAuth],
+      find: [scopeFindToAccessibleBranchesSql({ allowSuperadmin })],
+    },
+  });
+  // Active sessions per branch or board: the same branch visibility as
+  // `sessions.find`, pushed into SQL by the RBAC marker.
+  app.use('/session-counts', createSessionCountsService(db), { methods: ['find'] });
+  app.service('session-counts').hooks({
+    before: {
+      all: [typedValidateQuery(sessionCountsQueryValidator), ctx.requireAuth],
+      find: [scopeFindToAccessibleBranchesSql({ allowSuperadmin })],
+    },
+  });
   const deliveryRepository = new DiscordMessageDeliveryRepository(db);
-  const messagesService = createMessagesService(db, (tx, message) =>
-    deliveryRepository.enqueueForMessageInTransaction(tx, message).then(() => undefined)
-  ) as unknown as MessagesServiceImpl;
+  const teamsDeliveryRepository = new TeamsMessageDeliveryRepository(db);
+  const messagesService = createMessagesService(db, async (tx, message) => {
+    await deliveryRepository.enqueueForMessageInTransaction(tx, message);
+    await teamsDeliveryRepository.enqueueForMessageInTransaction(tx, message);
+  }) as unknown as MessagesServiceImpl;
   const messageOpenApiProperties = {
     message_id: { type: 'string', format: 'uuid' },
     session_id: { type: 'string', format: 'uuid' },
@@ -781,7 +840,6 @@ export async function registerServices(ctx: RegisterServicesContext): Promise<Re
   });
 
   // First-class schedules. RBAC hooks wired in register-hooks.ts.
-  // See docs/internal/schedules-first-class-design-2026-05-24.md §4.4.
   app.use('/schedules', createSchedulesService(db), {
     methods: [...SCHEDULES_SERVICE_TRANSPORT_METHODS],
   });
@@ -939,6 +997,7 @@ export async function registerServices(ctx: RegisterServicesContext): Promise<Re
   const claudeBackendOAuth = isPostgresDatabaseHandle(db)
     ? new ClaudeBackendOAuth(db, claudeCapability)
     : undefined;
+  if (claudeBackendOAuth) app.set('claudeBackendOAuth', claudeBackendOAuth);
   const claudeRuntimeCredentials = new ClaudeRuntimeCredentialResolver(
     db,
     config,
@@ -953,7 +1012,7 @@ export async function registerServices(ctx: RegisterServicesContext): Promise<Re
   configService.app = app;
   app.use(
     '/agentic-tool-settings',
-    createTenantAgenticToolSettingsService(db, deploymentAgenticToolPolicy)
+    createTenantAgenticToolSettingsService(db, config, deploymentAgenticToolPolicy)
   );
   app.service('/agentic-tool-settings').hooks({ before: { all: [ctx.requireAuth] } });
   app.use('/agentic-tool-presets', createAgenticToolPresetsService(db));
@@ -1037,7 +1096,6 @@ export async function registerServices(ctx: RegisterServicesContext): Promise<Re
   // returns the authorize URL; create({code}) exchanges the pasted CODE#STATE and
   // writes ~/.claude/.credentials.json 0600 as the right Unix identity; find
   // reports status. Tokens stay daemon-side end to end.
-  // See context/explorations/claude-code-oauth-signin.md.
   if (claudeOAuthAuthority) {
     const maintenance = setInterval(() => {
       void claudeOAuthAuthority.maintain().catch((error) => {
@@ -1079,7 +1137,7 @@ export async function registerServices(ctx: RegisterServicesContext): Promise<Re
   // Claude dynamic model discovery via @anthropic-ai/sdk's models.list().
   // Resolves ANTHROPIC_API_KEY per-user (with config.yaml + env fallback)
   // and falls back to AVAILABLE_CLAUDE_MODEL_ALIASES if no key or API failure.
-  app.use('/claude-models', createClaudeModelsService(db));
+  app.use('/claude-models', createClaudeModelsService(db, config));
   app.service('/claude-models').hooks({ before: { find: [ctx.requireAuth] } });
 
   // Copilot dynamic model discovery via @github/copilot-sdk's listModels().
@@ -1304,7 +1362,7 @@ function createDeferredSignal() {
   return { promise, resolve, reject };
 }
 
-function createExecuteHandler(
+export function createExecuteHandler(
   ctx: RegisterServicesContext,
   sessionsService: SessionsServiceImpl,
   sessionTokenService: import('./services/session-token-service.js').SessionTokenService,
@@ -1376,6 +1434,7 @@ function createExecuteHandler(
         config,
         modelConfig: session.model_config ?? undefined,
         sessionOwnerId: session.created_by,
+        sessionSdkHomeScope: session.sdk_home_scope,
         prompterUserId: userId,
       });
     }
@@ -1421,21 +1480,24 @@ function createExecuteHandler(
           const repo = await new RepoRepository(tenantDb).findById(branch.repo_id);
           baseRepoPath = repo?.local_path ?? undefined;
         }
-        return { path: branch.path, baseRepoPath, sdkHome: branch.sdk_home ?? null };
+        return {
+          path: assertManagedBranchPath(branch.path, tenantId),
+          baseRepoPath,
+          sdkHome: branch.sdk_home ?? null,
+        };
       });
       if (!branchMounts)
         throw new Error(`Branch ${session.branch_id} not found for executor startup`);
       cwd = branchMounts.path;
       sandboxBaseRepoPath = branchMounts.baseRepoPath;
       branchSdkHomeIntent = branchMounts.sdkHome;
-      // Under the sandbox, 'none' means the branch would not be mounted at all,
-      // so the task cannot operate on it. Fail fast with a clear message rather
-      // than letting bwrap abort on a missing chdir target.
-      if (sandboxCfg?.enabled === true && principalBranchAccess === 'none') {
+      // The sandbox mounts no branch for 'none' and delegated launchers must not either, so fail fast with a clear message.
+      const mountsByBranchAccess =
+        sandboxCfg?.enabled === true || config.execution?.unix_user_mode === 'delegated';
+      if (mountsByBranchAccess && principalBranchAccess === 'none') {
         throw new Error(
           `The prompt actor has no filesystem access to branch ${session.branch_id}. ` +
-            'Grant at least Read file access in the branch policy to run sessions under ' +
-            'the filesystem sandbox.'
+            'Grant at least Read file access in the branch policy to run sessions on this branch.'
         );
       }
     }
@@ -1495,14 +1557,14 @@ function createExecuteHandler(
         throw new Error(`Branch-scoped session ${session.session_id} has no branch`);
       }
       const branchId = session.branch_id as string;
-      // A relocatable directory is necessary but not sufficient: OpenCode's
-      // current XDG data home also contains its native credential file. Until
-      // its actor credential namespace is split from branch-owned state, a
-      // branch home would either lose configured credentials or share them.
+      // A relocatable directory is necessary but not sufficient: local OpenCode's
+      // XDG data home also contains its native credential file, so only hosted
+      // OpenCode (credentials on Job scratch) may use a branch home.
       const compatibility = await runWithTenantDatabaseScope(db, tenantId, (tenantDb) =>
         resolveBranchSdkHomeCompatibility({
           tool: sdkHomeTool,
           delegated: isDelegatedExecution,
+          hostedOpenCode: isHostedOpenCode(config),
           secureLocalCredentialOverlay: hasSecureLocalCredentialOverlay(config),
           userId,
           db: tenantDb,
@@ -1697,14 +1759,21 @@ function createExecuteHandler(
       scrubMCPSecretsFromExecutorEnv(executorEnv, [...usableAttached, ...global]);
     });
 
-    // Point the tool's SDK/config-home env var(s) at the per-branch SDK home
-    // (design §8). These are relocations, NOT credentials — so the MCP scrub
+    // Explicitly project the selected execution home for Gemini, then apply
+    // the session's branch SDK-home override (design §8). These are NOT credentials — so the MCP scrub
     // above leaves them alone, and they compose with the caller-scoped
     // credential env injected by createUserProcessEnvironment (#2555): different
     // keys, no collision (verified — the branch home never carries a credential,
     // §8A.3). Skipped in delegated mode (the launcher owns the environment).
-    if (branchSdkHomeEnv) {
-      Object.assign(executorEnv, branchSdkHomeEnv);
+    if (!isDelegatedExecution) {
+      Object.assign(
+        executorEnv,
+        resolveExecutionSdkHomeEnv({
+          tool: sdkHomeTool,
+          executionHome: executorHomeDir,
+          branchEnv: branchSdkHomeEnv,
+        })
+      );
     }
 
     executorEnv.DAEMON_URL = daemonUrl;
@@ -1721,7 +1790,9 @@ function createExecuteHandler(
       return contribution.getExecutorLaunch({
         tenantId,
         session,
+        taskId: data.taskId,
         homeDir: executorHomeDir,
+        config,
       });
     })();
 
@@ -1754,6 +1825,9 @@ function createExecuteHandler(
           | 'opencode'
           | 'copilot'
           | 'cursor',
+        // Informational only (an external launcher may record it); the
+        // executor reads the model from the session.
+        ...(session.model_config?.model ? { model: session.model_config.model } : {}),
         permissionMode: permissionModeForPayload as 'ask' | 'auto' | 'allow-all' | undefined,
         cwd,
         messageSource: data.messageSource,
@@ -1781,9 +1855,7 @@ function createExecuteHandler(
       try {
         branchCodexAuthBind.handle = await openCredentialFileForBind(branchCodexAuthBind.source);
       } catch {
-        throw new BadRequest(
-          'Codex subscription credentials are missing or unsafe to mount. Reconnect Codex in Agent Setup or use an API key.'
-        );
+        throw new BadRequest(CODEX_SUBSCRIPTION_CREDENTIALS_UNAVAILABLE_MESSAGE);
       }
     }
 
@@ -1880,6 +1952,7 @@ function createExecuteHandler(
         }
 
         let templatedLauncherAbsenceVerified = false;
+        let launchRefused = false;
         if (spawnContext.mode === 'templated') {
           const disposition = classifyExecutorExit({
             mode: spawnContext.mode,
@@ -1887,7 +1960,8 @@ function createExecuteHandler(
             nonzeroMayHaveDispatched:
               config.execution?.executor_command_nonzero_may_have_dispatched === true,
           });
-          if (disposition !== 'authoritative') {
+          launchRefused = disposition === 'refused';
+          if (disposition !== 'authoritative' && !launchRefused) {
             if (disposition === 'ambiguous') {
               try {
                 await runInFreshTerminationTenantWriteDatabase(() =>
@@ -1913,28 +1987,32 @@ function createExecuteHandler(
         }
 
         try {
+          const { cause, errorMessage } = executorExitTermination(code, launchRefused);
           const termination = await requestExecutorTermination({
             app,
             taskId,
-            cause: 'heartbeat_lost',
-            errorMessage: `Executor exited unexpectedly with code ${code ?? 'unknown'}.`,
+            cause,
+            errorMessage,
             params,
             // Missing a local process handle is never absence proof. A
             // configured authoritative templated-launcher failure is the one
             // launch path that can prove no remote executor was created.
             absenceVerified: templatedLauncherAbsenceVerified,
             sdkFailure: {
-              reason: 'heartbeat_lost',
+              reason: cause,
               detected_at: new Date().toISOString(),
               tool: session.agentic_tool,
               termination: 'requested',
             },
             runInFreshTenantWriteDatabase: runInFreshTerminationTenantWriteDatabase,
             // A remote executor may connect while its launcher is exiting.
-            // Resolve that race only at the row-locked claim.
+            // Resolve that race only at the row-locked claim. A refused launch
+            // created nothing, so it also settles a Stop that arrived first
+            // (status `stopping`, cause kept as `user_stop`); the disconnected
+            // fence alone still lets a connected executor win.
             ...(spawnContext.mode === 'templated'
               ? {
-                  expectedStatus: TaskStatus.DISPATCHING,
+                  ...(launchRefused ? {} : { expectedStatus: TaskStatus.DISPATCHING }),
                   requireExecutorDisconnected: true,
                 }
               : {}),
@@ -1959,37 +2037,44 @@ function createExecuteHandler(
       },
     });
 
-    if (executorLaunch) {
-      const ready = createDeferredSignal();
-      const finished = createDeferredSignal();
-      let spawned = false;
-      const slot = inOpenCodeNativeStateMutationSlot(executorLaunch.namespaceKey, async (fence) => {
+    // Spawn, spawn/exit callbacks and the lines they log run in this scope:
+    // the locked launch principal and Branch, with full IDs.
+    await runWithLogContext({ user_id: userId, branch_id: launchAuthority.branch_id }, async () => {
+      if (executorLaunch?.requiresLocalContainment) {
+        const ready = createDeferredSignal();
+        const finished = createDeferredSignal();
+        let spawned = false;
+        const slot = inOpenCodeNativeStateMutationSlot(
+          executorLaunch.namespaceKey,
+          async (fence) => {
+            try {
+              spawnExecutor(
+                executorPayload,
+                executorOptions({ fence, ready, finished, markSpawned: () => (spawned = true) })
+              );
+              await ready.promise;
+              await finished.promise;
+            } catch (error) {
+              if (!spawned) await fence.releaseWithoutWriter();
+              throw error;
+            }
+          }
+        );
+        void slot.catch((error) => {
+          ready.reject(error);
+          console.error(`${logPrefix} Native-state writer failed:`, error);
+        });
+        await ready.promise;
+      } else {
         try {
-          spawnExecutor(
-            executorPayload,
-            executorOptions({ fence, ready, finished, markSpawned: () => (spawned = true) })
-          );
-          await ready.promise;
-          await finished.promise;
-        } catch (error) {
-          if (!spawned) await fence.releaseWithoutWriter();
-          throw error;
+          spawnExecutor(executorPayload, executorOptions());
+        } finally {
+          // The child inherits its own descriptor during synchronous spawn.
+          // Close only the daemon's copy once spawn returns or throws.
+          await branchCodexAuthBind?.handle?.close().catch(() => undefined);
         }
-      });
-      void slot.catch((error) => {
-        ready.reject(error);
-        console.error(`${logPrefix} Native-state writer failed:`, error);
-      });
-      await ready.promise;
-    } else {
-      try {
-        spawnExecutor(executorPayload, executorOptions());
-      } finally {
-        // The child inherits its own descriptor during synchronous spawn.
-        // Close only the daemon's copy once spawn returns or throws.
-        await branchCodexAuthBind?.handle?.close().catch(() => undefined);
       }
-    }
+    });
 
     return {
       success: true,
@@ -2010,12 +2095,49 @@ export async function registerMCPServices(
   const { db, app } = ctx;
   const sessionsRepository = new SessionRepository(db);
   const postgresOAuthDeployment = isPostgresDatabaseHandle(db);
+  const oauthRelay = ctx.config.mcp_oauth_relay ? new MCPOAuthRelay(ctx.config) : undefined;
+  if (oauthRelay && !postgresOAuthDeployment)
+    throw new Error('MCP callback relay requires durable PostgreSQL OAuth authority');
+  const cloudUserFor = async (tenantId: string, userId: UserID): Promise<string> => {
+    if (!oauthRelay) throw new Error('MCP callback relay is disabled');
+    const identities = await runInOAuthTenantScope(db, tenantId, () =>
+      new UserExternalIdentitiesRepository(db).findForUser(
+        userId,
+        oauthRelay.launch.providerId ?? oauthRelay.launch.issuer!,
+        oauthRelay.launch.issuer!
+      )
+    );
+    if (
+      identities.length !== 1 ||
+      !identities[0].subject.startsWith('user:') ||
+      identities[0].subject.length <= 5
+    )
+      throw new MCPCloudIdentityRequiredError('MCP callback relay requires a bound Cloud user');
+    return identities[0].subject.slice(5);
+  };
   const durableOAuthFlows =
     ctx.mcpOAuthPendingFlowAuthority ??
     (postgresOAuthDeployment ? new MCPOAuthPendingFlowAuthority(db) : null);
   const durableOAuthClientRegistrations =
     ctx.mcpOAuthClientRegistrationAuthority ??
     (postgresOAuthDeployment ? new MCPOAuthClientRegistrationAuthority(db) : null);
+  /**
+   * A refresh rejected with `invalid_client` means the server forgot the client
+   * Agor registered, so the cached registration must not be reused by the
+   * reconnect. Registrations are one per server, whichever OAuth mode owns the
+   * grant. A newer client must survive a stale grant's rejection. Best effort:
+   * the grant is already gone and the user has to reconnect either way.
+   */
+  const invalidateRegistrationOnInvalidClient = (tenantId: string | undefined) =>
+    durableOAuthClientRegistrations && tenantId
+      ? async (info: { mcpServerId: MCPServerID; clientId: string }) => {
+          await durableOAuthClientRegistrations.invalidateRejectedClient(
+            tenantId,
+            info.mcpServerId,
+            info.clientId
+          );
+        }
+      : undefined;
   const lockOAuthGrantConfiguration =
     ctx.lockMcpOAuthGrantConfiguration ?? lockMCPOAuthGrantConfiguration;
   const externalFailure = (
@@ -2112,6 +2234,8 @@ export async function registerMCPServices(
       });
 
   type PendingOAuthFlow = {
+    /** Set only after Cloud signature, identity and sealed attempt binding validation. */
+    relayDelivered?: boolean;
     attemptId: MCPOAuthAttemptID;
     context: OAuthFlowContext;
     mcpServerId?: string;
@@ -2124,7 +2248,7 @@ export async function registerMCPServices(
     /**
      * Resolver wired up by `startTwoPhaseMCPOAuthFlowAndAwaitToken` when the
      * caller wants to block on token acquisition (discover / test-oauth).
-     * The daemon-side `oauthCallbackHandler` calls these after the token has
+     * `oauth-complete` (and relay delivery) call these after the token has
      * been exchanged + persisted so the original HTTP request can complete.
      */
     tokenResolve?: (tokenResponse: OAuthTokenResponse) => void;
@@ -2286,7 +2410,7 @@ export async function registerMCPServices(
    *     daemon emits a tenant-qualified `oauth:completed` latency hint; the
    *     UI refetches durable attempt/grant state for correctness.
    *   - {@link startTwoPhaseMCPOAuthFlowAndAwaitToken} — blocks on a Promise
-   *     that resolves once `oauthCallbackHandler` finishes exchanging + persisting
+   *     that resolves once `oauth-complete` finishes exchanging + persisting
    *     the token. Used by `discover` and `test-oauth start_browser_flow`,
    *     which need to return the token-validation result in the same HTTP
    *     response. Bounded by {@link AWAIT_TOKEN_TIMEOUT_MS}.
@@ -2303,13 +2427,63 @@ export async function registerMCPServices(
     '(3) /.well-known/oauth-authorization-server at MCP origin (RFC 8414), ' +
     '(4) /.well-known/openid-configuration at MCP origin (OIDC).';
 
-  async function resolveMCPOAuthRedirectUri(): Promise<string> {
+  /**
+   * The trusted UI address where the initiator finishes a direct-callback
+   * flow: tenant routing in hosted mode, deployment config otherwise. Never
+   * derived from a request. Shared by the start precheck and the callback.
+   */
+  async function resolveMcpOAuthReturnUrl(tenantId: string | undefined): Promise<string> {
+    const url = getMcpOAuthReturnUrl(
+      await runInOAuthTenantScope(db, tenantId, () => getBaseUrl(db))
+    );
+    if (!url) {
+      throw new MCPOAuthWorkspaceUrlUnavailableError(
+        'The workspace public URL is not known, so a direct MCP OAuth callback cannot be finished.'
+      );
+    }
+    return url;
+  }
+
+  const hostedTenantOAuthCallbacks =
+    resolveMultiTenancyConfig(ctx.config).mode === 'required_from_auth';
+
+  /**
+   * The direct callback a new flow registers, authorizes, and exchanges with.
+   * Flows store it (`context.redirectUri`, then `oauth_redirect_uri`), so
+   * existing grants and pending flows keep their original value. Hosted
+   * tenants use their launch-observed public URL; a tenant without one, and
+   * every static deployment, uses the startup URL.
+   */
+  async function resolveMCPOAuthRedirectUri(tenantId: string | undefined): Promise<string> {
     if (!ctx.mcpOAuthCallbackUrl) {
       throw new PublicBaseUrlNotConfiguredError(
         'The effective startup configuration does not provide a safe browser-reachable OAuth callback URL.'
       );
     }
-    return ctx.mcpOAuthCallbackUrl;
+    if (!hostedTenantOAuthCallbacks) return ctx.mcpOAuthCallbackUrl;
+    if (!tenantId) {
+      throw new PublicBaseUrlNotConfiguredError(
+        'MCP OAuth requires trusted tenant identity to resolve its callback URL.'
+      );
+    }
+    const routing = await runWithTenantDatabaseScope(db, tenantId, (scoped) =>
+      new TenantPublicRoutingRepository(scoped).find()
+    );
+    if (!routing) {
+      console.warn('[MCP OAuth] callback_tenant_routing_missing');
+      return ctx.mcpOAuthCallbackUrl;
+    }
+    const tenantCallback = resolveMcpOAuthCallbackUrlsForOrigin(routing.public_base_url);
+    const callbackUrl =
+      ctx.deployment.mode === 'ha'
+        ? tenantCallback.haCallbackUrl
+        : tenantCallback.standaloneCallbackUrl;
+    if (!callbackUrl) {
+      throw new PublicBaseUrlNotConfiguredError(
+        'The workspace public URL is not a safe browser-reachable OAuth callback URL.'
+      );
+    }
+    return callbackUrl;
   }
 
   type OAuthBrowserReservationClaim = {
@@ -2446,9 +2620,8 @@ export async function registerMCPServices(
     );
 
     // Strict public base URL — see oauth-start endpoint for the rationale.
-    const redirectUri = await runWithinOAuthAuthority(
-      assertFlowAuthority,
-      resolveMCPOAuthRedirectUri
+    const redirectUri = await runWithinOAuthAuthority(assertFlowAuthority, () =>
+      resolveMCPOAuthRedirectUri(opts.tenantId)
     );
 
     const hasRfc9728 = !!opts.resourceMetadataUrl;
@@ -2463,6 +2636,7 @@ export async function registerMCPServices(
     }
 
     let savedServerAuthority: MCPServer | undefined;
+    let relayIssuer: string | undefined;
     let effectiveMcpUrl = opts.mcpUrl;
     let effectiveClientId = opts.clientId;
     let effectiveClientSecret = opts.clientSecret;
@@ -2530,6 +2704,7 @@ export async function registerMCPServices(
       // Clone the row so later repository/service mutations cannot change the
       // in-memory authority captured by a standalone pending flow.
       savedServerAuthority = structuredClone(server);
+      relayIssuer = await catalogInstallRelayIssuer(server, Boolean(oauthRelay));
       if (durableOAuthFlows) {
         durableBinding = {
           tenantId: opts.tenantId!,
@@ -2538,6 +2713,18 @@ export async function registerMCPServices(
           oauthMode: effectiveOAuthMode,
         };
       }
+    }
+
+    // Only customer-owned (configured_client) catalog apps and allowlisted DCR
+    // providers (stable_callback) use the hosted relay; DCR then registers the
+    // relay callback. Every other flow keeps the daemon's direct callback.
+    const relayFlow = Boolean(oauthRelay && relayIssuer);
+    // A direct callback hands the flow to its workspace UI. Refuse now, before
+    // discovery, DCR or authorization, if that address cannot be resolved.
+    if (!relayFlow) {
+      await runWithinOAuthAuthority(assertFlowAuthority, () =>
+        resolveMcpOAuthReturnUrl(opts.tenantId ?? getCurrentTenantId())
+      );
     }
 
     // Local reservations are attempt-aware, so establish identity before
@@ -2579,8 +2766,41 @@ export async function registerMCPServices(
     opts.onPolicyResolved?.(
       presentMCPOAuthEffectivePolicy(effectiveCompatibilityMode, effectiveDcrMode)
     );
+    // Resolve trusted user mapping before provider registration or authorization.
+    if (relayFlow && !durableBinding)
+      throw new Forbidden('MCP callback relay requires a saved tenant/user-bound server');
+    // Shared grants bind the relay to the initiating admin, as per-user grants do.
+    const relayBinding =
+      oauthRelay && relayFlow && durableBinding
+        ? {
+            cellId: oauthRelay.cellId,
+            cloudUserId: await cloudUserFor(durableBinding.tenantId, durableBinding.userId),
+          }
+        : undefined;
     const context = await runWithinOAuthAuthority(assertFlowAuthority, () =>
       startMCPOAuthFlow(opts.wwwAuthenticate, effectiveClientId, redirectUri, {
+        resolveRedirectUri: (issuer: string) => {
+          // `issuer` is the AS metadata spelling, which is also what the flow
+          // context records and the relay `prepare` binds. A relay callback is
+          // derived from the issuer and shown in the Catalog form from the
+          // recipe, so relay recipes must state that exact string: one value
+          // then serves the shown redirect, the hash, and `prepare`. Direct
+          // flows keep the one-trailing-slash tolerance (resource vs AS
+          // spelling, e.g. Box/Google), since nothing is derived from it.
+          // A configuration error, not an authority one: it classifies as
+          // `issuer_mismatch` before DCR, relay `prepare`, or any attempt row.
+          if (relayIssuer && relayFlow && issuer !== relayIssuer)
+            throw new OAuthConfigurationError(
+              'issuer_mismatch',
+              'Catalog OAuth issuer must exactly match the authorization server issuer for the hosted callback relay; update the reviewed recipe'
+            );
+          if (relayIssuer && !oauthIssuerIdentifiersMatch(issuer, relayIssuer))
+            throw new OAuthConfigurationError(
+              'issuer_mismatch',
+              'Catalog OAuth issuer no longer matches its reviewed recipe'
+            );
+          return oauthRelay && relayFlow ? oauthRelay.redirectUri(issuer) : redirectUri;
+        },
         authorizationUrlOverride: effectiveAuthorizationUrlOverride,
         tokenUrlOverride: effectiveTokenUrlOverride,
         clientSecret: effectiveClientSecret,
@@ -2616,6 +2836,20 @@ export async function registerMCPServices(
                   }
                 )
             : undefined,
+        // The browser sees a 400 for an unknown client_id, not Agor: probe the
+        // authorize endpoint once and register again if the server forgot us.
+        recoverUnknownClient: {
+          invalidateRegistration:
+            durableBinding && durableOAuthClientRegistrations
+              ? async (registrationId: MCPOAuthClientRegistrationID) => {
+                  await durableOAuthClientRegistrations.invalidateRegistration(
+                    durableBinding.tenantId,
+                    durableBinding.mcpServerId as MCPServerID,
+                    registrationId
+                  );
+                }
+              : undefined,
+        },
         resourceUri: effectiveMcpUrl,
         compatibilityMode: effectiveCompatibilityMode,
         dcrMode: effectiveDcrMode,
@@ -2713,6 +2947,7 @@ export async function registerMCPServices(
       );
     }
 
+    if (relayBinding) context.relay = relayBinding;
     assertFlowAuthority?.();
     const attemptId = durableBinding
       ? await runWithinOAuthAuthority(assertFlowAuthority, () =>
@@ -2775,6 +3010,38 @@ export async function registerMCPServices(
     // A redirect-URI mismatch is rejected front-channel and never comes back,
     // so this is the only place Agor can state the binding it used.
     logOAuthAuthorizeBuilt({ mcpServerId: opts.mcpServerId, attemptId, context });
+    let authorizationUrl = context.authorizationUrl;
+    if (oauthRelay && durableBinding && context.relay) {
+      try {
+        authorizationUrl = await oauthRelay.prepare({
+          workspace_id: durableBinding.tenantId,
+          cloud_user_id: context.relay.cloudUserId,
+          runtime_user_id: durableBinding.userId,
+          server_id: durableBinding.mcpServerId,
+          attempt_id: attemptId,
+          state: context.state,
+          issuer: context.issuer,
+          authorization_url: context.authorizationUrl,
+          redirect_uri: context.redirectUri,
+        });
+      } catch (error) {
+        // Fail the attempt in the caller's own tenant scope (this start request
+        // already runs inside it). The sanitized relay error is what the caller
+        // sees and logs, even if this bookkeeping fails; the row then expires.
+        await durableOAuthFlows!
+          .failPendingForUser(
+            durableBinding.tenantId,
+            durableBinding.userId,
+            context.state,
+            'relay_prepare_failed'
+          )
+          .catch(() => {
+            console.warn('[OAuth Start] relay attempt could not be marked failed; it will expire');
+          });
+        throw error;
+      }
+    }
+    assertFlowAuthority?.();
 
     let tokenPromise: Promise<OAuthTokenResponse> | undefined;
     let tokenResolve: ((t: OAuthTokenResponse) => void) | undefined;
@@ -2870,7 +3137,7 @@ export async function registerMCPServices(
       // authenticated initiating socket only — never a user/tenant/global
       // room — and keep durable status as the completion authority.
       app.io.local.to(opts.browserReservation.socketId).emit('oauth:open_browser', {
-        authUrl: context.authorizationUrl,
+        authUrl: authorizationUrl,
         attempt_id: attemptId,
         reservation_token: opts.browserReservation.reservationToken,
         caller_user_id: opts.browserReservation.userId,
@@ -2902,8 +3169,8 @@ export async function registerMCPServices(
     const base: StartTwoPhaseOAuthResult = {
       attemptId,
       state: context.state,
-      authorizationUrl: context.authorizationUrl,
-      redirectUri,
+      authorizationUrl,
+      redirectUri: context.redirectUri,
     };
     if (awaitToken) {
       if (durableBinding) {
@@ -3440,12 +3707,37 @@ export async function registerMCPServices(
     });
   };
 
+  /**
+   * The flow context for the code exchange, with the token endpoint client
+   * authentication the saved server's catalog recipe declares. Never stored in
+   * the pending flow: refresh resolves the same value the same way.
+   */
+  const pendingFlowExchangeContext = async (pendingFlow: PendingOAuthFlow) => {
+    const serverId = pendingFlow.mcpServerId;
+    if (!serverId) return pendingFlow.context;
+    // A local flow carries the saved row it was started from, which
+    // `assertPendingFlowStillAuthorized` has just checked against the current
+    // configuration; a durable flow re-reads it.
+    const tenantId = pendingFlow.durableRecord?.tenantId ?? pendingFlow.tenantId;
+    const server =
+      pendingFlow.savedServerAuthority ??
+      (await runInOAuthTenantScope(db, tenantId, () =>
+        new MCPServerRepository(db).findById(serverId as MCPServerID)
+      ));
+    const method = await catalogTokenEndpointAuthMethod(server);
+    return method
+      ? { ...pendingFlow.context, tokenEndpointAuthMethod: method }
+      : pendingFlow.context;
+  };
+
   const assertPendingFlowStillAuthorized = async (
     pendingFlow: PendingOAuthFlow,
     afterProviderExchange = false
   ): Promise<void> => {
     const record = pendingFlow.durableRecord;
     try {
+      if (pendingFlow.context.relay && !pendingFlow.relayDelivered)
+        throw new Forbidden('Hosted OAuth requires the authenticated Cloud callback');
       await assertFlowInitiatorStillEntitled(
         record?.userId ?? pendingFlow.userId,
         record?.tenantId ?? pendingFlow.tenantId,
@@ -3836,17 +4128,131 @@ export async function registerMCPServices(
     res.status(status).send(page.html);
   };
 
-  // Set the OAuth callback handler
-  const oauthCallbackHandler = async (req: express.Request, res: express.Response) => {
+  /**
+   * Direct provider redirect. It never completes the flow itself: it hands the
+   * provider response to the flow tenant's UI, where the signed-in user who
+   * started the flow finishes it through `mcp-servers/oauth-complete`
+   * (`claimForUser`). The UI origin comes from trusted tenant routing or
+   * deployment config, never from this request.
+   */
+  const handleDirectOAuthCallback = async (req: express.Request, res: express.Response) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('Cache-Control', 'no-store');
     try {
-      const code = req.query.code as string | undefined;
-      const state = req.query.state as string | undefined;
-      const issuer = req.query.iss as string | undefined;
-      const error = req.query.error as string | undefined;
+      const param = (name: string): string | undefined => {
+        const value = req.query[name];
+        return typeof value === 'string' && value ? value : undefined;
+      };
+      const state = param('state');
+      const code = param('code');
+      const error = param('error');
+      if (!state || (!code && !error)) {
+        sendOAuthResultPage(res, false, 'Missing code or state parameter', 400);
+        return;
+      }
+
+      const local = durableOAuthFlows ? undefined : pendingOAuthFlows.get(state);
+      const flow = durableOAuthFlows
+        ? await durableOAuthFlows.findForCallback(state)
+        : local
+          ? { tenantId: local.tenantId, status: 'pending' as const }
+          : null;
+      if (!flow) {
+        sendOAuthResultPage(
+          res,
+          false,
+          'OAuth flow expired or not found. Please start the flow again.',
+          400
+        );
+        return;
+      }
+      if (flow.status !== 'pending') {
+        const succeeded = flow.status === 'succeeded';
+        sendOAuthResultPage(
+          res,
+          succeeded,
+          terminalMessageForStatus(flow.status),
+          succeeded ? 200 : 409
+        );
+        return;
+      }
+      let returnUrl: string;
+      try {
+        returnUrl = await resolveMcpOAuthReturnUrl(flow.tenantId);
+      } catch (error) {
+        if (!(error instanceof MCPOAuthWorkspaceUrlUnavailableError)) throw error;
+        // Backstop only: starts are refused when this address is unknown.
+        sendOAuthResultPage(
+          res,
+          false,
+          'Open your Agor workspace and start the connection again.',
+          409
+        );
+        return;
+      }
+      const forwarded = new URLSearchParams({ state });
+      if (code) forwarded.set('code', code);
+      const issuer = param('iss');
+      if (issuer) forwarded.set('iss', issuer);
+      if (error) forwarded.set('error', error);
+      // Fragment, not query: it is never sent to a server or kept in logs.
+      res.redirect(303, `${returnUrl}#${forwarded.toString()}`);
+    } catch (err) {
+      externalFailure('OAuth Callback', 'oauth_callback', err);
+      sendOAuthResultPage(
+        res,
+        false,
+        'Authentication could not be completed. Please start a new OAuth flow.',
+        500
+      );
+    }
+  };
+
+  // Hosted relay delivery. The signed delivery binds the tenant and user.
+  const handleOAuthCallback = async (
+    _req: express.Request,
+    res: express.Response,
+    delivery: MCPOAuthRelayCallback
+  ) => {
+    const sendResult = (
+      res: express.Response,
+      success: boolean,
+      _message: string,
+      status = 200
+    ): void => {
+      res
+        .status(success ? 200 : status === 500 || status === 409 ? 409 : 200)
+        .json({ outcome: success ? 'connected' : 'failed' });
+    };
+    const claim = (state: string) =>
+      durableOAuthFlows!.claimForUser(
+        delivery.workspace_id,
+        delivery.runtime_user_id as UserID,
+        state
+      );
+    const bindDelivery = (pending: PendingOAuthFlow): void => {
+      if (
+        !pending.context.relay ||
+        pending.context.relay.cellId !== oauthRelay?.cellId ||
+        pending.context.relay.cloudUserId !== delivery.cloud_user_id ||
+        pending.attemptId !== delivery.attempt_id ||
+        pending.mcpServerId !== delivery.server_id ||
+        pending.tenantId !== delivery.workspace_id ||
+        pending.userId !== delivery.runtime_user_id ||
+        pending.context.issuer !== delivery.issuer ||
+        pending.context.redirectUri !== delivery.redirect_uri
+      )
+        throw new Forbidden('MCP relay attempt binding changed');
+      pending.relayDelivered = true;
+    };
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const { code, state, iss: issuer, error } = delivery;
 
       if (error) {
         console.warn('[OAuth Callback] Provider authorization was not completed');
@@ -3859,12 +4265,13 @@ export async function registerMCPServices(
             // may therefore consume only this exact state capability; fleet
             // DCR authority is invalidated exclusively from the pinned
             // server-to-server exchange path below.
-            const claimed = await durableOAuthFlows.claimForCallback(state);
+            const claimed = await claim(state);
             if (claimed.outcome === 'claimed') {
               try {
                 const denied = pendingFromDurableClaim(
                   durableOAuthFlows.openClaim(claimed.flow, state)
                 );
+                bindDelivery(denied);
                 await durableOAuthFlows.finish(claimed.flow, 'failed', 'authorization_denied');
                 await preserveCommittedOAuthResult(undefined, [
                   {
@@ -3907,43 +4314,28 @@ export async function registerMCPServices(
             pendingOAuthFlows.delete(state);
           }
         }
-        sendOAuthResultPage(
-          res,
-          false,
-          'Authorization was not completed. Please restart OAuth.',
-          400
-        );
+        sendResult(res, false, 'Authorization was not completed. Please restart OAuth.', 400);
         return;
       }
 
       if (!code || !state) {
-        sendOAuthResultPage(res, false, 'Missing code or state parameter', 400);
+        sendResult(res, false, 'Missing code or state parameter', 400);
         return;
       }
 
       let pendingFlow: PendingOAuthFlow | undefined;
       if (durableOAuthFlows) {
-        const claimed = await durableOAuthFlows.claimForCallback(state);
+        const claimed = await claim(state);
         if (claimed.outcome === 'not_claimed') {
-          if (claimed.flow?.status === 'succeeded') {
-            sendOAuthResultPage(res, true, terminalMessageForStatus('succeeded'));
-            return;
-          }
-          sendOAuthResultPage(
-            res,
-            false,
-            claimed.flow
-              ? terminalMessageForStatus(claimed.flow.status)
-              : 'OAuth flow expired or not found. Please start the flow again.',
-            409
-          );
+          sendResult(res, false, 'OAuth callback already consumed', 409);
           return;
         }
         try {
           pendingFlow = pendingFromDurableClaim(durableOAuthFlows.openClaim(claimed.flow, state));
+          bindDelivery(pendingFlow);
         } catch {
           await durableOAuthFlows.finish(claimed.flow, 'failed', 'sealed_material_unavailable');
-          sendOAuthResultPage(res, false, 'OAuth flow cannot be resumed. Please start again.', 409);
+          sendResult(res, false, 'OAuth flow cannot be resumed. Please start again.', 409);
           return;
         }
       } else {
@@ -3966,7 +4358,7 @@ export async function registerMCPServices(
         }
       }
       if (!pendingFlow) {
-        sendOAuthResultPage(
+        sendResult(
           res,
           false,
           'OAuth flow expired or not found. Please start the flow again.',
@@ -3978,10 +4370,12 @@ export async function registerMCPServices(
       try {
         await assertPendingFlowStillAuthorized(pendingFlow);
         const { completeMCPOAuthFlow } = await import('@agor/core/tools/mcp/oauth-mcp-transport');
-        const tokenResponse = await completeMCPOAuthFlow(pendingFlow.context, code, state, {
-          cacheToken: false,
-          issuer,
-        });
+        const tokenResponse = await completeMCPOAuthFlow(
+          await pendingFlowExchangeContext(pendingFlow),
+          code,
+          state,
+          { cacheToken: false, issuer }
+        );
 
         await persistOAuthTokenForPendingFlow(tokenResponse, pendingFlow, 'OAuth Callback');
         if (!pendingFlow.durableRecord) markLocalOAuthAttempt(pendingFlow, 'succeeded');
@@ -4041,7 +4435,7 @@ export async function registerMCPServices(
         ]);
 
         console.log('[OAuth Callback] Flow completed successfully');
-        sendOAuthResultPage(
+        sendResult(
           res,
           true,
           pendingFlow.slackRecovery
@@ -4096,7 +4490,7 @@ export async function registerMCPServices(
               : 'OAuth provider rejected the authorization. Start a new OAuth flow.'
           )
         );
-        sendOAuthResultPage(
+        sendResult(
           res,
           false,
           terminalMessageForStatus(ambiguous ? 'ambiguous' : 'failed'),
@@ -4106,12 +4500,31 @@ export async function registerMCPServices(
       }
     } catch (err) {
       externalFailure('OAuth Callback', 'oauth_callback', err);
-      sendOAuthResultPage(
+      sendResult(
         res,
         false,
         'Authentication could not be completed. Please start a new OAuth flow.',
         500
       );
+    }
+  };
+
+  const oauthCallbackHandler = (req: express.Request, res: express.Response) =>
+    handleDirectOAuthCallback(req, res);
+  (app as unknown as Record<string, unknown>).mcpOAuthRelayCallbackHandler = async (
+    req: express.Request,
+    res: express.Response
+  ) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    try {
+      if (!oauthRelay || !durableOAuthFlows || !Buffer.isBuffer(req.body)) throw new Error();
+      const delivery = await oauthRelay.verifyDelivery(req.body, req.headers.authorization);
+      // The tenant/user-scoped state claim plus bindDelivery() against the
+      // sealed relay binding are the attempt authority for a signed delivery.
+      await handleOAuthCallback(req, res, delivery);
+    } catch {
+      res.status(401).json({ outcome: 'failed' });
     }
   };
 
@@ -4290,6 +4703,22 @@ export async function registerMCPServices(
   app.use(
     '/mcp-catalog/readiness',
     new MCPCatalogReadinessService(app, {
+      redirectUri: async (entry, params) => {
+        const issuer = catalogRelayIssuer(entry);
+        if (issuer && oauthRelay) return oauthRelay.redirectUri(issuer);
+        // The direct callback: a customer app's without the relay, or the one a
+        // provider admin allowlists (the flow itself is unchanged).
+        if (!entry.oauth?.configured_client && !entry.oauth?.redirect_allowlist) return undefined;
+        // Show nothing when a direct flow would be refused (no workspace
+        // address yet), so an admin never allowlists a URL no flow will use.
+        const tenantId = tenantIdFromParams(params);
+        try {
+          await resolveMcpOAuthReturnUrl(tenantId);
+          return await resolveMCPOAuthRedirectUri(tenantId);
+        } catch {
+          return undefined;
+        }
+      },
       listCandidates: (userId) => new MCPCatalogCandidateRepository(db).listForUser(userId),
       // Readiness is advisory and may not open credential material merely to
       // draw a button. Normal configuration writes revoke bound grants; this
@@ -4304,7 +4733,7 @@ export async function registerMCPServices(
   app.use(
     '/mcp-marketplace',
     new MCPMarketplaceService(
-      new MCPMarketplaceRepository(db, async (userId, serverIds) => {
+      new MCPMarketplaceRepository(db, async (userId, serverIds, options) => {
         // Marketplace receives only this closed boolean map. The daemon reuses the same
         // mode/binding authority as execution and refresh; no token, client,
         // issuer, resource, or binding material crosses the service boundary.
@@ -4314,30 +4743,23 @@ export async function registerMCPServices(
           serverIds,
           serverRepository: marketplaceServerRepository,
           tokenRepository: marketplaceTokenRepository,
+          includeShared: options?.includeShared,
         });
-      })
+      }),
+      (params) => mayCallerManageSharedMcpServers(db, params)
     ),
     { methods: ['find'] }
   );
   app.use(
     '/mcp-marketplace/remove-unattached',
-    new MCPMarketplaceRemoveServerService(db, (userIds, params, serverId) => {
-      emitMarketplaceChanged(app, params.tenant?.tenant_id, userIds);
-      scheduleMcpRuntimeHint(
-        db,
-        params.tenant?.tenant_id,
-        'marketplace_server_removed',
-        () =>
-          (
-            app as unknown as {
-              signalMcpServerAuthorityChange?: (
-                serverId: string,
-                params: AuthenticatedParams
-              ) => Promise<void>;
-            }
-          ).signalMcpServerAuthorityChange?.(serverId, params) ?? Promise.resolve()
-      );
-    }),
+    new MCPMarketplaceRemoveServerService(
+      db,
+      (userIds, params) => emitMarketplaceChanged(app, params.tenant?.tenant_id, userIds),
+      (operationDb, serverId, params) =>
+        runWithMCPServerMutationDatabase(operationDb, () =>
+          app.service('mcp-servers').remove(serverId, params)
+        )
+    ),
     { methods: ['create'] }
   );
   app.use(
@@ -4370,10 +4792,9 @@ export async function registerMCPServices(
     }),
     { methods: ['create'] }
   );
-  // Action replies are private acknowledgements. These services mutate through
-  // repository transactions, so they explicitly emit the user-targeted empty
-  // Marketplace freshness hint rather than pretending the ordinary MCP CRUD
-  // service emitted a lifecycle event.
+  // Action replies are private acknowledgements. The user-targeted empty
+  // Marketplace hint also covers repository-only tool changes; removal now
+  // emits the ordinary, redacted MCP lifecycle event after its transaction commits.
   for (const path of [
     'mcp-marketplace/remove-unattached',
     'mcp-marketplace/tool-permission',
@@ -4649,7 +5070,6 @@ export async function registerMCPServices(
         let prefetchedAuthServerMetadata:
           | import('@agor/core/tools/mcp/oauth-mcp-transport').AuthorizationServerMetadata
           | null = null;
-        let discoverySource: string | null = null;
         if (probeResponse.status === 401) {
           assertInitialRequestAuthority?.();
           const { resolveMCPOAuthDiscovery } = await import(
@@ -4662,11 +5082,9 @@ export async function registerMCPServices(
           });
           if (discovery?.kind === 'resource-metadata') {
             metadataUrl = discovery.metadataUrl;
-            discoverySource = `RFC 9728 ${discovery.source}`;
             console.log(`[OAuth Test] Resolved resource metadata source=${discovery.source}`);
           } else if (discovery?.kind === 'authorization-server') {
             prefetchedAuthServerMetadata = discovery.authServerMetadata;
-            discoverySource = `AS-direct (${discovery.discoveredAt})`;
             console.log('[OAuth Test] Resolved authorization-server metadata directly');
           }
         }
@@ -4781,17 +5199,11 @@ export async function registerMCPServices(
                 success: true,
                 oauthType: 'oauth2.1',
                 message: prefetchedAuthServerMetadata.registration_endpoint
-                  ? `OAuth 2.1 auto-discovery successful via ${discoverySource} (DCR supported). Click "Start OAuth Flow" to authenticate.`
-                  : `OAuth 2.1 auto-discovery successful via ${discoverySource}. Click "Start OAuth Flow" to authenticate.`,
-                authServerMetadata: {
-                  authorizationEndpoint: prefetchedAuthServerMetadata.authorization_endpoint,
-                  tokenEndpoint: prefetchedAuthServerMetadata.token_endpoint,
-                  registrationEndpoint: prefetchedAuthServerMetadata.registration_endpoint,
-                },
+                  ? 'OAuth 2.1 auto-discovery successful via authorization-server metadata (DCR supported). Click "Start OAuth Flow" to authenticate.'
+                  : 'OAuth 2.1 auto-discovery successful via authorization-server metadata. Click "Start OAuth Flow" to authenticate.',
                 supportsDynamicClientRegistration:
                   !!prefetchedAuthServerMetadata.registration_endpoint,
                 requiresBrowserFlow: true,
-                discoverySource,
               };
             }
 
@@ -4808,7 +5220,6 @@ export async function registerMCPServices(
                 success: false,
                 error: `OAuth resource metadata endpoint returned ${metadataResponse.status}`,
                 oauthType: 'oauth2.1',
-                metadataUrl: rfc9728Url,
                 requiresBrowserFlow: true,
               };
             }
@@ -4822,8 +5233,6 @@ export async function registerMCPServices(
                 success: false,
                 error: 'OAuth resource metadata missing authorization_servers',
                 oauthType: 'oauth2.1',
-                metadataUrl: rfc9728Url,
-                metadata,
               };
             }
 
@@ -4858,16 +5267,6 @@ export async function registerMCPServices(
               message: authServerMetadata?.registration_endpoint
                 ? 'OAuth 2.1 auto-discovery successful (DCR supported). Click "Start OAuth Flow" to authenticate.'
                 : 'OAuth 2.1 auto-discovery successful. Click "Start OAuth Flow" to authenticate.',
-              metadataUrl: rfc9728Url,
-              authorizationServers: metadata.authorization_servers,
-              scopesSupported: metadata.scopes_supported,
-              authServerMetadata: authServerMetadata
-                ? {
-                    authorizationEndpoint: authServerMetadata.authorization_endpoint,
-                    tokenEndpoint: authServerMetadata.token_endpoint,
-                    registrationEndpoint: authServerMetadata.registration_endpoint,
-                  }
-                : null,
               supportsDynamicClientRegistration: !!authServerMetadata?.registration_endpoint,
               requiresBrowserFlow: true,
             };
@@ -5861,7 +6260,23 @@ export async function registerMCPServices(
         // discovery. The flow helper validates it again at the side-effect
         // boundary; this earlier check ensures a missing/unsafe deployment
         // origin cannot trigger discovery or DCR first.
-        await runWithinOAuthAuthority(assertRequestAuthority, resolveMCPOAuthRedirectUri);
+        await runWithinOAuthAuthority(assertRequestAuthority, () =>
+          resolveMCPOAuthRedirectUri(tenantId)
+        );
+        // A direct (non-relay) flow finishes on its workspace UI; refuse here,
+        // before discovery, when that address is unknown. A relay recipe, or
+        // a recipe the flow helper will refuse on its own, skips this.
+        const startRelayIssuer =
+          oauthRelay && savedServer
+            ? await runWithinOAuthAuthority(assertRequestAuthority, () =>
+                catalogInstallRelayIssuer(savedServer, true)
+              ).catch(() => null)
+            : undefined;
+        if (startRelayIssuer === undefined) {
+          await runWithinOAuthAuthority(assertRequestAuthority, () =>
+            resolveMcpOAuthReturnUrl(tenantId)
+          );
+        }
 
         let probeResponse = await runStartPhase('probe', () =>
           oauthFetch(
@@ -5891,7 +6306,33 @@ export async function registerMCPServices(
           }
         }
 
-        if (probeResponse.status !== 401) {
+        // A current install of a catalog entry that declares OAuth up front
+        // starts sign-in without a challenge (e.g. Google Workspace answers
+        // initialize with 200); discovery below then reads the server's own
+        // protected-resource metadata. Everything else still needs a 401.
+        // Only a healthy 200: a 5xx or other failure is an outage to report,
+        // not evidence that sign-in should start.
+        const declaredOAuth =
+          probeResponse.status === 200 && savedServer
+            ? await runWithinOAuthAuthority(assertRequestAuthority, () =>
+                catalogInstallDeclaresOAuth(savedServer)
+              )
+            : false;
+        if (probeResponse.status >= 500) {
+          const recovery = {
+            category: 'provider_unavailable' as const,
+            action: 'retry' as const,
+            message: `This MCP server is unavailable (HTTP ${probeResponse.status}). Try again later.`,
+            ...(savedServerId ? { mcp_server_id: savedServerId as MCPServerID } : {}),
+          };
+          await markSlackRecoveryStartFailed();
+          return {
+            success: false,
+            error: recovery.message,
+            recovery,
+          } satisfies MCPOAuthStartFailure;
+        }
+        if (probeResponse.status !== 401 && !declaredOAuth) {
           const recovery = {
             category: 'configuration_changed' as const,
             action: 'save_and_retry' as const,
@@ -5907,7 +6348,8 @@ export async function registerMCPServices(
           } satisfies MCPOAuthStartFailure;
         }
 
-        const wwwAuthenticate = probeResponse.headers.get('www-authenticate') || '';
+        const wwwAuthenticate =
+          probeResponse.status === 401 ? probeResponse.headers.get('www-authenticate') || '' : '';
         const { resolveMCPOAuthDiscovery } = await runWithinOAuthAuthority(
           assertRequestAuthority,
           () => import('@agor/core/tools/mcp/oauth-mcp-transport')
@@ -6152,9 +6594,8 @@ export async function registerMCPServices(
             preliminaryRecovery.category === 'client_registration_failed'
           ) {
             try {
-              redirectUri = await runWithinOAuthAuthority(
-                assertRequestAuthority,
-                resolveMCPOAuthRedirectUri
+              redirectUri = await runWithinOAuthAuthority(assertRequestAuthority, () =>
+                resolveMCPOAuthRedirectUri(tenantIdFromParams(params))
               );
             } catch {
               assertRequestAuthority?.();
@@ -6210,7 +6651,9 @@ export async function registerMCPServices(
   };
   app.use('/mcp-servers/oauth-complete', {
     async create(
-      data: { callback_url: string } | { code: string; state: string; iss?: string },
+      data:
+        | { callback_url: string }
+        | { code?: string; state: string; iss?: string; error?: string },
       params?: AuthenticatedParams
     ) {
       let pendingFlow: PendingOAuthFlow | undefined;
@@ -6231,9 +6674,17 @@ export async function registerMCPServices(
           issuer = parsed.issuer;
           authorizationRejected = parsed.authorizationRejected;
         } else {
-          code = data.code;
+          code = data.code ?? '';
           state = data.state;
           issuer = data.iss;
+          authorizationRejected = !!data.error;
+        }
+        if (!state || (!code && !authorizationRejected)) {
+          return oauthCompletionFailure(
+            'authorization_failed',
+            undefined,
+            'Missing code or state parameter'
+          );
         }
 
         const activeTenantId = tenantIdFromParams(params);
@@ -6265,7 +6716,8 @@ export async function registerMCPServices(
               'OAuth flow belongs to a different tenant. Please restart the OAuth flow.'
             );
           }
-          if (pendingFlow.userId && activeUserId && pendingFlow.userId !== activeUserId) {
+          // Only the user who started the flow may complete it.
+          if (!activeUserId || pendingFlow.userId !== activeUserId) {
             return oauthCompletionFailure(
               'permission_changed',
               pendingFlow.mcpServerId,
@@ -6292,16 +6744,32 @@ export async function registerMCPServices(
           } else {
             markLocalOAuthAttempt(pendingFlow, 'failed', 'authorization_denied');
           }
-          emitOAuthCompletion(pendingFlow, false);
+          const denied = pendingFlow;
+          await preserveCommittedOAuthResult(undefined, [
+            {
+              code: 'slack_recovery_failure_projection',
+              run: () => projectSlackRecoveryOAuthResult(denied, false),
+            },
+            {
+              code: 'slack_connect_failure_projection',
+              run: () => projectSlackConnectOAuthResult(denied, false),
+            },
+            {
+              code: 'failure_notification',
+              run: () => emitOAuthCompletion(denied, false),
+            },
+          ]);
           pendingFlow.tokenReject?.(new Error('Authorization was not completed'));
           return oauthCompletionFailure('authorization_denied', pendingFlow.mcpServerId);
         }
 
         await assertPendingFlowStillAuthorized(pendingFlow);
-        const tokenResponse = await completeMCPOAuthFlow(pendingFlow.context, code, state, {
-          cacheToken: false,
-          issuer,
-        });
+        const tokenResponse = await completeMCPOAuthFlow(
+          await pendingFlowExchangeContext(pendingFlow),
+          code,
+          state,
+          { cacheToken: false, issuer }
+        );
         await persistOAuthTokenForPendingFlow(tokenResponse, pendingFlow, 'OAuth Complete');
         const completedFlow = pendingFlow;
         const completedServerId = completedFlow.mcpServerId;
@@ -6360,6 +6828,10 @@ export async function registerMCPServices(
             {
               code: 'completion_notification',
               run: () => emitOAuthCompletion(completedFlow, true),
+            },
+            {
+              code: 'completion_waiter',
+              run: () => completedFlow.tokenResolve?.(tokenResponse),
             },
           ]
         );
@@ -6734,14 +7206,16 @@ export async function registerMCPServices(
                 executorSessionId as SessionID,
                 true
               ),
-              globalServers: await new MCPServerRepository(db).findAll({
-                scope: 'global',
-                enabled: true,
-                // The task token is issued to the actual prompter. Connector
-                // credentials and private server visibility stay with that
-                // caller rather than silently borrowing the Session owner.
-                usableByUserId: userId,
-              }),
+              globalServers: executorSession.mcp_selection_explicit
+                ? []
+                : await new MCPServerRepository(db).findAll({
+                    scope: 'global',
+                    enabled: true,
+                    // The task token is issued to the actual prompter. Connector
+                    // credentials and private server visibility stay with that
+                    // caller rather than silently borrowing the Session owner.
+                    usableByUserId: userId,
+                  }),
             };
           }
         );
@@ -6792,7 +7266,9 @@ export async function registerMCPServices(
                 userId: tokenUserId,
                 mcpServerId: serverId as MCPServerID,
                 validateGrant: refreshGrantValidator(tenantId, serverId as MCPServerID),
+                resolveTokenEndpointAuthMethod: catalogTokenEndpointAuthMethod,
                 assertCurrent: mcpEgressAssertCurrent,
+                onInvalidClient: invalidateRegistrationOnInvalidClient(tenantId),
                 forceRefresh,
                 resolveDns: ctx.mcpOutboundDnsLookup,
               });
@@ -6935,6 +7411,8 @@ export async function registerMCPServices(
           mcpServerId: serverId as MCPServerID,
           observedRefreshVersion,
           validateGrant: refreshGrantValidator(tenantId, serverId as MCPServerID),
+          resolveTokenEndpointAuthMethod: catalogTokenEndpointAuthMethod,
+          onInvalidClient: invalidateRegistrationOnInvalidClient(tenantId),
         });
 
         const fresh = await runInOAuthTenantScope(db, tenantId, () =>
@@ -7445,7 +7923,9 @@ export async function registerMCPServices(
                 userId: lookupUserId,
                 mcpServerId: serverId as MCPServerID,
                 validateGrant: refreshGrantValidator(tenantId, serverId as MCPServerID),
+                resolveTokenEndpointAuthMethod: catalogTokenEndpointAuthMethod,
                 assertCurrent: assertRequestAuthority,
+                onInvalidClient: invalidateRegistrationOnInvalidClient(tenantId),
                 resolveDns: ctx.mcpOutboundDnsLookup,
               })
             );

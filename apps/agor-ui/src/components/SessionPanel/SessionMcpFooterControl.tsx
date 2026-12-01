@@ -1,12 +1,15 @@
 import type { AgorClient, MCPServer } from '@agor-live/client';
 import { ROLES } from '@agor-live/client';
 import { ApiOutlined, ShopOutlined } from '@ant-design/icons';
-import { Tag as AntTag, Button, Flex, Space, Tooltip, Typography, theme } from 'antd';
+import { Tag as AntTag, Button, Flex, Space, Typography, theme } from 'antd';
 import React from 'react';
 import { useConnectionState } from '@/contexts/ConnectionContext';
 import { useMCPCatalogModal } from '@/contexts/MCPCatalogModalContext';
 import { useAuthorityOperationGuard } from '@/hooks/useAuthorityOperationGuard';
+import { useIsMobileViewport } from '@/hooks/useIsMobileViewport';
 import { usePermissions } from '@/hooks/usePermissions';
+import { useAgorStore } from '../../store/agorStore';
+import { formatActionError } from '../../utils/connectionErrors';
 import { mcpServerNeedsAuth } from '../../utils/mcpAuth';
 import { useThemedMessage } from '../../utils/message';
 import { updateSessionMcpServers } from '../../utils/sessionMcpServers';
@@ -20,6 +23,8 @@ export interface SessionMcpFooterControlProps {
   currentUserId?: string;
   sessionId: string;
   sessionMcpServerIds: string[];
+  sessionMcpLoadFailed?: boolean;
+  onSessionMcpRetry?: () => void;
   mcpServerById: Map<string, MCPServer>;
   userAuthenticatedMcpServerIds: Set<string>;
 }
@@ -29,6 +34,8 @@ const SessionMcpFooterControlForIdentity: React.FC<SessionMcpFooterControlProps>
   currentUserId,
   sessionId,
   sessionMcpServerIds,
+  sessionMcpLoadFailed = false,
+  onSessionMcpRetry,
   mcpServerById,
   userAuthenticatedMcpServerIds,
 }) => {
@@ -67,8 +74,71 @@ const SessionMcpFooterControlForIdentity: React.FC<SessionMcpFooterControlProps>
       ? `${currentUserId}:${role}:${authGeneration}`
       : null;
   const editMutationAllowed = isAdmin && callerAuthorityReady;
+  // Until this session's links are loaded `sessionMcpServerIds` may be
+  // partial, and an edit diff would detach what it never saw.
+  const linksLoaded = useAgorStore((s) => s.sessionMcpLoaded.has(sessionId));
   const [saving, setSaving] = React.useState(false);
   const [open, setOpen] = React.useState(false);
+  // Bind the response to every authority/inventory input at render time, not
+  // just effect cleanup. A stale response cannot enable an option for one render.
+  const availabilityRequest = React.useMemo(
+    () => ({
+      client,
+      sessionId,
+      open,
+      callerAuthorityReady,
+      currentUserId,
+      role,
+      authGeneration,
+      mcpServerById,
+    }),
+    [
+      client,
+      sessionId,
+      open,
+      callerAuthorityReady,
+      currentUserId,
+      role,
+      authGeneration,
+      mcpServerById,
+    ]
+  );
+  const [availability, setAvailability] = React.useState<{
+    request: typeof availabilityRequest;
+    servers: MCPServer[];
+    error: 'forbidden' | 'unavailable' | null;
+  } | null>(null);
+  const availabilityCurrent =
+    open && callerAuthorityReady && availability?.request === availabilityRequest;
+  const availableServers = availabilityCurrent ? availability.servers : [];
+  const serversError = availabilityCurrent ? availability.error : null;
+  const loadingServers = open && callerAuthorityReady && !availabilityCurrent;
+  React.useEffect(() => {
+    if (!open || !client || !callerAuthorityReady) return;
+    let active = true;
+    void client
+      .service(`sessions/${sessionId}/mcp-servers`)
+      .find({ query: { available: true } })
+      .then((result) => {
+        if (active)
+          setAvailability({
+            request: availabilityRequest,
+            servers: (Array.isArray(result) ? result : result.data) as MCPServer[],
+            error: null,
+          });
+      })
+      .catch((error: { code?: number }) => {
+        if (active)
+          setAvailability({
+            request: availabilityRequest,
+            servers: [],
+            error: error.code === 403 ? 'forbidden' : 'unavailable',
+          });
+      });
+    return () => {
+      active = false;
+    };
+  }, [open, client, callerAuthorityReady, sessionId, availabilityRequest]);
   const [editingServer, setEditingServer] = React.useState<MCPServer | null>(null);
   const [editModalOpen, setEditModalOpen] = React.useState(false);
   const operationGuard = useAuthorityOperationGuard(
@@ -95,6 +165,16 @@ const SessionMcpFooterControlForIdentity: React.FC<SessionMcpFooterControlProps>
     document.addEventListener('pointerdown', dismissOutside);
     return () => document.removeEventListener('pointerdown', dismissOutside);
   }, [open]);
+
+  // The phone info bar scrolls horizontally, which clips an absolutely
+  // positioned popup to nothing. On phones, anchor it to the viewport just
+  // above the trigger instead.
+  const isMobile = useIsMobileViewport();
+  const [phoneBottom, setPhoneBottom] = React.useState<number | null>(null);
+  React.useLayoutEffect(() => {
+    const top = open && isMobile ? triggerRef.current?.getBoundingClientRect().top : undefined;
+    setPhoneBottom(top === undefined ? null : window.innerHeight - top);
+  }, [open, isMobile]);
 
   const dismissAndRestoreFocus = React.useCallback(() => {
     setOpen(false);
@@ -168,17 +248,33 @@ const SessionMcpFooterControlForIdentity: React.FC<SessionMcpFooterControlProps>
 
   const handleChange = async (nextIds: string[]) => {
     const operation = operationGuard.begin();
-    if (!client || !operation.isCurrent()) return;
+    if (
+      !client ||
+      !operation.isCurrent() ||
+      !linksLoaded ||
+      !availabilityCurrent ||
+      serversError ||
+      saving
+    )
+      return;
+    // Display-only selected metadata must never authorize a new attachment,
+    // including a queued Select event racing an inventory/authority refresh.
+    if (
+      nextIds.some(
+        (id) =>
+          !sessionMcpServerIds.includes(id) &&
+          !availableServers.some((server) => server.mcp_server_id === id && server.enabled)
+      )
+    )
+      return;
     setSaving(true);
     try {
       await updateSessionMcpServers(client, sessionId, sessionMcpServerIds, nextIds);
       if (!operation.isCurrent()) return;
-      showSuccess('Session MCP servers updated');
+      showSuccess('Session MCP servers updated.');
     } catch (err) {
       if (!operation.isCurrent()) return;
-      showError(
-        `Failed to update MCP servers: ${err instanceof Error ? err.message : String(err)}`
-      );
+      showError(formatActionError('update MCP servers', err, { idempotent: true }));
     } finally {
       if (operation.isCurrent()) setSaving(false);
     }
@@ -193,15 +289,14 @@ const SessionMcpFooterControlForIdentity: React.FC<SessionMcpFooterControlProps>
               Session MCP servers
             </Typography.Text>
             {catalog && (
-              <Tooltip title="Open MCP Catalog">
-                <Button
-                  type="text"
-                  size="small"
-                  icon={<ShopOutlined />}
-                  aria-label="Open MCP Catalog"
-                  onClick={handleBrowseCatalog}
-                />
-              </Tooltip>
+              <Button
+                size="small"
+                // The text names the button; keep the icon's "shop" label out of it.
+                icon={<ShopOutlined aria-hidden />}
+                onClick={handleBrowseCatalog}
+              >
+                Browse catalog
+              </Button>
             )}
           </Flex>
           <Typography.Paragraph type="secondary" style={{ margin: `${token.sizeUnit}px 0 0` }}>
@@ -221,13 +316,13 @@ const SessionMcpFooterControlForIdentity: React.FC<SessionMcpFooterControlProps>
                 actionAllowed={oauthActionAllowed}
                 actionBlockedReason={
                   !connectionReady
-                    ? 'Reconnect to the Agor daemon before changing OAuth credentials.'
+                    ? 'Reconnect to Agor before changing OAuth credentials.'
                     : 'Your account can no longer change OAuth credentials.'
                 }
                 configureAllowed={editMutationAllowed}
                 configureBlockedReason={
                   !connectionReady
-                    ? 'Reconnect to the Agor daemon before changing saved credentials.'
+                    ? 'Reconnect to Agor before changing saved credentials.'
                     : 'Only an administrator can change saved credentials.'
                 }
                 onEdit={editMutationAllowed ? handleEditServer : undefined}
@@ -238,21 +333,36 @@ const SessionMcpFooterControlForIdentity: React.FC<SessionMcpFooterControlProps>
 
         <MCPServerSelect
           onBrowseCatalog={catalog ? handleBrowseCatalog : undefined}
-          mcpServers={Array.from(mcpServerById.values())}
+          mcpServers={availableServers}
+          selectedServers={attachedServers}
           placeholder="Attach MCP servers…"
           value={sessionMcpServerIds}
           onChange={handleChange}
-          loading={saving}
-          disabled={!client || saving}
+          loading={saving || loadingServers || (!linksLoaded && !sessionMcpLoadFailed)}
+          disabled={!callerAuthorityReady || !linksLoaded || saving || !!serversError}
           style={{ width: '100%' }}
           getPopupContainer={(trigger) =>
             popupRef.current ?? trigger.parentElement ?? document.body
           }
         />
+        {!linksLoaded && sessionMcpLoadFailed && (
+          <Space>
+            <Typography.Text type="danger">MCP servers unavailable</Typography.Text>
+            <Button size="small" onClick={onSessionMcpRetry} disabled={!callerAuthorityReady}>
+              Retry
+            </Button>
+          </Space>
+        )}
+        {serversError && (
+          <Typography.Text type="danger">
+            {serversError === 'forbidden'
+              ? 'Only the session owner or an administrator can change attached MCP servers.'
+              : 'Could not load available servers. Close and reopen to retry.'}
+          </Typography.Text>
+        )}
         {catalog && (
           <Typography.Text type="secondary">
-            Catalog Connect creates a new session. Select an existing server above to attach it
-            here.
+            Catalog Connect adds a server to My Servers. Select it above to attach it here.
           </Typography.Text>
         )}
       </Space>
@@ -339,9 +449,16 @@ const SessionMcpFooterControlForIdentity: React.FC<SessionMcpFooterControlProps>
           aria-labelledby={headingId}
           onKeyDown={handleEscape}
           style={{
-            position: 'absolute',
-            bottom: `calc(100% + ${token.sizeXS}px)`,
-            left: 0,
+            ...(isMobile && phoneBottom !== null
+              ? {
+                  position: 'fixed',
+                  bottom: phoneBottom + token.sizeXS,
+                  left: token.paddingXS,
+                  right: token.paddingXS,
+                  // The info bar is nowrap; let the panel's copy wrap.
+                  whiteSpace: 'normal',
+                }
+              : { position: 'absolute', bottom: `calc(100% + ${token.sizeXS}px)`, left: 0 }),
             zIndex: token.zIndexPopupBase,
             padding: token.paddingSM,
             background: token.colorBgElevated,
@@ -366,7 +483,7 @@ const SessionMcpFooterControlForIdentity: React.FC<SessionMcpFooterControlProps>
           mutationAllowed={editMutationAllowed}
           mutationBlockedReason={
             !connected || connecting
-              ? 'Reconnect to the Agor daemon before changing this MCP server.'
+              ? 'Reconnect to Agor before changing this MCP server.'
               : 'Your account can no longer change this MCP server.'
           }
           onClose={() => setEditModalOpen(false)}
@@ -386,7 +503,7 @@ const SessionMcpFooterControlForIdentity: React.FC<SessionMcpFooterControlProps>
  */
 export const SessionMcpFooterControl: React.FC<SessionMcpFooterControlProps> = (props) => (
   <SessionMcpFooterControlForIdentity
-    key={props.currentUserId ?? '__no-authenticated-user__'}
+    key={`${props.currentUserId ?? '__no-authenticated-user__'}:${props.sessionId}`}
     {...props}
   />
 );

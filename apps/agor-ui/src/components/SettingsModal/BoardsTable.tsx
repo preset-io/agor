@@ -2,7 +2,8 @@ import {
   type AgorClient,
   type Board,
   type Branch,
-  type Session,
+  hasMinimumRole,
+  ROLES,
   summarizeBoardImportSkips,
   type User,
 } from '@agor-live/client';
@@ -14,8 +15,9 @@ import {
   PlusOutlined,
   UploadOutlined,
 } from '@ant-design/icons';
-import { App, Button, Form, Input, Popconfirm, Select, Space, Tooltip, Typography } from 'antd';
-import { useMemo, useState } from 'react';
+import { App, Button, Form, Input, Popconfirm, Select, Tooltip, Typography } from 'antd';
+import { useEffect, useMemo, useState } from 'react';
+import { formatActionError, notConnectedMessage } from '@/utils/connectionErrors';
 import { mapToSortedArray } from '@/utils/mapHelpers';
 import { useThemedMessage } from '@/utils/message';
 import { filterBySettingsSearch } from '@/utils/settingsSearch';
@@ -25,15 +27,15 @@ import { BoardTile, getBoardEmoji } from '../BoardTile';
 import { BoardFormFields, extractBoardFormValues } from '../forms/BoardFormFields';
 import { HighlightMatch } from '../HighlightMatch';
 import { JSONEditor, validateJSON } from '../JSONEditor';
-import { AdaptiveSettingsModal } from './AdaptiveSettingsModal';
 import { ResponsiveSettingsHeader } from './ResponsiveSettingsHeader';
 import { ResponsiveTable } from './ResponsiveTable';
 import { SettingsActionGroup } from './SettingsActionGroup';
+import { DrillInFrame, useDrillFormDraft, useSettingsDrill } from './SettingsDrill';
+import { useSessionCounts } from './useBranchPage';
 
 interface BoardsTableProps {
   client: AgorClient | null;
   boardById: Map<string, Board>;
-  sessionsByBranch: Map<string, Session[]>;
   branchById: Map<string, Branch>;
   currentUser?: User | null;
   onCreate?: (board: Partial<Board>) => void;
@@ -46,7 +48,6 @@ interface BoardsTableProps {
 export const BoardsTable: React.FC<BoardsTableProps> = ({
   client,
   boardById,
-  sessionsByBranch,
   branchById,
   currentUser,
   onCreate,
@@ -57,32 +58,28 @@ export const BoardsTable: React.FC<BoardsTableProps> = ({
 }) => {
   const { modal } = App.useApp();
   const { showSuccess, showError, showWarning } = useThemedMessage();
-  const [createModalOpen, setCreateModalOpen] = useState(false);
-  const [editingBoard, setEditingBoard] = useState<Board | null>(null);
+  // Creating, importing, cloning and changing boards need member or above
+  // (the daemon enforces it); viewers see these actions disabled.
+  const canManageBoards = hasMinimumRole(currentUser?.role, ROLES.MEMBER);
+  // Create board is a drill-in (no stacked modal on top of Settings).
+  const { drill, openDrill, closeDrill } = useSettingsDrill();
+  // Edit board also drills in place of the list (no stacked modal), driven by
+  // the shell drill state so the breadcrumb + leave-guards apply.
+  const editingBoard =
+    drill?.mode === 'edit' && drill.recordId ? (boardById.get(drill.recordId) ?? null) : null;
   const [archiveFilter, setArchiveFilter] = useState<'active' | 'archived' | 'all'>('active');
   const [searchTerm, setSearchTerm] = useState('');
   const [form] = Form.useForm();
 
-  // Calculate session count per board (branch-centric model). Build the
-  // board buckets once so opening Settings is O(branches + sessions) instead
-  // of O(boards × branches).
-  const boardSessionCounts = useMemo(() => {
-    const counts = new Map<string, number>();
-
-    for (const branch of branchById.values()) {
-      if (!branch.board_id) continue;
-      counts.set(
-        branch.board_id,
-        (counts.get(branch.board_id) ?? 0) + (sessionsByBranch.get(branch.branch_id)?.length ?? 0)
-      );
+  const isCreating = drill?.mode === 'create';
+  // New boards start on the theme-aware default (no persisted background); the
+  // editor's Default mode reflects a fresh form.
+  useEffect(() => {
+    if (isCreating) {
+      form.resetFields();
     }
-
-    for (const board of boardById.values()) {
-      if (!counts.has(board.board_id)) counts.set(board.board_id, 0);
-    }
-
-    return counts;
-  }, [boardById, sessionsByBranch, branchById]);
+  }, [isCreating, form]);
+  const isCreateDirty = useDrillFormDraft(form, isCreating ? drill : null);
 
   const handleCreate = () => {
     // Validate all fields (not just 'name') so custom_context JSON rules run.
@@ -92,14 +89,14 @@ export const BoardsTable: React.FC<BoardsTableProps> = ({
       .then(() => {
         onCreate?.(extractBoardFormValues(form));
         form.resetFields();
-        setCreateModalOpen(false);
+        closeDrill();
       })
       .catch(() => {
         // Antd displays inline field errors; nothing to do here.
       });
   };
 
-  const handleEdit = (board: Board) => setEditingBoard(board);
+  const handleEdit = (board: Board) => openDrill({ mode: 'edit', recordId: board.board_id });
 
   const handleDelete = (boardId: string) => {
     onDelete?.(boardId);
@@ -125,19 +122,20 @@ export const BoardsTable: React.FC<BoardsTableProps> = ({
       ),
       onOk: () => {
         if (!client) {
-          showError('Not connected to daemon');
-          return Promise.reject(new Error('Not connected to daemon'));
+          const message = notConnectedMessage('clone the board');
+          showError(message);
+          return Promise.reject(new Error(message));
         }
 
         const boardsService = client.service('boards');
         return boardsService
           .clone({ id: board.board_id, name: newName })
           .then((clonedBoard) => {
-            showSuccess(`Board cloned: ${clonedBoard.name}`);
+            showSuccess(`Board cloned as ${clonedBoard.name}.`);
             onCreate?.(clonedBoard);
           })
           .catch((error) => {
-            showError(`Clone failed: ${error instanceof Error ? error.message : String(error)}`);
+            showError(formatActionError('clone the board', error, { idempotent: false }));
             return Promise.reject(error);
           });
       },
@@ -146,7 +144,7 @@ export const BoardsTable: React.FC<BoardsTableProps> = ({
 
   const handleExport = async (board: Board) => {
     if (!client) {
-      showError('Not connected to daemon');
+      showError(notConnectedMessage('export the board'));
       return;
     }
     try {
@@ -161,9 +159,9 @@ export const BoardsTable: React.FC<BoardsTableProps> = ({
       a.click();
       URL.revokeObjectURL(url);
 
-      showSuccess('Board exported');
+      showSuccess('Board exported.');
     } catch (error) {
-      showError(`Export failed: ${error instanceof Error ? error.message : String(error)}`);
+      showError(formatActionError('export the board', error, { idempotent: true }));
     }
   };
 
@@ -178,27 +176,40 @@ export const BoardsTable: React.FC<BoardsTableProps> = ({
   const handleImportFile = async (file: File | undefined) => {
     if (!file) return;
     if (!client) {
-      showError('Not connected to daemon');
+      showError(notConnectedMessage('import the board'));
       return;
     }
 
     const content = await file.text();
+    const isJson = file.name.endsWith('.json');
+    let blob: unknown;
+    if (isJson) {
+      try {
+        blob = JSON.parse(content);
+      } catch {
+        showError("Couldn't import the board. The file isn't valid JSON.");
+        return;
+      }
+    }
 
     try {
       const boardsService = client.service('boards');
-      const board = file.name.endsWith('.json')
-        ? await boardsService.fromBlob(JSON.parse(content))
+      const board = isJson
+        ? await boardsService.fromBlob(blob as Parameters<typeof boardsService.fromBlob>[0])
         : await boardsService.fromYaml({ yaml: content });
 
       const skippedSummary = summarizeBoardImportSkips(board.import_skipped);
       if (skippedSummary) {
-        showWarning(`Board imported: ${board.name}. ${skippedSummary}`, { duration: 8 });
+        // Persistent so the skipped list stays readable.
+        showWarning(`Imported ${board.name}, but not everything came across: ${skippedSummary}`, {
+          duration: 0,
+        });
       } else {
-        showSuccess(`Board imported: ${board.name}`);
+        showSuccess(`Board imported as ${board.name}.`);
       }
       onCreate?.(board);
     } catch (error) {
-      showError(`Import failed: ${error instanceof Error ? error.message : String(error)}`);
+      showError(formatActionError('import the board', error, { idempotent: false }));
     }
   };
 
@@ -229,6 +240,7 @@ export const BoardsTable: React.FC<BoardsTableProps> = ({
       (board) => board.board_id,
     ]);
   }, [boardById, archiveFilter, searchTerm]);
+  const boardSessionCounts = useSessionCounts(client, 'board_id');
 
   const columns = [
     {
@@ -259,7 +271,7 @@ export const BoardsTable: React.FC<BoardsTableProps> = ({
       title: 'Sessions',
       key: 'sessions',
       width: 100,
-      render: (_: unknown, board: Board) => boardSessionCounts.get(board.board_id) || 0,
+      render: (_: unknown, board: Board) => boardSessionCounts.get(board.board_id) ?? null,
     },
     {
       title: 'Actions',
@@ -268,6 +280,7 @@ export const BoardsTable: React.FC<BoardsTableProps> = ({
       render: (_: unknown, board: Board) => (
         <SettingsActionGroup>
           <ArchiveToggleButton
+            disabled={!canManageBoards}
             archived={Boolean(board.archived)}
             tooltip={board.archived ? 'Archived • Click to unarchive' : 'Archive board'}
             stopPropagation={false}
@@ -284,6 +297,7 @@ export const BoardsTable: React.FC<BoardsTableProps> = ({
               type="text"
               size="small"
               icon={<CopyOutlined />}
+              disabled={!canManageBoards}
               onClick={() => handleClone(board)}
             />
           </Tooltip>
@@ -300,19 +314,32 @@ export const BoardsTable: React.FC<BoardsTableProps> = ({
               type="text"
               size="small"
               icon={<EditOutlined />}
+              disabled={!canManageBoards}
               onClick={() => handleEdit(board)}
             />
           </Tooltip>
           <Popconfirm
+            // Anchored to the icon's right edge (the column sits at the dialog's
+            // right), and wrapped like other delete confirms, so it never runs
+            // into the viewport edge.
+            placement="topRight"
+            overlayStyle={{ maxWidth: 500 }}
             title="Delete board?"
             description={`Are you sure you want to delete "${board.name}"? Sessions will not be deleted.`}
             onConfirm={() => handleDelete(board.board_id)}
             okText="Delete"
             cancelText="Cancel"
             okButtonProps={{ danger: true }}
+            disabled={!canManageBoards}
           >
             <Tooltip title="Delete board (sessions will not be deleted)">
-              <Button type="text" size="small" icon={<DeleteOutlined />} danger />
+              <Button
+                type="text"
+                size="small"
+                icon={<DeleteOutlined />}
+                danger
+                disabled={!canManageBoards}
+              />
             </Tooltip>
           </Popconfirm>
         </SettingsActionGroup>
@@ -320,46 +347,88 @@ export const BoardsTable: React.FC<BoardsTableProps> = ({
     },
   ];
 
+  // Create board drills in place of the list (no stacked modal). Early-returned
+  // so the Content pane swaps list↔editor; the shell footer renders
+  // Create/Cancel and the breadcrumb ("Boards ›") backs out via closeDrill.
+  if (isCreating) {
+    return (
+      <DrillInFrame
+        title="Create Board"
+        saveLabel="Create"
+        dirty={isCreateDirty}
+        onSave={handleCreate}
+        onBack={() => {
+          form.resetFields();
+          closeDrill();
+        }}
+      >
+        <Form form={form} layout="vertical" preserve style={{ maxWidth: 520 }}>
+          <BoardFormFields form={form} extra={customContextField} />
+        </Form>
+      </DrillInFrame>
+    );
+  }
+
+  // Edit board drills in place of the list (BoardEditModal in embedded mode).
+  if (editingBoard) {
+    return (
+      <BoardEditModal
+        embedded
+        board={editingBoard}
+        client={client}
+        open
+        onClose={closeDrill}
+        onUpdate={onUpdate}
+        currentUser={currentUser}
+      />
+    );
+  }
+
   return (
     <div>
       <ResponsiveSettingsHeader
+        title="Boards"
         description="Create and manage boards for organizing sessions."
-        actions={(compact) => (
-          <Space wrap style={{ width: compact ? '100%' : undefined }}>
-            <Select
-              value={archiveFilter}
-              onChange={(value) => setArchiveFilter(value)}
-              style={{ width: 120 }}
-              options={[
-                { value: 'active', label: 'Active' },
-                { value: 'all', label: 'All' },
-                { value: 'archived', label: 'Archived' },
-              ]}
-            />
-            <Input
-              allowClear
-              placeholder="Search name, slug, description, or ID"
-              value={searchTerm}
-              onChange={(event) => setSearchTerm(event.target.value)}
-              style={{ width: compact ? '100%' : 300, flex: compact ? '1 1 100%' : undefined }}
-            />
-            <Button icon={<UploadOutlined />} onClick={handleImportClick}>
+        search={
+          <Input
+            allowClear
+            placeholder="Search name, slug, description, or ID"
+            value={searchTerm}
+            onChange={(event) => setSearchTerm(event.target.value)}
+          />
+        }
+        filters={
+          <Select
+            value={archiveFilter}
+            onChange={(value) => setArchiveFilter(value)}
+            style={{ width: 120 }}
+            options={[
+              { value: 'active', label: 'Active' },
+              { value: 'all', label: 'All' },
+              { value: 'archived', label: 'Archived' },
+            ]}
+          />
+        }
+        count={`${boards.length} ${boards.length === 1 ? 'board' : 'boards'}`}
+        primaryActions={
+          <>
+            <Button
+              icon={<UploadOutlined />}
+              disabled={!canManageBoards}
+              onClick={handleImportClick}
+            >
               Import Board
             </Button>
             <Button
               type="primary"
               icon={<PlusOutlined />}
-              onClick={() => {
-                // New boards start on the theme-aware default (no persisted
-                // background); the editor's Default mode reflects this.
-                form.resetFields();
-                setCreateModalOpen(true);
-              }}
+              disabled={!canManageBoards}
+              onClick={() => openDrill({ mode: 'create' })}
             >
               New Board
             </Button>
-          </Space>
-        )}
+          </>
+        }
       />
 
       <ResponsiveTable
@@ -372,32 +441,6 @@ export const BoardsTable: React.FC<BoardsTableProps> = ({
         onRow={(record) => ({
           style: record.archived ? { opacity: 0.5 } : undefined,
         })}
-      />
-
-      {/* Create Board Modal */}
-      <AdaptiveSettingsModal
-        title="Create Board"
-        open={createModalOpen}
-        width={760}
-        onOk={handleCreate}
-        onCancel={() => {
-          form.resetFields();
-          setCreateModalOpen(false);
-        }}
-        okText="Create"
-      >
-        <Form form={form} layout="vertical" preserve style={{ marginTop: 16 }}>
-          <BoardFormFields form={form} extra={customContextField} />
-        </Form>
-      </AdaptiveSettingsModal>
-
-      <BoardEditModal
-        board={editingBoard}
-        client={client}
-        open={Boolean(editingBoard)}
-        onClose={() => setEditingBoard(null)}
-        onUpdate={onUpdate}
-        currentUser={currentUser}
       />
     </div>
   );

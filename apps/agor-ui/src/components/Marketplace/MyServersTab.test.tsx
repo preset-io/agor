@@ -1,14 +1,41 @@
-import type { MCPMarketplaceOverview } from '@agor/core/types';
+import type { MCPMarketplaceOverview, MCPServerID } from '@agor/core/types';
 import type { AgorClient } from '@agor-live/client';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { message } from 'antd';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render as rtlRender,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
+import { ConfigProvider } from 'antd';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MyServersTab } from './MyServersTab';
+import { marketplaceCredentialPresentation } from './marketplacePresentation';
+import { ServerSettingsDrawer } from './ServerSettingsDrawer';
+
+const toast = vi.hoisted(() => ({
+  showSuccess: vi.fn(),
+  showError: vi.fn(),
+  showInfo: vi.fn(),
+  showWarning: vi.fn(),
+}));
+vi.mock('@/utils/message', () => ({ useThemedMessage: () => toast }));
+
+// All mounts use the same motion policy. Mixing animated mounts with one
+// motion:false mount leaves cached AntD motion styles in jsdom (no animationend).
+const render = (ui: React.ReactElement) =>
+  rtlRender(ui, {
+    wrapper: ({ children }) => (
+      <ConfigProvider theme={{ token: { motion: false } }}>{children}</ConfigProvider>
+    ),
+  });
 
 const overview: MCPMarketplaceOverview = {
   servers: [
     {
-      mcp_server_id: 'server-1',
+      mcp_server_id: 'server-1' as MCPServerID,
       name: 'github',
       display_name: 'GitHub',
       source: 'user',
@@ -24,7 +51,7 @@ const overview: MCPMarketplaceOverview = {
   attachments: [],
   credentials: [
     {
-      mcp_server_id: 'server-1',
+      mcp_server_id: 'server-1' as MCPServerID,
       server_name: 'github',
       server_display_name: 'GitHub',
       method: 'oauth',
@@ -35,20 +62,21 @@ const overview: MCPMarketplaceOverview = {
 };
 
 function client(policy = 'allow_private_only', canConfigure = true) {
-  const create = vi.fn(async (data?: Record<string, unknown>) =>
-    data && typeof data.tool_name === 'string'
-      ? {
-          mcp_server_id: data.mcp_server_id,
-          tool_name: data.tool_name,
-          permission: data.enabled ? 'default' : 'deny',
-        }
-      : {
-          success: true,
-          tools: [
-            { name: 'issues.create', description: 'Create an issue' },
-            { name: 'issues.read', description: 'Read an issue' },
-          ],
-        }
+  const create = vi.fn(
+    async (data?: Record<string, unknown>): Promise<unknown> =>
+      data && typeof data.tool_name === 'string'
+        ? {
+            mcp_server_id: data.mcp_server_id,
+            tool_name: data.tool_name,
+            permission: data.enabled ? 'default' : 'deny',
+          }
+        : {
+            success: true,
+            tools: [
+              { name: 'issues.create', description: 'Create an issue' },
+              { name: 'issues.read', description: 'Read an issue' },
+            ],
+          }
   );
   const get = vi.fn(async (mcpServerId: string) => ({
     mcp_server_id: mcpServerId,
@@ -74,24 +102,26 @@ function client(policy = 'allow_private_only', canConfigure = true) {
 
 function renderTab(
   value: MCPMarketplaceOverview = overview,
-  options: { policy?: string; canConfigure?: boolean } = {}
+  options: { policy?: string; canConfigure?: boolean; role?: string } = {}
 ) {
   const mocked = client(options.policy, options.canConfigure);
   const refresh = vi.fn(async () => undefined);
+  const onEditServer = vi.fn();
   render(
     <MyServersTab
       client={mocked.value}
       connected
       connecting={false}
       authGeneration={1}
-      currentUser={{ user_id: 'alice', role: 'member' } as never}
+      currentUser={{ user_id: 'alice', role: options.role ?? 'member' } as never}
       overview={value}
       loading={false}
       error={null}
       refresh={refresh}
+      onEditServer={onEditServer}
     />
   );
-  return { ...mocked, refresh };
+  return { ...mocked, refresh, onEditServer };
 }
 
 function settingsAction(serverId: string): HTMLButtonElement {
@@ -106,13 +136,15 @@ async function confirmServerRemoval(title: string): Promise<void> {
   const remove = await screen.findByLabelText(`Remove ${title} server`);
   // The drawer renders before the asynchronous member-policy request settles.
   await waitFor(() => expect(remove).toBeEnabled());
-  fireEvent.click(remove);
-  const prompt = await screen.findByText(`Remove ${title}?`);
+  await act(async () => {
+    fireEvent.click(remove);
+  });
+  const prompt = await screen.findByText(`Delete ${title}?`);
   let confirm: HTMLButtonElement | undefined;
   await waitFor(() => {
     const popover = prompt.closest('.ant-popover');
     confirm = Array.from(popover?.querySelectorAll<HTMLButtonElement>('button') ?? []).find(
-      (button) => button.textContent?.trim() === 'Remove'
+      (button) => /^Delete(?: and detach)?$/.test(button.textContent?.trim() ?? '')
     );
     expect(confirm).toBeDefined();
   });
@@ -121,7 +153,125 @@ async function confirmServerRemoval(title: string): Promise<void> {
 }
 
 describe('Marketplace server inventory and settings', () => {
-  afterEach(() => vi.restoreAllMocks());
+  beforeEach(() => {
+    for (const show of Object.values(toast)) show.mockClear();
+  });
+  it('warns with the attachment count, cancels without writes, and sends explicit confirmed deletion', async () => {
+    const value = { ...overview, servers: [{ ...overview.servers[0], session_count: 2 }] };
+    const { create, service } = renderTab(value);
+    fireEvent.click(screen.getByRole('button', { name: 'Settings for GitHub' }));
+    const remove = await screen.findByRole('button', { name: 'Remove GitHub server' });
+    await waitFor(() => expect(remove).toBeEnabled());
+    await act(async () => {
+      fireEvent.click(remove);
+    });
+    await waitFor(() =>
+      expect(screen.getByText(/2 sessions are attached to this server/)).toBeVisible()
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(create).not.toHaveBeenCalled();
+    await confirmServerRemoval('GitHub');
+    await waitFor(() => expect(service).toHaveBeenCalledWith('mcp-marketplace/remove-unattached'));
+    expect(create).toHaveBeenCalledWith({
+      mcp_server_id: 'server-1' as MCPServerID,
+      detach: true,
+      expected_session_count: 2,
+    });
+  });
+
+  it('names the failed removal and refreshes the confirmed count', async () => {
+    const { create, refresh } = renderTab();
+    create.mockRejectedValueOnce(
+      new Error('Session attachments changed. Review the current count and confirm deletion again.')
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Settings for GitHub' }));
+    await confirmServerRemoval('GitHub');
+    await waitFor(() =>
+      expect(toast.showError).toHaveBeenCalledWith(
+        "Couldn't remove the server. (Session attachments changed. Review the current count and confirm deletion again.)"
+      )
+    );
+    await waitFor(() => expect(refresh).toHaveBeenCalled());
+  });
+
+  it('names a failed OAuth disconnect', async () => {
+    const { create } = renderTab();
+    create.mockResolvedValueOnce({ success: false, error: 'Token revocation was refused' });
+    fireEvent.click(settingsAction('server-1'));
+    fireEvent.click(await screen.findByLabelText('Disconnect GitHub OAuth connection'));
+    const prompt = await screen.findByText('Disconnect GitHub?');
+    const confirm = Array.from(
+      prompt.closest('.ant-popover')?.querySelectorAll<HTMLButtonElement>('button') ?? []
+    ).find((button) => button.textContent?.trim() === 'Disconnect');
+    if (!confirm) throw new Error('OAuth disconnect confirmation not found');
+    fireEvent.click(confirm);
+    await waitFor(() =>
+      expect(toast.showError).toHaveBeenCalledWith(
+        "Couldn't remove the sign-in. (Token revocation was refused)"
+      )
+    );
+  });
+
+  it('offers Delete without detachment wording for a server with no attachments', async () => {
+    renderTab();
+    fireEvent.click(screen.getByRole('button', { name: 'Settings for GitHub' }));
+    const remove = await screen.findByRole('button', { name: 'Remove GitHub server' });
+    await waitFor(() => expect(remove).toBeEnabled());
+    await act(async () => {
+      fireEvent.click(remove);
+    });
+    const confirm = await screen.findByRole('button', { name: 'Delete' });
+    await waitFor(() => expect(confirm).toBeVisible());
+    expect(screen.getByText(/Delete this server and its saved connection/)).toBeVisible();
+    expect(screen.queryByText(/0 sessions are attached/)).not.toBeInTheDocument();
+  });
+
+  it('dismisses an open deletion confirmation when its attachment count changes', async () => {
+    const onRemove = vi.fn();
+    const props = {
+      server: { ...overview.servers[0], session_count: 2 },
+      connection: marketplaceCredentialPresentation(undefined),
+      attachments: [],
+      cursorAttached: false,
+      canRefresh: true,
+      canChangeTools: true,
+      canReconnect: true,
+      canRemove: true,
+      busy: new Set<string>(),
+      onClose: vi.fn(),
+      onAfterOpenChange: vi.fn(),
+      onRefreshTools: vi.fn(),
+      onToggleTool: vi.fn(),
+      onRemove,
+    };
+    const view = render(<ServerSettingsDrawer {...props} />);
+    const trigger = await screen.findByRole('button', { name: 'Remove GitHub server' });
+    await waitFor(() => expect(trigger).toBeVisible());
+    await act(async () => {
+      fireEvent.click(trigger);
+    });
+    const confirm = await screen.findByRole('button', { name: 'Delete and detach' });
+    // Poll the mounted node, not the whole drawer's accessible tree: repeated
+    // role/style walks can starve rc-trigger's prepare frames under CPU load.
+    await waitFor(() => expect(confirm).toBeVisible());
+    view.rerender(
+      <ServerSettingsDrawer {...props} server={{ ...props.server, session_count: 3 }} />
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Delete and detach' })).not.toBeInTheDocument()
+    );
+    expect(onRemove).not.toHaveBeenCalled();
+    expect(screen.getByRole('status')).toHaveTextContent('Attachment count changed');
+    expect(trigger).toHaveFocus();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove GitHub server' }));
+    await waitFor(() => expect(screen.getByText(/3 sessions are attached/)).toBeVisible());
+    fireEvent.click(screen.getByRole('button', { name: 'Delete and detach' }));
+    expect(onRemove).toHaveBeenCalledWith({ ...props.server, session_count: 3 });
+  });
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
 
   it('renders a production empty state with a catalog route action', () => {
     const browse = vi.fn();
@@ -203,6 +353,8 @@ describe('Marketplace server inventory and settings', () => {
   it('opens the existing secure credential editor even with no session attachments', async () => {
     const value: MCPMarketplaceOverview = {
       ...overview,
+      // A Catalog install: custom servers reach the same editor via Edit configuration.
+      servers: [{ ...overview.servers[0], source: 'catalog' }],
       credentials: [
         {
           ...overview.credentials[0],
@@ -211,7 +363,7 @@ describe('Marketplace server inventory and settings', () => {
         },
       ],
     };
-    const { service, get } = renderTab(value);
+    const { service, get, onEditServer } = renderTab(value);
     fireEvent.click(screen.getByRole('button', { name: 'Settings for GitHub' }));
     const drawer = await screen.findByRole('dialog');
     expect(within(drawer).getByText('No sessions are attached.')).toBeVisible();
@@ -219,7 +371,89 @@ describe('Marketplace server inventory and settings', () => {
 
     await waitFor(() => expect(service).toHaveBeenCalledWith('mcp-servers'));
     expect(get).toHaveBeenCalledWith('server-1');
-    expect(await screen.findByText('Edit MCP Server')).toBeInTheDocument();
+    // The host's in-place editor gets the full server, not a modal over the Catalog.
+    await waitFor(() =>
+      expect(onEditServer).toHaveBeenCalledWith(
+        expect.objectContaining({ mcp_server_id: 'server-1' }),
+        'credential'
+      )
+    );
+  });
+
+  it('opens the host editor from Edit configuration for a custom server', async () => {
+    const { get, onEditServer } = renderTab();
+    expect(screen.getByText('Private')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Settings for GitHub' }));
+    const edit = await screen.findByRole('button', { name: 'Edit GitHub configuration' });
+    await waitFor(() => expect(edit).toBeEnabled());
+    fireEvent.click(edit);
+    await waitFor(() => expect(get).toHaveBeenCalledWith('server-1'));
+    await waitFor(() =>
+      expect(onEditServer).toHaveBeenCalledWith(
+        expect.objectContaining({ mcp_server_id: 'server-1' }),
+        'configuration'
+      )
+    );
+  });
+
+  it('offers one editor entry point for a custom server with a stored credential', async () => {
+    renderTab({
+      ...overview,
+      credentials: [{ ...overview.credentials[0], method: 'bearer', status: 'configured' }],
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Settings for GitHub' }));
+    await screen.findByRole('button', { name: 'Edit GitHub configuration' });
+    expect(
+      screen.queryByRole('button', { name: 'Edit GitHub credential' })
+    ).not.toBeInTheDocument();
+  });
+
+  it('links each session attachment to its session', async () => {
+    const onOpenSession = vi.fn();
+    const mocked = client();
+    render(
+      <MyServersTab
+        client={mocked.value}
+        connected
+        connecting={false}
+        authGeneration={1}
+        currentUser={{ user_id: 'alice', role: 'member' } as never}
+        overview={{
+          ...overview,
+          servers: [{ ...overview.servers[0], session_count: 1 }],
+          attachments: [
+            {
+              session_id: 'session-1',
+              mcp_server_id: 'server-1',
+              enabled: true,
+              session_title: 'Fix the build',
+            } as unknown as MCPMarketplaceOverview['attachments'][number],
+          ],
+        }}
+        loading={false}
+        error={null}
+        refresh={vi.fn(async () => undefined)}
+        onOpenSession={onOpenSession}
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Settings for GitHub' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Open session Fix the build' }));
+    expect(onOpenSession).toHaveBeenCalledWith('session-1');
+  });
+
+  it('does not offer Edit configuration for a Catalog install', async () => {
+    renderTab({ ...overview, servers: [{ ...overview.servers[0], source: 'catalog' }] });
+    fireEvent.click(screen.getByRole('button', { name: 'Settings for GitHub' }));
+    await screen.findByRole('button', { name: 'Refresh tools' });
+    expect(
+      screen.queryByRole('button', { name: 'Edit GitHub configuration' })
+    ).not.toBeInTheDocument();
+  });
+
+  it('disables Edit configuration without edit permission', async () => {
+    renderTab(overview, { policy: 'use_existing_only', canConfigure: false });
+    fireEvent.click(screen.getByRole('button', { name: 'Settings for GitHub' }));
+    expect(await screen.findByRole('button', { name: 'Edit GitHub configuration' })).toBeDisabled();
   });
 
   it('gives each settings action a contextual accessible name', async () => {
@@ -229,7 +463,7 @@ describe('Marketplace server inventory and settings', () => {
         overview.servers[0],
         {
           ...overview.servers[0],
-          mcp_server_id: 'server-2',
+          mcp_server_id: 'server-2' as MCPServerID,
           name: 'linear',
           display_name: 'Linear',
         },
@@ -245,7 +479,9 @@ describe('Marketplace server inventory and settings', () => {
     renderTab();
     const trigger = screen.getByRole('button', { name: 'Settings for GitHub' });
     trigger.focus();
-    fireEvent.click(trigger);
+    await act(async () => {
+      fireEvent.click(trigger);
+    });
     await screen.findByRole('dialog');
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     await waitFor(() => expect(trigger).toHaveFocus());
@@ -307,7 +543,7 @@ describe('Marketplace server inventory and settings', () => {
       const mocked = client();
       const linear = {
         ...overview.servers[0],
-        mcp_server_id: 'server-2',
+        mcp_server_id: 'server-2' as MCPServerID,
         name: 'linear',
         display_name: 'Linear',
       };
@@ -318,7 +554,7 @@ describe('Marketplace server inventory and settings', () => {
           ...overview.credentials,
           {
             ...overview.credentials[0],
-            mcp_server_id: 'server-2',
+            mcp_server_id: 'server-2' as MCPServerID,
             server_name: 'linear',
             server_display_name: 'Linear',
           },
@@ -375,7 +611,7 @@ describe('Marketplace server inventory and settings', () => {
       attachments: [
         {
           session_id: 'session-1',
-          mcp_server_id: 'server-1',
+          mcp_server_id: 'server-1' as MCPServerID,
           enabled: false,
           added_at: new Date(0).toISOString(),
           session_title: 'Triage bugs',
@@ -406,7 +642,7 @@ describe('Marketplace server inventory and settings', () => {
     expect(drawer).not.toHaveTextContent('••••1234');
     fireEvent.click(within(drawer).getByRole('button', { name: 'Reconnect GitHub account' }));
     await waitFor(() => expect(service).toHaveBeenCalledWith('mcp-servers/oauth-start'));
-    expect(within(drawer).getByRole('button', { name: 'Remove GitHub server' })).toBeDisabled();
+    expect(within(drawer).getByRole('button', { name: 'Remove GitHub server' })).toBeEnabled();
   });
 
   it('renders one deterministic drawer switch for a duplicate legacy tool identity', async () => {
@@ -435,7 +671,7 @@ describe('Marketplace server inventory and settings', () => {
 
   it('updates one tool locally without remounting, losing focus, or reloading the overview', async () => {
     // Keep static AntD notifications out of jsdom teardown; tool updates stay local.
-    const success = vi.spyOn(message, 'success').mockImplementation(() => undefined as never);
+    const success = toast.showSuccess;
     const { service, create, refresh } = renderTab();
     fireEvent.click(screen.getByRole('button', { name: 'Settings for GitHub' }));
     const drawer = await screen.findByRole('dialog');
@@ -447,12 +683,12 @@ describe('Marketplace server inventory and settings', () => {
     const optimistic = await screen.findByRole('switch', { name: 'GitHub: issues.create off' });
     expect(optimistic).toBe(control);
     expect(optimistic).not.toBeDisabled();
-    await waitFor(() => expect(success).toHaveBeenCalledWith('issues.create is off'));
+    await waitFor(() => expect(success).toHaveBeenCalledWith('issues.create is off.'));
     expect(screen.getByRole('dialog')).toBe(drawer);
 
     await waitFor(() => expect(service).toHaveBeenCalledWith('mcp-marketplace/tool-permission'));
     expect(create).toHaveBeenCalledWith({
-      mcp_server_id: 'server-1',
+      mcp_server_id: 'server-1' as MCPServerID,
       tool_name: 'issues.create',
       enabled: false,
     });
@@ -461,7 +697,7 @@ describe('Marketplace server inventory and settings', () => {
   });
 
   it('rolls back a failed optimistic tool change without remounting the drawer or switch', async () => {
-    const error = vi.spyOn(message, 'error').mockImplementation(() => undefined as never);
+    const error = toast.showError;
     const mocked = renderTab();
     mocked.create.mockRejectedValueOnce(new Error('Permission write failed'));
     fireEvent.click(screen.getByRole('button', { name: 'Settings for GitHub' }));
@@ -472,7 +708,11 @@ describe('Marketplace server inventory and settings', () => {
     fireEvent.click(control);
     expect(await screen.findByRole('switch', { name: 'GitHub: issues.create off' })).toBe(control);
 
-    await waitFor(() => expect(error).toHaveBeenCalledWith('Permission write failed'));
+    await waitFor(() =>
+      expect(error).toHaveBeenCalledWith(
+        "Couldn't change the tool's permission. (Permission write failed)"
+      )
+    );
     const rolledBack = screen.getByRole('switch', { name: 'GitHub: issues.create on' });
     expect(rolledBack).toBe(control);
     expect(rolledBack).not.toBeDisabled();
@@ -524,7 +764,7 @@ describe('Marketplace server inventory and settings', () => {
     expect(screen.getByRole('dialog')).toBe(drawer);
 
     resolveMutation({
-      mcp_server_id: 'server-1',
+      mcp_server_id: 'server-1' as MCPServerID,
       tool_name: 'issues.create',
       permission: 'deny',
     });
@@ -532,7 +772,7 @@ describe('Marketplace server inventory and settings', () => {
   });
 
   it('keeps multiple tool switches focusable while serializing permission writes with feedback', async () => {
-    const info = vi.spyOn(message, 'info').mockImplementation(() => undefined as never);
+    const info = toast.showInfo;
     let resolveMutation!: (value: unknown) => void;
     const mutation = new Promise((resolve) => {
       resolveMutation = resolve;
@@ -585,7 +825,7 @@ describe('Marketplace server inventory and settings', () => {
     );
 
     resolveMutation({
-      mcp_server_id: 'server-1',
+      mcp_server_id: 'server-1' as MCPServerID,
       tool_name: 'issues.create',
       permission: 'deny',
     });
@@ -595,7 +835,7 @@ describe('Marketplace server inventory and settings', () => {
   });
 
   it('does not start a tool toggle while automatic discovery is in flight', async () => {
-    const info = vi.spyOn(message, 'info').mockImplementation(() => undefined as never);
+    const info = toast.showInfo;
     const discovery = new Promise(() => undefined);
     const value: MCPMarketplaceOverview = {
       ...overview,
@@ -620,7 +860,7 @@ describe('Marketplace server inventory and settings', () => {
     fireEvent.click(control);
     fireEvent.click(within(drawer).getByRole('button', { name: 'Refresh tools' }));
     expect(mocked.create).toHaveBeenCalledTimes(1);
-    expect(info).toHaveBeenCalledWith('Wait for tool discovery to finish before changing a tool');
+    expect(info).toHaveBeenCalledWith('Wait for tool discovery to finish before changing a tool.');
     expect(within(drawer).getByRole('switch', { name: 'GitHub: issues.create on' })).toBe(control);
     expect(control).toHaveFocus();
     expect(within(drawer).getByRole('button', { name: 'Refresh tools' })).toHaveClass(
@@ -712,7 +952,8 @@ describe('Marketplace server inventory and settings', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Settings for GitHub' }));
     const drawer = await screen.findByRole('dialog');
-    expect(await within(drawer).findByText('Could not discover tools')).toBeVisible();
+    expect(await within(drawer).findByText("Couldn't refresh tools.")).toBeVisible();
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Details' }));
     expect(within(drawer).getByText('Provider is unavailable')).toBeVisible();
     expect(within(drawer).getByText('issues.create')).toBeVisible();
     expect(mocked.create).toHaveBeenCalledOnce();
@@ -721,7 +962,7 @@ describe('Marketplace server inventory and settings', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: 'Settings for GitHub' }));
     const reopened = await screen.findByRole('dialog');
-    expect(within(reopened).queryByText('Could not discover tools')).not.toBeInTheDocument();
+    expect(within(reopened).queryByText("Couldn't refresh tools.")).not.toBeInTheDocument();
     expect(within(reopened).queryByText('Provider is unavailable')).not.toBeInTheDocument();
   });
 
@@ -828,9 +1069,9 @@ describe('Marketplace server inventory and settings', () => {
     expect(screen.getByRole('dialog')).toBe(drawer);
   });
 
-  it('surfaces tool discovery failures without claiming success', async () => {
-    const error = vi.spyOn(message, 'error').mockImplementation(() => undefined as never);
-    const success = vi.spyOn(message, 'success').mockImplementation(() => undefined as never);
+  it('shows a manual tool refresh failure inline with Try again, not as a toast', async () => {
+    const error = toast.showError;
+    const success = toast.showSuccess;
     const mocked = client();
     mocked.create.mockResolvedValue({ success: false, error: 'Provider is unavailable' });
     const refresh = vi.fn(async () => undefined);
@@ -852,9 +1093,12 @@ describe('Marketplace server inventory and settings', () => {
     await waitFor(() => expect(refreshTools).toBeEnabled());
     fireEvent.click(refreshTools);
 
-    await waitFor(() => expect(error).toHaveBeenCalledWith('Provider is unavailable'));
+    expect(await screen.findByText("Couldn't refresh tools.")).toBeVisible();
+    expect(error).not.toHaveBeenCalled();
     expect(success).not.toHaveBeenCalled();
     expect(refresh).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(mocked.create).toHaveBeenCalledTimes(2));
   });
 
   it('fails closed when member policy permits reuse but not configuration', async () => {
@@ -865,6 +1109,69 @@ describe('Marketplace server inventory and settings', () => {
     expect(screen.getByRole('button', { name: 'Remove GitHub server' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Refresh tools' })).toBeEnabled();
   });
+
+  const sharedOverview: MCPMarketplaceOverview = {
+    ...overview,
+    servers: [{ ...overview.servers[0], shared: true }],
+  };
+
+  it('tags a Shared server and lets a member manage it under allow_crud', async () => {
+    renderTab(sharedOverview, { policy: 'allow_crud' });
+    expect(screen.getByText('Shared')).toBeInTheDocument();
+    expect(screen.queryByText('Private')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Settings for GitHub' }));
+    const remove = await screen.findByRole('button', { name: 'Remove GitHub server' });
+    await waitFor(() => expect(remove).toBeEnabled());
+    expect(screen.getByRole('switch', { name: 'GitHub: issues.create on' })).toBeEnabled();
+  });
+
+  it('does not treat a Shared server as the member own under allow_private_only', async () => {
+    renderTab(sharedOverview, { policy: 'allow_private_only' });
+    fireEvent.click(screen.getByRole('button', { name: 'Settings for GitHub' }));
+    const tool = await screen.findByRole('switch', { name: 'GitHub: issues.create on' });
+    await waitFor(() => expect(tool).toBeDisabled());
+    expect(screen.getByRole('button', { name: 'Remove GitHub server' })).toBeDisabled();
+    // Discovery on a Shared row stays admin-only, as for any server the member does not own.
+    expect(screen.getByRole('button', { name: 'Refresh tools' })).toBeDisabled();
+  });
+
+  it.each([
+    { role: 'member', oauthMode: 'shared', allowed: false },
+    { role: 'admin', oauthMode: 'shared', allowed: true },
+    { role: 'member', oauthMode: 'per_user', allowed: true },
+  ] as const)(
+    'gates a Shared server $oauthMode OAuth grant for a $role under allow_crud',
+    async ({ role, oauthMode, allowed }) => {
+      renderTab(
+        {
+          ...sharedOverview,
+          credentials: [
+            {
+              ...overview.credentials[0],
+              oauth_mode: oauthMode,
+              status: 'attention',
+              detail_status: 'reauthentication_required',
+            },
+          ],
+        },
+        { policy: 'allow_crud', role }
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Settings for GitHub' }));
+      // Configuration authority lands first; the grant actions follow the grant mode.
+      const remove = await screen.findByRole('button', { name: 'Remove GitHub server' });
+      await waitFor(() => expect(remove).toBeEnabled());
+      const reconnect = screen.getByRole('button', { name: 'Reconnect GitHub account' });
+      const disconnect = screen.getByLabelText('Disconnect GitHub OAuth connection');
+      if (allowed) {
+        expect(reconnect).toBeEnabled();
+        expect(disconnect).toBeEnabled();
+      } else {
+        expect(reconnect).toBeDisabled();
+        expect(disconnect).toBeDisabled();
+        expect(screen.getByRole('switch', { name: 'GitHub: issues.create on' })).toBeEnabled();
+      }
+    }
+  );
 
   it('keeps transport authority narrow for member-owned stdio servers', async () => {
     renderTab({
@@ -894,7 +1201,9 @@ describe('Marketplace server inventory and settings', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Settings for GitHub' }));
     const remove = await screen.findByRole('button', { name: 'Remove GitHub server' });
     await waitFor(() => expect(remove).toBeEnabled());
-    fireEvent.click(remove);
+    await act(async () => {
+      fireEvent.click(remove);
+    });
     await waitFor(() => expect(remove).toHaveClass('ant-popover-open'));
 
     view.rerender(

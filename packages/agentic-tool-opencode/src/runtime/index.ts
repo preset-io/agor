@@ -22,13 +22,28 @@ export {
   verifyOpenCodeAuthFileBoundary,
 } from './managed-server.js';
 export {
+  assertOpenCodeCheckpointRuntime,
+  discardOpenCodeScratch,
+  OPENCODE_CHECKPOINT_ROOT_ENV,
+  OPENCODE_SCRATCH_ROOT_ENV,
+  OpenCodeNativeStateError,
+  type OpenCodeNativeStateLayout,
+  prepareOpenCodeScratch,
+  removeOpenCodeCheckpoints,
+  resolveOpenCodeNativeStateLayout,
+  restoreOpenCodeCheckpoint,
+  sealOpenCodeCheckpoint,
+} from './native-state.js';
+export {
   type OpenCodeCanUseToolCallback,
   OpenCodeInteractionTimeoutError,
   type OpenCodeInvocationConfig,
-  OpenCodePermissionRejectedError,
+  type OpenCodePartialMessage,
+  type OpenCodePermissionRejection,
   type OpenCodeStreamingCallbacks,
   OpenCodeTool,
   type OpenCodeToolDependencies,
   type OpenCodeTurnResult,
+  openCodePartialMessage,
   type RunOpenCodeTurnInput,
 } from './opencode-tool.js';

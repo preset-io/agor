@@ -2,14 +2,28 @@
  * Custom React Flow node components for board objects (text labels, zones, etc.)
  */
 
+import type { ZoneLayout } from '@agor/core/types';
+import {
+  isAutoZoneLayout,
+  ZONE_GRID_MIN_COLUMN_WIDTH,
+  ZONE_GRID_PADDING,
+  ZONE_MIN_HEIGHT,
+  ZONE_MIN_WIDTH,
+  zoneLayoutOf,
+} from '@agor/core/utils/zone-layout';
 import type { BoardComment, BoardObject, User } from '@agor-live/client';
 import {
+  AppstoreOutlined,
   BgColorsOutlined,
+  BorderOutlined,
   CaretDownOutlined,
   CaretUpOutlined,
+  ColumnHeightOutlined,
+  ColumnWidthOutlined,
   CommentOutlined,
   DeleteOutlined,
   EditOutlined,
+  LayoutOutlined,
   LockOutlined,
   MoreOutlined,
   SettingOutlined,
@@ -17,14 +31,29 @@ import {
   VerticalAlignBottomOutlined,
   VerticalAlignTopOutlined,
 } from '@ant-design/icons';
-import { Button, ColorPicker, Dropdown, Flex, Popover, Space, Typography, theme } from 'antd';
+import {
+  Alert,
+  Button,
+  ColorPicker,
+  Dropdown,
+  Flex,
+  type MenuProps,
+  Popover,
+  Space,
+  Typography,
+  theme,
+} from 'antd';
 import type { Color } from 'antd/es/color-picker';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { NodeResizer, useViewport } from 'reactflow';
-import { useMutationGate } from '../../../contexts/ConnectionContext';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { NodeResizer, NodeToolbar, Position, useViewport } from 'reactflow';
+import { useConnectionState, useMutationGate } from '../../../contexts/ConnectionContext';
+import type { BoardWriteResult } from '../../../hooks/useBoardMutationGuard';
+import { type BoardWriteTicket, hasBoardWriteTicketEnded } from '../../../store/boardMutationGuard';
+import { VISUALLY_HIDDEN_STYLE } from '../../../utils/accessibility';
 import { getContrastingTextColor } from '../../../utils/theme';
 import { getUserInitials } from '../../UserIdentityAvatar';
 import { DeleteZoneModal } from './DeleteZoneModal';
+import { STALE_DRAFT_TITLE, useCopyDraft } from './staleDraft';
 import { ZoneConfigModal } from './ZoneConfigModal';
 import type { LayerOp } from './zOrder';
 import { toTranslucentZoneFill, ZONE_CONTENT_OPACITY } from './zoneAppearance';
@@ -48,7 +77,7 @@ const getColorPalette = (token: ReturnType<typeof theme.useToken>['token']) => [
 ];
 
 type ZoneBoardObject = Extract<BoardObject, { type: 'zone' }>;
-type BoardObjectUpdateResult = boolean | undefined | Promise<boolean | undefined>;
+type BoardObjectUpdateResult = BoardWriteResult | undefined | Promise<BoardWriteResult | undefined>;
 
 /**
  * ZoneNode - Resizable rectangle for organizing sessions visually
@@ -56,13 +85,41 @@ type BoardObjectUpdateResult = boolean | undefined | Promise<boolean | undefined
 interface ZoneNodeData extends Omit<ZoneBoardObject, 'type'> {
   objectId: string;
   pinnedItemCount?: number;
-  onUpdate?: (objectId: string, objectData: BoardObject) => BoardObjectUpdateResult;
-  onDelete?: (objectId: string, deleteAssociatedSessions: boolean) => void;
+  /**
+   * `ticket`: captured when the edit began (an immediate action captures it
+   * as it runs). `null` — nothing could be captured — is refused.
+   */
+  onUpdate?: (
+    objectId: string,
+    objectData: BoardObject,
+    ticket: BoardWriteTicket | null
+  ) => BoardObjectUpdateResult;
+  onDelete?: (
+    objectId: string,
+    deleteAssociatedSessions: boolean,
+    ticket: BoardWriteTicket | null
+  ) => void;
   onReorder?: (objectId: string, op: LayerOp) => void;
+  /**
+   * Capture the board write ticket when an edit begins (label editor, config
+   * or delete dialog): a write from before a board reload is then dropped.
+   */
+  beginBoardWrite?: () => BoardWriteTicket | null;
+  /**
+   * The node unmounted with an unsaved label or settings draft (its zone was
+   * deleted, e.g. by a reload): the canvas shows the draft to copy or discard.
+   */
+  onDraftLost?: (draft: { objectId: string; zoneName: string; text: string }) => void;
   /** Effective board.edit capability. Omitted only by isolated tests/fixtures. */
   canEdit?: boolean;
   /** Number of other zones whose rectangles intersect this zone. */
   overlappingZoneCount?: number;
+  /** Switch between free, row, column and grid under the ticket captured when chosen. */
+  onLayoutChange?: (
+    objectId: string,
+    layout: ZoneLayout,
+    ticket: BoardWriteTicket | null
+  ) => Promise<boolean>;
   /** Whether each relative layer operation would change persisted order. */
   layerAvailability?: Record<LayerOp, boolean>;
 }
@@ -94,6 +151,36 @@ const saveRecentColor = (color: string) => {
   }
 };
 
+/** Narrowest an arranged zone resizes to: one minimum-width column plus padding. */
+const ARRANGED_ZONE_MIN_WIDTH = ZONE_GRID_MIN_COLUMN_WIDTH + 2 * ZONE_GRID_PADDING;
+
+const ZONE_LAYOUT_OPTIONS: Array<{
+  layout: ZoneLayout;
+  label: string;
+  description: string;
+  icon: React.ReactNode;
+}> = [
+  { layout: 'free', label: 'Free', description: 'Place cards anywhere', icon: <BorderOutlined /> },
+  {
+    layout: 'row',
+    label: 'Row',
+    description: 'Arrange cards side by side',
+    icon: <ColumnWidthOutlined />,
+  },
+  {
+    layout: 'column',
+    label: 'Column',
+    description: 'Arrange cards in one column',
+    icon: <ColumnHeightOutlined />,
+  },
+  {
+    layout: 'grid',
+    label: 'Grid',
+    description: 'Arrange cards in rows and columns',
+    icon: <AppstoreOutlined />,
+  },
+];
+
 const ZoneNodeComponent = ({ data, selected }: { data: ZoneNodeData; selected?: boolean }) => {
   const { token } = theme.useToken();
   const { zoom } = useViewport();
@@ -101,6 +188,44 @@ const ZoneNodeComponent = ({ data, selected }: { data: ZoneNodeData; selected?: 
   const [label, setLabel] = useState(data.label);
   const [configModalOpen, setConfigModalOpen] = useState(false);
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  // The write ticket of the edit in progress (label, config or delete dialog).
+  // A node without a ticket source gets none, so its writes are refused:
+  // never a fresh capture when the delayed write is finally confirmed.
+  const [editTicket, setEditTicket] = useState<BoardWriteTicket | null>(null);
+  const captureTicket = () => data.beginBoardWrite?.() ?? null;
+  // An open dialog keeps its ticket: opening either dialog again while one
+  // is open is ignored (as an open label editor ignores re-open clicks).
+  const zoneDialogOpen = configModalOpen || deleteModalOpen;
+  const beginEdit = () => {
+    const ticket = captureTicket();
+    setEditTicket(ticket);
+    return ticket;
+  };
+  // A label save refused because the board reloaded: the draft stays in the
+  // editor to copy or discard. Its ticket never saves again, and the open
+  // editor ignores re-open clicks, so only reopening after Discard edits.
+  const [labelStale, setLabelStale] = useState(false);
+  const labelDraftHeldRef = useRef(false);
+  labelDraftHeldRef.current = isEditingLabel || labelStale;
+  const copyDraft = useCopyDraft();
+  // The open settings dialog's draft, as text (see ZoneConfigModal).
+  const configDraftReaderRef = useRef<(() => string | null) | null>(null);
+  // An unmount with an unsaved draft hands it to the canvas. This cleanup
+  // runs before the dialog's, so its draft reader is still set.
+  const unmountDraftRef = useRef<() => void>(() => {});
+  unmountDraftRef.current = () => {
+    const drafts = [
+      isEditingLabel && label !== data.label ? `Label: ${label}` : null,
+      configDraftReaderRef.current?.() ?? null,
+    ].filter((draft): draft is string => draft !== null);
+    if (drafts.length === 0) return;
+    data.onDraftLost?.({
+      objectId: data.objectId,
+      zoneName: data.label,
+      text: drafts.join('\n\n'),
+    });
+  };
+  useLayoutEffect(() => () => unmountDraftRef.current(), []);
   const [recentColors, setRecentColors] = useState<string[]>(getRecentColors());
   const labelInputRef = useRef<HTMLInputElement>(null);
   const colors = getColorPalette(token);
@@ -109,14 +234,16 @@ const ZoneNodeComponent = ({ data, selected }: { data: ZoneNodeData; selected?: 
   // mutation. Production callers always provide canEdit; omission keeps old
   // isolated fixtures backwards compatible.
   const mutationGate = useMutationGate();
+  const { authGeneration } = useConnectionState();
   const mutationDisabled = !mutationGate.canMutate || data.canEdit === false;
 
-  // Inverse scale to keep toolbar at constant size regardless of zoom
+  // Inverse scale to keep the label at constant size regardless of zoom
   const scale = 1 / zoom;
 
-  // Sync label state when data.label changes (from WebSocket or modal updates)
+  // Sync label state when data.label changes (from WebSocket or modal
+  // updates), except over a draft that is being edited or was refused.
   useEffect(() => {
-    setLabel(data.label);
+    if (!labelDraftHeldRef.current) setLabel(data.label);
   }, [data.label]);
 
   // Auto-focus input when entering edit mode
@@ -143,6 +270,8 @@ const ZoneNodeComponent = ({ data, selected }: { data: ZoneNodeData; selected?: 
       fontSize: data.fontSize,
       zIndex: data.zIndex,
       trigger: data.trigger,
+      layout: data.layout,
+      order: data.order,
     }),
     [
       data.x,
@@ -158,6 +287,8 @@ const ZoneNodeComponent = ({ data, selected }: { data: ZoneNodeData; selected?: 
       data.fontSize,
       data.zIndex,
       data.trigger,
+      data.layout,
+      data.order,
     ]
   );
 
@@ -167,20 +298,40 @@ const ZoneNodeComponent = ({ data, selected }: { data: ZoneNodeData; selected?: 
     ...overrides,
   });
 
+  const saveLabel = async (ticket: BoardWriteTicket | null) => {
+    if (!data.onUpdate) return;
+    const result = await data.onUpdate(data.objectId, createObjectData({ label }), ticket);
+    if (result === 'stale') {
+      setLabelStale(true);
+      setIsEditingLabel(true);
+    }
+  };
+
   const handleSaveLabel = () => {
+    // A refused draft leaves only by Discard (or Escape).
+    if (labelStale) return;
+    if (mutationDisabled && label !== data.label) {
+      // A read-only board keeps the draft in the editor. If its ticket ended
+      // (the board unloaded), it is refused now, as a save would be.
+      if (hasBoardWriteTicketEnded(editTicket, authGeneration)) setLabelStale(true);
+      return;
+    }
     setIsEditingLabel(false);
     if (mutationDisabled) return;
-    if (label !== data.label && data.onUpdate) {
-      data.onUpdate(data.objectId, createObjectData({ label }));
-    }
+    if (label !== data.label) void saveLabel(editTicket);
+  };
+
+  const handleDiscardLabel = () => {
+    setLabelStale(false);
+    setLabel(data.label); // Reset to original
+    setIsEditingLabel(false);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') {
       handleSaveLabel();
     } else if (e.key === 'Escape') {
-      setLabel(data.label); // Reset to original
-      setIsEditingLabel(false);
+      handleDiscardLabel();
     }
   };
 
@@ -200,7 +351,8 @@ const ZoneNodeComponent = ({ data, selected }: { data: ZoneNodeData; selected?: 
                 backgroundColor: toTranslucentZoneFill(data.color, `${token.colorBgContainer}40`),
               }
             : {}),
-        })
+        }),
+        captureTicket()
       );
     }
     // Save to recent colors and update state
@@ -212,7 +364,11 @@ const ZoneNodeComponent = ({ data, selected }: { data: ZoneNodeData; selected?: 
     if (mutationDisabled) return;
     const hexColor = color.toHexString();
     if (data.onUpdate) {
-      data.onUpdate(data.objectId, createObjectData({ backgroundColor: hexColor }));
+      data.onUpdate(
+        data.objectId,
+        createObjectData({ backgroundColor: hexColor }),
+        captureTicket()
+      );
     }
     // Save to recent colors and update state
     saveRecentColor(hexColor);
@@ -222,7 +378,7 @@ const ZoneNodeComponent = ({ data, selected }: { data: ZoneNodeData; selected?: 
   const handleToggleLock = () => {
     if (mutationDisabled) return;
     if (data.onUpdate) {
-      data.onUpdate(data.objectId, createObjectData({ locked: !data.locked }));
+      data.onUpdate(data.objectId, createObjectData({ locked: !data.locked }), captureTicket());
     }
   };
 
@@ -230,6 +386,31 @@ const ZoneNodeComponent = ({ data, selected }: { data: ZoneNodeData; selected?: 
   // Sanitizing on read defends the DOM against bad fontSize data (negative,
   // non-finite, absurdly large) written via MCP/import.
   const labelFontSize = effectiveLabelFontSize(data.fontSize, token.fontSize);
+  const layout = zoneLayoutOf(data);
+  const layoutOption =
+    ZONE_LAYOUT_OPTIONS.find((option) => option.layout === layout) ?? ZONE_LAYOUT_OPTIONS[0];
+  const layoutMenu: MenuProps = {
+    selectable: true,
+    selectedKeys: [layout],
+    items: ZONE_LAYOUT_OPTIONS.map((option) => ({
+      key: option.layout,
+      icon: option.icon,
+      label: (
+        <Flex vertical>
+          <span>{option.label}</span>
+          <Typography.Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
+            {option.description}
+          </Typography.Text>
+        </Flex>
+      ),
+    })),
+    onClick: ({ key, domEvent }) => {
+      domEvent.stopPropagation();
+      if (mutationDisabled || key === layout) return;
+      void data.onLayoutChange?.(data.objectId, key as ZoneLayout, captureTicket());
+    },
+  };
+  const resizable = selected && !data.locked && !mutationDisabled;
   // Status keeps its smaller relative size, scaled from the label size when set.
   const statusFontSize = statusFontSizeFor(data.fontSize, token.fontSize, token.fontSizeSM);
   const handleReorder = (op: LayerOp) => {
@@ -255,10 +436,11 @@ const ZoneNodeComponent = ({ data, selected }: { data: ZoneNodeData; selected?: 
 
   return (
     <>
+      {/* Every layout resizes both ways; arranging cards never changes the zone's size. */}
       <NodeResizer
-        isVisible={selected && !data.locked && !mutationDisabled}
-        minWidth={200}
-        minHeight={200}
+        isVisible={resizable}
+        minWidth={isAutoZoneLayout(layout) ? ARRANGED_ZONE_MIN_WIDTH : ZONE_MIN_WIDTH}
+        minHeight={ZONE_MIN_HEIGHT}
         handleStyle={{
           width: '10px',
           height: '10px',
@@ -275,7 +457,8 @@ const ZoneNodeComponent = ({ data, selected }: { data: ZoneNodeData; selected?: 
           height: '100%',
           border: `2px solid ${borderColor}`,
           borderRadius: token.borderRadiusLG,
-          background: backgroundColor,
+          // A color property, not the `background` shorthand, so stored values cannot load images.
+          backgroundColor,
           padding: token.padding,
           display: 'flex',
           flexDirection: 'column',
@@ -285,267 +468,293 @@ const ZoneNodeComponent = ({ data, selected }: { data: ZoneNodeData; selected?: 
           position: 'relative',
         }}
       >
+        {/* NodeToolbar portals out of the zone's stacking context (zIndex ~100)
+            so higher-layer board objects (markdown, apps, artifacts) can never
+            paint over the selected zone's actions. It also positions in screen
+            space, so the toolbar keeps a constant size at any zoom. */}
         {selected && !mutationDisabled && (
-          <div
-            className="nodrag nopan"
-            role="toolbar"
-            aria-label="Zone actions"
-            onPointerDown={(event) => event.stopPropagation()}
-            onPointerUp={(event) => event.stopPropagation()}
-            onClick={(event) => event.stopPropagation()}
-            style={{
-              position: 'absolute',
-              top: '-48px',
-              left: '50%',
-              transform: `translateX(-50%) scale(${scale})`,
-              transformOrigin: 'center bottom',
-              display: 'flex',
-              alignItems: 'center',
-              gap: token.marginXXS,
-              padding: token.paddingXXS,
-              background: token.colorBgElevated,
-              border: `1px solid ${token.colorBorder}`,
-              borderRadius: token.borderRadiusLG,
-              boxShadow: token.boxShadowSecondary,
-              zIndex: 1000,
-              userSelect: 'none',
-              whiteSpace: 'nowrap',
-              pointerEvents: 'auto',
-            }}
-          >
-            <Button
-              type="text"
-              size="small"
-              aria-label="Rename zone"
-              title="Rename zone"
-              icon={<EditOutlined />}
-              disabled={mutationDisabled}
-              onClick={() => setIsEditingLabel(true)}
-              style={{ width: 32, height: 32 }}
-            />
-
-            <Popover
-              trigger="click"
-              placement="bottom"
-              title="Appearance"
-              content={
-                <Space orientation="vertical" size="middle" style={{ width: 240 }}>
-                  <Flex justify="space-between" align="center" gap="middle">
-                    <Typography.Text>Border</Typography.Text>
-                    <ColorPicker
-                      value={borderColor}
-                      onChangeComplete={handleBorderColorChange}
-                      trigger="click"
-                      showText
-                      format="hex"
-                      presets={[
-                        { label: 'Presets', colors },
-                        ...(recentColors.length > 0
-                          ? [{ label: 'Recent', colors: recentColors }]
-                          : []),
-                      ]}
-                    >
-                      <Button
-                        aria-label="Zone border color"
-                        icon={
-                          <span
-                            aria-hidden="true"
-                            style={{
-                              width: 14,
-                              height: 14,
-                              borderRadius: token.borderRadiusSM,
-                              background: borderColor,
-                              display: 'inline-block',
-                            }}
-                          />
-                        }
-                      >
-                        {borderColor.toUpperCase()}
-                      </Button>
-                    </ColorPicker>
-                  </Flex>
-                  <Flex justify="space-between" align="center" gap="middle">
-                    <Typography.Text>Fill</Typography.Text>
-                    <ColorPicker
-                      value={backgroundColor}
-                      onChangeComplete={handleBackgroundColorChange}
-                      trigger="click"
-                      showText
-                      format="hex"
-                      presets={[
-                        {
-                          label: 'Presets',
-                          colors: colors.map(
-                            (color) =>
-                              `${color}${Math.round(ZONE_CONTENT_OPACITY * 255)
-                                .toString(16)
-                                .padStart(2, '0')}`
-                          ),
-                        },
-                        ...(recentColors.length > 0
-                          ? [{ label: 'Recent', colors: recentColors }]
-                          : []),
-                      ]}
-                    >
-                      <Button
-                        aria-label="Zone fill color"
-                        icon={
-                          <span
-                            aria-hidden="true"
-                            style={{
-                              width: 14,
-                              height: 14,
-                              borderRadius: token.borderRadiusSM,
-                              border: `1px solid ${token.colorBorder}`,
-                              background: backgroundColor,
-                              display: 'inline-block',
-                            }}
-                          />
-                        }
-                      >
-                        {backgroundColor.toUpperCase()}
-                      </Button>
-                    </ColorPicker>
-                  </Flex>
-                  <Typography.Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
-                    Label size and theme defaults are in Zone settings.
-                  </Typography.Text>
-                </Space>
-              }
-            >
-              <Button
-                type="text"
-                size="small"
-                aria-label="Zone appearance"
-                title="Zone appearance"
-                disabled={mutationDisabled}
-                icon={
-                  <span
-                    aria-hidden="true"
-                    style={{
-                      position: 'relative',
-                      display: 'inline-flex',
-                      fontSize: token.fontSizeLG,
-                    }}
-                  >
-                    <BgColorsOutlined />
-                    <span
-                      style={{
-                        position: 'absolute',
-                        right: -4,
-                        bottom: -2,
-                        width: 9,
-                        height: 9,
-                        borderRadius: '50%',
-                        border: `1px solid ${token.colorBorder}`,
-                        background: backgroundColor,
-                      }}
-                    />
-                  </span>
-                }
-                style={{ width: 32, height: 32 }}
-              />
-            </Popover>
-
-            <Button
-              type={data.locked ? 'default' : 'text'}
-              size="small"
-              aria-label={data.locked ? 'Unlock position and size' : 'Lock position and size'}
-              title={data.locked ? 'Unlock position and size' : 'Lock position and size'}
-              icon={data.locked ? <LockOutlined /> : <UnlockOutlined />}
-              disabled={mutationDisabled}
-              onClick={handleToggleLock}
+          <NodeToolbar isVisible position={Position.Top} offset={12}>
+            <div
+              className="nodrag nopan"
+              role="toolbar"
+              aria-label="Zone actions"
+              onPointerDown={(event) => event.stopPropagation()}
+              onPointerUp={(event) => event.stopPropagation()}
+              onClick={(event) => event.stopPropagation()}
               style={{
-                width: 32,
-                height: 32,
-                ...(data.locked
-                  ? { color: token.colorWarning, borderColor: token.colorWarning }
-                  : {}),
-              }}
-            />
-
-            <Button
-              type="text"
-              size="small"
-              aria-label="Zone settings"
-              title="Zone settings"
-              icon={<SettingOutlined />}
-              disabled={mutationDisabled}
-              onClick={() => setConfigModalOpen(true)}
-              style={{ width: 32, height: 32 }}
-            />
-
-            <Dropdown
-              trigger={['click']}
-              placement="bottomRight"
-              menu={{
-                items: [
-                  {
-                    key: 'arrange',
-                    label:
-                      data.overlappingZoneCount && data.overlappingZoneCount > 0
-                        ? `Arrange (${data.overlappingZoneCount} overlapping)`
-                        : 'Arrange',
-                    icon: <VerticalAlignTopOutlined />,
-                    children: [
-                      {
-                        key: 'front',
-                        label: 'Bring to front',
-                        icon: <VerticalAlignTopOutlined />,
-                        disabled: data.layerAvailability?.front === false,
-                      },
-                      {
-                        key: 'forward',
-                        label: 'Bring forward',
-                        icon: <CaretUpOutlined />,
-                        disabled: data.layerAvailability?.forward === false,
-                      },
-                      {
-                        key: 'backward',
-                        label: 'Send backward',
-                        icon: <CaretDownOutlined />,
-                        disabled: data.layerAvailability?.backward === false,
-                      },
-                      {
-                        key: 'back',
-                        label: 'Send to back',
-                        icon: <VerticalAlignBottomOutlined />,
-                        disabled: data.layerAvailability?.back === false,
-                      },
-                    ],
-                  },
-                  { type: 'divider' },
-                  { key: 'delete', label: 'Delete zone', icon: <DeleteOutlined />, danger: true },
-                ],
-                onClick: ({ key, domEvent }) => {
-                  domEvent.stopPropagation();
-                  if (mutationDisabled) return;
-                  if (key === 'delete') {
-                    setDeleteModalOpen(true);
-                    return;
-                  }
-                  if (
-                    key === 'front' ||
-                    key === 'forward' ||
-                    key === 'backward' ||
-                    key === 'back'
-                  ) {
-                    handleReorder(key);
-                  }
-                },
+                display: 'flex',
+                alignItems: 'center',
+                gap: token.marginXXS,
+                padding: token.paddingXXS,
+                background: token.colorBgElevated,
+                border: `1px solid ${token.colorBorder}`,
+                borderRadius: token.borderRadiusLG,
+                boxShadow: token.boxShadowSecondary,
+                userSelect: 'none',
+                whiteSpace: 'nowrap',
+                pointerEvents: 'auto',
               }}
             >
               <Button
                 type="text"
                 size="small"
-                aria-label="More zone actions"
-                title="More zone actions"
-                icon={<MoreOutlined />}
+                aria-label="Rename zone"
+                title="Rename zone"
+                icon={<EditOutlined />}
                 disabled={mutationDisabled}
+                onClick={() => {
+                  // An open editor (or a refused draft) keeps its ticket.
+                  if (isEditingLabel) return;
+                  beginEdit();
+                  setIsEditingLabel(true);
+                }}
                 style={{ width: 32, height: 32 }}
               />
-            </Dropdown>
-          </div>
+
+              <Popover
+                trigger="click"
+                placement="bottom"
+                title="Appearance"
+                content={
+                  <Space orientation="vertical" size="middle" style={{ width: 240 }}>
+                    <Flex justify="space-between" align="center" gap="middle">
+                      <Typography.Text>Border</Typography.Text>
+                      <ColorPicker
+                        value={borderColor}
+                        onChangeComplete={handleBorderColorChange}
+                        trigger="click"
+                        showText
+                        format="hex"
+                        presets={[
+                          { label: 'Presets', colors },
+                          ...(recentColors.length > 0
+                            ? [{ label: 'Recent', colors: recentColors }]
+                            : []),
+                        ]}
+                      >
+                        <Button
+                          aria-label="Zone border color"
+                          icon={
+                            <span
+                              aria-hidden="true"
+                              style={{
+                                width: 14,
+                                height: 14,
+                                borderRadius: token.borderRadiusSM,
+                                backgroundColor: borderColor,
+                                display: 'inline-block',
+                              }}
+                            />
+                          }
+                        >
+                          {borderColor.toUpperCase()}
+                        </Button>
+                      </ColorPicker>
+                    </Flex>
+                    <Flex justify="space-between" align="center" gap="middle">
+                      <Typography.Text>Fill</Typography.Text>
+                      <ColorPicker
+                        value={backgroundColor}
+                        onChangeComplete={handleBackgroundColorChange}
+                        trigger="click"
+                        showText
+                        format="hex"
+                        presets={[
+                          {
+                            label: 'Presets',
+                            colors: colors.map(
+                              (color) =>
+                                `${color}${Math.round(ZONE_CONTENT_OPACITY * 255)
+                                  .toString(16)
+                                  .padStart(2, '0')}`
+                            ),
+                          },
+                          ...(recentColors.length > 0
+                            ? [{ label: 'Recent', colors: recentColors }]
+                            : []),
+                        ]}
+                      >
+                        <Button
+                          aria-label="Zone fill color"
+                          icon={
+                            <span
+                              aria-hidden="true"
+                              style={{
+                                width: 14,
+                                height: 14,
+                                borderRadius: token.borderRadiusSM,
+                                border: `1px solid ${token.colorBorder}`,
+                                backgroundColor,
+                                display: 'inline-block',
+                              }}
+                            />
+                          }
+                        >
+                          {backgroundColor.toUpperCase()}
+                        </Button>
+                      </ColorPicker>
+                    </Flex>
+                    <Typography.Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
+                      Label size and theme defaults are in Zone settings.
+                    </Typography.Text>
+                  </Space>
+                }
+              >
+                <Button
+                  type="text"
+                  size="small"
+                  aria-label="Zone appearance"
+                  title="Zone appearance"
+                  disabled={mutationDisabled}
+                  icon={
+                    <span
+                      aria-hidden="true"
+                      style={{
+                        position: 'relative',
+                        display: 'inline-flex',
+                        fontSize: token.fontSizeLG,
+                      }}
+                    >
+                      <BgColorsOutlined />
+                      <span
+                        style={{
+                          position: 'absolute',
+                          right: -4,
+                          bottom: -2,
+                          width: 9,
+                          height: 9,
+                          borderRadius: '50%',
+                          border: `1px solid ${token.colorBorder}`,
+                          backgroundColor,
+                        }}
+                      />
+                    </span>
+                  }
+                  style={{ width: 32, height: 32 }}
+                />
+              </Popover>
+
+              <Button
+                type={data.locked ? 'default' : 'text'}
+                size="small"
+                aria-label={data.locked ? 'Unlock position and size' : 'Lock position and size'}
+                title={data.locked ? 'Unlock position and size' : 'Lock position and size'}
+                icon={data.locked ? <LockOutlined /> : <UnlockOutlined />}
+                disabled={mutationDisabled}
+                onClick={handleToggleLock}
+                style={{
+                  width: 32,
+                  height: 32,
+                  ...(data.locked
+                    ? { color: token.colorWarning, borderColor: token.colorWarning }
+                    : {}),
+                }}
+              />
+
+              {data.onLayoutChange && (
+                <Dropdown trigger={['click']} placement="bottom" menu={layoutMenu}>
+                  <Button
+                    type="text"
+                    size="small"
+                    aria-label={`Zone layout: ${layoutOption.label}`}
+                    title={`Zone layout: ${layoutOption.label}`}
+                    // One icon for every layout, so the control is easy to find; the menu marks the current one.
+                    icon={<LayoutOutlined />}
+                    disabled={mutationDisabled}
+                    style={{ width: 32, height: 32 }}
+                  />
+                </Dropdown>
+              )}
+
+              <Button
+                type="text"
+                size="small"
+                aria-label="Zone settings"
+                title="Zone settings"
+                icon={<SettingOutlined />}
+                disabled={mutationDisabled}
+                onClick={() => {
+                  if (zoneDialogOpen) return;
+                  beginEdit();
+                  setConfigModalOpen(true);
+                }}
+                style={{ width: 32, height: 32 }}
+              />
+
+              <Dropdown
+                trigger={['click']}
+                placement="bottomRight"
+                menu={{
+                  items: [
+                    {
+                      key: 'arrange',
+                      label:
+                        data.overlappingZoneCount && data.overlappingZoneCount > 0
+                          ? `Arrange (${data.overlappingZoneCount} overlapping)`
+                          : 'Arrange',
+                      icon: <VerticalAlignTopOutlined />,
+                      children: [
+                        {
+                          key: 'front',
+                          label: 'Bring to front',
+                          icon: <VerticalAlignTopOutlined />,
+                          disabled: data.layerAvailability?.front === false,
+                        },
+                        {
+                          key: 'forward',
+                          label: 'Bring forward',
+                          icon: <CaretUpOutlined />,
+                          disabled: data.layerAvailability?.forward === false,
+                        },
+                        {
+                          key: 'backward',
+                          label: 'Send backward',
+                          icon: <CaretDownOutlined />,
+                          disabled: data.layerAvailability?.backward === false,
+                        },
+                        {
+                          key: 'back',
+                          label: 'Send to back',
+                          icon: <VerticalAlignBottomOutlined />,
+                          disabled: data.layerAvailability?.back === false,
+                        },
+                      ],
+                    },
+                    { type: 'divider' },
+                    { key: 'delete', label: 'Delete zone', icon: <DeleteOutlined />, danger: true },
+                  ],
+                  onClick: ({ key, domEvent }) => {
+                    domEvent.stopPropagation();
+                    if (mutationDisabled) return;
+                    if (key === 'delete') {
+                      if (zoneDialogOpen) return;
+                      beginEdit();
+                      setDeleteModalOpen(true);
+                      return;
+                    }
+                    if (
+                      key === 'front' ||
+                      key === 'forward' ||
+                      key === 'backward' ||
+                      key === 'back'
+                    ) {
+                      handleReorder(key);
+                    }
+                  },
+                }}
+              >
+                <Button
+                  type="text"
+                  size="small"
+                  aria-label="More zone actions"
+                  title="More zone actions"
+                  icon={<MoreOutlined />}
+                  disabled={mutationDisabled}
+                  style={{ width: 32, height: 32 }}
+                />
+              </Dropdown>
+            </div>
+          </NodeToolbar>
         )}
         <div
           style={{
@@ -557,7 +766,9 @@ const ZoneNodeComponent = ({ data, selected }: { data: ZoneNodeData; selected?: 
             minHeight: `${labelFontSize * scale}px`,
           }}
           onDoubleClick={() => {
-            if (mutationDisabled) return;
+            // Double-clicking inside an open editor keeps its ticket.
+            if (mutationDisabled || isEditingLabel) return;
+            beginEdit();
             setIsEditingLabel(true);
           }}
         >
@@ -605,7 +816,47 @@ const ZoneNodeComponent = ({ data, selected }: { data: ZoneNodeData; selected?: 
               {label}
             </h3>
           )}
+          {labelStale && (
+            <Alert
+              className="nodrag nopan"
+              type="warning"
+              showIcon
+              title={STALE_DRAFT_TITLE}
+              description="Your label was not saved over the reloaded board. Copy it, then discard and rename the zone again."
+              action={
+                <Space orientation="vertical" size={4}>
+                  <Button
+                    size="small"
+                    // Keep the editor focused: its blur would end the edit.
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => void copyDraft(label)}
+                  >
+                    Copy draft
+                  </Button>
+                  <Button
+                    size="small"
+                    type="text"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={handleDiscardLabel}
+                  >
+                    Discard
+                  </Button>
+                </Space>
+              }
+              style={{
+                marginTop: token.marginXS,
+                transform: `scale(${scale})`,
+                transformOrigin: 'top left',
+                width: 'max-content',
+                maxWidth: 360,
+              }}
+            />
+          )}
         </div>
+        {isAutoZoneLayout(layout) && (
+          // Not shown on the canvas: the toolbar is the visible control, but viewers never see it.
+          <span style={VISUALLY_HIDDEN_STYLE}>{layoutOption.label} layout</span>
+        )}
         {data.status && (
           <div
             style={{
@@ -635,7 +886,10 @@ const ZoneNodeComponent = ({ data, selected }: { data: ZoneNodeData; selected?: 
           onCancel={() => setConfigModalOpen(false)}
           zoneName={data.label}
           objectId={data.objectId}
-          onUpdate={data.onUpdate || (() => undefined)}
+          onUpdate={(objectId, objectData) =>
+            data.onUpdate ? data.onUpdate(objectId, objectData, editTicket) : undefined
+          }
+          draftReaderRef={configDraftReaderRef}
           zoneData={zoneData}
           canEdit={data.canEdit !== false}
         />
@@ -647,7 +901,7 @@ const ZoneNodeComponent = ({ data, selected }: { data: ZoneNodeData; selected?: 
           onConfirm={() => {
             setDeleteModalOpen(false);
             if (data.onDelete) {
-              data.onDelete(data.objectId, false);
+              data.onDelete(data.objectId, false, editTicket);
             }
           }}
           zoneName={data.label}

@@ -5,6 +5,11 @@ const branchCommandMocks = vi.hoisted(() => ({
   findBranch: vi.fn(),
   ensureAccess: vi.fn(async () => 'read'),
   resolveSandboxMounts: vi.fn(async () => ({})),
+  assertManagedBranchPath: vi.fn((branchPath: unknown) => branchPath as string),
+}));
+
+vi.mock('../../utils/managed-branch-path.js', () => ({
+  assertManagedBranchPath: branchCommandMocks.assertManagedBranchPath,
 }));
 
 vi.mock('@agor/core/db', () => ({
@@ -63,6 +68,8 @@ vi.mock('@agor/core/types', () => ({
     branch.assistant,
   isTeammate: (branch: { teammate?: unknown; assistant?: unknown }) =>
     Boolean(branch.teammate ?? branch.assistant),
+  KNOWLEDGE_ARCHIVE_FILTERS: ['active', 'archived', 'all'],
+  KNOWLEDGE_ARCHIVE_BULK_LIMIT: 50,
   KNOWLEDGE_DOCUMENT_KINDS: ['doc', 'note'],
   KNOWLEDGE_DOCUMENT_STATUSES: ['draft', 'published'],
   KNOWLEDGE_DOCUMENT_URI_PREFIX: 'agor://kb/document/',
@@ -70,6 +77,7 @@ vi.mock('@agor/core/types', () => ({
   KNOWLEDGE_GRAPH_EDGE_TYPES: ['references', 'relates_to'],
   KNOWLEDGE_GRAPH_NODE_TYPES: ['document', 'external'],
   KNOWLEDGE_VISIBILITIES: ['public', 'private'],
+  KNOWLEDGE_NAMESPACE_OTHERS_CAN: ['none', 'read', 'write'],
   normalizeKnowledgeFolderPath: (folder?: string | null) =>
     (folder ?? '')
       .trim()
@@ -1109,6 +1117,118 @@ describe('Knowledge MCP branch executor commands', () => {
         params: expect.objectContaining({ cwd: branch.path, ...sandboxMounts }),
       }),
       expect.any(Object)
+    );
+    expect(branchCommandMocks.assertManagedBranchPath).toHaveBeenCalledWith(branch.path, undefined);
+  });
+
+  it('refuses to dispatch when the stored branch path fails containment', async () => {
+    branchCommandMocks.findBranch.mockResolvedValue({
+      branch_id: 'branch-1',
+      repo_id: 'repo-1',
+      path: '/data/tenants/globex/worktrees/victim-private',
+    });
+    branchCommandMocks.assertManagedBranchPath.mockImplementationOnce(() => {
+      throw new Error("Branch workspace path is outside this tenant's managed branch directory");
+    });
+    const { resolveBranchId } = await import('../resolve-ids.js');
+    vi.mocked(resolveBranchId).mockResolvedValue('branch-1' as never);
+    const { requestExecutor } = await import('../../utils/spawn-executor.js');
+    vi.mocked(requestExecutor).mockClear();
+    const tools = await captureKnowledgeTools(
+      {},
+      { app: { services: {}, service: () => ({}), get: () => ({}) } }
+    );
+
+    await expect(
+      tools.agor_kb_publish_from_worktree.handler?.({ branchId: 'branch-1', subpath: 'doc.md' })
+    ).rejects.toThrow('outside this tenant');
+    expect(requestExecutor).not.toHaveBeenCalled();
+  });
+});
+
+describe('Knowledge archive MCP contracts', () => {
+  it('exposes reversible single PATCH with optional guards and trusted caller params', async () => {
+    const patch = vi.fn().mockResolvedValue({ document_id: 'doc-1', archived: false });
+    const baseServiceParams = { user: { user_id: 'owner' }, tenant: { tenant_id: 'tenant-a' } };
+    const tools = await captureKnowledgeTools({ 'kb/documents': { patch } }, { baseServiceParams });
+    await tools.agor_kb_archive.handler!({
+      documentId: 'doc-1',
+      archived: false,
+      expectedVersion: 2,
+      expectedArchived: true,
+    });
+    expect(patch).toHaveBeenCalledWith(
+      'doc-1',
+      { archived: false, expected_version: 2, expected_archived: true },
+      baseServiceParams
+    );
+  });
+
+  it('bounds explicit targets and rejects empty, duplicate, wildcard and excess requests', async () => {
+    const tools = await captureKnowledgeTools();
+    const schema = tools.agor_kb_archive_bulk.cfg.inputSchema!;
+    expect(schema.safeParse({ archived: true, targets: [] }).success).toBe(false);
+    expect(
+      schema.safeParse({
+        archived: true,
+        targets: [{ documentId: 'same' }, { documentId: 'same' }],
+      }).success
+    ).toBe(false);
+    expect(
+      schema.safeParse({
+        archived: true,
+        targets: Array.from({ length: 51 }, (_, index) => ({ documentId: `doc-${index}` })),
+      }).success
+    ).toBe(false);
+    expect(
+      schema.safeParse({ archived: true, query: {}, targets: [{ documentId: 'doc-1' }] }).success
+    ).toBe(false);
+    expect(schema.safeParse({ archived: false, targets: [{ documentId: 'doc-1' }] }).success).toBe(
+      true
+    );
+  });
+
+  it('continues after failed items, redacts not-found/forbidden identically and supports retries', async () => {
+    const patch = vi.fn(async (id: string) => {
+      if (id === 'denied') throw Object.assign(new Error('private title'), { code: 403 });
+      if (id === 'foreign') throw Object.assign(new Error('tenant-b document'), { code: 404 });
+      if (id === 'conflict') throw Object.assign(new Error('stale'), { code: 409 });
+      return { document_id: id, archived: true };
+    });
+    const tools = await captureKnowledgeTools({ 'kb/documents': { patch } });
+    const args = {
+      archived: true,
+      targets: ['allowed', 'denied', 'foreign', 'conflict', 'last'].map((documentId) => ({
+        documentId,
+      })),
+    };
+    const first = await tools.agor_kb_archive_bulk.handler!(args);
+    expect(first).toEqual(await tools.agor_kb_archive_bulk.handler!(args));
+    const payload = JSON.parse((first as { content: Array<{ text: string }> }).content[0].text);
+    expect(payload).toMatchObject({
+      atomic: false,
+      results: [
+        { documentId: 'allowed', ok: true },
+        { documentId: 'denied', ok: false, error: 'not_found_or_forbidden' },
+        { documentId: 'foreign', ok: false, error: 'not_found_or_forbidden' },
+        { documentId: 'conflict', ok: false, error: 'conflict' },
+        { documentId: 'last', ok: true },
+      ],
+    });
+    expect(JSON.stringify(payload)).not.toContain('private title');
+    expect(patch).toHaveBeenCalledTimes(10);
+  });
+
+  it('forwards archive filters to search and tree, including archived-only', async () => {
+    const find = vi.fn().mockResolvedValue([]);
+    const tools = await captureKnowledgeTools({ 'kb/search': { find } });
+    await tools.agor_kb_search.handler!({ query: '', archiveFilter: 'archived' });
+    expect(find).toHaveBeenLastCalledWith(
+      expect.objectContaining({ query: expect.objectContaining({ archive_filter: 'archived' }) })
+    );
+    await tools.agor_kb_tree.handler!({ namespace: 'team', archiveFilter: 'all' });
+    expect(find).toHaveBeenLastCalledWith(
+      expect.objectContaining({ query: expect.objectContaining({ archive_filter: 'all' }) })
     );
   });
 });

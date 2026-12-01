@@ -15,7 +15,6 @@ import type {
   TaskTerminationCoordinationClaimResult,
   TerminationClaimInput,
   TerminationClaimResult,
-  TerminationSettlementInput,
   TerminationSettlementResult,
 } from '@agor/core/db';
 import type { ExpressApplication, Service } from '@agor/core/feathers';
@@ -46,6 +45,7 @@ import type {
 } from '@agor/core/types';
 import type { DaemonMetrics, DaemonOperationalMetrics } from './metrics/index.js';
 import type { EnvironmentHealthCheckOptions } from './services/branches.js';
+import type { ClaudeBackendOAuth } from './services/claude-backend-oauth.js';
 import type {
   ExecuteTaskData,
   SessionArchiveBatchResult,
@@ -54,6 +54,7 @@ import type {
   SessionBulkArchiveOptions,
   SessionBulkArchiveResult,
 } from './services/sessions.js';
+import type { TaskTerminationSettlementInput } from './services/tasks.js';
 
 // Re-export core types for convenience
 export type AuthenticatedUser = CoreAuthenticatedUser;
@@ -73,6 +74,8 @@ export type Application = ExpressApplication & {
   set(name: 'metrics', value: DaemonMetrics): ExpressApplication;
   get(name: 'daemonOperationalMetrics'): DaemonOperationalMetrics | undefined;
   set(name: 'daemonOperationalMetrics', value: DaemonOperationalMetrics): ExpressApplication;
+  get(name: 'claudeBackendOAuth'): ClaudeBackendOAuth | undefined;
+  set(name: 'claudeBackendOAuth', value: ClaudeBackendOAuth): ExpressApplication;
 };
 
 /**
@@ -186,6 +189,10 @@ export interface TasksServiceImpl extends Service<Task, Partial<Task>, FeathersP
     params?: FeathersParams
   ): Promise<TaskDispatchClaimResult>;
   connectExecutor(data: { task_id: string }, params?: FeathersParams): Promise<Task>;
+  reportExecutorInterruption(
+    data: import('@agor/core/types').ExecutorInterruptionInput,
+    params?: FeathersParams
+  ): Promise<Task>;
   reportTerminationComplete(
     data: import('@agor/core/types').ExecutorTerminationCompleteInput,
     params?: FeathersParams
@@ -197,6 +204,14 @@ export interface TasksServiceImpl extends Service<Task, Partial<Task>, FeathersP
   ): Promise<Task | null>;
   reportRuntimeTelemetry(data: RuntimeTelemetryInput, params?: FeathersParams): Promise<Task>;
   reportSdkHealthFailure(data: SdkHealthFailureInput, params?: FeathersParams): Promise<Task>;
+  beginOpenCodeCheckpoint(
+    data: import('@agor/core/types').OpenCodeCheckpointBeginInput,
+    params?: FeathersParams
+  ): Promise<import('@agor/core/types').OpenCodeCheckpointAdmission>;
+  acknowledgeOpenCodeCleanup(
+    data: import('@agor/core/types').OpenCodeCheckpointCleanupInput,
+    params?: FeathersParams
+  ): Promise<void>;
   cancelQueued(
     data: CancelQueuedTasksInput,
     params?: FeathersParams
@@ -222,8 +237,19 @@ export interface TasksServiceImpl extends Service<Task, Partial<Task>, FeathersP
     input: TaskTerminationCoordinationClaimInput,
     params?: FeathersParams
   ): Promise<TaskTerminationCoordinationClaimResult>;
+  retryTermination(
+    taskId: string,
+    requestedAt: string,
+    revision: string,
+    params?: FeathersParams
+  ): Promise<Task | null>;
+  beginCleanupAttempt(
+    taskId: string,
+    claimToken: string,
+    params?: FeathersParams
+  ): Promise<Task | null>;
   settleTermination(
-    input: TerminationSettlementInput,
+    input: TaskTerminationSettlementInput,
     params?: FeathersParams
   ): Promise<TerminationSettlementResult>;
 }
@@ -308,6 +334,13 @@ export interface BoardsServiceImpl extends Service<Board, Partial<Board>, Feathe
     patches: Record<string, unknown>,
     params?: FeathersParams
   ): Promise<Board>;
+  placeZoneEntities(
+    boardId: string,
+    zoneId: string,
+    size: { width: number; height: number },
+    positions: Record<string, { x: number; y: number }>,
+    params?: FeathersParams
+  ): Promise<{ board: Board; moved: import('@agor/core/types').BoardEntityObject[] }>;
   deleteZone(
     boardId: string,
     zoneId: string,
@@ -355,6 +388,7 @@ export interface MessagesServiceImpl
  * Branches service with custom methods (server-side implementation)
  */
 export interface BranchesServiceImpl extends Service<Branch, Partial<Branch>, FeathersParams> {
+  forceReleaseDeletion(id: BranchID, params?: FeathersParams): Promise<Branch>;
   retireTeammate(
     id: BranchID,
     params?: FeathersParams

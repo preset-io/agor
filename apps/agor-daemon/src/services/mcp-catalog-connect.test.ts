@@ -36,9 +36,9 @@ function createMCPCatalogConnectService(
   const candidate = (value: MCPServer): MCPCatalogServerCandidate => ({
     server: {
       ...value,
-      headers: Object.keys(value.headers ?? {}).length
-        ? { __configured__: MCP_HEADER_REDACTED_SENTINEL }
-        : {},
+      headers: Object.fromEntries(
+        Object.keys(value.headers ?? {}).map((name) => [name, MCP_HEADER_REDACTED_SENTINEL])
+      ),
       auth: redactMCPAuthSecrets(value.auth),
       created_at: new Date(value.created_at ?? 0),
       updated_at: new Date(value.updated_at ?? 0),
@@ -46,6 +46,7 @@ function createMCPCatalogConnectService(
     has_row_secret: Boolean(value.auth?.type === 'bearer' && value.auth.token),
   });
   const fallback: MCPCatalogConnectDeps = {
+    authorizeCaller: async (params) => params,
     async runInTenantDatabaseScope(_params, work) {
       return work();
     },
@@ -109,6 +110,7 @@ function installOf(overrides: Record<string, unknown> = {}) {
 function authenticated(overrides: Record<string, unknown> = {}) {
   return {
     mcp_server_id: 'server-signed-in',
+    owner_user_id: ALICE,
     transport: 'http',
     url: 'https://mcp.linear.app/mcp',
     enabled: true,
@@ -355,6 +357,7 @@ function buildApp(
   };
   const deps: {
     readGrantResourceUri: ReturnType<typeof vi.fn>;
+    authorizeCaller: MCPCatalogConnectDeps['authorizeCaller'];
     runInTenantDatabaseScope: MCPCatalogConnectDeps['runInTenantDatabaseScope'];
     listCandidates: (
       userId: UserID,
@@ -374,6 +377,7 @@ function buildApp(
         (server) => server.mcp_server_id === serverId
       )?.url;
     }),
+    authorizeCaller: async (params: AuthenticatedParams) => params,
     runInTenantDatabaseScope: async (_params, work) => work(),
     listCandidates: async () => [],
     getCandidate: async () => undefined,
@@ -405,9 +409,12 @@ function buildApp(
         created_at: new Date(0),
         updated_at: new Date(0),
         ...(server as unknown as MCPServer),
-        headers: Object.keys((server.headers as Record<string, string> | undefined) ?? {}).length
-          ? { __configured__: MCP_HEADER_REDACTED_SENTINEL }
-          : {},
+        headers: Object.fromEntries(
+          Object.keys((server.headers as Record<string, string> | undefined) ?? {}).map((name) => [
+            name,
+            MCP_HEADER_REDACTED_SENTINEL,
+          ])
+        ),
         ...(safeAuth ? { auth: safeAuth } : {}),
       },
       has_row_secret: Boolean(originalAuth?.type === 'bearer' && originalAuth.token),
@@ -461,7 +468,6 @@ const params = {
 
 const request = {
   catalog_key: LINEAR,
-  acknowledged_disclosure: CURATED.permission_disclosure as string,
 };
 
 /** Typed access to the stub services a test needs to make fail. */
@@ -584,7 +590,6 @@ describe('mcp-catalog/connect', () => {
     const result = await createMCPCatalogConnectService(app, deps).create(
       {
         catalog_key: LINEAR,
-        acknowledged_disclosure: CURATED.permission_disclosure,
       },
       params
     );
@@ -792,40 +797,21 @@ describe('mcp-catalog/connect', () => {
     );
   });
 
-  it('refuses a connect that never showed what the server can access', async () => {
+  it('needs no acknowledgement field: pressing Connect is the consent', async () => {
     const { app, created, deps } = buildApp(CURATED);
 
-    await expect(
-      createMCPCatalogConnectService(app, deps).create(
-        { ...request, acknowledged_disclosure: '' },
-        params
-      )
-    ).rejects.toThrow(/acknowledged_disclosure is required/);
-    expect(created.mcpServers).toHaveLength(0);
+    await createMCPCatalogConnectService(app, deps).create({ catalog_key: LINEAR }, params);
+    expect(created.mcpServers).toHaveLength(1);
   });
 
-  it('refuses a caller that sent no disclosure back', async () => {
+  it('still connects an old client that sends acknowledged_disclosure, stale or not', async () => {
     const { app, created, deps } = buildApp(CURATED);
 
-    await expect(
-      createMCPCatalogConnectService(app, deps).create(
-        { ...request, acknowledged_disclosure: '   ' },
-        params
-      )
-    ).rejects.toThrow(/acknowledged_disclosure is required/);
-    expect(created.mcpServers).toHaveLength(0);
-  });
-
-  it('refuses a disclosure that no longer matches the catalog entry', async () => {
-    const { app, created, deps } = buildApp(CURATED);
-
-    await expect(
-      createMCPCatalogConnectService(app, deps).create(
-        { ...request, acknowledged_disclosure: 'Reads nothing at all.' },
-        params
-      )
-    ).rejects.toThrow(/has changed since it was shown/);
-    expect(created.mcpServers).toHaveLength(0);
+    await createMCPCatalogConnectService(app, deps).create(
+      { ...request, acknowledged_disclosure: 'Reads nothing at all.' } as typeof request,
+      params
+    );
+    expect(created.mcpServers).toHaveLength(1);
   });
 
   it('refuses an entry with no remote endpoint', async () => {
@@ -1184,8 +1170,7 @@ describe('mcp-catalog/connect — endpoints that sign the user in', () => {
 /**
  * The endpoint's input surface, from the other side.
  *
- * Connect takes a catalog key, a branch, an agentic tool, and the disclosure
- * text — and it is reachable by any member, since installing from the shelf is
+ * Connect takes a catalog key, a branch, and an agentic tool — and it is reachable by any member, since installing from the shelf is
  * deliberately not the admin-only `POST /mcp-servers`. So the question these
  * ask is not whether the marketplace UI sends anything extra (it does not), but
  * what happens when a caller that is not the marketplace sends everything it
@@ -1252,7 +1237,7 @@ describe('mcp-catalog/connect — what a caller cannot reach', () => {
     expect(row.scope).toBe('session');
     const createInput = (services['mcp-servers'] as { create: ReturnType<typeof vi.fn> }).create
       .mock.calls[0]![0];
-    expect(createInput).not.toHaveProperty('owner_user_id');
+    expect(createInput.owner_user_id).toBe(ALICE);
     expect(createInput).not.toHaveProperty('catalog_entry_name');
     expect(row).toMatchObject({ owner_user_id: ALICE, catalog_entry_name: LINEAR });
     expect(row.source).toBe('catalog');
@@ -2212,7 +2197,7 @@ describe('mcp-catalog/connect — reusing a key-bearing install', () => {
     expect(created.mcpServers).toHaveLength(0);
   });
 
-  it('leaves the unauthenticated and OAuth paths sharing rows as before', async () => {
+  it('does not silently reuse shared configuration for a private request', async () => {
     // The ownership rule is about what a row carries, not about who installed
     // it: an open server keeps no credential, and an OAuth grant lives in
     // `user_mcp_oauth_tokens` keyed by user, so neither is the row's to lend.
@@ -2221,8 +2206,8 @@ describe('mcp-catalog/connect — reusing a key-bearing install', () => {
 
     const result = await createMCPCatalogConnectService(app).create(request, params);
 
-    expect(result.reused_existing_server).toBe(true);
-    expect(created.mcpServers).toHaveLength(0);
+    expect(result.reused_existing_server).toBe(false);
+    expect(created.mcpServers).toHaveLength(1);
   });
 });
 
@@ -2301,7 +2286,7 @@ describe('mcp-catalog/connect — a key request from a caller that is not the ma
     expect(row.source).toBe('catalog');
     const createInput = (services['mcp-servers'] as { create: ReturnType<typeof vi.fn> }).create
       .mock.calls[0]![0];
-    expect(createInput).not.toHaveProperty('owner_user_id');
+    expect(createInput.owner_user_id).toBe(ALICE);
     expect(createInput).not.toHaveProperty('catalog_entry_name');
     expect(row).toMatchObject({ owner_user_id: ALICE, catalog_entry_name: LINEAR });
     expect(row).not.toHaveProperty('enabled');
@@ -2337,5 +2322,102 @@ describe('mcp-catalog/connect — what a failed connect leaves behind', () => {
 
     expect(created.sessions).toEqual([]);
     expect(created.attachments).toEqual([]);
+  });
+});
+
+describe('customer-owned configured OAuth app', () => {
+  const byo: MCPCatalogEntry = {
+    ...CURATED,
+    oauth: {
+      dcr_mode: 'disabled',
+      configured_client: {
+        setup_url: 'https://provider.test/apps',
+        issuer: 'https://provider.test',
+        secret_required: true,
+      },
+    },
+  };
+  it('requires the secure app input, preserves per-user grants, and never returns the secret', async () => {
+    probeRemoteAuthType.mockResolvedValue('oauth');
+    const fixture = buildApp(byo);
+    const service = createMCPCatalogConnectService(fixture.app, fixture.deps);
+    await expect(service.create(request, params)).rejects.toThrow('secure Catalog form');
+    const result = await service.create(
+      { ...request, oauth_client: { client_id: 'customer-app', client_secret: 'customer-secret' } },
+      params
+    );
+    expect(JSON.stringify(result)).not.toContain('customer-secret');
+    expect(fixture.created.mcpServers[0]).toMatchObject({
+      auth: {
+        oauth_client_id: 'customer-app',
+        oauth_client_secret: 'customer-secret',
+        oauth_mode: 'per_user',
+        oauth_dcr_mode: 'disabled',
+      },
+    });
+    expect(fixture.generationFinalizations).toHaveLength(1);
+  });
+  it('never overwrites shared install app credentials from Connect', async () => {
+    probeRemoteAuthType.mockClear();
+    const fixture = buildApp(byo, [
+      {
+        mcp_server_id: 'shared-byo',
+        name: 'shared-byo',
+        transport: 'http',
+        url: CURATED.remote_url,
+        scope: 'session',
+        source: 'catalog',
+        catalog_entry_name: byo.name,
+        enabled: true,
+        auth: {
+          type: 'oauth',
+          oauth_mode: 'per_user',
+          oauth_dcr_mode: 'disabled',
+          oauth_client_id: 'installer-app',
+          oauth_client_secret: 'installer-secret',
+        },
+      },
+    ]);
+    await expect(
+      createMCPCatalogConnectService(fixture.app, fixture.deps).create(
+        {
+          ...request,
+          sharing: 'shared',
+          oauth_client: { client_id: 'customer-app', client_secret: 'secret' },
+        },
+        params
+      )
+    ).rejects.toThrow('already has an OAuth app');
+    expect(probeRemoteAuthType).not.toHaveBeenCalled();
+    expect(fixture.created.mcpServers).toHaveLength(0);
+    expect(fixture.patched).toHaveLength(0);
+  });
+  it('installs a declared-OAuth recipe for sign-in when the endpoint answers without a challenge', async () => {
+    // Google Workspace answers an unauthenticated initialize with 200.
+    probeRemoteAuthType.mockResolvedValue('none');
+    const fixture = buildApp({ ...byo, auth_type: 'oauth' });
+    await createMCPCatalogConnectService(fixture.app, fixture.deps).create(
+      { ...request, oauth_client: { client_id: 'customer-app', client_secret: 'customer-secret' } },
+      params
+    );
+    expect(fixture.created.mcpServers[0]).toMatchObject({
+      auth: { type: 'oauth', oauth_client_id: 'customer-app', oauth_dcr_mode: 'disabled' },
+    });
+  });
+  it('keeps the challenge-driven answer for an OAuth entry without a reviewed client', async () => {
+    probeRemoteAuthType.mockResolvedValue('none');
+    const fixture = buildApp({ ...CURATED, auth_type: 'oauth' });
+    await createMCPCatalogConnectService(fixture.app, fixture.deps).create(request, params);
+    expect(fixture.created.mcpServers[0]).toMatchObject({ auth: { type: 'none' } });
+  });
+  it('refuses app material for entries without a reviewed recipe', async () => {
+    const fixture = buildApp(CURATED);
+    await expect(
+      createMCPCatalogConnectService(fixture.app, fixture.deps).create(
+        { ...request, oauth_client: { client_id: 'customer-app', client_secret: 'secret' } },
+        params
+      )
+    ).rejects.toThrow('does not accept');
+    expect(fixture.created.mcpServers).toHaveLength(0);
   });
 });

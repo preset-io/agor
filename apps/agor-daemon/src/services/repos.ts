@@ -28,6 +28,7 @@ import {
 import {
   BranchMaintenanceRepository,
   BranchRepository,
+  BranchWorkspaceOverlapError,
   enqueueAfterTenantDatabaseCommit,
   generateId,
   getCurrentTenantId,
@@ -47,7 +48,11 @@ import {
   NotAuthenticated,
   NotFound,
 } from '@agor/core/feathers';
-import { redactGitUrlCredentials, stripGitUrlCredentials } from '@agor/core/git/pure';
+import {
+  assertNetworkGitRemoteUrl,
+  redactGitUrlCredentials,
+  stripGitUrlCredentials,
+} from '@agor/core/git/pure';
 import type {
   AuthenticatedParams,
   Branch,
@@ -71,14 +76,15 @@ import {
   validateRepoCleanupPolicy,
 } from '@agor/core/types';
 import { DrizzleService } from '../adapters/drizzle';
+import { authenticatedExecutorCommandRuntimeScope } from '../auth/executor-runtime-scope.js';
 import type { BranchesServiceImpl } from '../declarations.js';
-import { emitHaNativeSocketEvent, tenantChannelName } from '../realtime/routing.js';
 import { ensureCanControlBranchEnvironment } from '../utils/branch-authorization.js';
 import { resolveBranchExecutorSandboxMounts } from '../utils/branch-executor-sandbox.js';
 import { ensureBranchWorkspaceAccess } from '../utils/branch-workspace-path.js';
 import { shouldUseCloneReferencePath } from '../utils/clone-reference.js';
 import { emitServiceEvent } from '../utils/emit-service-event.js';
 import { resolveDelegatedExecutionHomeKey } from '../utils/executor-delegated-home.js';
+import { assertManagedBranchPath, managedBranchesRoot } from '../utils/managed-branch-path.js';
 import {
   getDaemonUrl,
   requestExecutor,
@@ -108,16 +114,28 @@ export type RepoParams = QueryParams<{
 function sanitizeProvisioningError(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error);
   try {
-    return redactGitUrlCredentials(raw);
+    return redactGitUrlCredentials(raw).slice(0, 2000);
   } catch {
-    return raw;
+    return 'Provisioning failed; inspect executor logs.';
   }
 }
 
+const REPO_SETTINGS_ADMIN_REQUIRED = 'Admin access is required to change repository settings';
+
+/** Fields the git.clone worker writes when it finalizes or fails its own setup attempt. */
+const CLONE_WORKER_FIELDS: ReadonlySet<string> = new Set([
+  'local_path',
+  'default_branch',
+  'clone_status',
+  'clone_generation',
+  'clone_error',
+]);
+
 function deriveLocalRepoSlug(remoteUrl: string | undefined, explicitSlug?: string): RepoSlug {
   if (explicitSlug) {
+    // A caller-supplied slug is untrusted input; a plain Error buckets as 500.
     if (!isValidSlug(explicitSlug)) {
-      throw new Error(`Invalid slug format: ${explicitSlug}`);
+      throw new BadRequest(`Invalid slug format: ${explicitSlug}`);
     }
     return explicitSlug as RepoSlug;
   }
@@ -132,7 +150,8 @@ function deriveLocalRepoSlug(remoteUrl: string | undefined, explicitSlug?: strin
       .replace(/^-+|-+$/g, '');
 
     if (!sanitized) {
-      throw new Error('Could not derive a valid slug from local repository name');
+      // Caller-fixable: the detected name has no usable slug characters.
+      throw new BadRequest('Could not derive a valid slug from local repository name');
     }
 
     return `local/${sanitized}` as RepoSlug;
@@ -147,7 +166,9 @@ function deriveLocalRepoSlug(remoteUrl: string | undefined, explicitSlug?: strin
     }
   }
 
-  throw new Error(
+  // Caller-fixable: no usable remote origin and no explicit slug. Keep this
+  // message stable — add-repo.ts matches on it to prompt for --slug.
+  throw new BadRequest(
     'Could not auto-detect slug for local repository.\nUse --slug to provide one explicitly'
   );
 }
@@ -199,14 +220,24 @@ export class ReposService extends DrizzleService<Repo, Partial<Repo>, RepoParams
     params?: RepoParams
   ): Promise<Repo | Repo[]> {
     const rows = Array.isArray(data) ? data : [data];
-    for (const row of rows) this.validateCleanupPolicyWrite(row, params);
-    if (
-      resolveMultiTenancyConfig(this.app.get('config')).mode === 'required_from_auth' &&
-      rows.some((row) => row.repo_type === 'local')
-    ) {
-      throw new BadRequest(
-        'Local repository registration is unavailable in hosted multi-tenant mode.'
-      );
+    for (const row of rows) {
+      this.validateCleanupPolicyWrite(row, params);
+      this.validateCloneLifecycleWrite(row, params);
+    }
+    if (this.isHostedMultiTenancy()) {
+      if (rows.some((row) => row.repo_type === 'local')) {
+        throw new BadRequest(
+          'Local repository registration is unavailable in hosted multi-tenant mode.'
+        );
+      }
+      for (const row of rows) {
+        this.validateHostedRemoteUrlWrite(row);
+        // Managed storage is derived from the authenticated tenant and slug; a
+        // caller-chosen path would become filesystem authority for Git executors.
+        if (row.local_path != null && row.local_path !== this.managedRepoPath(row.slug, params)) {
+          throw new BadRequest('local_path is managed by Agor and cannot be set.');
+        }
+      }
     }
     return super.create(data, params);
   }
@@ -216,29 +247,125 @@ export class ReposService extends DrizzleService<Repo, Partial<Repo>, RepoParams
     data: Partial<Repo>,
     params?: RepoParams
   ): Promise<Repo | Repo[]> {
+    this.assertRepoSettingsWrite(data, params, id);
     this.validateCleanupPolicyWrite(data, params);
-    if (
-      data.repo_type === 'local' &&
-      resolveMultiTenancyConfig(this.app.get('config')).mode === 'required_from_auth'
-    ) {
-      if (!id) {
-        throw new BadRequest(
-          'Bulk conversion to local repositories is unavailable in hosted multi-tenant mode.'
-        );
-      }
-      const current = await this.get(id, params);
-      if (current.repo_type !== 'local') {
-        throw new BadRequest(
-          'Local repository registration is unavailable in hosted multi-tenant mode.'
-        );
-      }
-    }
+    this.validateCloneLifecycleWrite(data, params);
+    await this.validateRepoLocationWrite(id, data, params);
     return super.patch(id, data, params);
   }
 
   override async update(id: string, data: Partial<Repo>, params?: RepoParams): Promise<Repo> {
+    this.assertRepoSettingsWrite(data, params, id);
     this.validateCleanupPolicyWrite(data, params);
+    this.validateCloneLifecycleWrite(data, params);
+    await this.validateRepoLocationWrite(id, data, params);
     return super.update(id, data, params);
+  }
+
+  /**
+   * Repository rows are tenant-shared: their remote, default branch and slug
+   * decide what every member's new branches check out. External writes and
+   * removals need admin; a git.clone worker may only finalize the repository
+   * and attempt signed into its token, and only through the generation fence
+   * (clone_status plus clone_generation). Runs before any lookup or payload
+   * validation so a denial reveals nothing.
+   */
+  private assertRepoSettingsWrite(
+    data: Partial<Repo> | undefined,
+    params?: RepoParams,
+    id?: string | null
+  ): void {
+    if (!params?.provider) return; // Internal daemon callers are trusted.
+    const user = params.user;
+    if (!user) throw new NotAuthenticated('Authentication required');
+    if (user._isServiceAccount === true || hasMinimumRole(user.role, ROLES.ADMIN)) return;
+    const scope = authenticatedExecutorCommandRuntimeScope(params);
+    if (
+      data &&
+      scope?.commandId === 'git.clone' &&
+      scope.repoId !== undefined &&
+      scope.repoId === id &&
+      Object.hasOwn(data, 'clone_status') &&
+      Object.hasOwn(data, 'clone_generation') &&
+      data.clone_generation === scope.cloneGeneration &&
+      Object.keys(data).every((key) => CLONE_WORKER_FIELDS.has(key))
+    ) {
+      return;
+    }
+    throw new Forbidden(REPO_SETTINGS_ADMIN_REQUIRED);
+  }
+
+  /**
+   * `local_path` is fixed when a repository is registered: rewriting it would
+   * aim every later Git executor (origin realign, branch materialization,
+   * sandbox mounts) at an arbitrary daemon-readable repository. Hosted
+   * deployments additionally require network remotes and forbid local rows.
+   */
+  private async validateRepoLocationWrite(
+    id: string | null,
+    data: Partial<Repo>,
+    params?: RepoParams
+  ): Promise<void> {
+    const hosted = this.isHostedMultiTenancy();
+    if (hosted) this.validateHostedRemoteUrlWrite(data);
+    const becomesLocal = hosted && data.repo_type === 'local';
+    const setsLocalPath = Object.hasOwn(data, 'local_path');
+    if (!becomesLocal && !setsLocalPath) return;
+    if (!id) {
+      throw new BadRequest(
+        becomesLocal
+          ? 'Bulk conversion to local repositories is unavailable in hosted multi-tenant mode.'
+          : 'local_path is managed by Agor and cannot be changed.'
+      );
+    }
+    const current = await this.get(id, params);
+    if (setsLocalPath && data.local_path !== current.local_path) {
+      throw new BadRequest('local_path is managed by Agor and cannot be changed.');
+    }
+    if (becomesLocal && current.repo_type !== 'local') {
+      throw new BadRequest(
+        'Local repository registration is unavailable in hosted multi-tenant mode.'
+      );
+    }
+  }
+
+  private validateCloneLifecycleWrite(data: Partial<Repo>, params?: RepoParams): void {
+    if (!params?.provider) return; // Trusted claim / exit reconciliation is internal.
+    if (
+      !['clone_status', 'clone_generation', 'clone_error'].some((key) => Object.hasOwn(data, key))
+    )
+      return;
+    if (authenticatedExecutorCommandRuntimeScope(params)?.commandId !== 'git.clone') {
+      throw new Forbidden(
+        'Repository setup status is managed by the Git executor. Use repository setup to retry.'
+      );
+    }
+  }
+
+  private isHostedMultiTenancy(): boolean {
+    return resolveMultiTenancyConfig(this.app.get('config')).mode === 'required_from_auth';
+  }
+
+  /** Canonical managed clone location: `<tenant repos root>/<slug>`. */
+  private managedRepoPath(slug: string | undefined, params?: RepoParams): string {
+    if (!slug || !isValidSlug(slug)) {
+      throw new BadRequest('A valid org/name slug is required for a managed repository.');
+    }
+    const tenantId =
+      (params as AuthenticatedParams | undefined)?.tenant?.tenant_id ?? getCurrentTenantId();
+    return path.join(getReposDir(tenantId), slug);
+  }
+
+  /** Hosted tenants share one daemon filesystem, so remotes must be network transports. */
+  private validateHostedRemoteUrlWrite(data: Partial<Repo>): void {
+    if (!data.remote_url) return;
+    try {
+      assertNetworkGitRemoteUrl(stripGitUrlCredentials(data.remote_url));
+    } catch {
+      throw new BadRequest(
+        'Repository remote must be an HTTPS or SSH URL in hosted multi-tenant mode.'
+      );
+    }
   }
 
   private validateCleanupPolicyWrite(data: Partial<Repo>, params?: RepoParams): void {
@@ -266,244 +393,159 @@ export class ReposService extends DrizzleService<Repo, Partial<Repo>, RepoParams
   }
 
   /**
-   * Custom method: Clone repository (fire-and-forget)
-   *
-   * The DB row is created EARLY (here) with `clone_status: 'cloning'` so
-   * MCP / UI callers can discover the outcome via `agor_repos_get(repoId)`
-   * even when the clone fails — fixes #1126's "silent pending forever"
-   * symptom. The executor then handles:
-   * - Git clone
-   * - Parse .agor.yml
-   * - Patch the existing row to `'ready'` (with parsed env, default branch)
-   *   or `'failed'` (with categorized clone_error)
-   *
-   * Returns immediately with `{ status: 'pending', slug, repo_id }`.
-   * Clients see a `repos.created` event for the placeholder row, then a
-   * `repos.patched` event when the clone finishes.
-   *
-   * Slug-collision policy: a previous `clone_status: 'failed'` row is
-   * deleted to allow seamless retry; any other state surfaces `'exists'`.
+   * Register / retry a managed clone. A retry retains the repo and all branches.
+   * Claims are atomic across daemon replicas; executors start only after commit.
+   * `exists` is registration, not proof of caller remote access or filesystem readiness.
    */
   async cloneRepository(
     data: { url: string; slug?: string; name?: string; default_branch?: string },
     params?: RepoParams
   ): Promise<CloneRepositoryResult> {
+    const user = params?.user;
+    if (!user?.user_id) throw new NotAuthenticated('Authentication required');
+    if (!hasMinimumRole(user.role, ROLES.MEMBER)) {
+      throw new Forbidden('Member access is required to set up repositories.');
+    }
+    const userId = user.user_id as UserID;
     const remoteUrl = stripGitUrlCredentials(data.url);
-    if (remoteUrl !== data.url) {
-      console.warn(
-        `[repos.clone] Stripped credentials from submitted remote URL: ${redactGitUrlCredentials(data.url)}`
-      );
-    }
-
-    // Note: `||` (not `??`) is intentional — we want an empty `data.slug`
-    // to fall through to derivation rather than be treated as "explicit".
-    let slug = data.slug || data.name;
-    if (!slug) {
-      // Normalize URL (strip trailing slashes and `.git`) using the shared
-      // canonical form, so UI and daemon cannot drift.
-      slug = extractSlugFromUrl(normalizeRepoUrl(remoteUrl));
-    }
+    const slug = data.slug || data.name || extractSlugFromUrl(normalizeRepoUrl(remoteUrl));
     if (!slug || !isValidSlug(slug)) {
-      throw new Error('Could not derive a valid slug from URL. Please provide a slug.');
+      throw new BadRequest('Provide a valid repository URL and name.');
     }
+    if (this.isHostedMultiTenancy()) this.validateHostedRemoteUrlWrite({ remote_url: remoteUrl });
 
-    // Slug-collision policy:
-    // - `clone_status: 'failed'` → previous attempt left a tombstone row;
-    //   delete it so the user can retry without manually cleaning up.
-    //   Cascades to any half-initialized branch rows (FK onDelete: cascade).
-    // - any other state (ready / cloning / undefined-legacy) → surface
-    //   `'exists'` so callers don't unintentionally clobber a working repo
-    //   or interrupt an in-flight clone.
-    //
-    // Go through `this.remove` (the Feathers service) — NOT `repoRepo.delete`
-    // directly — so the standard `repos.removed` WebSocket event fires and
-    // connected UIs drop the failed row from their state before we create
-    // the replacement placeholder.
-    //
-    // CRITICAL: do NOT forward the caller's `params.query` into the retry
-    // remove. A REST caller hitting `/repos/clone?cleanup=true` would
-    // otherwise trip the filesystem-cleanup branch on the placeholder
-    // (which doesn't exist on disk anyway, but the side-effects matter for
-    // branches that may have been pre-created). Pass an explicitly empty
-    // query so retry is always a DB-only tombstone removal.
-    const existing = await this.repoRepo.findBySlug(slug);
-    if (existing) {
-      if (existing.clone_status === 'failed') {
-        console.log(
-          `[clone ${slug}] Found previous failed clone (${shortId(existing.repo_id)}); deleting to retry`
-        );
-        await this.remove(existing.repo_id, { ...params, query: {} });
-      } else {
-        return { status: 'exists', slug, repo_id: existing.repo_id };
+    return this.withTenantDatabase(params, async () => {
+      // Metadata is shared within this tenant, credentials are not. Joining an
+      // existing registration needs no new executor or credential token. This
+      // fast path is only an optimization; claimClone still arbitrates races.
+      const existing = await this.repoRepo.findBySlug(slug);
+      if (existing) {
+        if (
+          existing.repo_type !== 'remote' ||
+          normalizeRepoUrl(existing.remote_url ?? '') !== normalizeRepoUrl(remoteUrl)
+        ) {
+          throw new Conflict(
+            'This repository name is already registered with a different source. Choose another name or ask an administrator to check repository settings.'
+          );
+        }
+        if (existing.clone_status !== 'failed')
+          return { status: 'exists', slug, repo_id: existing.repo_id };
       }
-    }
-
-    const userId = (params as AuthenticatedParams | undefined)?.user?.user_id as UserID | undefined;
-    if (!userId) throw new NotAuthenticated('Authentication required');
-    const mayImportEnvironment = hasMinimumRole(
-      (params as AuthenticatedParams | undefined)?.user?.role,
-      ROLES.ADMIN
-    );
-
-    // The clone worker is the initiating user over ordinary Feathers
-    // authorization. Admin-derived `.agor.yml` import below therefore passes
-    // the same environment hook as an interactive repo patch; members cannot
-    // smuggle executable config through clone finalization.
-    // A managed clone is lifecycle storage beneath the configured repo root,
-    // not a read/probe in the requesting user's home. Delegated substrates
-    // receive the caller's stable execution-home key for routing.
-    const delegatedHomeKey = await resolveDelegatedExecutionHomeKey(
-      this.db,
-      userId,
-      this.app.get('config')
-    );
-
-    // Pre-create the repo row with `clone_status: 'cloning'` so failures stay
-    // queryable via `agor_repos_get(repoId)`. Pre-#1126 the row was only
-    // created on success by the executor — a failed clone left zero state and
-    // MCP callers had no way to discover the outcome (issue #1126 bug B).
-    //
-    // Use the Feathers service `create` (not `repoRepo.create`) so the
-    // standard `repos.created` WebSocket event fires and the UI can render
-    // a "cloning" card immediately, then transition to ready/failed when the
-    // executor patches the row.
-    //
-    // local_path is computed best-effort (mirrors what the executor will use).
-    // Use the slug, not the URL basename, so two remotes with the same repo
-    // name but distinct Agor slugs do not collide on disk.
-    const tenantId = (params as AuthenticatedParams | undefined)?.tenant?.tenant_id;
-    const expectedLocalPath = path.join(getReposDir(tenantId), slug);
-    const placeholder = (await this.create(
-      {
-        slug: slug as RepoSlug,
-        name: data.name || slug,
-        repo_type: 'remote',
-        remote_url: remoteUrl,
-        local_path: expectedLocalPath,
-        ...(data.default_branch ? { default_branch: data.default_branch } : {}),
-        clone_status: 'cloning',
-      },
-      params
-    )) as Repo;
-    const repoId = placeholder.repo_id;
-    const sessionToken = await issueExecutorCommandToken(this.app, 'git.clone', userId);
-
-    // Fire and forget - spawn executor and return immediately.
-    // Executor handles: git clone, .agor.yml parsing, repo row patching.
-    // Executor resolves the token principal's bounded Git capability through
-    // the executor-only credential service.
-    // Unix permissions are applied synchronously inside that lifecycle executor.
-    const app = this.app;
-    // Capture the Feathers service so the `onExit` safety net (below) writes
-    // through the same service layer the executor uses — that way clients
-    // receive `repos.patched` regardless of which path declares failure.
-    const reposService = this.app.service('repos');
-    spawnExecutorFireAndForget(
-      {
-        command: 'git.clone',
-        sessionToken,
-        daemonUrl: getDaemonUrl(),
-        params: {
-          url: remoteUrl,
-          slug,
-          repoId,
-          outputPath: expectedLocalPath,
-          // Forward the user-supplied default_branch so the executor
-          // persists what the operator typed in "Add Repository" instead
-          // of silently overwriting it with origin/HEAD.
+      // Validate routing before claiming, so a routing failure cannot leave a
+      // placeholder stuck in cloning with no worker to finish it.
+      const delegatedHomeKey = await resolveDelegatedExecutionHomeKey(
+        this.db,
+        userId,
+        this.app.get('config')
+      );
+      const claim = await this.repoRepo.claimClone(
+        {
+          slug: slug as RepoSlug,
+          name: data.name || slug,
+          repo_type: 'remote',
+          remote_url: remoteUrl,
+          local_path: this.managedRepoPath(slug, params),
           ...(data.default_branch ? { default_branch: data.default_branch } : {}),
-          createDbRecord: true,
-          // `.agor.yml` can define executable environment commands. Preserve
-          // the same admin boundary as direct repo create/patch even though
-          // clone finalization currently authenticates as a daemon worker.
-          importEnvironmentConfig: mayImportEnvironment,
-          userId: userId as string | undefined,
         },
-      },
-      {
-        logPrefix: `[clone ${slug}]`,
-        delegatedHomeKey: delegatedHomeKey,
-        templateVariables: {
-          user_id: userId,
-        },
-        onExit: async (code) => {
-          if (code !== 0 && code !== null) {
-            console.error(
-              `[clone ${slug}] Clone failed with exit code ${code}; resolving durable error`
-            );
-            const io = (
-              app as unknown as {
-                io?: {
-                  to: (room: string) => { emit: (event: string, data: unknown) => void };
-                };
-              }
-            ).io;
-            // Resolve the durable row before emitting the fallback event. If
-            // the executor already persisted a categorized error, include the
-            // same structured payload so the fallback toast cannot lose the
-            // auth/CA/Git remediation hints. If the executor crashed before
-            // patching, preserve the safety-net failure row and emit that one.
-            const resolveDurableFailure = async () => {
-              let current: Repo | undefined;
-              try {
-                current = (await reposService.get(repoId)) as Repo;
-                if (current.clone_status === 'cloning') {
-                  current = (await reposService.patch(repoId, {
-                    clone_status: 'failed',
-                    clone_error: {
-                      exit_code: code,
-                      category: 'unknown',
-                      message: `Clone exited with code ${code} before reporting an error.`,
-                    },
-                  })) as Repo;
-                }
-              } catch (err) {
-                console.error(
-                  `[clone ${slug}] Failed to mark repo as failed in onExit safety net:`,
-                  err instanceof Error ? err.message : String(err)
-                );
-              }
+        // A retry reuses a shared row; changing its default branch is a settings write.
+        { keepDefaultBranchOnRetry: !hasMinimumRole(user.role, ROLES.ADMIN) }
+      );
+      if (claim.defaultBranchChangeDenied) throw new Forbidden(REPO_SETTINGS_ADMIN_REQUIRED);
+      const repo = claim.repo;
+      const repoId = repo.repo_id;
+      if (!claim.acquired) return { status: 'exists', slug, repo_id: repoId };
+      const generation = repo.clone_generation;
+      const tenantId = params?.tenant?.tenant_id ?? getCurrentTenantId();
+      emitServiceEvent(this.app, {
+        path: 'repos',
+        event: claim.created ? 'created' : 'patched',
+        data: repo,
+        params,
+        id: repoId,
+      });
 
-              if (io && tenantId) {
-                // Include the pinned branch in the message so an operator who
-                // typo'd the Default Branch can self-diagnose.
-                const branchHint = data.default_branch
-                  ? ` Default Branch was set to '${data.default_branch}' — verify it exists on the remote.`
-                  : '';
-                emitHaNativeSocketEvent(io.to(tenantChannelName(tenantId)), 'repo:cloneError', {
-                  slug,
-                  url: remoteUrl,
-                  error:
-                    current?.clone_error?.message ??
-                    `Clone failed (exit code ${code}). Check that the repository URL is correct and accessible.${branchHint}`,
-                  repo_id: repoId,
-                  ...(current?.clone_error ? { clone_error: current.clone_error } : {}),
-                });
-              } else if (io) {
-                // Never fall back to a global raw Socket.IO broadcast. The
-                // durable repos.patched event remains the source of truth.
-                console.warn(`[clone ${slug}] Missing tenant scope; skipping clone-error toast`);
-              }
-            };
-
-            // Executor callbacks outlive the request transaction that spawned
-            // them. In tenant-aware modes, explicitly leave any inherited ALS
-            // transaction and persist the safety-net result in one fresh,
-            // write-gated tenant unit. Standalone SQLite retains its historical
-            // unscoped internal-service behavior.
-            if (tenantId) {
-              await withFreshTenantWrite(this.db, tenantId, resolveDurableFailure);
-            } else {
-              await resolveDurableFailure();
+      // The old worker may exit after a retry has already claimed the same row.
+      // Both the read and the atomic repository update fence on attempt identity.
+      const reportFailure = async (code: number | null, dispatchError?: unknown) => {
+        const work = async () => {
+          const reposService = this.app.service('repos');
+          const current = (await reposService.get(repoId)) as Repo;
+          if (current.clone_generation !== generation || current.clone_status !== 'cloning') return;
+          const diagnostic = dispatchError
+            ? sanitizeProvisioningError(dispatchError)
+            : `Repository setup worker exited (${code ?? 'signal'}) before reporting an outcome.`;
+          console.error(`[clone ${slug}] attempt ${generation}: ${diagnostic}`);
+          await reposService.patch(repoId, {
+            clone_status: 'failed',
+            clone_generation: generation,
+            clone_error: { exit_code: code || 1, category: 'unknown', message: diagnostic },
+          });
+          // Durable repos.patched is the source of truth. Do not broadcast raw
+          // errors to the whole tenant or mark a newer successful attempt failed.
+        };
+        try {
+          if (tenantId) await withFreshTenantWrite(this.db, tenantId, work);
+          else await work();
+        } catch (error) {
+          console.error(
+            `[clone ${slug}] Could not persist setup outcome: ${sanitizeProvisioningError(error)}`
+          );
+        }
+      };
+      const launch = async () => {
+        try {
+          // Signed after the claim so the token names this repository and attempt;
+          // a failure here is reported on the row rather than leaving it in cloning.
+          const sessionToken = await issueExecutorCommandToken(
+            this.app,
+            'git.clone',
+            userId,
+            undefined,
+            undefined,
+            undefined,
+            { repoId, generation: generation as number }
+          );
+          spawnExecutorFireAndForget(
+            {
+              command: 'git.clone',
+              sessionToken,
+              daemonUrl: getDaemonUrl(),
+              params: {
+                url: remoteUrl,
+                slug,
+                repoId,
+                cloneGeneration: generation,
+                outputPath: repo.local_path,
+                ...(repo.default_branch ? { default_branch: repo.default_branch } : {}),
+                createDbRecord: true,
+                // Recovery must not replace saved variants/template overrides.
+                // Existing repos can import YAML through the explicit admin action.
+                importEnvironmentConfig: claim.created && hasMinimumRole(user.role, ROLES.ADMIN),
+                userId,
+              },
+            },
+            {
+              logPrefix: `[clone ${slug}]`,
+              delegatedHomeKey,
+              templateVariables: { user_id: userId },
+              onExit: (code) => reportFailure(code),
             }
-          }
-        },
-      }
-    );
-
-    // Return immediately - callers can poll `agor_repos_get(repoId)` for
-    // `clone_status: 'ready' | 'failed'` to discover the final outcome.
-    return { status: 'pending', slug, repo_id: repoId };
+          );
+        } catch (error) {
+          await reportFailure(1, error);
+        }
+      };
+      // In PostgreSQL, launching inside the request transaction races the worker's
+      // first authenticated read of the row.
+      if (
+        !enqueueAfterTenantDatabaseCommit(async () => {
+          if (tenantId) await runWithTenantContext(tenantId, launch);
+          else await launch();
+        })
+      )
+        await launch();
+      return { status: 'pending', slug, repo_id: repoId };
+    });
   }
 
   /**
@@ -511,6 +553,7 @@ export class ReposService extends DrizzleService<Repo, Partial<Repo>, RepoParams
    *
    * Centralizes the rules that wrap the bare Feathers `patch` so callers
    * (MCP, REST, UI, internal) can't drift:
+   * - External callers must be admins, checked before any validation or lookup.
    * - `slug` must match `isValidSlug` and be unique across all repos.
    * - `remote_url`, when provided, must be a valid git URL.
    * - Resulting `repo_type: 'remote'` requires a `remote_url` (the patch's
@@ -531,6 +574,7 @@ export class ReposService extends DrizzleService<Repo, Partial<Repo>, RepoParams
     },
     params?: RepoParams
   ): Promise<Repo> {
+    this.assertRepoSettingsWrite(undefined, params);
     const cleanPatch: Partial<Repo> = {};
     if (patch.name !== undefined) cleanPatch.name = patch.name;
 
@@ -614,14 +658,23 @@ export class ReposService extends DrizzleService<Repo, Partial<Repo>, RepoParams
         'Local repository registration is unavailable in hosted multi-tenant mode.'
       );
     }
-    if (!data.path) {
-      throw new Error('Path is required to add a local repository');
+    // The body is untrusted transport input. A null/non-object body or a
+    // non-string `path` would throw an uncoded TypeError (misclassified as a
+    // server 5xx that pages on-call); a plain Error is likewise uncoded. Reject
+    // malformed input with a coded 400 before touching the executor.
+    if (data === null || typeof data !== 'object') {
+      throw new BadRequest('A request body with a path is required');
+    }
+    if (typeof data.path !== 'string' || data.path.trim().length === 0) {
+      throw new BadRequest('Path is required to add a local repository');
+    }
+    // A non-string slug (e.g. `{slug: ["a/b"]}` over REST) coerces through
+    // isValidSlug and reaches .split, throwing an uncoded 500. Reject it here.
+    if (data.slug !== undefined && typeof data.slug !== 'string') {
+      throw new BadRequest('Slug must be a string');
     }
 
     const inputPath = data.path.trim();
-    if (!inputPath) {
-      throw new Error('Path is required to add a local repository');
-    }
 
     const userId = (params as AuthenticatedParams | undefined)?.user?.user_id as UserID | undefined;
     // Both MCP and HTTP enter with tenant identity only. Admit in a short
@@ -656,7 +709,8 @@ export class ReposService extends DrizzleService<Repo, Partial<Repo>, RepoParams
     return withFreshTenantWrite(this.db, tenantId, async () => {
       const existing = await this.repoRepo.findBySlug(slug);
       if (existing) {
-        throw new Error(
+        // A duplicate slug is a 409 conflict, not a server fault (was 500).
+        throw new Conflict(
           `Repository '${slug}' already exists.\nUse a different slug with: --slug custom/name`
         );
       }
@@ -721,8 +775,7 @@ export class ReposService extends DrizzleService<Repo, Partial<Repo>, RepoParams
       zoneId?: string;
       environment_variant?: string;
       /**
-       * Branch storage model — see context/explorations/clone-redesign.md.
-       * The deployment configuration selects the default. 'worktree' uses
+       * Branch storage model. The deployment configuration selects the default. 'worktree' uses
        * native `git worktree add`; 'clone' uses a self-standing `git clone`.
        */
       storage_mode?: 'worktree' | 'clone';
@@ -867,8 +920,12 @@ export class ReposService extends DrizzleService<Repo, Partial<Repo>, RepoParams
     }
 
     const tenantId = (params as AuthenticatedParams | undefined)?.tenant?.tenant_id;
-    const branchPath = getBranchPath(repo.slug, data.name, tenantId);
-
+    let branchPath: string;
+    try {
+      branchPath = getBranchPath(repo.slug, data.name, tenantId);
+    } catch (error) {
+      throw new BadRequest(error instanceof Error ? error.message : String(error));
+    }
     // Path existence + branch-in-use checks have moved to the executor /
     // core git helpers — see the "filesystem preflights" note above. Both
     // `createBranch()` and `createBranchAsClone()` refuse to clobber an
@@ -898,43 +955,53 @@ export class ReposService extends DrizzleService<Repo, Partial<Repo>, RepoParams
     // 1. Create git branch on filesystem
     // 2. Render environment templates with the materialized branch context
     // 3. Patch branch to 'ready' with rendered templates
-    const branchCreateParams: BranchParams | undefined = localHome
-      ? { ...params, [BRANCH_MATERIALIZATION_INTENT]: true }
-      : params;
-    let branch = (await branchesService.create(
-      {
-        repo_id: repo.repo_id,
-        name: data.name,
-        path: branchPath,
-        ref: data.ref,
-        ref_type: data.refType,
-        base_ref: data.sourceBranch,
-        base_remote_url: baseRemoteUrl,
-        new_branch: data.createBranch ?? false,
-        branch_unique_id: branchUniqueId,
-        filesystem_status: 'creating', // Will be set to 'ready' by executor
-        // Generation owning this first attempt. Fences its acknowledgements
-        // against any later retry that supersedes it.
-        provisioning_attempt_id: generateId(),
-        provisioning_operation: 'create',
-        // Environment templates are rendered after filesystem materialization.
-        // RBAC fields are intentionally omitted at creation: new branches
-        // always align with their board defaults. Overrides are a deliberate
-        // post-create action from the Branch permissions tab.
-        ...(data.environment_variant ? { environment_variant: data.environment_variant } : {}),
-        storage_mode: storageMode,
-        ...(cloneDepth !== undefined ? { clone_depth: cloneDepth } : {}),
-        sessions: [],
-        last_used: new Date().toISOString(),
-        issue_url: data.issue_url,
-        pull_request_url: data.pull_request_url,
-        notes: data.notes,
-        custom_context: data.custom_context,
-        board_id: data.boardId,
-        created_by: userId,
-      },
-      branchCreateParams
-    )) as Branch;
+    const branchCreateParams: BranchParams = { ...params, [BRANCH_MATERIALIZATION_INTENT]: true };
+    // The repository fences workspace overlap (nested in, or containing,
+    // another branch's workspace) under a lock, tenant-wide.
+    let branch = (await branchesService
+      .create(
+        {
+          repo_id: repo.repo_id,
+          name: data.name,
+          path: branchPath,
+          ref: data.ref,
+          ref_type: data.refType,
+          base_ref: data.sourceBranch,
+          base_remote_url: baseRemoteUrl,
+          new_branch: data.createBranch ?? false,
+          branch_unique_id: branchUniqueId,
+          filesystem_status: 'creating', // Will be set to 'ready' by executor
+          // Generation owning this first attempt. Fences its acknowledgements
+          // against any later retry that supersedes it.
+          provisioning_attempt_id: generateId(),
+          provisioning_operation: 'create',
+          // Environment templates are rendered after filesystem materialization.
+          // RBAC fields are intentionally omitted at creation: new branches
+          // always align with their board defaults. Overrides are a deliberate
+          // post-create action from the Branch permissions tab.
+          ...(data.environment_variant ? { environment_variant: data.environment_variant } : {}),
+          storage_mode: storageMode,
+          ...(cloneDepth !== undefined ? { clone_depth: cloneDepth } : {}),
+          sessions: [],
+          last_used: new Date().toISOString(),
+          issue_url: data.issue_url,
+          pull_request_url: data.pull_request_url,
+          notes: data.notes,
+          custom_context: data.custom_context,
+          board_id: data.boardId,
+          created_by: userId,
+        },
+        branchCreateParams
+      )
+      .catch((error: unknown) => {
+        if (error instanceof BranchWorkspaceOverlapError) {
+          console.warn(
+            `[repos.createBranch] ${repo.repo_id} branch '${error.branchName}' overlaps branch ${error.overlappingBranchId}`
+          );
+          throw new Conflict(error.message);
+        }
+        throw error;
+      })) as Branch;
 
     if (data.boardId) {
       const boardObjectsService = this.app.service('board-objects');
@@ -1097,6 +1164,10 @@ export class ReposService extends DrizzleService<Repo, Partial<Repo>, RepoParams
     // late terminal patch may write over the newer attempt.
     const attemptId = branch.provisioning_attempt_id;
     try {
+      // Historical rows may predate server-derived paths; never materialize them.
+      const branchesTenantId = tenantId ?? params?.tenant?.tenant_id;
+      // A legacy alias row walks from its alias root, as the daemon checked it.
+      const branchesRoot = managedBranchesRoot(branch.path, branchesTenantId);
       const sessionToken = await issueExecutorCommandToken(
         this.app,
         'git.branch.add',
@@ -1125,6 +1196,7 @@ export class ReposService extends DrizzleService<Repo, Partial<Repo>, RepoParams
             params: {
               branchId: branch.branch_id,
               repoId: repo.repo_id,
+              branchesRoot,
               userId: userId as string | undefined,
               principalBranchAccess: 'write',
               // Echoed back on the executor's terminal patch so a superseded
@@ -1580,7 +1652,7 @@ export class ReposService extends DrizzleService<Repo, Partial<Repo>, RepoParams
         repoId: repo.repo_id,
         branchId: branch.branch_id,
         ...params,
-        cwd: branch.path,
+        cwd: assertManagedBranchPath(branch.path, tenantId),
         principalBranchAccess: branchFsAccess,
         ...sandboxMounts,
       },
@@ -1782,6 +1854,8 @@ export class ReposService extends DrizzleService<Repo, Partial<Repo>, RepoParams
    * - If cleanup=false: Delete database only (filesystem preserved)
    */
   async remove(id: string, params?: RepoParams): Promise<Repo> {
+    // Delete then re-register would retarget a shared slug, so removal is a settings write.
+    this.assertRepoSettingsWrite(undefined, params);
     const repo = await this.get(id, params);
     const cleanup = params?.query?.cleanup === true;
     // This legacy path deletes remote files before taking branch lifecycle

@@ -34,6 +34,122 @@ const oauthButton = (name = 'Start OAuth Flow') => buttonLabeled(name);
 describe('MCPServerFormFields OAuth start', () => {
   beforeEach(() => vi.clearAllMocks());
 
+  it('warns about credentials when editing immutable shared ownership', () => {
+    const Harness = () => {
+      const [form] = Form.useForm();
+      return (
+        <Form form={form}>
+          <MCPServerFormFields
+            mode="edit"
+            savedOwnership="shared"
+            transport="http"
+            authType="bearer"
+            form={form}
+            client={null}
+            authorityKey="admin:1"
+            onPrepareOAuthStart={vi.fn()}
+          />
+        </Form>
+      );
+    };
+    render(<Harness />);
+    expect(screen.getByText('Shared configuration can share credentials')).toBeVisible();
+    expect(screen.queryByText('Installation ownership')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { values: { oauth_mode: 'per_user' }, shown: false },
+    { values: {}, shown: false },
+    { values: { oauth_mode: 'shared' }, shown: true },
+    { values: { oauth_mode: 'per_user', headers: '{"X-Api-Key":"k"}' }, shown: true },
+    // A literal (or saved, masked) client secret is a shared machine credential.
+    { values: { oauth_mode: 'per_user', oauth_client_secret: 'app-secret' }, shown: true },
+    { values: { oauth_mode: 'per_user', oauth_client_secret: '••••••••' }, shown: true },
+    // A client-credentials grant other users can exercise.
+    {
+      values: {
+        oauth_mode: 'per_user',
+        oauth_grant_type: 'client_credentials',
+        oauth_client_id: 'machine',
+        oauth_client_secret: 'machine-secret',
+      },
+      shown: true,
+    },
+    // The form's default grant type alone mints nothing without a secret.
+    { values: { oauth_mode: 'per_user', oauth_grant_type: 'client_credentials' }, shown: false },
+    // A per-user environment reference resolves for the acting user.
+    {
+      values: { oauth_mode: 'per_user', oauth_client_secret: '{{ user.env.OAUTH_SECRET }}' },
+      shown: false,
+    },
+  ])('shared OAuth with $values shows the credential warning: $shown', ({ values, shown }) => {
+    const Harness = () => {
+      const [form] = Form.useForm();
+      return (
+        <Form form={form} initialValues={values}>
+          <MCPServerFormFields
+            mode="edit"
+            savedOwnership="shared"
+            transport="http"
+            authType="oauth"
+            form={form}
+            client={null}
+            authorityKey="admin:1"
+            onPrepareOAuthStart={vi.fn()}
+          />
+        </Form>
+      );
+    };
+    render(<Harness />);
+    expect(screen.queryByText('Shared configuration can share credentials') !== null).toBe(shown);
+  });
+
+  it.each(['create', 'edit'] as const)('explains private/global reach in %s mode', (mode) => {
+    const Harness = () => {
+      const [form] = Form.useForm();
+      return (
+        <Form form={form} initialValues={{ ownership: 'private', scope: 'global' }}>
+          <MCPServerFormFields
+            mode={mode}
+            savedOwnership="private"
+            transport="http"
+            form={form}
+            client={null}
+            authorityKey="admin:1"
+            onPrepareOAuthStart={vi.fn()}
+          />
+        </Form>
+      );
+    };
+    render(<Harness />);
+    expect(
+      screen.getByText(
+        "Private + Global applies only to the owner's sessions, not everyone in the workspace."
+      )
+    ).toBeVisible();
+  });
+
+  it('does not mention Global when the offered scope is session-only', () => {
+    const Harness = () => {
+      const [form] = Form.useForm();
+      return (
+        <Form form={form} initialValues={{ ownership: 'private', scope: 'session' }}>
+          <MCPServerFormFields
+            mode="create"
+            offeredScopes={['session']}
+            transport="http"
+            form={form}
+            client={null}
+            authorityKey="member:1"
+            onPrepareOAuthStart={vi.fn()}
+          />
+        </Form>
+      );
+    };
+    render(<Harness />);
+    expect(screen.queryByText(/Private \+ Global/)).toBeNull();
+  });
+
   it('shows truncation metadata in the discovery result, not the OAuth setup response', () => {
     const Harness = () => {
       const [form] = Form.useForm();
@@ -308,5 +424,89 @@ describe('MCPServerFormFields OAuth start', () => {
     expect(
       screen.getByText(/current Catalog entry manages this server's interoperability/i)
     ).toBeVisible();
+  });
+});
+
+describe('MCPServerFormFields Test Authentication results', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  const renderAuthTest = (
+    authType: 'bearer' | 'jwt' | 'oauth',
+    values: Record<string, unknown>,
+    services: Record<string, ReturnType<typeof vi.fn>> = {}
+  ) => {
+    const client = {
+      io: { on: vi.fn(), off: vi.fn() },
+      service: vi.fn((path: string) => ({ create: services[path] ?? vi.fn() })),
+    } as unknown as AgorClient;
+    const Harness = () => {
+      const [form] = Form.useForm();
+      const [formRevision, bumpFormRevision] = useFormRevision();
+      useEffect(() => {
+        form.setFieldsValue({ name: 'a-server', auth_type: authType, ...values });
+      }, [form]);
+      return (
+        <Form form={form} onValuesChange={bumpFormRevision}>
+          <MCPServerFormFields
+            mode="create"
+            transport="http"
+            authType={authType}
+            form={form}
+            client={client}
+            authorityKey="user-a:admin:1"
+            onPrepareOAuthStart={vi.fn()}
+            formRevision={formRevision}
+          />
+        </Form>
+      );
+    };
+    render(<Harness />);
+    fireEvent.click(buttonLabeled('Test Authentication'));
+  };
+
+  it('asks for a token inline, and drops the notice once the draft changes', async () => {
+    renderAuthTest('bearer', { url: 'https://a.example/mcp' });
+    expect(await screen.findByText('Enter a token to test.')).toBeVisible();
+    fireEvent.change(screen.getByLabelText('URL'), { target: { value: 'https://b.example/mcp' } });
+    await waitFor(() =>
+      expect(screen.queryByText('Enter a token to test.')).not.toBeInTheDocument()
+    );
+    expect(showError).not.toHaveBeenCalled();
+  });
+
+  it('says the provider rejected the unsaved JWT credentials', async () => {
+    const testJwt = vi.fn().mockResolvedValue({
+      success: false,
+      error:
+        'The provider rejected the MCP authentication request. Review the saved credentials or sign in again.',
+      category: 'provider_rejected',
+    });
+    renderAuthTest(
+      'jwt',
+      { jwt_api_url: 'https://jwt.example', jwt_api_token: 'token', jwt_api_secret: 'secret' },
+      { 'mcp-servers/test-jwt': testJwt }
+    );
+    expect(
+      await screen.findByText('The provider rejected these credentials. Check them and test again.')
+    ).toBeVisible();
+    expect(showError).not.toHaveBeenCalled();
+  });
+
+  it('moves the OAuth test error and hint under Details', async () => {
+    const testOAuth = vi.fn().mockResolvedValue({
+      success: false,
+      error: 'Token endpoint returned 400',
+      hint: 'Check the client ID.',
+    });
+    renderAuthTest(
+      'oauth',
+      { url: 'https://a.example/mcp' },
+      { 'mcp-servers/test-oauth': testOAuth }
+    );
+    expect(await screen.findByText("Couldn't sign in to this server.")).toBeVisible();
+    fireEvent.click(buttonLabeled('Details'));
+    expect(screen.getByText('Token endpoint returned 400')).toBeInTheDocument();
+    expect(screen.getByText('Check the client ID.')).toBeInTheDocument();
+    expect(showError).not.toHaveBeenCalled();
   });
 });

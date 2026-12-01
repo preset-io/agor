@@ -935,6 +935,115 @@ export function protectGatewaySourceMetadata(context: HookContext): HookContext 
 }
 
 /**
+ * Keep schedule-occurrence identity under scheduler ownership.
+ *
+ * The scheduler dedupes, recovers, retains and records runs by these fields,
+ * so an external write could suppress or rewrite another user's schedule.
+ */
+export function protectScheduledRunMetadata(context: HookContext): HookContext {
+  if (!context.params.provider) return context;
+
+  const writes = Array.isArray(context.data) ? context.data : [context.data];
+  for (const write of writes) {
+    if (!write || typeof write !== 'object') continue;
+    for (const field of ['schedule_id', 'scheduled_run_at', 'scheduled_from_branch'] as const) {
+      if (Object.hasOwn(write, field)) {
+        throw new Forbidden(`session.${field} is server-managed`);
+      }
+    }
+    const customContext = (write as { custom_context?: unknown }).custom_context;
+    if (
+      customContext &&
+      typeof customContext === 'object' &&
+      Object.hasOwn(customContext, 'scheduled_run')
+    ) {
+      throw new Forbidden('session.custom_context.scheduled_run is server-managed');
+    }
+  }
+
+  return context;
+}
+
+type CallbackConfig = NonNullable<Session['callback_config']>;
+
+/** Where and whether completion callbacks deliver, resolved as dispatch does. */
+function effectiveCallback(
+  config: { callback_session_id?: string | null; enabled?: boolean | null } | null | undefined,
+  genealogyParentId: string | null | undefined
+) {
+  return {
+    targetId: config?.callback_session_id ?? genealogyParentId ?? undefined,
+    active: config?.enabled !== false,
+  };
+}
+
+/**
+ * Keep the callback principal under daemon ownership.
+ *
+ * `callback_config.callback_created_by` becomes the delivered callback Task's
+ * `created_by`, which selects the executor identity, environment, and
+ * credentials. External callers never choose it: a supplied value is
+ * discarded. Any write that moves the effective callback target (including via
+ * `null` or the genealogy-parent fallback) or turns delivery back on binds the
+ * principal to the caller, after checking they may prompt the new target.
+ * Writes that leave delivery unchanged keep the stored principal.
+ *
+ * Must run after `loadSession` on patch/update so the stored session is known.
+ */
+export function stampCallbackPrincipal(branchRepo: BranchRepository) {
+  return async (context: HookContext) => {
+    if (!context.params.provider) return context;
+
+    const stored =
+      context.method === 'create' ? undefined : (context.params.session as Session | undefined);
+    const before = stored
+      ? effectiveCallback(stored.callback_config, stored.genealogy?.parent_session_id)
+      : { targetId: undefined, active: false };
+
+    const writes = Array.isArray(context.data) ? context.data : [context.data];
+    for (const write of writes) {
+      if (!write || typeof write !== 'object') continue;
+      const data = write as { callback_config?: unknown; genealogy?: Session['genealogy'] | null };
+      if (data.callback_config === undefined && data.genealogy === undefined) continue;
+
+      let requested: Omit<CallbackConfig, 'callback_created_by'> | undefined;
+      if (data.callback_config !== undefined) {
+        const config = data.callback_config;
+        if (!config || typeof config !== 'object' || Array.isArray(config)) {
+          throw new BadRequest('session.callback_config must be an object');
+        }
+        const { callback_created_by: _discarded, ...rest } = config as CallbackConfig;
+        requested = rest;
+        data.callback_config = requested;
+      }
+
+      const merged = <K extends 'callback_session_id' | 'enabled'>(key: K) =>
+        requested?.[key] !== undefined ? requested[key] : stored?.callback_config?.[key];
+      const genealogyParentId =
+        data.genealogy === null
+          ? undefined
+          : data.genealogy?.parent_session_id !== undefined
+            ? data.genealogy.parent_session_id
+            : stored?.genealogy?.parent_session_id;
+      const after = effectiveCallback(
+        { callback_session_id: merged('callback_session_id'), enabled: merged('enabled') },
+        genealogyParentId
+      );
+
+      if (!after.targetId || !after.active) continue;
+      if (after.targetId === before.targetId && before.active) continue;
+
+      const userId = context.params.user?.user_id;
+      if (!userId) throw new NotAuthenticated('Authentication required to configure callbacks');
+      await ensureCanPromptTargetSession(after.targetId, userId, context.app, branchRepo);
+      data.callback_config = { ...requested, callback_created_by: userId };
+    }
+
+    return context;
+  };
+}
+
+/**
  * Load a user's current `unix_username` by user id.
  *
  * Single source of truth used by both the `setSessionUnixUsername` hook
@@ -1704,8 +1813,8 @@ export function determineSpawnIdentity(
 // ============================================================================
 // Schedule-tier RBAC helpers
 // ============================================================================
-// Schedules inherit their RBAC from the parent branch (same model as
-// sessions). See docs/internal/schedules-first-class-design-2026-05-24.md §4.4.
+// Schedules inherit their RBAC from the parent branch: reads need view,
+// writes and run-now need Manager ('all').
 
 /**
  * Scope schedules.find() to schedules whose parent branch the user can view.
@@ -1799,54 +1908,6 @@ export function loadScheduleAndBranch(
 
     context.params.schedule = schedule;
     await cacheBranchAccess(context.params, branchRepo, branch);
-    return context;
-  };
-}
-
-/**
- * Enforce the modify-schedule tier: `session` for the schedule's
- * creator, `all` for everyone else. Mirrors the
- * sessions.patch rule (see register-hooks.ts:1765-1791).
- *
- * Must run AFTER `loadScheduleAndBranch`.
- */
-export function ensureCanModifySchedule(options?: { allowSuperadmin?: boolean }) {
-  return (context: HookContext) => {
-    if (!context.params.provider) return context;
-    if (context.params.user?._isServiceAccount) return context;
-    if (!context.params.user) throw new NotAuthenticated('Authentication required');
-
-    const branch = context.params.branch;
-    const schedule = context.params.schedule;
-    const isOwner = context.params.isBranchOwner ?? false;
-    if (!branch || !schedule) {
-      throw new Error('loadScheduleAndBranch hook must run before ensureCanModifySchedule');
-    }
-
-    const userId = context.params.user.user_id as UUID;
-    const userRole = context.params.user.role as string | undefined;
-    const allowSuperadmin = options?.allowSuperadmin ?? true;
-
-    // "Own" = the schedule's creator gets the Collaborator/session-tier bar;
-    // everyone else needs Manager/all.
-    const requiredTier: BranchPermissionLevel = schedule.created_by === userId ? 'session' : 'all';
-
-    if (
-      !hasBranchPermission(
-        branch,
-        userId,
-        isOwner,
-        requiredTier,
-        userRole,
-        allowSuperadmin,
-        context.params.branchPermission
-      )
-    ) {
-      throw new Forbidden(
-        `You need '${requiredTier}' permission on branch ${shortId(branch.branch_id)} to modify schedule ${shortId(schedule.schedule_id)}.`
-      );
-    }
-
     return context;
   };
 }

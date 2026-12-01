@@ -5,26 +5,44 @@
  * Supports both Authorization: Bearer and X-API-Key headers.
  */
 
-import type { UserApiKeysRepository } from '@agor/core/db';
-import { AuthenticationBaseStrategy, NotAuthenticated } from '@agor/core/feathers';
-import { isUserApiKeySource, PERSONAL_API_KEY_PREFIX } from '@agor/core/types';
+import {
+  runWithTenantDatabaseScope,
+  type TenantScopeAwareDatabase,
+  type UserApiKeysRepository,
+} from '@agor/core/db';
+import { AuthenticationBaseStrategy, NotAuthenticated, Unavailable } from '@agor/core/feathers';
+import { isUserApiKeySource, PERSONAL_API_KEY_PREFIX, type UserID } from '@agor/core/types';
 import { markAuthenticationUserLookup } from '../services/users.js';
+import type { ApiKeyMembershipCheck } from './api-key-membership-check.js';
 import { isSocketIoHandshakeRequest } from './socket-handshake-request.js';
 
 export class ApiKeyStrategy extends AuthenticationBaseStrategy {
   private apiKeysRepo: UserApiKeysRepository | null = null;
+  private db: TenantScopeAwareDatabase | null = null;
   // biome-ignore lint/suspicious/noExplicitAny: Feathers service type
   private usersService: any = null;
+  private membershipCheck: ApiKeyMembershipCheck | undefined;
 
-  // biome-ignore lint/suspicious/noExplicitAny: Feathers service type
-  setDependencies(apiKeysRepo: UserApiKeysRepository, usersService: any) {
+  setDependencies(
+    apiKeysRepo: UserApiKeysRepository,
+    // biome-ignore lint/suspicious/noExplicitAny: Feathers service type
+    usersService: any,
+    db: TenantScopeAwareDatabase
+  ) {
     this.apiKeysRepo = apiKeysRepo;
     this.usersService = usersService;
+    this.db = db;
+  }
+
+  /** Set only on installs that re-check launched users with their issuer. */
+  setMembershipCheck(check: ApiKeyMembershipCheck | undefined) {
+    this.membershipCheck = check;
   }
 
   // biome-ignore lint/suspicious/noExplicitAny: Feathers type compatibility
   async authenticate(authentication: any, params: any): Promise<any> {
-    if (!this.apiKeysRepo || !this.usersService) {
+    const { apiKeysRepo, db } = this;
+    if (!apiKeysRepo || !db || !this.usersService) {
       throw new NotAuthenticated('ApiKeyStrategy not initialized');
     }
 
@@ -33,30 +51,55 @@ export class ApiKeyStrategy extends AuthenticationBaseStrategy {
       throw new NotAuthenticated('Invalid API key format');
     }
 
-    // Verify key against stored hashes
-    const keyRow = await this.apiKeysRepo.verifyKey(apiKey);
+    // Long routes (e.g. `/sessions/:id/prompt`) and identity-only services
+    // carry tenant identity but no request-wide database scope, so the key
+    // lookup opens its own short tenant unit. It joins the request scope when
+    // an ordinary tenant-owned service already opened one.
+    const requestTenantId = params?.tenant?.tenant_id as string | undefined;
+    const keyRow = await runWithTenantDatabaseScope(db, requestTenantId, () =>
+      apiKeysRepo.verifyKey(apiKey)
+    );
     if (!keyRow) {
       throw new NotAuthenticated('Invalid API key');
     }
 
     // Tenant RLS already confines verifyKey to the request tenant; also refuse
     // explicitly so key/tenant agreement never rests on a policy alone.
-    const requestTenantId = params?.tenant?.tenant_id as string | undefined;
     const keyTenantId = (keyRow as { tenant_id?: unknown }).tenant_id;
     if (requestTenantId && typeof keyTenantId === 'string' && keyTenantId !== requestTenantId) {
       throw new NotAuthenticated('Invalid API key');
     }
 
+    // Runs before the user lookup so a role change from a check this request waited for applies to it.
+    if (this.membershipCheck) {
+      const outcome = await this.membershipCheck({
+        tenantId: requestTenantId ?? (typeof keyTenantId === 'string' ? keyTenantId : undefined),
+        userId: keyRow.user_id as UserID,
+      });
+      if (outcome === 'unavailable') {
+        throw new Unavailable('Account check is temporarily unavailable');
+      }
+      if (outcome === 'rejected') throw new NotAuthenticated('Invalid API key');
+    }
+
     // Update last_used_at (non-blocking)
-    this.apiKeysRepo.updateLastUsed(keyRow.id).catch((err: unknown) => {
+    runWithTenantDatabaseScope(db, requestTenantId, () =>
+      apiKeysRepo.updateLastUsed(keyRow.id)
+    ).catch((err: unknown) => {
       console.warn('Failed to update API key last_used_at:', err);
     });
 
     // Browser-token issuance needs backend-only credential metadata. Preserve
     // the already-resolved tenant context while marking this one lookup as an
     // internal authentication read; ordinary external user reads stay redacted.
-    markAuthenticationUserLookup(params);
-    const user = await this.usersService.get(keyRow.user_id, params);
+    // User query validation mutates its query in place. Never give this
+    // internal lookup the caller's service query: it would strip unrelated
+    // filters (e.g. Knowledge namespace/bundle), and caller-controlled $select
+    // could alter the authentication entity. Preserve trusted tenant context,
+    // but isolate both the query and the authentication-lookup marker.
+    const lookupParams = { ...params, query: {} };
+    markAuthenticationUserLookup(lookupParams);
+    const user = await this.usersService.get(keyRow.user_id, lookupParams);
     if (!user) {
       throw new NotAuthenticated('User not found for API key');
     }

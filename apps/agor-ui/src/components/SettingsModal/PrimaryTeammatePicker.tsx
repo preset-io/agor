@@ -1,12 +1,16 @@
-import type { AgorClient, Board, Branch, Repo, UserID } from '@agor-live/client';
-import { getTeammateConfig, isTeammate } from '@agor-live/client';
+import type { AgorClient, Branch, UserID } from '@agor-live/client';
+import { isTeammate } from '@agor-live/client';
 import { RobotOutlined } from '@ant-design/icons';
-import { App as AntApp, Button, Select, Space, Spin, Typography } from 'antd';
+import { Select, Space, Spin, Typography } from 'antd';
 import type React from 'react';
 import { useEffect, useMemo, useState } from 'react';
 import { useIdentityGuardedAsync } from '../../hooks/useIdentityGuardedAsync';
 import { useAgorStore } from '../../store/agorStore';
 import { selectBoardById, selectRepoById } from '../../store/selectors';
+import { formatActionError } from '../../utils/connectionErrors';
+import { useThemedMessage } from '../../utils/message';
+import { type TeammateOption, teammateLabel, teammateOption } from '../../utils/teammateLabels';
+import { TeammateOptionLabel } from '../PrimaryAssistantCompose';
 
 interface PrimaryTeammatePickerProps {
   client: AgorClient | null;
@@ -19,28 +23,6 @@ interface PrimaryTeammatePickerProps {
   disabled?: boolean;
   /** Fired after a successful pick so an embedder can continue an in-flight action. */
   onPicked?: (branch: Branch) => void;
-}
-
-interface TeammateOption {
-  value: string;
-  label: string;
-  context: string;
-  searchText: string;
-}
-
-function teammateLabel(branch: Branch): string {
-  return getTeammateConfig(branch)?.displayName ?? branch.name;
-}
-
-/** Where the teammate lives — its board, falling back to the repo slug. */
-function teammateContext(
-  branch: Branch,
-  boardById: Map<string, Board>,
-  repoById: Map<string, Repo>
-): string {
-  const board = branch.board_id ? boardById.get(branch.board_id) : undefined;
-  if (board) return `${board.icon ?? '📋'} ${board.name}`;
-  return repoById.get(branch.repo_id)?.slug ?? 'Unknown board';
 }
 
 /**
@@ -57,7 +39,7 @@ export const PrimaryTeammatePicker: React.FC<PrimaryTeammatePickerProps> = ({
   disabled = false,
   onPicked,
 }) => {
-  const { message } = AntApp.useApp();
+  const { showSuccess, showError } = useThemedMessage();
   const boardById = useAgorStore(selectBoardById);
   const repoById = useAgorStore(selectRepoById);
 
@@ -116,19 +98,14 @@ export const PrimaryTeammatePicker: React.FC<PrimaryTeammatePickerProps> = ({
     }
     return teammates
       .sort((a, b) => teammateLabel(a).localeCompare(teammateLabel(b)))
-      .map((branch) => {
-        const label = teammateLabel(branch);
-        const context = teammateContext(branch, boardById, repoById);
-        return {
-          value: branch.branch_id,
-          label,
-          context,
-          searchText: `${label} ${branch.name} ${context}`,
-        };
-      });
+      .map((branch) => teammateOption(branch, boardById, repoById));
   }, [candidates, boardById, repoById, current]);
 
-  const handleChange = async (branchId: string | null) => {
+  const currentOption = current ? teammateOption(current, boardById, repoById) : null;
+  // Skip the closing period when the sentence already ends in punctuation (e.g. "Ambient!").
+  const currentEndsSentence = /[.!?…]$/.test(currentOption?.context ?? currentOption?.label ?? '');
+
+  const handleChange = async (branchId: string) => {
     if (!client || !currentUserId) return;
     const operationUserId = currentUserId;
     setSaving(true);
@@ -138,13 +115,11 @@ export const PrimaryTeammatePicker: React.FC<PrimaryTeammatePickerProps> = ({
       );
       setCurrent(branch);
       if (branch) {
-        message.success(`Primary assistant set to ${teammateLabel(branch)}`);
+        showSuccess(`Primary assistant set to ${teammateLabel(branch)}.`);
         onPicked?.(branch);
       }
     } catch (error) {
-      message.error(
-        `Failed to update primary assistant: ${error instanceof Error ? error.message : String(error)}`
-      );
+      showError(formatActionError('change your primary assistant', error, { idempotent: true }));
     } finally {
       setSaving(false);
     }
@@ -164,10 +139,11 @@ export const PrimaryTeammatePicker: React.FC<PrimaryTeammatePickerProps> = ({
         <Typography.Text type="danger">
           Couldn't load your primary assistant. Check the connection and try again.
         </Typography.Text>
-      ) : current ? (
+      ) : currentOption ? (
         <Typography.Text>
-          Currently <Typography.Text strong>{teammateLabel(current)}</Typography.Text> on{' '}
-          {teammateContext(current, boardById, repoById)}.
+          Currently <Typography.Text strong>{currentOption.label}</Typography.Text>
+          {currentOption.context && ` on ${currentOption.context}`}
+          {!currentEndsSentence && '.'}
         </Typography.Text>
       ) : compact ? null : (
         <Typography.Text type="secondary">
@@ -175,12 +151,6 @@ export const PrimaryTeammatePicker: React.FC<PrimaryTeammatePickerProps> = ({
         </Typography.Text>
       )}
 
-      <Button
-        disabled={disabled || saving || !client || !currentUserId || loadFailed}
-        onClick={() => void handleChange(null)}
-      >
-        Clear primary assistant
-      </Button>
       <Select
         showSearch
         loading={saving}
@@ -193,14 +163,7 @@ export const PrimaryTeammatePicker: React.FC<PrimaryTeammatePickerProps> = ({
         notFoundContent={options.length === 0 ? 'No teammates available' : undefined}
         suffixIcon={<RobotOutlined />}
         style={{ width: '100%', maxWidth: 420 }}
-        optionRender={(option) => (
-          <div style={{ lineHeight: 1.3 }}>
-            <div>{option.data.label}</div>
-            <Typography.Text type="secondary" style={{ fontSize: 11 }}>
-              {option.data.context}
-            </Typography.Text>
-          </div>
-        )}
+        optionRender={(option) => <TeammateOptionLabel option={option.data} />}
       />
     </Space>
   );

@@ -1,7 +1,7 @@
 // src/types/branch.ts
 import type { BranchDeletionStatus } from './branch-deletion';
 import type { BoardID, BranchID, UUID } from './id';
-import type { KnowledgeNamespaceID, KnowledgeVisibility } from './knowledge';
+import type { KnowledgeEditPolicy, KnowledgeNamespaceID, KnowledgeVisibility } from './knowledge';
 import type { BranchName, Repo } from './repo';
 
 export const BRANCH_METADATA_ACTIONS = ['archive', 'delete'] as const;
@@ -426,6 +426,8 @@ export interface Branch {
 
   /** Set only by permanent deletion; remains fenced after partial failure. */
   deletion_status?: BranchDeletionStatus;
+  /** Read-only runtime support, projected by branches.get; never a grant or readiness proof. */
+  maintenance_capabilities?: import('./branch-cleanup').BranchMaintenanceCapabilities;
   /** Bounded, sanitized latest error; never used to decide recovery. */
   deletion_error?: string;
   deletion_updated_at?: string;
@@ -471,35 +473,13 @@ export interface Branch {
    */
   permission_source?: BranchPermissionSource;
 
-  /**
-   * Permission level for non-owners
-   *
-   * - 'none': No access (branch is completely private to owners)
-   * - 'view': Can read branches/sessions/tasks/messages
-   * - 'session': View + can create new sessions (running as own identity) and prompt own sessions
-   * - 'prompt': View + can create tasks/messages in ANY session (run agents as session creator's identity)
-   * - 'all': Full control (create/patch/delete sessions)
-   *
-   * Note: Owners always have 'all' permission regardless of this setting.
-   */
+  /** Repository-level create input for an `override` branch (default 'none'); never on reads, use branches/:id/permissions. */
   others_can?: BranchPermissionLevel;
 
-  /**
-   * Sandbox filesystem access level for non-owners.
-   *
-   * Controls the branch mount exposed to users who are NOT branch owners.
-   * Branch owners receive a writable mount.
-   *
-   * - 'none': The branch is not mounted
-   * - 'read': The branch is mounted read-only
-   * - 'write': The branch is mounted read-write
-   *
-   * This controls sandbox mounts independently of app-layer `others_can`.
-   */
+  /** Repository-level create input for an `override` branch (default 'none'); never on reads, use branches/:id/permissions. */
   others_fs_access?: 'none' | 'read' | 'write';
 
   // ===== Branch Storage Mode =====
-  // See context/explorations/clone-redesign.md.
 
   /**
    * How this branch's filesystem is materialised.
@@ -952,6 +932,7 @@ export type RepoEnvironmentConfig = RepoEnvironmentConfigV1;
 /** Public framework repository that owns Agor's built-in teammate templates. */
 export const TEAMMATE_FRAMEWORK_REPO_SLUG = 'preset-io/agor-teammate';
 export const TEAMMATE_FRAMEWORK_REPO_URL = 'https://github.com/preset-io/agor-teammate.git';
+export const TEAMMATE_FRAMEWORK_DEFAULT_BRANCH = 'main';
 
 /** Exact public template identity, never a name/slug substring match. */
 export function isCanonicalTeammateFrameworkRepo(repo: Pick<Repo, 'remote_url'>): boolean {
@@ -965,6 +946,18 @@ export function isCanonicalTeammateFrameworkRepo(repo: Pick<Repo, 'remote_url'>)
   ].includes(repo.remote_url ?? '');
 }
 
+export const TEAMMATE_FRAMEWORK_PRIVATE_FORK_NAMES = [
+  'agor-teammate-private',
+  'agor-assistant-private',
+] as const;
+
+/** Loose name match for repo selection; the content rule is the exact defaultsToPublicTeammateTemplate. */
+export function isPrivateTeammateFrameworkFork(repo: Pick<Repo, 'slug' | 'remote_url'>): boolean {
+  return TEAMMATE_FRAMEWORK_PRIVATE_FORK_NAMES.some(
+    (name) => !!repo.slug?.includes(name) || !!repo.remote_url?.includes(name)
+  );
+}
+
 export type TeammateKnowledgeGrantAccess = 'none' | 'read' | 'write';
 export interface TeammateKnowledgeGrant {
   namespace_id: KnowledgeNamespaceID;
@@ -976,7 +969,24 @@ export interface TeammateKnowledgeConfig {
   primary_namespace_id: KnowledgeNamespaceID;
   primary_namespace_slug: string;
   memory_path_template: 'memory/{{YYYY-MM-DD}}.md';
+  /**
+   * Governance default for ordinary teammate documents.
+   *
+   * This is a machine-maintained mirror of the home namespace's
+   * `visibility_default` (see `teammateKbPatch`), not a statement of intent —
+   * so it must not be read as an opt-in to publish anything.
+   */
   default_visibility: KnowledgeVisibility;
+  /**
+   * Explicit opt-in overrides for daily memory documents only.
+   *
+   * Daily memory is personal operational context, so it is created
+   * private/owner. Nothing auto-populates these two fields, which is what
+   * makes a value here an actual owner decision rather than an inherited
+   * namespace default.
+   */
+  memory_visibility?: KnowledgeVisibility;
+  memory_edit_policy?: KnowledgeEditPolicy;
   /**
    * Teammate-tool policy for namespaces not listed in `grants`.
    *
@@ -1038,6 +1048,26 @@ export const isPersistedAgent = isTeammate;
  * Supports canonical (`custom_context.teammate`) plus legacy
  * (`custom_context.assistant` / `custom_context.agent`) storage.
  */
+/**
+ * One row of `branch-counts.find()`: the number of active (non-archived)
+ * branches on a board, counting only branches the caller can view on boards
+ * the caller can view. Backs the board-switcher and mobile nav-tree badges.
+ */
+export interface BoardBranchCount {
+  board_id: BoardID;
+  branch_count: number;
+}
+
+/**
+ * One row of `session-counts.find({ group_by })`: the active sessions on a
+ * branch, or on a board's branches, that the caller can view.
+ */
+export interface SessionCount {
+  /** The branch id or board id, per `group_by`. */
+  id: string;
+  session_count: number;
+}
+
 export function getTeammateConfig(branch: {
   custom_context?: Record<string, unknown>;
 }): TeammateConfig | null {

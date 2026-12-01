@@ -1,3 +1,7 @@
+import {
+  exitedDeletionSummary,
+  releaseDeletionIfExecutorAbsent,
+} from './branch-deletion-reconciler.js';
 import type { ReposService } from './repos.js';
 /**
  * Branches Service
@@ -11,8 +15,10 @@ import { isDeepStrictEqual } from 'node:util';
 import { analyticsLogger } from '@agor/core/analytics';
 import {
   assertAsyncEnvironmentCommandConfig,
+  branchMaintenanceCapabilities,
   createUserProcessEnvironment,
   ENVIRONMENT,
+  enforcesPublicHealthEgress,
   ensureBranchCloneDepthAllowed,
   ensureBranchStorageModeAllowed,
   environmentCommandCapabilities,
@@ -20,9 +26,11 @@ import {
   getBranchHomePath,
   getTenantDataRoot,
   PAGINATION,
+  permanentBranchDeletionCapability,
   resolveBranchStorageConfig,
   resolveMultiTenancyConfig,
   usesAsyncEnvironmentCommands,
+  usesExternalBranchExecutor,
 } from '@agor/core/config';
 import {
   BoardObjectRepository,
@@ -31,12 +39,14 @@ import {
   BranchRepository,
   type BranchWithZoneAndSessions,
   BranchWorkspaceOperationRepository,
+  branches,
   CapabilityPolicyRepository,
   EnvironmentCommandRepository,
   type EnvironmentHealthObservation,
   EnvironmentHealthRepository,
   EnvironmentSyncRepository,
   enqueueAfterTenantDatabaseCommit,
+  eq,
   generateId,
   getCurrentTenantId,
   KnowledgeNamespaceRepository,
@@ -44,6 +54,7 @@ import {
   RepoRepository,
   runWithTenantDatabaseScope,
   runWithTenantDatabaseTransaction,
+  select,
   shortId,
   type TenantScopeAwareDatabase,
   type TenantScopedDatabase,
@@ -76,6 +87,7 @@ import {
   NotFound,
 } from '@agor/core/feathers';
 import { stripGitUrlCredentials } from '@agor/core/git/pure';
+import { assertSearchTerms, idFilterValues } from '@agor/core/lib/feathers-validation';
 import type {
   AuthenticatedParams,
   BoardID,
@@ -98,6 +110,7 @@ import {
   BRANCH_DELETION_COMMAND,
   BRANCH_ENVIRONMENT_CLEARABLE_FIELDS,
   BRANCH_WORKSPACE_OPERATION_BUDGET_MS,
+  BRANCH_WORKSPACE_SERVER_FIELDS,
   type BranchCleanAccepted,
   type BranchWorkspaceRequest,
   branchCleanupCommandId,
@@ -117,25 +130,37 @@ import {
   TEAMMATE_FRAMEWORK_REPO_URL,
 } from '@agor/core/types';
 import { resolveHostIpAddress } from '@agor/core/utils/host-ip';
-import { createPinnedFetch } from '@agor/core/utils/pinned-fetch';
-import { isAllowedHealthCheckUrl } from '@agor/core/utils/url';
+import { createPinnedFetch, isOutboundRefusal } from '@agor/core/utils/pinned-fetch';
+import { isAllowedHealthCheckUrl, isPublicHttpUrl } from '@agor/core/utils/url';
 import { DrizzleService, type Query } from '../adapters/drizzle';
 import { matchesExecutorCommandRuntimeScope } from '../auth/executor-runtime-scope.js';
 import {
   EXECUTOR_COMMAND_TOKEN_PURPOSE,
   isExecutorSessionTokenPayload,
 } from '../auth/executor-session-token.js';
+import {
+  captureLocalProcessGroupIdentity,
+  verifyRecordedProcessGroupAbsent,
+} from '../executor-tracking.js';
 import { buildBranchCreatedAnalyticsProperties } from '../utils/analytics-payloads.js';
+import { authorizeCallerBoard } from '../utils/board-route-authorization.js';
 import { consumeBranchArchiveDeleteAuthorization } from '../utils/branch-archive-delete-authorization.js';
 import {
   ensureCanControlBranchEnvironment,
   hasBranchPermission,
   isSuperAdmin,
+  withoutPrefetchedRecord,
 } from '../utils/branch-authorization.js';
+import { markBranchBoardChanged } from '../utils/branch-board-move-invalidation.js';
 import { ensureBranchWorkspaceAccess } from '../utils/branch-workspace-path.js';
+import { verifyBranchWorkspacePreflight } from '../utils/branch-workspace-preflight.js';
 import { emitServiceEvent } from '../utils/emit-service-event.js';
-import { dispatchEnvironmentCommand } from '../utils/environment-command-dispatch.js';
+import {
+  dispatchEnvironmentCommand,
+  ExecutorLaunchRefusedError,
+} from '../utils/environment-command-dispatch.js';
 import { resolveDelegatedExecutionHomeKey } from '../utils/executor-delegated-home.js';
+import { assertManagedBranchPath, removalBranchesRoot } from '../utils/managed-branch-path.js';
 import { parseLastMessageTruncationLength } from '../utils/query-params.js';
 import { resolveOwnerHomeStore, resolveSandboxStoragePaths } from '../utils/sandbox-context.js';
 import { getDaemonUrl, requestExecutor, spawnExecutor } from '../utils/spawn-executor.js';
@@ -158,6 +183,8 @@ export const BRANCH_MATERIALIZATION_INTENT = Symbol('branchMaterializationIntent
  */
 export type BranchParams = QueryParams<{
   branch_id?: BranchID | { $in?: BranchID[] };
+  created_by?: UUID;
+  teammate?: true;
   repo_id?: UUID;
   name?: string;
   ref?: string;
@@ -182,7 +209,10 @@ function shouldSqlPageBranchQuery(query?: Record<string, unknown>): boolean {
     'board_id',
     'repo_id',
     'branch_id',
+    'created_by',
     'zone_id',
+    'search',
+    'teammate',
     '$limit',
     '$skip',
     '$sort',
@@ -191,7 +221,7 @@ function shouldSqlPageBranchQuery(query?: Record<string, unknown>): boolean {
   // An empty virtual filter historically goes through the generic adapter;
   // do not turn it into an unrestricted SQL page.
   if (query.zone_id === '') return false;
-  for (const key of ['archived', 'board_id', 'repo_id', 'zone_id']) {
+  for (const key of ['archived', 'board_id', 'repo_id', 'zone_id', 'created_by', 'search']) {
     if (query[key] !== undefined && typeof query[key] !== 'boolean' && key === 'archived') {
       return false;
     }
@@ -199,13 +229,7 @@ function shouldSqlPageBranchQuery(query?: Record<string, unknown>): boolean {
       return false;
     }
   }
-  if (query.branch_id !== undefined) {
-    const value = query.branch_id;
-    if (typeof value !== 'string') {
-      const ids = value && typeof value === 'object' ? (value as { $in?: unknown }).$in : undefined;
-      if (!Array.isArray(ids) || !ids.every((id) => typeof id === 'string')) return false;
-    }
-  }
+  if (query.branch_id !== undefined && idFilterValues(query.branch_id) === undefined) return false;
   const sort = query.$sort as Record<string, unknown> | undefined;
   if (sort) {
     const columns = new Set(['branch_id', 'name', 'ref', 'created_at', 'updated_at']);
@@ -270,19 +294,58 @@ export type EnvironmentHealthCheckOptions =
 /**
  * Extended branches service with custom methods
  */
+/** Canvas fields follow board visibility for external non-admin callers; others see them all. */
+function canvasViewer(params?: BranchParams): { visibleToUserId?: UUID } | undefined {
+  const user = params?.user;
+  if (
+    !params?.provider ||
+    !user ||
+    user._isServiceAccount ||
+    hasMinimumRole(user.role, ROLES.ADMIN)
+  ) {
+    return undefined;
+  }
+  return { visibleToUserId: user.user_id as UUID };
+}
+
 export class BranchesService extends DrizzleService<Branch, Partial<Branch>, BranchParams> {
   private branchRepo: BranchRepository;
   private boardRepo: BoardRepository;
   private db: TenantScopeAwareDatabase;
   private app: Application;
   private processes = new Map<BranchID, ManagedProcess>();
-  private readonly fetchDynamicEnvironmentHealth = createPinnedFetch({
-    timeoutMs: ENVIRONMENT.HEALTH_CHECK_TIMEOUT_MS,
+  // Pinned, public-only health fetch: used for dynamic (provider-reported)
+  // health always, and for static (branch-configured) health on
+  // isolated/multi-tenant deployments. It resolves the name and refuses any
+  // private/loopback/link-local/metadata answer at connect time, defeating the
+  // wildcard-DNS and DNS-rebinding SSRF oracle, and never follows redirects. A
+  // trusted-local single-tenant install instead probes a loopback/private dev
+  // server through a plain fetch (see fetchEnvironmentHealthObservation).
+  private readonly fetchEnvironmentHealth = createPinnedFetch({
+    // Backstop only: fetchEnvironmentHealthObservation's AbortController trips at
+    // HEALTH_CHECK_TIMEOUT_MS and carries the "Timeout" message, so this stays
+    // longer to stay the authoritative-timeout's backstop rather than racing it.
+    timeoutMs: ENVIRONMENT.HEALTH_CHECK_TIMEOUT_MS + 5_000,
     maxBytes: 64 * 1024,
     // Health only needs the status. Stop consuming a streaming response after
     // its first body chunk; an empty response still completes on `end`.
     isBodyComplete: () => true,
   });
+  // Builds a pinned, public-only fetch for a managed-environment webhook
+  // (logs/start/stop/nuke) sized to the caller's byte cap — same SSRF posture as
+  // fetchEnvironmentHealth. isBodyComplete stops reading once the body passes
+  // maxBytes, and readLimitedWebhookBody then trims to exactly maxBytes and flags
+  // truncation, so a large body is truncated, not refused. The hard ceiling
+  // (maxBytes plus generous slack) only guards a single pathological chunk, and
+  // executeEnvironmentWebhook's AbortController trips at LOGS_TIMEOUT_MS and owns
+  // the user-facing timeout message. Sizing per call (rather than a shared field)
+  // keeps truncation correct for any cap; it is a field so tests can stub it.
+  private readonly createWebhookFetch = (maxBytes: number) =>
+    createPinnedFetch({
+      timeoutMs: ENVIRONMENT.LOGS_TIMEOUT_MS + 5_000,
+      maxBytes: maxBytes + 2 * 1024 * 1024,
+      isBodyComplete: (text) => Buffer.byteLength(text, 'utf8') > maxBytes,
+    });
   // Cache board-objects service reference (lazy-loaded to avoid circular deps)
   private boardObjectsService?: {
     find: (params?: unknown) => Promise<unknown>;
@@ -379,6 +442,9 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
           : branch.nuke_command;
     if (!command) throw new BadRequest(`No ${action} command configured`);
     const execution = await this.resolveEnvironmentCommand(command, action);
+    // Refuse an uncontained row before admission so no attempt is recorded.
+    const managedPath =
+      execution.kind === 'command' ? this.managedBranchPath(branch, params) : undefined;
     const context =
       execution.kind === 'command'
         ? await this.resolveEnvironmentExecutorContext(branch, params)
@@ -480,8 +546,8 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
           env: context!.env,
           params: {
             branchId: branch.branch_id,
-            branchPath: branch.path,
-            cwd: branch.path,
+            branchPath: managedPath,
+            cwd: managedPath,
             principalBranchAccess: context!.branchFsAccess,
             ...context!.sandboxMounts,
             action,
@@ -524,9 +590,14 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
           spawnExecutor(payload, executorOptions);
         }
       }
-    } catch {
+    } catch (error) {
+      const refused = error instanceof ExecutorLaunchRefusedError;
       await this.withTenantDatabase(params, () =>
-        new EnvironmentCommandRepository(this.db).dispatchFailed(branch.branch_id, attemptId)
+        new EnvironmentCommandRepository(this.db).dispatchFailed(
+          branch.branch_id,
+          attemptId,
+          refused ? 'launch_refused' : 'unknown'
+        )
       );
     }
     return publish();
@@ -585,13 +656,23 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
       })}`
     );
 
+    // The webhook URL is attacker-controllable branch configuration fetched from
+    // the daemon's privileged network position, so it goes through the pinned
+    // fetch: it refuses non-public URLs, resolves the name and refuses any
+    // private/loopback/link-local/metadata answer at connect time (defeating
+    // wildcard-DNS and DNS rebinding), and never follows redirects, so a 3xx is
+    // reported as a failure rather than chased.
+    const webhookFetch = this.createWebhookFetch(maxBytes);
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    let timedOut = false;
+    const timeout = setTimeout(() => {
+      timedOut = true;
+      controller.abort(new Error('Environment webhook timed out'));
+    }, timeoutMs);
 
     try {
-      const response = await fetch(url, {
+      const response = await webhookFetch(url, {
         method: 'GET',
-        redirect: 'manual',
         signal: controller.signal,
         headers: {
           'User-Agent': 'Agor managed-environment webhook',
@@ -611,8 +692,16 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
         contentType: response.headers.get('content-type'),
       };
     } catch (error) {
-      if (error instanceof Error && error.name === 'AbortError') {
+      if (timedOut) {
         throw new Error(`Environment ${commandType} webhook timed out after ${timeoutMs / 1000}s`);
+      }
+      // The pinned fetch's refusal names the resolved internal IP (e.g.
+      // "...resolves to 169.254.169.254"); getLogs surfaces this error to the
+      // caller, so genericize it here at the single privileged-fetch boundary to
+      // avoid handing back a DNS/SSRF oracle. Other errors (HTTP status, a public
+      // host's network error) carry no internal detail and are kept for debugging.
+      if (isOutboundRefusal(error)) {
+        throw new Error(`Environment ${commandType} webhook destination is not permitted`);
       }
       throw error;
     } finally {
@@ -752,6 +841,11 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
     });
   }
 
+  /** Revalidate a stored branch path against the caller tenant's branch root. */
+  private managedBranchPath(branch: Branch, params?: BranchParams): string {
+    return assertManagedBranchPath(branch.path, params?.tenant?.tenant_id ?? getCurrentTenantId());
+  }
+
   private async fetchEnvironmentLogsViaExecutor(
     branch: Branch,
     logsCommand: string,
@@ -764,6 +858,7 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
     const sessionToken = await this.withTenantDatabase(params, () =>
       issueExecutorCommandToken(this.app, 'environment-logs', executionUserId, branch.branch_id)
     );
+    const managedPath = this.managedBranchPath(branch, params);
     const result = await requestExecutor(
       {
         command: 'environment.logs',
@@ -772,8 +867,8 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
         env,
         params: {
           branchId: branch.branch_id,
-          branchPath: branch.path,
-          cwd: branch.path,
+          branchPath: managedPath,
+          cwd: managedPath,
           principalBranchAccess: branchFsAccess,
           // Sandbox mount inputs consumed by spawn-executor → buildSandboxWrap.
           ...sandboxMounts,
@@ -986,6 +1081,11 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
     data: Partial<Branch> | Partial<Branch>[],
     params?: BranchParams
   ): Promise<Branch | Branch[]> {
+    // Branch rows own filesystem workspaces. External callers must go through
+    // repos.createBranch, which checks name collisions and materializes files.
+    if (params?.provider && !params[BRANCH_MATERIALIZATION_INTENT]) {
+      throw new BadRequest('Create branches through repos.createBranch.');
+    }
     const assertHasBoard = (item: Partial<Branch>) => {
       if (!item.board_id) {
         throw new BadRequest('board_id is required when creating a branch');
@@ -1357,8 +1457,7 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
   /**
    * Override patch to handle board_objects when board_id changes.
    *
-   * Schedule config lives on the `schedules` table now (see
-   * docs/internal/schedules-first-class-design-2026-05-24.md); patches
+   * Schedule config lives on the `schedules` table now; patches
    * to schedule fields go through the `schedules` service, not here.
    */
   async patch(
@@ -1438,7 +1537,10 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
         this.app.get('config').execution?.allow_superadmin === true
       );
       const saved = await this.branchRepo.recordProvisioningProvenance(id, provenance, attemptId);
-      return (await this.branchRepo.enrichWithZoneInfo(saved)) as BranchWithZoneAndSessions;
+      return (await this.branchRepo.enrichWithZoneInfo(
+        saved,
+        canvasViewer(params)
+      )) as BranchWithZoneAndSessions;
     }
     if (params?.provider && Object.hasOwn(data, 'provisioning_operation'))
       throw new BadRequest('Provisioning ownership is server-managed.');
@@ -1456,15 +1558,7 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
         throw new BadRequest('filesystem_status is managed by branch materialization.');
       }
     }
-    if (
-      [
-        'workspace_snapshot',
-        'workspace_operation',
-        'cleanup_last_error',
-        'last_cleanup_succeeded_at',
-        'last_cleanup_operation_id',
-      ].some((key) => Object.hasOwn(data, key))
-    )
+    if (BRANCH_WORKSPACE_SERVER_FIELDS.some((key) => Object.hasOwn(data, key)))
       throw new BadRequest('Workspace operation state is server-managed');
     if (Object.hasOwn(data, 'sdk_home')) {
       throw new BadRequest(
@@ -1473,6 +1567,9 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
     }
     if (Object.hasOwn(data, 'base_remote_url')) {
       throw new BadRequest('base_remote_url is immutable after branch creation.');
+    }
+    if (Object.hasOwn(data, 'path')) {
+      throw new BadRequest('path is server-managed and cannot be changed through the Branch API.');
     }
     // Get current branch to check type/board changes
     const currentBranch = await super.get(id, params);
@@ -1500,13 +1597,17 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
           `[branch-provisioning ${shortId(id)}] discarded terminal acknowledgement for a stale or inactive attempt`
         );
       }
-      return (await this.branchRepo.enrichWithZoneInfo(result.branch)) as BranchWithZoneAndSessions;
+      return (await this.branchRepo.enrichWithZoneInfo(
+        result.branch,
+        canvasViewer(params)
+      )) as BranchWithZoneAndSessions;
     }
 
     const oldBoardId = currentBranch.board_id;
     const boardIdProvided = Object.hasOwn(data, 'board_id');
     const newBoardId = data.board_id;
     const boardChanged = boardIdProvided && oldBoardId !== newBoardId;
+    if (boardIdProvided) markBranchBoardChanged(params, boardChanged);
 
     if (boardChanged) {
       if (!newBoardId && currentBranch.permission_binding === 'inherit') {
@@ -1559,7 +1660,10 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
 
     // Handle board_objects changes if board_id changed
     if (!boardIdProvided) {
-      const withZone = await this.branchRepo.enrichWithZoneInfo(updatedBranch);
+      const withZone = await this.branchRepo.enrichWithZoneInfo(
+        updatedBranch,
+        canvasViewer(params)
+      );
 
       // Only enrich with session activity if explicitly requested
       if (params?.query?.include_sessions === true || params?.query?.include_sessions === 'true') {
@@ -1617,7 +1721,7 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
       }
     }
 
-    const withZone = await this.branchRepo.enrichWithZoneInfo(updatedBranch);
+    const withZone = await this.branchRepo.enrichWithZoneInfo(updatedBranch, canvasViewer(params));
 
     // Only enrich with session activity if explicitly requested
     if (params?.query?.include_sessions === true || params?.query?.include_sessions === 'true') {
@@ -1652,7 +1756,16 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
     const includeSessions = includeSessionsRoot ?? includeSessionsQuery;
 
     const branch = await super.get(id, params);
-    const withZone = await this.branchRepo.enrichWithZoneInfo(branch as Branch);
+    const withZone = await this.branchRepo.enrichWithZoneInfo(
+      branch as Branch,
+      canvasViewer(params)
+    );
+
+    // A missing runtime config is unknown, never an implicit local capability.
+    const config = this.app.get('config');
+    withZone.maintenance_capabilities = config
+      ? branchMaintenanceCapabilities(config, withZone.storage_mode)
+      : undefined;
 
     // Only enrich with session activity if explicitly requested
     if (includeSessions === true || includeSessions === 'true') {
@@ -1747,20 +1860,10 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
     if (zoneId && !shouldSqlPageBranchQuery(params?.query)) {
       const branchIdsInZone = await this.branchRepo.findBranchIdsByZone(zoneId);
       const existingBranchFilter = params?.query?.branch_id;
-      let filteredBranchIds = branchIdsInZone;
-
-      if (typeof existingBranchFilter === 'string') {
-        filteredBranchIds = branchIdsInZone.includes(existingBranchFilter as BranchID)
-          ? [existingBranchFilter as BranchID]
-          : [];
-      } else if (
-        existingBranchFilter &&
-        typeof existingBranchFilter === 'object' &&
-        Array.isArray(existingBranchFilter.$in)
-      ) {
-        const allowed = new Set(existingBranchFilter.$in);
-        filteredBranchIds = branchIdsInZone.filter((branchId) => allowed.has(branchId));
-      }
+      const requested = idFilterValues(existingBranchFilter);
+      const filteredBranchIds = requested
+        ? branchIdsInZone.filter((branchId) => requested.includes(branchId))
+        : branchIdsInZone;
 
       const { zone_id: _zoneId, ...queryWithoutZone } = params?.query ?? {};
       findParams = {
@@ -1773,29 +1876,41 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
     }
 
     const query = findParams?.query as Record<string, unknown> | undefined;
+    assertSearchTerms(query?.search);
     if (shouldSqlPageBranchQuery(query)) {
       const branchFilter = query?.branch_id;
-      const branchIds =
-        typeof branchFilter === 'string'
-          ? [branchFilter as BranchID]
-          : branchFilter &&
-              typeof branchFilter === 'object' &&
-              Array.isArray((branchFilter as { $in?: unknown }).$in)
-            ? (branchFilter as { $in: BranchID[] }).$in
-            : undefined;
-      const { limit, skip } = this.pageWindow(query ?? {});
+      const branchIds = idFilterValues(branchFilter) as BranchID[] | undefined;
+      const teammate = query?.teammate === true;
+      const window = this.pageWindow(query ?? {});
+      // `teammate` reads at most MAX_TEAMMATE_BRANCHES, newest first; the
+      // real `total` tells a capped page from a complete one.
+      const limit = teammate
+        ? Math.min(
+            (query?.$limit as number | undefined) ?? PAGINATION.MAX_TEAMMATE_BRANCHES,
+            PAGINATION.MAX_TEAMMATE_BRANCHES
+          )
+        : window.limit;
+      const skip = window.skip;
       const page = await this.branchRepo.findPage({
         repo_id: typeof query?.repo_id === 'string' ? (query.repo_id as UUID) : undefined,
         board_id: typeof query?.board_id === 'string' ? (query.board_id as BoardID) : undefined,
         zone_id: typeof query?.zone_id === 'string' ? query.zone_id : undefined,
         archived: typeof query?.archived === 'boolean' ? query.archived : undefined,
         branchIds,
+        createdBy: typeof query?.created_by === 'string' ? (query.created_by as UUID) : undefined,
+        search: typeof query?.search === 'string' ? query.search : undefined,
+        teammate: teammate || undefined,
         visibleToUserId: findParams?._agorSqlBranchAccessUserId,
         limit,
         offset: skip,
-        sort: query?.$sort as Record<string, 1 | -1> | undefined,
+        sort:
+          (query?.$sort as Record<string, 1 | -1> | undefined) ??
+          (teammate ? { branch_id: -1 } : undefined),
       });
-      const enriched = await this.branchRepo.enrichManyWithZoneInfo(page.data);
+      const enriched = await this.branchRepo.enrichManyWithZoneInfo(
+        page.data,
+        canvasViewer(params)
+      );
       return {
         total: page.total,
         limit,
@@ -1804,14 +1919,21 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
       };
     }
 
+    if (query?.search !== undefined) {
+      throw new BadRequest('search is supported only for SQL-paginated branch queries');
+    }
+
     // Use default find to ensure all hooks and scoping are applied (including repo_id filter)
     const result = await super.find(findParams);
 
     // Handle both paginated and non-paginated results
     if (Array.isArray(result)) {
-      return this.branchRepo.enrichManyWithZoneInfo(result as Branch[]);
+      return this.branchRepo.enrichManyWithZoneInfo(result as Branch[], canvasViewer(params));
     } else {
-      const enriched = await this.branchRepo.enrichManyWithZoneInfo(result.data as Branch[]);
+      const enriched = await this.branchRepo.enrichManyWithZoneInfo(
+        result.data as Branch[],
+        canvasViewer(params)
+      );
       return {
         ...result,
         data: enriched,
@@ -1876,16 +1998,7 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
       );
     const config = this.app.get('config');
     const needsFiles = filesystemAction !== 'preserved';
-    if (
-      needsFiles &&
-      (config.execution?.unix_user_mode === 'delegated' ||
-        config.execution?.executor_command_template ||
-        (config.deployment?.mode === 'ha' &&
-          config.deployment.ha?.execution_topology === 'external'))
-    )
-      throw new Conflict(
-        'Workspace maintenance requires supported local executor containment; delegated execution is not supported'
-      );
+    const externalExecutor = usesExternalBranchExecutor(config);
     const branch = await this.withTenantDatabase(params, () => this.get(id, params));
     const authorize = async (repository: BranchRepository, current: Branch) => {
       if (needsFiles)
@@ -1914,6 +2027,9 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
     };
     id = branch.branch_id;
     await this.withTenantDatabase(params, () => authorize(this.branchRepo, branch));
+    const support = branchMaintenanceCapabilities(config, branch.storage_mode);
+    const capability = support[filesystemAction === 'cleaned' ? 'archive_clean' : 'archive_remove'];
+    if (needsFiles && !capability.supported) throw new Conflict(capability.reason);
     const repo = await this.withTenantDatabase(params, () =>
       new RepoRepository(this.db).findById(branch.repo_id)
     );
@@ -1924,7 +2040,12 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
     const validate = async (tx: import('@agor/core/db').Database) => {
       const repository = new BranchRepository(tx);
       const current = await repository.findById(id);
-      if (!current || current.path !== branch.path || current.repo_id !== branch.repo_id)
+      if (
+        !current ||
+        current.path !== branch.path ||
+        current.repo_id !== branch.repo_id ||
+        current.storage_mode !== branch.storage_mode
+      )
         throw new Conflict('Branch location changed; refresh before maintenance');
       await authorize(repository, current);
       if (policy) {
@@ -1942,6 +2063,9 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
       const reason = getBranchCleanupBlockReason(policy, branch.cleanup_protected ?? false);
       if (reason) throw new Conflict(reason);
     }
+    // Refuse an uncontained row before the claim; a post-dispatch throw would strand it.
+    const cleanCwd =
+      filesystemAction === 'cleaned' ? this.managedBranchPath(branch, params) : undefined;
     const admission = retireTeammate
       ? await runWithTenantDatabaseTransaction(this.db, tenantId, async (db) => {
           // Retirement clears User preferences under reference/Branch locks.
@@ -1959,7 +2083,7 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
       : await this.withTenantDatabase(params, () =>
           new BranchMaintenanceRepository(this.db).claim(
             id,
-            'cleanup',
+            needsFiles ? 'cleanup' : 'metadata_archive',
             user.user_id as UserID,
             validate
           )
@@ -1983,36 +2107,44 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
               now.getTime() + BRANCH_WORKSPACE_OPERATION_BUDGET_MS
             ).toISOString(),
           },
-          { repo_id: branch.repo_id, path: branch.path, repo_path: repo.local_path ?? '', policy }
+          {
+            repo_id: branch.repo_id,
+            path: branch.path,
+            repo_path: repo.local_path ?? '',
+            storage_mode: branch.storage_mode,
+            policy,
+          }
         )
       );
       const context = needsFiles
         ? await this.resolveEnvironmentExecutorContext(branch, params)
         : undefined;
-      if (needsFiles) {
+      if (filesystemAction === 'cleaned') {
         // Read-only executor preflight. No daemon filesystem access or fallback mkdir.
+        // Removal deliberately skips this probe: its storage owner verifies the
+        // managed root and absence, including an already-absent checkout on retry.
         const statusToken = await this.withTenantDatabase(params, () =>
           issueExecutorCommandToken(this.app, 'branch-filesystem-status', user.user_id, id)
         );
-        const status = await requestExecutor(
-          {
-            command: 'branch.filesystem.status',
-            sessionToken: statusToken,
-            daemonUrl: getDaemonUrl(),
-            params: { branchId: id },
-          },
-          {
-            preparedEnv: context!.env,
-            templateVariables: { branch_id: id, user_id: user.user_id, branch_fs_access: 'write' },
-          }
+        await verifyBranchWorkspacePreflight(id, () =>
+          requestExecutor(
+            {
+              command: 'branch.filesystem.status',
+              sessionToken: statusToken,
+              daemonUrl: getDaemonUrl(),
+              params: { branchId: id },
+            },
+            {
+              preparedEnv: context!.env,
+              delegatedHomeKey: context!.delegatedHomeKey,
+              templateVariables: {
+                branch_id: id,
+                user_id: user.user_id,
+                branch_fs_access: 'write',
+              },
+            }
+          )
         );
-        if (
-          !status.success ||
-          !status.data ||
-          typeof status.data !== 'object' ||
-          (status.data as { exists?: boolean }).exists !== true
-        )
-          throw new Conflict('Branch workspace is unavailable; nothing was cleaned');
       }
       if (action === 'archive') {
         await this.withTenantDatabase(params, () =>
@@ -2024,11 +2156,13 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
         );
       }
       if (!needsFiles) {
+        // Branch-scoped attachment closure touches no disk and cannot close a
+        // shared-path sibling's terminals, including on the overlap escape.
+        this.closeBranchTerminals(id, String(tenantId));
         await this.withTenantDatabase(params, () =>
           new BranchWorkspaceOperationRepository(this.db).finishPreserve(admission.claim)
         );
-        this.closeBranchTerminals(id, String(tenantId));
-        const current = await this.withTenantDatabase(params, () => this.get(id, params));
+        const current = await this.readCommittedBranch(id, params);
         emitServiceEvent(this.app, {
           path: 'branches',
           event: 'patched',
@@ -2057,19 +2191,30 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
               operationId: admission.claim.operation_id,
               generation: admission.claim.generation,
               executionId,
+              ...(externalExecutor
+                ? {
+                    delegatedStorage: {
+                      tenantDataRoot: getTenantDataRoot(tenantId),
+                      branchesRoot: getBranchesDir(tenantId),
+                      branchPath: branch.path,
+                      repoPath: repo.local_path!,
+                      storageMode: 'clone' as const,
+                    },
+                  }
+                : {}),
               ...(filesystemAction === 'deleted'
                 ? {
                     filesystemAction: 'deleted' as const,
                     removal: {
                       branchPath: branch.path,
                       repoPath: repo.local_path!,
-                      branchesRoot: getBranchesDir(tenantId),
+                      branchesRoot: removalBranchesRoot(branch.path, tenantId),
                       storageMode: branch.storage_mode ?? 'worktree',
                     },
                   }
                 : {
                     filesystemAction: 'cleaned' as const,
-                    cwd: branch.path,
+                    cwd: cleanCwd!,
                     principalBranchAccess: 'write' as const,
                     ...context!.sandboxMounts,
                     cleanup: { command: policy!.command },
@@ -2079,13 +2224,14 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
           },
           {
             preparedEnv: context!.env,
+            delegatedHomeKey: context!.delegatedHomeKey,
             logPrefix: '[Branch workspace maintenance]',
             templateVariables: { branch_id: id, user_id: user.user_id, branch_fs_access: 'write' },
           }
         );
       };
       if (!enqueueAfterTenantDatabaseCommit(dispatch)) dispatch();
-      const current = await this.withTenantDatabase(params, () => this.get(id, params));
+      const current = await this.readCommittedBranch(id, params);
       emitServiceEvent(this.app, { path: 'branches', event: 'patched', data: current, params, id });
       return { branch_id: id, operation_id: admission.claim.operation_id, status: 'accepted' };
     } catch (error) {
@@ -2096,6 +2242,13 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
         );
       throw error;
     }
+  }
+
+  /** Post-write read that skips the request's pre-write authorization prefetch. */
+  private readCommittedBranch(id: BranchID, params?: BranchParams) {
+    return this.withTenantDatabase(params, () =>
+      this.getCanonicalBranch(id, withoutPrefetchedRecord(params))
+    );
   }
 
   /** Best-effort attachment closure shared by archive and permanent deletion. */
@@ -2109,15 +2262,9 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
     const user = (params as AuthenticatedParams | undefined)?.user;
     if (!user) throw new NotAuthenticated('Authenticated branch management authority is required');
     const config = this.app.get('config');
-    const externalExecutor =
-      config.execution?.unix_user_mode === 'delegated' ||
-      Boolean(config.execution?.executor_command_template) ||
-      (config.deployment?.mode === 'ha' && config.deployment.ha?.execution_topology === 'external');
-    if (externalExecutor && config.execution?.delegated_branch_deletion !== true) {
-      throw new Conflict(
-        'Permanent deletion requires a supported local storage executor. Delegated/external deletion containment is not available.'
-      );
-    }
+    const externalExecutor = usesExternalBranchExecutor(config);
+    const capability = permanentBranchDeletionCapability(config);
+    if (!capability.supported) throw new Conflict(capability.reason);
     const branch = await this.withTenantDatabase(params, () => this.get(id, params));
     const tenantId = params?.tenant?.tenant_id ?? getCurrentTenantId();
     if (!tenantId) throw new Forbidden('Deletion tenant context is required');
@@ -2192,7 +2339,10 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
               generation: admission.claim.generation,
               executionId,
               branchPath: branch.path,
-              branchesRoot: getBranchesDir(tenantId),
+              // Delegated mounts are verified at the exact tenant root.
+              branchesRoot: externalExecutor
+                ? getBranchesDir(tenantId)
+                : removalBranchesRoot(branch.path, tenantId),
               repoPath: repo.local_path,
               branchHome: getBranchHomePath(branch.branch_id, tenantId),
               tenantDataRoot: getTenantDataRoot(tenantId),
@@ -2202,18 +2352,60 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
           },
           {
             preparedEnv: context.env,
+            delegatedHomeKey: context.delegatedHomeKey,
             logPrefix: `[Branch.delete ${branch.branch_id}]`,
             templateVariables: {
               branch_id: branch.branch_id,
               user_id: user.user_id,
               branch_fs_access: context.branchFsAccess,
             },
+            // Local executors only: record the process group BEFORE the payload
+            // is delivered, so this or a replacement daemon on the same host can
+            // later prove it is gone. Templated launches keep the fenced contract.
+            onSpawn: async (child, spawnContext) => {
+              if (spawnContext.mode !== 'local' || !child.pid) return;
+              const identity = captureLocalProcessGroupIdentity(child.pid);
+              if (!identity) return;
+              const recorded = await runWithTenantDatabaseScope(this.db, tenantId, () =>
+                new BranchMaintenanceRepository(this.db).recordExecutionProcess(
+                  admission.claim,
+                  executionId,
+                  identity
+                )
+              );
+              if (!recorded) throw new Error('Deletion invocation changed before delivery');
+            },
+            onExit: async (code, spawnContext) => {
+              if (spawnContext.mode !== 'local') return;
+              // A settled or finalized invocation is already gone from the row;
+              // only an executor that died without settling is released here.
+              await releaseDeletionIfExecutorAbsent(
+                this.db,
+                this.app,
+                String(tenantId),
+                branch.branch_id,
+                exitedDeletionSummary(code, spawnContext.signal),
+                5_000
+              );
+            },
           }
         );
       };
       if (!enqueueAfterTenantDatabaseCommit(dispatch)) dispatch();
     }
-    const current = await this.withTenantDatabase(params, () => this.get(branch.branch_id, params));
+    // Authorization may have prefetched the old failed row. Return committed
+    // lifecycle truth, not that pre-admission snapshot, and avoid re-entering
+    // wrapped get hooks which can reintroduce the request's RBAC cache.
+    const current = await this.withTenantDatabase(params, () =>
+      this.getCanonicalBranch(branch.branch_id, withoutPrefetchedRecord(params))
+    );
+    if (!admission.acquired && current.deletion_status === 'deletion_failed') {
+      throw new Conflict(
+        'Deletion recovery is blocked: the prior invocation has no verified settlement, so no replacement was started. ' +
+          'Agor unlocks retry automatically once a daemon on the executor host verifies the executor exited. ' +
+          'Otherwise an administrator can release it; see the branch deletion recovery guide.'
+      );
+    }
     emitServiceEvent(this.app, {
       path: 'branches',
       event: 'patched',
@@ -2221,6 +2413,50 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
       params,
       id: branch.branch_id,
     });
+    return current;
+  }
+
+  /**
+   * Administrator release of a fenced deletion that has no containment evidence
+   * (claims from before process identity was recorded, or templated/remote
+   * executors). Only clears the stale invocation; retrying deletion is a normal,
+   * separately authorized request. The administrator accepts the containment risk.
+   */
+  async forceReleaseDeletion(id: BranchID, params?: BranchParams): Promise<Branch> {
+    const user = (params as AuthenticatedParams | undefined)?.user;
+    if (!user || !hasMinimumRole(user.role, ROLES.ADMIN))
+      throw new Forbidden('Administrator authority is required to release a fenced deletion');
+    const row = await this.withTenantDatabase<typeof branches.$inferSelect | null>(params, () =>
+      select(this.db).from(branches).where(eq(branches.branch_id, id)).one()
+    );
+    if (!row) throw new NotFound('Branch not found');
+    const expected = row.data.maintenance;
+    if (row.deletion_status !== 'deletion_failed' || expected?.kind !== 'delete')
+      throw new Conflict('Only a fenced failed deletion can be force-released');
+    const identity = expected.execution_process;
+    if (identity) {
+      const local = captureLocalProcessGroupIdentity(process.pid);
+      if (local?.boot_id === identity.boot_id && local?.pid_namespace === identity.pid_namespace) {
+        // A stale heartbeat is not containment. Never override a local group
+        // that is present (or whose absence the same-host probe cannot verify).
+        // Probe outside the DB unit; release below compares the exact snapshot.
+        const absence = await verifyRecordedProcessGroupAbsent(identity);
+        if (absence.status !== 'verified_absent')
+          throw new Conflict('Deletion executor process group is still present; release refused');
+      }
+    }
+    const released = await this.withTenantDatabase(params, () =>
+      new BranchMaintenanceRepository(this.db).forceReleaseFailedDeletion(
+        id,
+        `Fenced deletion released by administrator ${user.user_id} at ${new Date().toISOString()}. Retry permanent deletion to continue.`,
+        expected
+      )
+    );
+    console.warn(
+      `[branch.delete] event=admin_force_release branch_id=${id} operation_id=${released.operation_id} generation=${released.generation} invocation_id=${released.execution_id} released_by=${user.user_id}`
+    );
+    const current = await this.readCommittedBranch(id, params);
+    emitServiceEvent(this.app, { path: 'branches', event: 'patched', data: current, params, id });
     return current;
   }
 
@@ -2257,8 +2493,12 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
       return this.requestPermanentDeletion(id, params);
     }
 
-    await this.requestWorkspaceOperation(id, { action: 'archive', filesystemAction }, params);
-    return this.withTenantDatabase(params, () => this.get(id, params));
+    const accepted = await this.requestWorkspaceOperation(
+      id,
+      { action: 'archive', filesystemAction },
+      params
+    );
+    return this.readCommittedBranch(accepted.branch_id, params);
   }
 
   /**
@@ -2300,10 +2540,12 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
           // Use the same lock order as board movement before reading placement.
           // A preflight comparison can race a move and silently ignore the
           // requested destination. Real moves still use patch's authorization,
-          // commit-deferred events and eviction; refused admission rolls it back.
+          // commit-deferred events and branch-scoped revocation; refused
+          // admission rolls it back.
           await lockTenantAuthorizationFence(db, params);
           await lockBranchReferenceMutation(db);
-          const current = await this.get(id, params);
+          // Committed placement under the locks, not the request's cached row.
+          const current = await this.readCommittedBranch(branch.branch_id, params);
           if (current.board_id !== options?.boardId) {
             await this.patch(id, { board_id: options?.boardId }, params);
           }
@@ -2328,6 +2570,14 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
             object_id: string;
           } | null;
           if (!existingObject) {
+            // Restoring the canvas card is a board edit; a denied caller still gets the branch back.
+            await authorizeCallerBoard(
+              this.boardRepo,
+              params,
+              targetBoardId,
+              'mutate',
+              'restore this branch on its board'
+            );
             const position = await this.computeDefaultBoardPositionForBranch(
               targetBoardId,
               id,
@@ -2351,7 +2601,7 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
     );
 
     console.log(`✅ Unarchived branch ${branch.name} and ${unarchivedSessions.count} session(s)`);
-    return this.withTenantDatabase(params, () => this.get(id, params));
+    return this.readCommittedBranch(branch.branch_id, params);
   }
 
   /**
@@ -3079,11 +3329,19 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
       };
     }
     const isDynamicHealth = dynamicHealthUrl !== undefined;
-    if (
-      isDynamicHealth
-        ? !isAllowedDynamicEnvironmentHealthUrl(healthUrl)
-        : !isAllowedHealthCheckUrl(healthUrl)
-    ) {
+    // Dynamic (provider-reported) health is always public-only. Static
+    // (branch-configured) health is public-only on isolated/multi-tenant
+    // deployments — where it is an attacker-controllable SSRF/port-scan oracle —
+    // but keeps probing loopback/private dev servers on a trusted-local
+    // single-tenant install, the documented use where no tenant boundary exists.
+    const requirePublicEgress =
+      isDynamicHealth || enforcesPublicHealthEgress(this.app.get('config'));
+    const urlAllowed = isDynamicHealth
+      ? isAllowedDynamicEnvironmentHealthUrl(healthUrl)
+      : requirePublicEgress
+        ? isPublicHttpUrl(healthUrl)
+        : isAllowedHealthCheckUrl(healthUrl);
+    if (!urlAllowed) {
       return {
         status: 'unhealthy',
         message: 'Health check URL blocked by security policy',
@@ -3103,32 +3361,41 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
     }, ENVIRONMENT.HEALTH_CHECK_TIMEOUT_MS);
     timeout.unref?.();
     try {
-      const response = await (isDynamicHealth ? this.fetchDynamicEnvironmentHealth : fetch)(
-        healthUrl,
-        {
-          signal: controller.signal,
-          method: 'GET',
-          // Do not follow redirects: an otherwise-allowed health URL could 302 to
-          // a link-local metadata endpoint (169.254.169.254), bypassing
-          // isAllowedHealthCheckUrl. A 3xx returns not-ok and is reported
-          // unhealthy. Mirrors the managed-env webhook fetch.
-          redirect: 'manual',
-        }
-      );
+      // On isolated/multi-tenant deployments the pinned, public-only fetch
+      // resolves the name and refuses any private/loopback/link-local/metadata
+      // answer at connect time (defeating wildcard-DNS and DNS rebinding) and
+      // never follows redirects. On a trusted-local single-tenant install a plain
+      // fetch reaches the branch's loopback/private dev server; redirects are
+      // still not followed, so a 302 to a metadata endpoint is reported unhealthy.
+      const response = requirePublicEgress
+        ? await this.fetchEnvironmentHealth(healthUrl, {
+            signal: controller.signal,
+            method: 'GET',
+          })
+        : await fetch(healthUrl, {
+            signal: controller.signal,
+            method: 'GET',
+            redirect: 'manual',
+          });
       return {
         status: response.ok ? 'healthy' : 'unhealthy',
         message: response.ok
           ? `HTTP ${response.status}`
-          : `HTTP ${response.status} ${response.statusText}`,
+          : `HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ''}`,
         recordWhileStarting: true,
       };
     } catch (error) {
       if (cancellationSignal?.aborted) return null;
       return {
         status: 'unhealthy',
+        // On public-egress paths the pinned fetch's refusal names the resolved
+        // address (e.g. "...resolves to 169.254.169.254"); surfacing it would
+        // hand an attacker the DNS/SSRF oracle this guard exists to close, so
+        // report a generic failure. Only a trusted-local probe (plain fetch, own
+        // network) surfaces the underlying error.
         message: timedOut
           ? 'Timeout'
-          : isDynamicHealth
+          : requirePublicEgress
             ? 'Health endpoint unreachable'
             : error instanceof Error
               ? error.message
@@ -3300,6 +3567,10 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
       app: snapshot.app,
     });
 
+    // Persist as an internal write. The caller already passed the control gate
+    // above and the values come from the repo's admin-managed templates, so the
+    // patch hooks must not re-check them as a direct env command edit, which
+    // is admin-only (#2803). The env policy hook still runs on internal calls.
     return await this.withTenantDatabase(params, () =>
       this.patch(
         id,
@@ -3313,7 +3584,7 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
           app_url: snapshot.app,
           updated_at: new Date().toISOString(),
         },
-        params
+        { ...params, provider: undefined }
       )
     );
   }

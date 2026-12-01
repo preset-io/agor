@@ -31,10 +31,10 @@ import {
 import * as yaml from '@agor-live/client/yaml';
 import {
   CheckCircleOutlined,
-  CloseCircleOutlined,
   CodeOutlined,
   DownloadOutlined,
   EditOutlined,
+  ExclamationCircleOutlined,
   FileTextOutlined,
   FireOutlined,
   LoadingOutlined,
@@ -44,14 +44,27 @@ import {
   SaveOutlined,
   ThunderboltOutlined,
   UploadOutlined,
-  WarningOutlined,
 } from '@ant-design/icons';
-import { Alert, Button, Card, Select, Space, Spin, Tag, Tooltip, Typography, theme } from 'antd';
+import {
+  Alert,
+  Button,
+  Card,
+  Collapse,
+  Select,
+  Space,
+  Spin,
+  Tag,
+  Tooltip,
+  Typography,
+  theme,
+} from 'antd';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAuthConfig } from '../../../hooks/useAuthConfig';
 import { useConfirmNukeEnvironment } from '../../../hooks/useConfirmNukeEnvironment';
 import { useEnvironmentStart } from '../../../hooks/useEnvironmentStart';
 import { usePermissions } from '../../../hooks/usePermissions';
+import { formatActionError } from '../../../utils/connectionErrors';
+import { getEnvironmentCommandStatus, hasEnvironmentLogs } from '../../../utils/environmentCommand';
 import {
   getEnvironmentState,
   getEnvironmentStateDescription,
@@ -59,7 +72,14 @@ import {
 import { useThemedMessage } from '../../../utils/message';
 import { useThemedModal } from '../../../utils/modal';
 import { CodeEditor } from '../../CodeEditor';
+import { CompactNotice } from '../../CompactNotice';
 import { EnvironmentLogsModal } from '../../EnvironmentLogsModal';
+import {
+  ENVIRONMENT_NO_CONTROL,
+  getEnvironmentProblemLabel,
+  getEnvironmentProblemNotice,
+  isEnvironmentUnconfirmed,
+} from '../../EnvironmentPill/environmentStatusCopy';
 import { EnvironmentAccessLinks } from './EnvironmentAccessLinks';
 import { EnvironmentDisclaimer } from './EnvironmentDisclaimer';
 
@@ -88,6 +108,16 @@ interface BranchRenderedSnapshot {
   app?: string;
 }
 
+/** The only snapshot keys persisted to the branch — anything else is dropped. */
+const RECOGNIZED_SNAPSHOT_KEYS: (keyof BranchRenderedSnapshot)[] = [
+  'start',
+  'stop',
+  'nuke',
+  'logs',
+  'health',
+  'app',
+];
+
 function snapshotFromBranch(wt: Branch): BranchRenderedSnapshot {
   return {
     start: wt.start_command || undefined,
@@ -97,6 +127,12 @@ function snapshotFromBranch(wt: Branch): BranchRenderedSnapshot {
     health: wt.health_check_url || undefined,
     app: wt.app_url || undefined,
   };
+}
+
+/** `syntax` separates YAML parse errors from schema and policy errors. */
+interface YamlError {
+  message: string;
+  syntax?: boolean;
 }
 
 function prettyYaml(value: unknown): string {
@@ -134,13 +170,13 @@ export const EnvironmentTab: React.FC<EnvironmentTabProps> = ({
   const managedEnvsExecutionMode: ManagedEnvExecutionMode =
     featuresConfig?.managedEnvsExecutionMode ?? MANAGED_ENV_EXECUTION_MODE_DEFAULT;
   const isWebhookMode = managedEnvsExecutionMode === 'webhook-only';
-  const canTriggerEnv = canControlEnvironment ?? isAdmin;
-  const triggerDisabledTooltip = canTriggerEnv
-    ? undefined
-    : "Requires branch 'all' permission or admin access";
+  // Unknown access keeps the controls; the server decides and its refusal reaches the toast.
+  const canTriggerEnv = canControlEnvironment ?? true;
+  const triggerDisabledTooltip =
+    canControlEnvironment === false ? ENVIRONMENT_NO_CONTROL : undefined;
   const lifecycleFieldHelp = isWebhookMode
-    ? 'This instance uses webhook-managed environments. Use public http(s) URLs for start, stop, nuke, and logs.'
-    : 'This instance supports shell commands and URL webhooks for start, stop, nuke, and logs.';
+    ? 'Use public HTTP(S) URLs for start, stop, nuke, and logs.'
+    : 'Commands accept shell scripts or HTTP(S) webhooks.';
   const repoPlaceholder = isWebhookMode
     ? 'version: 2\ndefault: remote\nvariants:\n  remote:\n    start: https://env.example.com/start?branch={{branch.name}}\n    stop: https://env.example.com/stop?branch={{branch.name}}\n    health: https://apps.example.com/{{branch.name}}/health\n    app: https://apps.example.com/{{branch.name}}\n'
     : 'version: 2\ndefault: lean\nvariants:\n  lean:\n    start: docker compose up -d\n    stop: docker compose down\n';
@@ -150,14 +186,14 @@ export const EnvironmentTab: React.FC<EnvironmentTabProps> = ({
   const [repoYamlText, setRepoYamlText] = useState(() =>
     repo.environment ? prettyYaml(repo.environment) : ''
   );
-  const [repoYamlError, setRepoYamlError] = useState<string | null>(null);
+  const [repoYamlError, setRepoYamlError] = useState<YamlError | null>(null);
 
   // ----- Branch snapshot editor state -----
   const [isEditingSnapshot, setIsEditingSnapshot] = useState(false);
   const [snapshotYamlText, setSnapshotYamlText] = useState(() =>
     prettyYaml(snapshotFromBranch(branch))
   );
-  const [snapshotYamlError, setSnapshotYamlError] = useState<string | null>(null);
+  const [snapshotYamlError, setSnapshotYamlError] = useState<YamlError | null>(null);
 
   // ----- Variant picker -----
   const availableVariants: string[] = repo.environment
@@ -173,7 +209,6 @@ export const EnvironmentTab: React.FC<EnvironmentTabProps> = ({
   const [lastHealthCheck, setLastHealthCheck] = useState(
     branch.environment_instance?.last_health_check
   );
-  const [lastError, setLastError] = useState(branch.environment_instance?.last_error);
   const [isStarting, setIsStarting] = useState(false);
   const [isStopping, setIsStopping] = useState(false);
   const [isRestarting, setIsRestarting] = useState(false);
@@ -189,7 +224,6 @@ export const EnvironmentTab: React.FC<EnvironmentTabProps> = ({
     setEnvStatus(branch.environment_instance?.status || 'stopped');
     setEnvironment(branch.environment_instance);
     setLastHealthCheck(branch.environment_instance?.last_health_check);
-    setLastError(branch.environment_instance?.last_error);
 
     const branchChanged = prevBranchRef.current !== branch;
     prevBranchRef.current = branch;
@@ -226,7 +260,6 @@ export const EnvironmentTab: React.FC<EnvironmentTabProps> = ({
         setEnvironment(updated.environment_instance);
         setEnvStatus(updated.environment_instance?.status || 'stopped');
         setLastHealthCheck(updated.environment_instance?.last_health_check);
-        setLastError(updated.environment_instance?.last_error);
       }
     };
     client.service('branches').on('patched', handleBranchUpdate);
@@ -241,7 +274,7 @@ export const EnvironmentTab: React.FC<EnvironmentTabProps> = ({
       if (!(await startEnvironment(branch.branch_id))) return;
       showSuccess('Environment start requested');
     } catch (error) {
-      showError(error instanceof Error ? error.message : 'Failed to start environment');
+      showError(formatActionError('start the environment', error, { idempotent: false }));
     } finally {
       setIsStarting(false);
     }
@@ -253,7 +286,7 @@ export const EnvironmentTab: React.FC<EnvironmentTabProps> = ({
       await client.service(`branches/${branch.branch_id}/stop`).create({});
       showSuccess('Environment stop requested');
     } catch (error) {
-      showError(error instanceof Error ? error.message : 'Failed to stop environment');
+      showError(formatActionError('stop the environment', error, { idempotent: true }));
     } finally {
       setIsStopping(false);
     }
@@ -265,7 +298,7 @@ export const EnvironmentTab: React.FC<EnvironmentTabProps> = ({
       await client.service(`branches/${branch.branch_id}/restart`).create({});
       showSuccess('Environment restart requested');
     } catch (error) {
-      showError(error instanceof Error ? error.message : 'Failed to restart environment');
+      showError(formatActionError('restart the environment', error, { idempotent: false }));
     } finally {
       setIsRestarting(false);
     }
@@ -278,7 +311,7 @@ export const EnvironmentTab: React.FC<EnvironmentTabProps> = ({
         await client.service(`branches/${branch.branch_id}/nuke`).create({});
         showSuccess('Environment nuke requested');
       } catch (error) {
-        showError(error instanceof Error ? error.message : 'Failed to nuke environment');
+        showError(formatActionError('nuke the environment', error, { idempotent: true }));
       } finally {
         setIsNuking(false);
       }
@@ -323,7 +356,7 @@ export const EnvironmentTab: React.FC<EnvironmentTabProps> = ({
       setSnapshotYamlError(null);
       if (updated.environment_variant) setSelectedVariant(updated.environment_variant);
     } catch (error) {
-      showError(error instanceof Error ? error.message : 'Failed to render environment');
+      showError(formatActionError('render the environment', error, { idempotent: true }));
     } finally {
       setIsRendering(false);
     }
@@ -356,14 +389,17 @@ export const EnvironmentTab: React.FC<EnvironmentTabProps> = ({
   // `packages/core/src/config/variant-resolver.ts`.
   const validateRepoYaml = (text: string): RepoEnvironment | null => {
     if (!text.trim()) {
-      setRepoYamlError('Empty — paste or write a RepoEnvironment YAML document');
+      setRepoYamlError({ message: 'Empty — paste or write a RepoEnvironment YAML document' });
       return null;
     }
     let parsed: unknown;
     try {
       parsed = yaml.load(text);
     } catch (err) {
-      setRepoYamlError(err instanceof Error ? err.message : 'Invalid YAML');
+      setRepoYamlError({
+        message: err instanceof Error ? err.message : 'Invalid YAML',
+        syntax: true,
+      });
       return null;
     }
     try {
@@ -372,14 +408,16 @@ export const EnvironmentTab: React.FC<EnvironmentTabProps> = ({
         try {
           validateRepoEnvironmentLifecyclePolicy(validated, managedEnvsExecutionMode);
         } catch (err) {
-          setRepoYamlError(err instanceof Error ? err.message : 'Invalid webhook lifecycle URL');
+          setRepoYamlError({
+            message: err instanceof Error ? err.message : 'Invalid webhook lifecycle URL',
+          });
           return null;
         }
       }
       setRepoYamlError(null);
       return validated;
     } catch (err) {
-      setRepoYamlError(err instanceof Error ? err.message : 'Invalid RepoEnvironment');
+      setRepoYamlError({ message: err instanceof Error ? err.message : 'Invalid RepoEnvironment' });
       return null;
     }
   };
@@ -401,27 +439,30 @@ export const EnvironmentTab: React.FC<EnvironmentTabProps> = ({
   // ----- Snapshot editor save/cancel -----
   const validateSnapshotYaml = (text: string): BranchRenderedSnapshot | null => {
     if (!text.trim()) {
-      setSnapshotYamlError('Empty — provide at least `start` and `stop`');
+      setSnapshotYamlError({ message: 'Empty — provide at least `start` and `stop`' });
       return null;
     }
     let parsed: unknown;
     try {
       parsed = yaml.load(text);
     } catch (err) {
-      setSnapshotYamlError(err instanceof Error ? err.message : 'Invalid YAML');
+      setSnapshotYamlError({
+        message: err instanceof Error ? err.message : 'Invalid YAML',
+        syntax: true,
+      });
       return null;
     }
     if (typeof parsed !== 'object' || parsed === null) {
-      setSnapshotYamlError('Expected a YAML mapping (object)');
+      setSnapshotYamlError({ message: 'Expected a YAML mapping (object)' });
       return null;
     }
     const obj = parsed as BranchRenderedSnapshot;
     if (!obj.start || typeof obj.start !== 'string') {
-      setSnapshotYamlError('`start` is required and must be a string');
+      setSnapshotYamlError({ message: '`start` is required and must be a string' });
       return null;
     }
     if (!obj.stop || typeof obj.stop !== 'string') {
-      setSnapshotYamlError('`stop` is required and must be a string');
+      setSnapshotYamlError({ message: '`stop` is required and must be a string' });
       return null;
     }
     if (isWebhookMode) {
@@ -437,7 +478,9 @@ export const EnvironmentTab: React.FC<EnvironmentTabProps> = ({
           'branch environment'
         );
       } catch (err) {
-        setSnapshotYamlError(err instanceof Error ? err.message : 'Invalid webhook lifecycle URL');
+        setSnapshotYamlError({
+          message: err instanceof Error ? err.message : 'Invalid webhook lifecycle URL',
+        });
         return null;
       }
     }
@@ -465,6 +508,36 @@ export const EnvironmentTab: React.FC<EnvironmentTabProps> = ({
     setSnapshotYamlError(null);
     setIsEditingSnapshot(false);
   };
+
+  // Only the six recognized keys are persisted; any others in the editor are
+  // silently discarded on save. Surface them so the drop is a choice, not a
+  // surprise. Parse errors are already reported via snapshotYamlError.
+  const unrecognizedSnapshotKeys = useMemo(() => {
+    try {
+      const parsed = yaml.load(snapshotYamlText);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return Object.keys(parsed as Record<string, unknown>).filter(
+          (key) => !(RECOGNIZED_SNAPSHOT_KEYS as string[]).includes(key)
+        );
+      }
+    } catch {
+      // Invalid YAML — the error alert covers it; no key warning to add.
+    }
+    return [];
+  }, [snapshotYamlText]);
+
+  // Rendered URLs persisted on the branch. A concrete absolute URL becomes a
+  // link; a still-templated value ({{ ... }}) or relative path stays as code.
+  const renderUrlValue = (url: string) =>
+    /^https?:\/\//.test(url) && !url.includes('{{') ? (
+      <Typography.Link href={url} target="_blank" rel="noreferrer">
+        {url}
+      </Typography.Link>
+    ) : (
+      <Typography.Text code style={{ fontSize: 12 }}>
+        {url}
+      </Typography.Text>
+    );
 
   // ----- Import / export (admin only) -----
   const handleImport = () => {
@@ -507,7 +580,7 @@ export const EnvironmentTab: React.FC<EnvironmentTabProps> = ({
           onUpdateRepo(repo.repo_id, { environment: updated.environment });
           showSuccess('Imported .agor.yml');
         } catch (error) {
-          showError(error instanceof Error ? error.message : 'Failed to import .agor.yml');
+          showError(formatActionError('import .agor.yml', error, { idempotent: true }));
         }
       },
     });
@@ -538,14 +611,22 @@ export const EnvironmentTab: React.FC<EnvironmentTabProps> = ({
             .create({ branch_id: branch.branch_id });
           showSuccess('Environment configuration exported to .agor.yml');
         } catch (error) {
-          showError(error instanceof Error ? error.message : 'Failed to export .agor.yml');
+          showError(formatActionError('export .agor.yml', error, { idempotent: true }));
         }
       },
     });
   };
 
   // ----- Derived UI state -----
-  const inferredState = getEnvironmentState(branch.environment_instance);
+  const inferredState = getEnvironmentState(environment);
+  const commandStatus = commandActive ? getEnvironmentCommandStatus(environment) : null;
+  const problemNotice = commandActive ? null : getEnvironmentProblemNotice(environment);
+  const unconfirmed = isEnvironmentUnconfirmed(environment);
+  const canViewLogs = hasEnvironmentLogs(
+    environment,
+    branch.logs_command,
+    featuresConfig?.environmentCommands?.shellLogs
+  );
   const hasEnvironmentConfig = !!repo.environment;
   const noVariantsConfigured = !hasEnvironmentConfig;
 
@@ -562,7 +643,8 @@ export const EnvironmentTab: React.FC<EnvironmentTabProps> = ({
   );
 
   const statusBadge = useMemo(() => {
-    const stateText = getEnvironmentStateDescription(inferredState);
+    const stateText =
+      getEnvironmentProblemLabel(environment) ?? getEnvironmentStateDescription(inferredState);
     switch (inferredState) {
       case 'healthy':
         return (
@@ -572,7 +654,7 @@ export const EnvironmentTab: React.FC<EnvironmentTabProps> = ({
         );
       case 'unhealthy':
         return (
-          <Typography.Text strong style={{ color: token.colorError }}>
+          <Typography.Text strong style={{ color: token.colorWarning }}>
             {stateText}
           </Typography.Text>
         );
@@ -587,24 +669,23 @@ export const EnvironmentTab: React.FC<EnvironmentTabProps> = ({
         return <Typography.Text strong>{stateText}</Typography.Text>;
       case 'error':
         return (
-          <Typography.Text strong type="danger">
+          <Typography.Text strong type={unconfirmed ? 'warning' : 'danger'}>
             {stateText}
           </Typography.Text>
         );
       default:
         return <Typography.Text type="secondary">{stateText}</Typography.Text>;
     }
-  }, [inferredState, token]);
+  }, [inferredState, environment, unconfirmed, token]);
 
-  const healthIcon = lastHealthCheck ? (
-    lastHealthCheck.status === 'healthy' ? (
-      <CheckCircleOutlined style={{ color: token.colorSuccess }} />
-    ) : lastHealthCheck.status === 'unhealthy' ? (
-      <CloseCircleOutlined style={{ color: token.colorError }} />
-    ) : (
-      <WarningOutlined style={{ color: token.colorWarning }} />
-    )
-  ) : null;
+  const healthIcon =
+    envStatus === 'running' && lastHealthCheck ? (
+      lastHealthCheck.status === 'healthy' ? (
+        <CheckCircleOutlined style={{ color: token.colorSuccess }} />
+      ) : lastHealthCheck.status === 'unhealthy' ? (
+        <ExclamationCircleOutlined style={{ color: token.colorWarning }} />
+      ) : null
+    ) : null;
 
   const variantSelectOptions = availableVariants.map((name) => {
     const variant = repo.environment?.variants[name];
@@ -782,7 +863,12 @@ export const EnvironmentTab: React.FC<EnvironmentTabProps> = ({
                   !canTriggerEnv || asynchronous || isStarting || isStopping || isRestarting
                 }
                 loading={isRestarting}
-                title={triggerDisabledTooltip}
+                title={
+                  triggerDisabledTooltip ??
+                  (asynchronous
+                    ? 'Use Stop, then Start to restart a remote environment'
+                    : undefined)
+                }
               >
                 Restart
               </Button>
@@ -803,7 +889,7 @@ export const EnvironmentTab: React.FC<EnvironmentTabProps> = ({
                   danger
                   title={
                     triggerDisabledTooltip ??
-                    'Nuke environment (destructive - removes all data and volumes)'
+                    'Nuke environment. This removes all its data and volumes.'
                   }
                 >
                   Nuke
@@ -813,44 +899,61 @@ export const EnvironmentTab: React.FC<EnvironmentTabProps> = ({
                 size="small"
                 icon={<FileTextOutlined />}
                 onClick={() => setLogsModalOpen(true)}
-                disabled={!canTriggerEnv || !branch.logs_command || shellLogsUnavailable}
-                title={
-                  !canTriggerEnv
-                    ? triggerDisabledTooltip
-                    : !branch.logs_command
-                      ? 'Configure a logs command in the variant to enable'
-                      : undefined
-                }
+                disabled={!canTriggerEnv || !canViewLogs}
+                title={triggerDisabledTooltip ?? (!canViewLogs ? 'No logs yet.' : undefined)}
               >
                 View Logs
               </Button>
             </div>
 
-            {envStatus === 'error' && (lastHealthCheck?.message || lastError) && (
-              <Alert
-                style={{ marginTop: 12, fontSize: 11 }}
-                type="error"
-                showIcon
-                title={lastHealthCheck?.message || 'Environment Error'}
-                description={
-                  lastError && (
-                    <pre
-                      style={{
-                        maxHeight: 200,
-                        overflow: 'auto',
-                        margin: 0,
-                        fontSize: 11,
-                        whiteSpace: 'pre-wrap',
-                        wordBreak: 'break-word',
-                      }}
-                    >
-                      {lastError}
-                    </pre>
-                  )
-                }
+            {commandStatus && (
+              <CompactNotice
+                style={{ marginTop: token.marginSM }}
+                type="info"
+                role="status"
+                message={commandStatus.text}
+              />
+            )}
+            {problemNotice && (
+              <CompactNotice
+                style={{ marginTop: token.marginSM }}
+                type={problemNotice.type}
+                role="alert"
+                message={problemNotice.message}
+                details={problemNotice.details}
               />
             )}
           </Card>
+        )}
+
+        {(asynchronous || shellLogsUnavailable) && (
+          <Collapse
+            size="small"
+            ghost
+            items={[
+              {
+                key: 'remote-guidance',
+                label: 'About remote environments',
+                children: (
+                  <Space orientation="vertical">
+                    {asynchronous && (
+                      <Typography.Text type="secondary">
+                        Commands run remotely; completion does not mean the app is ready or
+                        resources are cleaned up. Check health and logs. To restart, Stop then
+                        Start.
+                      </Typography.Text>
+                    )}
+                    {shellLogsUnavailable && (
+                      <Typography.Text type="secondary">
+                        {featuresConfig?.environmentCommands?.shellLogsReason ??
+                          "Logs aren't available for this environment."}
+                      </Typography.Text>
+                    )}
+                  </Space>
+                ),
+              },
+            ]}
+          />
         )}
 
         {/* ====== Empty state (no variants configured) ====== */}
@@ -864,7 +967,7 @@ export const EnvironmentTab: React.FC<EnvironmentTabProps> = ({
                 <p style={{ marginBottom: 8 }}>
                   {isAdmin
                     ? 'Import from an existing .agor.yml or add variants in the repo editor below.'
-                    : 'Ask an admin to set up environment commands in the repo editor below.'}
+                    : 'Ask an administrator to set up environment commands in the repo editor below.'}
                 </p>
                 {isAdmin && (
                   <Space>
@@ -958,13 +1061,7 @@ export const EnvironmentTab: React.FC<EnvironmentTabProps> = ({
           }
         >
           <Space orientation="vertical" size="small" style={{ width: '100%' }}>
-            <Alert
-              type="info"
-              showIcon
-              message={isWebhookMode ? 'Webhook-managed environments' : 'Managed environments'}
-              description={lifecycleFieldHelp}
-              style={{ fontSize: 12 }}
-            />
+            <Typography.Text type="secondary">{lifecycleFieldHelp}</Typography.Text>
             <Typography.Text type="secondary" style={{ fontSize: 11 }}>
               YAML representation of <code>repo.environment</code>. Includes <code>version</code>,{' '}
               <code>default</code>, <code>variants</code>, and optional{' '}
@@ -983,7 +1080,16 @@ export const EnvironmentTab: React.FC<EnvironmentTabProps> = ({
               maxHeight="480px"
             />
             {repoYamlError && (
-              <Alert type="error" showIcon title={`Invalid repo environment: ${repoYamlError}`} />
+              <CompactNotice
+                type="error"
+                role="alert"
+                message={
+                  repoYamlError.syntax
+                    ? "Couldn't save. The environment config isn't valid YAML."
+                    : "Couldn't save. The environment config isn't valid."
+                }
+                details={[{ label: 'Error', value: repoYamlError.message, code: true }]}
+              />
             )}
             {isEditingRepo && (
               <Space>
@@ -998,6 +1104,13 @@ export const EnvironmentTab: React.FC<EnvironmentTabProps> = ({
                 <Button size="small" onClick={handleCancelRepo}>
                   Cancel
                 </Button>
+                {/* Explicit insert — the template was previously only a ghost
+                    placeholder you couldn't edit. Offered while the doc is empty. */}
+                {!repoYamlText.trim() && (
+                  <Button size="small" onClick={() => setRepoYamlText(repoPlaceholder)}>
+                    Insert template
+                  </Button>
+                )}
               </Space>
             )}
           </Space>
@@ -1017,7 +1130,9 @@ export const EnvironmentTab: React.FC<EnvironmentTabProps> = ({
               options={variantSelectOptions}
               disabled={!hasEnvironmentConfig}
               placeholder={
-                noVariantsConfigured ? 'No variants configured — ask an admin' : 'Select a variant'
+                noVariantsConfigured
+                  ? 'No variants configured. Ask an administrator.'
+                  : 'Select a variant'
               }
             />
             {variantChanged && (
@@ -1086,6 +1201,28 @@ export const EnvironmentTab: React.FC<EnvironmentTabProps> = ({
               <code>app</code>). {lifecycleFieldHelp} Click Render above to regenerate from the
               variant.
             </Typography.Text>
+            {/* Surface the two URLs as labeled fields — otherwise they're only
+                findable by reading the `app` / `health` lines in the YAML. */}
+            {(branch.app_url || branch.health_check_url) && (
+              <Space orientation="vertical" size={2} style={{ width: '100%' }}>
+                {branch.app_url && (
+                  <Typography.Text style={{ fontSize: 12 }}>
+                    <Typography.Text strong style={{ fontSize: 12 }}>
+                      App URL:{' '}
+                    </Typography.Text>
+                    {renderUrlValue(branch.app_url)}
+                  </Typography.Text>
+                )}
+                {branch.health_check_url && (
+                  <Typography.Text style={{ fontSize: 12 }}>
+                    <Typography.Text strong style={{ fontSize: 12 }}>
+                      Health Check URL:{' '}
+                    </Typography.Text>
+                    {renderUrlValue(branch.health_check_url)}
+                  </Typography.Text>
+                )}
+              </Space>
+            )}
             <CodeEditor
               value={snapshotYamlText}
               onChange={(v) => {
@@ -1098,7 +1235,24 @@ export const EnvironmentTab: React.FC<EnvironmentTabProps> = ({
               maxHeight="480px"
             />
             {snapshotYamlError && (
-              <Alert type="error" showIcon title={`Invalid snapshot: ${snapshotYamlError}`} />
+              <CompactNotice
+                type="error"
+                role="alert"
+                message={
+                  snapshotYamlError.syntax
+                    ? "Couldn't save. The snapshot isn't valid YAML."
+                    : "Couldn't save. The snapshot isn't valid."
+                }
+                details={[{ label: 'Error', value: snapshotYamlError.message, code: true }]}
+              />
+            )}
+            {isEditingSnapshot && unrecognizedSnapshotKeys.length > 0 && (
+              <Alert
+                type="warning"
+                showIcon
+                message="Unsupported keys will be dropped on save"
+                description={`Only start, stop, nuke, logs, health and app are persisted to the branch. These will be discarded when you save: ${unrecognizedSnapshotKeys.join(', ')}.`}
+              />
             )}
             {isEditingSnapshot && (
               <Space>
@@ -1122,7 +1276,7 @@ export const EnvironmentTab: React.FC<EnvironmentTabProps> = ({
       <EnvironmentLogsModal
         open={logsModalOpen}
         onClose={() => setLogsModalOpen(false)}
-        branch={branch}
+        branch={{ ...branch, environment_instance: environment }}
         client={client}
       />
     </div>

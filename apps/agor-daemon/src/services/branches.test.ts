@@ -1,3 +1,4 @@
+import { getBranchPath } from '@agor/core/config';
 import {
   BoardObjectRepository,
   BoardRepository,
@@ -17,6 +18,8 @@ import { feathers } from '@agor/core/feathers';
 import {
   type Application,
   type BoardID,
+  BRANCH_WORKSPACE_SERVER_FIELDS,
+  type Branch,
   type BranchID,
   type CapabilityPolicyFsAccess,
   type CapabilityPolicyPresetId,
@@ -28,6 +31,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { dbTest } from '../../../../packages/core/src/db/test-helpers';
 import { DrizzleService } from '../adapters/drizzle';
+import { requireAdminForEnvConfig } from '../utils/authorization.js';
 import { markBranchArchiveDeleteAuthorized } from '../utils/branch-archive-delete-authorization.js';
 import { requestExecutor, spawnExecutor } from '../utils/spawn-executor.js';
 import { BRANCH_MATERIALIZATION_INTENT, BranchesService } from './branches';
@@ -589,7 +593,7 @@ describe('BranchesService environment start async behavior', () => {
       branch_id: 'wt-logs' as BranchID,
       repo_id: 'repo-1',
       name: 'wt-logs',
-      path: '/tmp/wt-logs',
+      path: getBranchPath('org/repo', 'wt-logs'),
       created_by: 'user-1' as UUID,
       primary_owner_user_id: 'owner-2' as UUID,
       branch_unique_id: 1,
@@ -654,7 +658,7 @@ describe('BranchesService environment start async behavior', () => {
       branch_id: 'wt-sbx' as BranchID,
       repo_id: 'repo-1',
       name: 'wt-sbx',
-      path: '/tmp/wt-sbx',
+      path: getBranchPath('org/repo', 'wt-sbx'),
       created_by: 'user-1' as UUID,
       primary_owner_user_id: 'owner-2' as UUID,
       branch_unique_id: 2,
@@ -710,7 +714,7 @@ describe('BranchesService environment start async behavior', () => {
       branch_id: 'wt-actor-env' as BranchID,
       repo_id: 'repo-1',
       name: 'wt-actor-env',
-      path: '/tmp/wt-actor-env',
+      path: getBranchPath('org/repo', 'wt-actor-env'),
       created_by: 'branch-owner' as UUID,
       branch_unique_id: 1,
       logs_command: 'docker compose logs --tail=100',
@@ -1060,6 +1064,50 @@ describe('BranchesService environment start async behavior', () => {
   });
 });
 
+describe('BranchesService server-managed workspace fields', () => {
+  it.each(BRANCH_WORKSPACE_SERVER_FIELDS)(
+    'rejects %s at the patch/update API boundary',
+    async (field) => {
+      const branchId = 'workspace-managed' as BranchID;
+      const { service, repository } = createPatchHarness({
+        current: { branch_id: branchId },
+        updated: { branch_id: branchId },
+      });
+      const data = { [field]: null } as Partial<Branch>;
+      for (const method of ['patch', 'update'] as const) {
+        await expect(service[method](branchId, data, { provider: 'rest' })).rejects.toMatchObject({
+          code: 400,
+          message: 'Workspace operation state is server-managed',
+        });
+      }
+      expect(repository.findById).not.toHaveBeenCalled();
+      expect(repository.update).not.toHaveBeenCalled();
+    }
+  );
+});
+
+describe('BranchesService server-derived workspace path', () => {
+  it.each(['/data/tenants/globex/worktrees/victim-private', '/', '../escape'])(
+    'rejects path %j on patch and update for external and internal callers',
+    async (path) => {
+      const branchId = 'workspace-path' as BranchID;
+      const { service, repository } = createPatchHarness({
+        current: { branch_id: branchId },
+        updated: { branch_id: branchId },
+      });
+      for (const method of ['patch', 'update'] as const) {
+        for (const params of [{ provider: 'rest' }, undefined]) {
+          await expect(service[method](branchId, { path }, params)).rejects.toMatchObject({
+            code: 400,
+            message: 'path is server-managed and cannot be changed through the Branch API.',
+          });
+        }
+      }
+      expect(repository.update).not.toHaveBeenCalled();
+    }
+  );
+});
+
 describe('BranchesService.patch primary teammate invariants', () => {
   it('rejects attempts to change server-managed SDK-home intent', async () => {
     const branchId = 'sdk-home-managed' as BranchID;
@@ -1319,6 +1367,14 @@ describe('BranchesService one-shot teammate creation wiring', () => {
 
 describe('BranchesService.unarchive', () => {
   const userParams = { user: { user_id: 'user-1' as UUID, role: 'member' } } as never;
+  // The response is a fresh post-restore read, not the request's prefetched get.
+  const stubCommittedRead = (service: BranchesService, branch: unknown) =>
+    vi
+      .spyOn(
+        service as unknown as { getCanonicalBranch: () => Promise<unknown> },
+        'getCanonicalBranch'
+      )
+      .mockResolvedValue(branch);
 
   // Filesystem restoration, failure publication, and missing homes are tested
   // through real repositories and executor handlers in branches.restore.integration.test.ts.
@@ -1331,14 +1387,21 @@ describe('BranchesService.unarchive', () => {
       const requested = 'board-requested' as BoardID;
       const other = 'board-other' as BoardID;
       const base = { branch_id: branchId, name: 'Raced', archived: true };
-      vi.spyOn(service, 'get')
-        .mockResolvedValue({ ...base, board_id: moved ? other : requested } as never)
-        .mockResolvedValueOnce({ ...base, board_id: moved ? requested : other } as never);
+      // Preflight sees the request's cached row; the locked comparison reads committed state.
+      vi.spyOn(service, 'get').mockResolvedValue({
+        ...base,
+        board_id: moved ? requested : other,
+      } as never);
       const patch = vi.spyOn(service, 'patch').mockResolvedValue(base as never);
+      const committedRead = stubCommittedRead(service, {
+        ...base,
+        board_id: moved ? other : requested,
+      });
       await service.unarchive(branchId, { boardId: requested }, userParams);
       expect(patch).toHaveBeenCalledTimes(moved ? 1 : 0);
       if (moved) expect(patch).toHaveBeenCalledWith(branchId, { board_id: requested }, userParams);
       expect(reposService.retryBranchProvisioning).toHaveBeenCalledWith(branchId, userParams, true);
+      expect(committedRead).toHaveBeenCalledWith(branchId, userParams);
     }
   );
 
@@ -1366,8 +1429,11 @@ describe('BranchesService.unarchive', () => {
       x: 111,
       y: 222,
     });
+    const committed = { branch_id: branchId, archived: false, board_id: existingBoardId };
+    const committedRead = stubCommittedRead(service, committed);
 
-    await service.unarchive(branchId, undefined, userParams);
+    expect(await service.unarchive(branchId, undefined, userParams)).toBe(committed);
+    expect(committedRead).toHaveBeenCalledWith(branchId, userParams);
 
     expect(patchSpy).not.toHaveBeenCalled();
 
@@ -1383,6 +1449,43 @@ describe('BranchesService.unarchive', () => {
       expect.objectContaining({ provider: undefined })
     );
   });
+
+  it.each([
+    [false, 0],
+    [true, 1],
+  ])(
+    'restores a missing placement only for a Board Editor (editor=%s)',
+    async (canEdit, creates) => {
+      const { service, reposService, boardObjectsService } = createServiceHarness();
+      const branchId = 'wt-restore' as BranchID;
+      const boardId = 'board-restore' as BoardID;
+      reposService.retryBranchProvisioning.mockResolvedValue({ board_id: boardId });
+      vi.spyOn(service, 'get').mockResolvedValue({
+        branch_id: branchId,
+        name: 'Restore',
+        path: '/tmp',
+        archived: true,
+        board_id: boardId,
+      } as never);
+      vi.spyOn(service as never, 'computeDefaultBoardPositionForBranch').mockResolvedValue({
+        x: 1,
+        y: 2,
+      });
+      const canMutate = vi.spyOn(BoardRepository.prototype, 'canMutate').mockResolvedValue(canEdit);
+      const committed = { branch_id: branchId, archived: false, board_id: boardId };
+      stubCommittedRead(service, committed);
+      const external = {
+        provider: 'mcp',
+        user: { user_id: 'user-1' as UUID, email: 'user-1@example.test', role: 'member' },
+      } as never;
+
+      // The branch is restored either way; only the canvas card needs Board Editor.
+      expect(await service.unarchive(branchId, undefined, external)).toBe(committed);
+      expect(canMutate).toHaveBeenCalledWith(boardId, 'user-1');
+      expect(boardObjectsService.create).toHaveBeenCalledTimes(creates);
+      canMutate.mockRestore();
+    }
+  );
 
   it('does not create a new board object when one already exists', async () => {
     const { service, reposService, boardObjectsService } = createServiceHarness();
@@ -1405,6 +1508,7 @@ describe('BranchesService.unarchive', () => {
       board_id: boardId,
     } as never);
     boardObjectsService.findByBranchId.mockResolvedValue({ object_id: 'existing' });
+    stubCommittedRead(service, { branch_id: branchId, archived: false, board_id: boardId });
 
     await service.unarchive(branchId, undefined, userParams);
 
@@ -1437,6 +1541,11 @@ describe('BranchesService.unarchive', () => {
       x: 7,
       y: 8,
     });
+    stubCommittedRead(service, {
+      branch_id: branchId,
+      archived: false,
+      board_id: newBoardId,
+    }).mockResolvedValueOnce({ branch_id: branchId, archived: true, board_id: oldBoardId });
 
     await service.unarchive(branchId, { boardId: newBoardId }, userParams);
 
@@ -1462,10 +1571,13 @@ describe('BranchesService.archiveOrDelete', () => {
       const { service } = createServiceHarness();
       const branchId = 'wt-archive-op' as BranchID;
       const branch = { branch_id: branchId, archived: true };
-      vi.spyOn(service, 'get').mockResolvedValue(branch as never);
+      vi.spyOn(
+        service as unknown as { getCanonicalBranch: () => Promise<unknown> },
+        'getCanonicalBranch'
+      ).mockResolvedValue(branch);
       const request = vi
         .spyOn(service as never, 'requestWorkspaceOperation')
-        .mockResolvedValue({ status: 'accepted' } as never);
+        .mockResolvedValue({ branch_id: branchId, status: 'accepted' } as never);
       const params = { user: { user_id: 'user-1' } } as never;
       markBranchArchiveDeleteAuthorized(params, branchId, 'archive');
       expect(
@@ -1805,6 +1917,29 @@ describe('BranchesService.find SQL pushdown', () => {
       offset: 0,
       sort: undefined,
     });
+  });
+});
+
+describe('BranchesService.renderEnvironment through the registered service', () => {
+  it('lets a member who passed the control gate persist the rendered commands', async () => {
+    const { service, patchSpy } = createRenderEnvHarness({ current: null, status: 'stopped' });
+    const app = feathers() as Application;
+    app.use('branches', service);
+    const branches = app.service('branches') as unknown as BranchesService;
+    // The same admin-only guard the real branches patch chain runs.
+    branches.hooks({ before: { patch: [requireAdminForEnvConfig()] } });
+
+    await expect(
+      branches.renderEnvironment('wt-1' as BranchID, { variant: 'dev' }, {
+        provider: 'rest',
+        user: { user_id: 'user-member', role: 'member' },
+      } as never)
+    ).resolves.toBeDefined();
+    expect(patchSpy).toHaveBeenCalledWith(
+      'wt-1',
+      expect.objectContaining({ environment_variant: 'dev', start_command: 'echo dev' }),
+      expect.anything()
+    );
   });
 });
 
@@ -2691,6 +2826,8 @@ describe('BranchesService environment health requests', () => {
           },
         }) as never
     );
+    // Trusted-local (default: simple + static) probes a loopback dev server via
+    // a plain fetch, not the pinned public-only path.
     globalThis.fetch = vi.fn(async () => ({ ok: true, status: 200, statusText: 'OK' }) as Response);
 
     const result = await service.checkHealth(branch.branch_id);
@@ -2728,19 +2865,19 @@ describe('BranchesService environment health requests', () => {
     } as unknown as Application;
     const service = new BranchesService(createTenantScopeTestDb() as never, app);
     vi.spyOn(service, 'get').mockResolvedValue(branch as never);
-    const dynamicFetch = vi
+    const healthFetch = vi
       .spyOn(
-        service as unknown as { fetchDynamicEnvironmentHealth: typeof fetch },
-        'fetchDynamicEnvironmentHealth'
+        service as unknown as { fetchEnvironmentHealth: typeof fetch },
+        'fetchEnvironmentHealth'
       )
       .mockResolvedValue(new Response('', { status: 200 }));
     globalThis.fetch = vi.fn();
 
     const result = await service.checkHealth(branch.branch_id);
 
-    expect(dynamicFetch).toHaveBeenCalledWith(
+    expect(healthFetch).toHaveBeenCalledWith(
       branch.environment_instance.health_url,
-      expect.objectContaining({ method: 'GET', redirect: 'manual' })
+      expect.objectContaining({ method: 'GET' })
     );
     expect(globalThis.fetch).not.toHaveBeenCalled();
     expect(result.environment_instance?.last_health_check).toMatchObject({
@@ -2771,20 +2908,223 @@ describe('BranchesService environment health requests', () => {
     } as unknown as Application;
     const service = new BranchesService(createTenantScopeTestDb() as never, app);
     vi.spyOn(service, 'get').mockResolvedValue(branch as never);
-    const dynamicFetch = vi.spyOn(
-      service as unknown as { fetchDynamicEnvironmentHealth: typeof fetch },
-      'fetchDynamicEnvironmentHealth'
+    const healthFetch = vi.spyOn(
+      service as unknown as { fetchEnvironmentHealth: typeof fetch },
+      'fetchEnvironmentHealth'
     );
     globalThis.fetch = vi.fn();
 
     const result = await service.checkHealth(branch.branch_id);
 
-    expect(dynamicFetch).not.toHaveBeenCalled();
+    expect(healthFetch).not.toHaveBeenCalled();
     expect(globalThis.fetch).not.toHaveBeenCalled();
     expect(result.environment_instance?.last_health_check).toMatchObject({
       status: 'unhealthy',
       message: 'Health check URL blocked by security policy',
     });
+  });
+
+  it('blocks a private static health URL on an isolated (sandbox) deployment', async () => {
+    const branch = {
+      branch_id: 'wt-health-isolated-private' as BranchID,
+      repo_id: 'repo-1',
+      name: 'wt-health-isolated-private',
+      path: '/tmp/wt-health-isolated-private',
+      branch_unique_id: 13,
+      health_check_url: 'http://127.0.0.1:9000/health',
+      environment_instance: { status: 'error' },
+    };
+    const app = {
+      get: (name: string) =>
+        name === 'config' ? { execution: { unix_user_mode: 'sandbox' } } : {},
+      service(path: string) {
+        if (path === 'repos') return { get: vi.fn(async () => ({ repo_id: 'repo-1' })) };
+        throw new Error(`Unknown service: ${path}`);
+      },
+    } as unknown as Application;
+    const service = new BranchesService(createTenantScopeTestDb() as never, app);
+    vi.spyOn(service, 'get').mockResolvedValue(branch as never);
+    const healthFetch = vi.spyOn(
+      service as unknown as { fetchEnvironmentHealth: typeof fetch },
+      'fetchEnvironmentHealth'
+    );
+    globalThis.fetch = vi.fn();
+
+    const result = await service.checkHealth(branch.branch_id);
+
+    // Private static health is blocked before any fetch when egress is public-only.
+    expect(healthFetch).not.toHaveBeenCalled();
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+    expect(result.environment_instance?.last_health_check).toMatchObject({
+      status: 'unhealthy',
+      message: 'Health check URL blocked by security policy',
+    });
+  });
+
+  it('blocks a private static health URL on an HA deployment even with simple + static tenancy', async () => {
+    // HA is shared infrastructure, so the authenticated /branches/:id/health
+    // probe is public-only even under simple execution + static tenancy.
+    const branch = {
+      branch_id: 'wt-health-ha-private' as BranchID,
+      repo_id: 'repo-1',
+      name: 'wt-health-ha-private',
+      path: '/tmp/wt-health-ha-private',
+      branch_unique_id: 16,
+      health_check_url: 'http://169.254.169.254/latest/meta-data/',
+      environment_instance: { status: 'error' },
+    };
+    const app = {
+      get: (name: string) =>
+        name === 'config'
+          ? { execution: { unix_user_mode: 'simple' }, deployment: { mode: 'ha' } }
+          : {},
+      service(path: string) {
+        if (path === 'repos') return { get: vi.fn(async () => ({ repo_id: 'repo-1' })) };
+        throw new Error(`Unknown service: ${path}`);
+      },
+    } as unknown as Application;
+    const service = new BranchesService(createTenantScopeTestDb() as never, app);
+    vi.spyOn(service, 'get').mockResolvedValue(branch as never);
+    const healthFetch = vi.spyOn(
+      service as unknown as { fetchEnvironmentHealth: typeof fetch },
+      'fetchEnvironmentHealth'
+    );
+    globalThis.fetch = vi.fn();
+
+    const result = await service.checkHealth(branch.branch_id);
+
+    // Neither the pinned nor the plain fetch runs: the metadata URL is rejected
+    // before egress because HA now enforces public-only.
+    expect(healthFetch).not.toHaveBeenCalled();
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+    expect(result.environment_instance?.last_health_check).toMatchObject({
+      status: 'unhealthy',
+      message: 'Health check URL blocked by security policy',
+    });
+  });
+
+  it('uses the pinned public-only fetch for a public static health URL on an isolated deployment', async () => {
+    const branch = {
+      branch_id: 'wt-health-isolated-public' as BranchID,
+      repo_id: 'repo-1',
+      name: 'wt-health-isolated-public',
+      path: '/tmp/wt-health-isolated-public',
+      branch_unique_id: 14,
+      health_check_url: 'https://hooks.example.com/health',
+      environment_instance: { status: 'error' },
+    };
+    const app = {
+      get: (name: string) =>
+        name === 'config' ? { execution: { unix_user_mode: 'sandbox' } } : {},
+      service(path: string) {
+        if (path === 'repos') return { get: vi.fn(async () => ({ repo_id: 'repo-1' })) };
+        throw new Error(`Unknown service: ${path}`);
+      },
+    } as unknown as Application;
+    const service = new BranchesService(createTenantScopeTestDb() as never, app);
+    vi.spyOn(service, 'get').mockResolvedValue(branch as never);
+    const healthFetch = vi
+      .spyOn(
+        service as unknown as { fetchEnvironmentHealth: typeof fetch },
+        'fetchEnvironmentHealth'
+      )
+      .mockResolvedValue(new Response('', { status: 200 }));
+    globalThis.fetch = vi.fn();
+
+    const result = await service.checkHealth(branch.branch_id);
+
+    // Public static health goes through the pinned fetch, never the plain one.
+    expect(healthFetch).toHaveBeenCalledWith(
+      branch.health_check_url,
+      expect.objectContaining({ method: 'GET' })
+    );
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+    expect(result.environment_instance?.last_health_check).toMatchObject({
+      status: 'healthy',
+      message: 'HTTP 200',
+    });
+  });
+
+  it('does not leak the resolved internal IP when a wildcard-DNS static health URL is refused', async () => {
+    // Passes the literal public-URL check but resolves to an internal IP; the
+    // pinned fetch refuses at connect time naming that IP. The reported message
+    // must stay generic so it does not become a DNS/SSRF oracle.
+    const branch = {
+      branch_id: 'wt-health-rebind' as BranchID,
+      repo_id: 'repo-1',
+      name: 'wt-health-rebind',
+      path: '/tmp/wt-health-rebind',
+      branch_unique_id: 15,
+      health_check_url: 'https://169-254-169-254.sslip.io/latest/meta-data/',
+      environment_instance: { status: 'error' },
+    };
+    const app = {
+      get: (name: string) =>
+        name === 'config' ? { execution: { unix_user_mode: 'sandbox' } } : {},
+      service(path: string) {
+        if (path === 'repos') return { get: vi.fn(async () => ({ repo_id: 'repo-1' })) };
+        throw new Error(`Unknown service: ${path}`);
+      },
+    } as unknown as Application;
+    const service = new BranchesService(createTenantScopeTestDb() as never, app);
+    vi.spyOn(service, 'get').mockResolvedValue(branch as never);
+    // Mirror createPinnedFetch's guarded-lookup refusal, which names the IP.
+    vi.spyOn(
+      service as unknown as { fetchEnvironmentHealth: typeof fetch },
+      'fetchEnvironmentHealth'
+    ).mockRejectedValue(
+      new Error('Refusing to connect: 169-254-169-254.sslip.io resolves to 169.254.169.254')
+    );
+    globalThis.fetch = vi.fn();
+
+    const result = await service.checkHealth(branch.branch_id);
+
+    const message = result.environment_instance?.last_health_check?.message ?? '';
+    expect(message).toBe('Health endpoint unreachable');
+    expect(message).not.toContain('169.254.169.254');
+    expect(result.environment_instance?.last_health_check?.status).toBe('unhealthy');
+  });
+
+  it('genericizes a pinned-fetch refusal on the webhook path so it cannot leak the resolved IP', async () => {
+    const app = {
+      get: () => ({}),
+      service() {
+        throw new Error('unused');
+      },
+    } as unknown as Application;
+    const service = new BranchesService(createTenantScopeTestDb() as never, app);
+    // Mirror createPinnedFetch's guarded-lookup refusal (code EAGOROUTBOUND),
+    // which names the resolved internal IP.
+    const refusal = Object.assign(
+      new Error('Refusing to connect: 169-254-169-254.sslip.io resolves to 169.254.169.254'),
+      { code: 'EAGOROUTBOUND' }
+    );
+    vi.spyOn(
+      service as unknown as { createWebhookFetch: (maxBytes: number) => typeof fetch },
+      'createWebhookFetch'
+    ).mockReturnValue(vi.fn().mockRejectedValue(refusal) as unknown as typeof fetch);
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+
+    const error = await (
+      service as unknown as {
+        executeEnvironmentWebhook: (o: {
+          url: string;
+          branch: unknown;
+          commandType: string;
+        }) => Promise<unknown>;
+      }
+    )
+      .executeEnvironmentWebhook({
+        url: 'https://169-254-169-254.sslip.io/logs',
+        branch: { branch_id: 'wt-webhook-refuse' as BranchID, name: 'wt-webhook-refuse' },
+        commandType: 'logs',
+      })
+      .catch((e: unknown) => e);
+
+    logSpy.mockRestore();
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toContain('is not permitted');
+    expect((error as Error).message).not.toContain('169.254.169.254');
   });
 
   it('does not probe an errored environment for an automatic observation', async () => {
@@ -2925,6 +3265,8 @@ describe('BranchesService environment health requests', () => {
         },
       } as unknown as Application;
       const service = new BranchesService(db as never, app);
+      // Trusted-local (default: simple + static) static health probes via a plain
+      // fetch, not the pinned public-only path.
       const fetchMock = vi.fn(async () => {
         throw new Error('Health endpoint unreachable');
       });
@@ -3006,6 +3348,8 @@ describe('BranchesService environment health requests', () => {
         environment_instance: { status: 'running' },
       });
       let finishFetch: (() => void) | undefined;
+      // Trusted-local (default: simple + static) static health probes via a plain
+      // fetch, not the pinned public-only path.
       const fetchMock = vi.fn(
         () =>
           new Promise<Response>((resolve) => {
@@ -3170,6 +3514,31 @@ describe('BranchesService.patch provisioning attempt fence', () => {
   });
 });
 
+describe('BranchesService.create external callers', () => {
+  const external = { provider: 'rest', user: { user_id: 'caller' as UserID, role: 'member' } };
+
+  it('rejects direct external creation, including arrays and forged intent keys', async () => {
+    const get = vi.fn(async () => ({ repo_id: 'repo', slug: 'org/repo' }));
+    const app = { get: () => ({}), service: () => ({ get }) } as unknown as Application;
+    const service = new BranchesService(createTenantScopeTestDb() as never, app);
+    const persist = vi.spyOn(DrizzleService.prototype, 'create');
+    const input = { repo_id: 'repo' as UUID, name: 'victim', board_id: 'board' as BoardID };
+    const params = {
+      ...external,
+      branchMaterializationIntent: true,
+      BRANCH_MATERIALIZATION_INTENT: true,
+    } as never;
+    for (const payload of [input, [input]]) {
+      await expect(service.create(payload, params)).rejects.toMatchObject({
+        code: 400,
+        message: 'Create branches through repos.createBranch.',
+      });
+    }
+    expect(get).not.toHaveBeenCalled();
+    expect(persist).not.toHaveBeenCalled();
+  });
+});
+
 describe('server-selected local teammate homes', () => {
   function harness(remote_url?: string, config = {}) {
     const get = vi.fn(async () => ({ remote_url }));
@@ -3232,7 +3601,10 @@ describe('server-selected local teammate homes', () => {
     }
     // The same boundary protects in-process metadata callers; provider is not authority.
     await expect(service.create(input)).rejects.toThrow('through repos.createBranch');
-    expect(get).toHaveBeenCalledWith(input.repo_id, expect.objectContaining(params));
+    // External calls stop at the direct-create gate; the in-process call
+    // reaches the teammate materialization check.
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(get).toHaveBeenCalledWith(input.repo_id, undefined);
     expect(persist).not.toHaveBeenCalled();
     expect(input).toMatchObject({ path: '/existing/shared-worktree', storage_mode: 'worktree' });
     expect(input.custom_context).not.toHaveProperty('teammate.localHome');

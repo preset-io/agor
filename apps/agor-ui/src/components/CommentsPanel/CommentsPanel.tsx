@@ -4,15 +4,14 @@ import type {
   BoardObject,
   Branch,
   CommentReaction,
+  DirectoryUser,
   ReactionSummary,
-  User,
 } from '@agor-live/client';
-import { groupReactions, isThreadRoot } from '@agor-live/client';
+import { groupReactions, hasMinimumRole, isThreadRoot, ROLES } from '@agor-live/client';
 import {
   AppstoreOutlined,
   BranchesOutlined,
   CheckOutlined,
-  CloseOutlined,
   CommentOutlined,
   DeleteOutlined,
   SendOutlined,
@@ -34,6 +33,10 @@ import {
 } from 'antd';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useMutationGate } from '../../contexts/ConnectionContext';
+import { useIsTouchInput } from '../../hooks/useCanHover';
+import { useIsMobileViewport } from '../../hooks/useIsMobileViewport';
+import { commentMentionsUser } from '../../utils/commentMentions';
+import { isComposerSendKey } from '../../utils/composerKeys';
 import { AutocompleteTextarea } from '../AutocompleteTextarea';
 import { AgorEmojiPicker } from '../EmojiPickerInput';
 import { MarkdownRenderer } from '../MarkdownRenderer';
@@ -41,21 +44,18 @@ import { MetaRow } from '../MetaRow';
 import { ZONE_CONTENT_OPACITY } from '../SessionCanvas/canvas/BoardObjectNodes';
 import { UserIdentityAvatar } from '../UserIdentityAvatar';
 
-const { Text, Title } = Typography;
+const { Text } = Typography;
 
 export interface CommentsPanelProps {
   client: AgorClient | null;
   boardId: string;
   comments: BoardComment[];
-  userById: Map<string, User>;
+  userById: Map<string, DirectoryUser>;
   currentUserId: string;
   boardObjects?: Record<string, BoardObject>; // For zone names
   branchById?: Map<string, Branch>; // For branch names
   loading?: boolean;
   collapsed?: boolean;
-  onToggleCollapse?: () => void;
-  /** Hide the internal "Comments" header (mobile already shows a board header). */
-  hideHeader?: boolean;
   onSendComment: (content: string) => void;
   onReplyComment?: (parentId: string, content: string) => void;
   onResolveComment?: (commentId: string) => void;
@@ -78,7 +78,7 @@ type FilterMode = 'all' | 'active';
 const ReactionDisplay: React.FC<{
   reactions: CommentReaction[];
   currentUserId: string;
-  userById: Map<string, User>;
+  userById: Map<string, DirectoryUser>;
   onToggle: (emoji: string) => void;
 }> = ({ reactions, currentUserId, userById, onToggle }) => {
   const { token } = theme.useToken();
@@ -175,11 +175,13 @@ const EmojiPickerButton: React.FC<{
  */
 const ReplyItem: React.FC<{
   reply: BoardComment;
-  userById: Map<string, User>;
+  userById: Map<string, DirectoryUser>;
   currentUserId: string;
+  /** Administrators pass the server's comment-author check. */
+  isAdmin: boolean;
   onToggleReaction?: (commentId: string, emoji: string) => void;
   onDelete?: (commentId: string) => void;
-}> = ({ reply, userById, currentUserId, onToggleReaction, onDelete }) => {
+}> = ({ reply, userById, currentUserId, isAdmin, onToggleReaction, onDelete }) => {
   const { token } = theme.useToken();
   const [replyHovered, setReplyHovered] = useState(false);
   const replyUser = userById.get(reply.created_by);
@@ -252,7 +254,7 @@ const ReplyItem: React.FC<{
                   onToggle={(emoji) => onToggleReaction(reply.comment_id, emoji)}
                 />
               )}
-              {onDelete && isReplyCurrentUser && (
+              {onDelete && (isReplyCurrentUser || isAdmin) && (
                 <Button
                   type="text"
                   size="small"
@@ -277,8 +279,9 @@ const ReplyItem: React.FC<{
 const CommentThread: React.FC<{
   comment: BoardComment;
   replies: BoardComment[];
-  userById: Map<string, User>;
+  userById: Map<string, DirectoryUser>;
   currentUserId: string;
+  isAdmin: boolean;
   onReply?: (parentId: string, content: string) => void;
   onResolve?: (commentId: string) => void;
   onToggleReaction?: (commentId: string, emoji: string) => void;
@@ -292,6 +295,7 @@ const CommentThread: React.FC<{
   replies,
   userById,
   currentUserId,
+  isAdmin,
   onReply,
   onResolve,
   onToggleReaction,
@@ -302,12 +306,15 @@ const CommentThread: React.FC<{
   alwaysShowActions,
 }) => {
   const { token } = theme.useToken();
+  const touchInput = useIsTouchInput();
   const [showReplyInput, setShowReplyInput] = useState(false);
   const [replyValue, setReplyValue] = useState('');
   const [isHovered, setIsHovered] = useState(false);
   const showActions = isHovered || alwaysShowActions;
   const user = userById.get(comment.created_by);
   const isCurrentUser = comment.created_by === currentUserId;
+  // Resolve, reopen and delete follow the server's rule: the author or an administrator.
+  const canModerate = isCurrentUser || isAdmin;
 
   return (
     <div
@@ -415,7 +422,7 @@ const CommentThread: React.FC<{
                   style={{ color: token.colorTextSecondary }}
                 />
               )}
-              {onResolve && !comment.resolved && (
+              {onResolve && canModerate && !comment.resolved && (
                 <Button
                   type="text"
                   size="small"
@@ -425,7 +432,7 @@ const CommentThread: React.FC<{
                   style={{ color: token.colorTextSecondary }}
                 />
               )}
-              {onResolve && comment.resolved && (
+              {onResolve && canModerate && comment.resolved && (
                 <Button
                   type="text"
                   size="small"
@@ -435,7 +442,7 @@ const CommentThread: React.FC<{
                   style={{ color: token.colorTextSecondary }}
                 />
               )}
-              {onDelete && isCurrentUser && (
+              {onDelete && canModerate && (
                 <Button
                   type="text"
                   size="small"
@@ -466,6 +473,7 @@ const CommentThread: React.FC<{
                 reply={reply}
                 userById={userById}
                 currentUserId={currentUserId}
+                isAdmin={isAdmin}
                 onToggleReaction={onToggleReaction}
                 onDelete={onDelete}
               />
@@ -489,13 +497,12 @@ const CommentThread: React.FC<{
                 value={replyValue}
                 onChange={setReplyValue}
                 onKeyPress={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault();
-                    if (replyValue.trim()) {
-                      onReply(comment.comment_id, replyValue);
-                      setReplyValue('');
-                      setShowReplyInput(false);
-                    }
+                  if (!isComposerSendKey(e, touchInput)) return;
+                  e.preventDefault();
+                  if (replyValue.trim()) {
+                    onReply(comment.comment_id, replyValue);
+                    setReplyValue('');
+                    setShowReplyInput(false);
                   }
                 }}
                 placeholder="Reply... (type @ for autocomplete)"
@@ -525,39 +532,6 @@ const CommentThread: React.FC<{
 };
 
 /**
- * Escape special regex characters in a string
- */
-function escapeRegex(str: string): string {
-  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-/**
- * Check if comment content mentions a user by name or email.
- * Uses word boundary matching to avoid false positives (e.g., @ann matching @anna).
- */
-function checkMentionsUser(content: string, userName?: string, userEmail?: string): boolean {
-  if (!userName && !userEmail) return false;
-
-  const patterns: RegExp[] = [];
-
-  if (userName) {
-    // @name not followed by word char (avoids @ann matching @anna)
-    patterns.push(new RegExp(`@${escapeRegex(userName)}(?![\\w])`, 'i'));
-    // @"name" quoted form
-    patterns.push(new RegExp(`@"${escapeRegex(userName)}"`, 'i'));
-  }
-
-  if (userEmail) {
-    // @email not followed by word char
-    patterns.push(new RegExp(`@${escapeRegex(userEmail)}(?![\\w])`, 'i'));
-    // @"email" quoted form
-    patterns.push(new RegExp(`@"${escapeRegex(userEmail)}"`, 'i'));
-  }
-
-  return patterns.some((pattern) => pattern.test(content));
-}
-
-/**
  * Main CommentsPanel component - permanent left sidebar with threading and reactions
  */
 export const CommentsPanel: React.FC<CommentsPanelProps> = ({
@@ -570,8 +544,6 @@ export const CommentsPanel: React.FC<CommentsPanelProps> = ({
   branchById,
   loading = false,
   collapsed = false,
-  onToggleCollapse,
-  hideHeader = false,
   onSendComment,
   onReplyComment,
   onResolveComment,
@@ -582,6 +554,8 @@ export const CommentsPanel: React.FC<CommentsPanelProps> = ({
   alwaysShowActions,
 }) => {
   const { token } = theme.useToken();
+  const touchInput = useIsTouchInput();
+  const isMobile = useIsMobileViewport();
   const [filter, setFilter] = useState<FilterMode>('active');
   const [commentInputValue, setCommentInputValue] = useState('');
 
@@ -612,6 +586,7 @@ export const CommentsPanel: React.FC<CommentsPanelProps> = ({
 
   // Get current user's name and email for mention detection
   const currentUser = currentUserId ? userById.get(currentUserId) : undefined;
+  const isAdmin = hasMinimumRole(currentUser?.role, ROLES.ADMIN);
   const currentUserName = currentUser?.name;
   const currentUserEmail = currentUser?.email;
 
@@ -641,12 +616,12 @@ export const CommentsPanel: React.FC<CommentsPanelProps> = ({
   const threadMentionsUser = useMemo(() => {
     return (thread: BoardComment) => {
       // Check thread root
-      if (checkMentionsUser(thread.content, currentUserName, currentUserEmail)) {
+      if (commentMentionsUser(thread.content, currentUserName, currentUserEmail)) {
         return true;
       }
       // Check replies
       const replies = repliesByParent[thread.comment_id] || [];
-      return replies.some((r) => checkMentionsUser(r.content, currentUserName, currentUserEmail));
+      return replies.some((r) => commentMentionsUser(r.content, currentUserName, currentUserEmail));
     };
   }, [repliesByParent, currentUserName, currentUserEmail]);
 
@@ -764,48 +739,10 @@ export const CommentsPanel: React.FC<CommentsPanelProps> = ({
         flexDirection: 'column',
       }}
     >
-      {/* Header — hidden on mobile, where the board header already titles the view */}
-      {!hideHeader && (
-        <div
-          style={{
-            padding: 12,
-            borderBottom: `1px solid ${token.colorBorder}`,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-          }}
-        >
-          <Space>
-            <CommentOutlined />
-            <Title level={5} style={{ margin: 0 }}>
-              Comments
-            </Title>
-            <Badge
-              count={filteredThreads.length}
-              showZero={false}
-              style={{
-                backgroundColor: filteredThreads.some(threadMentionsUser)
-                  ? token.colorError
-                  : token.colorPrimaryBgHover,
-              }}
-            />
-          </Space>
-          {onToggleCollapse && (
-            <Button
-              type="text"
-              size="small"
-              icon={<CloseOutlined />}
-              onClick={onToggleCollapse}
-              danger
-            />
-          )}
-        </div>
-      )}
-
       {/* Filter Tabs */}
       <div
         style={{
-          padding: 12,
+          padding: `${token.paddingSM}px ${token.padding}px`,
           borderBottom: `1px solid ${token.colorBorder}`,
           backgroundColor: token.colorBgContainer,
         }}
@@ -841,7 +778,7 @@ export const CommentsPanel: React.FC<CommentsPanelProps> = ({
               color: token.colorTextSecondary,
               // On mobile the panel fills the screen, so centre the empty state
               // instead of clustering it at the top.
-              ...(hideHeader
+              ...(isMobile
                 ? {
                     height: '100%',
                     display: 'flex',
@@ -915,6 +852,7 @@ export const CommentsPanel: React.FC<CommentsPanelProps> = ({
                         replies={repliesByParent[thread.comment_id] || []}
                         userById={userById}
                         currentUserId={currentUserId}
+                        isAdmin={isAdmin}
                         onReply={replyComment}
                         onResolve={resolveComment}
                         onToggleReaction={toggleReaction}
@@ -936,7 +874,7 @@ export const CommentsPanel: React.FC<CommentsPanelProps> = ({
       {/* Input Box for new top-level comment */}
       <div
         style={{
-          padding: 12,
+          padding: `${token.paddingSM}px ${token.padding}px`,
           borderTop: `1px solid ${token.colorBorder}`,
           backgroundColor: token.colorBgContainer,
           display: 'flex',
@@ -949,12 +887,11 @@ export const CommentsPanel: React.FC<CommentsPanelProps> = ({
             value={commentInputValue}
             onChange={setCommentInputValue}
             onKeyPress={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
-                e.preventDefault();
-                if (commentInputValue.trim() && mutationGate.canMutate) {
-                  sendComment(commentInputValue);
-                  setCommentInputValue('');
-                }
+              if (!isComposerSendKey(e, touchInput)) return;
+              e.preventDefault();
+              if (commentInputValue.trim() && mutationGate.canMutate) {
+                sendComment(commentInputValue);
+                setCommentInputValue('');
               }
             }}
             placeholder={

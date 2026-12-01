@@ -11,9 +11,9 @@
  *
  * The scope/event matrix mirrors what the Slack connector actually calls; see
  * {@link ./slack.ts}. DMs are always handled, so there is no DM toggle, and
- * channel-like surfaces trigger exclusively on `app_mention` (verified in the
- * connector's inbound filter), so no `message.channels`/`groups`/`mpim` events
- * are requested.
+ * channel-like prompts and commands trigger only on `app_mention`.
+ * Broad channel-message subscriptions are intentionally not requested.
+ * Inbound emoji reactions are the one non-message trigger: they subscribe to `reaction_added`/`reaction_removed` only when opted in.
  */
 
 import {
@@ -37,8 +37,36 @@ export interface SlackWizardOptions {
   outbound: boolean;
   /** Ingest files attached to inbound messages (screenshots/images). */
   ingestFiles: boolean;
+  /**
+   * Deliver human emoji reactions on messages in mapped threads to the
+   * session (maps to `config.inbound_reactions`). Optional so callers that
+   * predate the capability keep their manifest unchanged.
+   */
+  inboundReactions?: boolean;
   /** Agent-callable MCP tool toggles (maps to `config.agent_tools`). */
   agentTools: SlackAgentToolsConfig;
+}
+
+/** Guided-setup defaults (Add Channel wizard, manifest MCP tool); stored configs and raw creates keep omitted surfaces off. */
+export const SLACK_SETUP_DEFAULTS = {
+  publicChannels: true,
+  privateChannels: true,
+  groupDms: true,
+  alignUsers: true,
+  outbound: false,
+  ingestFiles: false,
+  inboundReactions: false,
+} as const satisfies Omit<SlackWizardOptions, 'appName' | 'botDisplayName' | 'agentTools'>;
+
+/**
+ * Normalize an `allowed_channel_ids` config value (which may be a string,
+ * array, or malformed) into a clean `string[]`. Shared by the connector and
+ * the settings UI, so it lives here rather than in the SDK-bearing connector.
+ */
+export function normalizeAllowedChannelIds(raw: unknown): string[] {
+  if (Array.isArray(raw)) return raw.filter((id): id is string => typeof id === 'string');
+  if (typeof raw === 'string' && raw) return [raw];
+  return [];
 }
 
 /**
@@ -156,6 +184,9 @@ export function requiredBotScopes(opts: SlackWizardOptions): string[] {
   if (opts.ingestFiles) {
     scopes.push('files:read');
   }
+  if (opts.inboundReactions) {
+    scopes.push('reactions:read');
+  }
   if (opts.outbound) {
     // Outbound name resolution lists public+private channels and opens DMs by
     // email, independent of inbound listening.
@@ -180,14 +211,18 @@ export function requiredBotScopes(opts: SlackWizardOptions): string[] {
 
 /**
  * Bot event subscriptions required for the selected capabilities,
- * de-duplicated and stable-sorted. Channel-like surfaces trigger only on
- * `app_mention`; DMs trigger on `message.im`.
+ * de-duplicated and stable-sorted. Channel prompts and commands use `app_mention`,
+ * DMs use `message.im`, and inbound reactions add
+ * `reaction_added`/`reaction_removed`.
  */
 export function requiredBotEvents(opts: SlackWizardOptions): string[] {
   const events = ['message.im'];
 
   if (hasChannelLikeSurface(opts)) {
     events.push('app_mention');
+  }
+  if (opts.inboundReactions) {
+    events.push('reaction_added', 'reaction_removed');
   }
 
   return sortedUnique(events);

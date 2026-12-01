@@ -39,6 +39,12 @@ import { MCPClientCredentialsConfigurationError, MCPOAuthRefreshBusyError } from
  */
 export class MCPLinkAdmissionError extends Forbidden {}
 
+/** A hosted-callback (customer-owned app) flow needs the user's bound Agor Cloud account. */
+export class MCPCloudIdentityRequiredError extends Forbidden {}
+
+/** The workspace UI address that finishes a direct-callback sign-in is not known. */
+export class MCPOAuthWorkspaceUrlUnavailableError extends PublicBaseUrlNotConfiguredError {}
+
 function target(mcpServerId?: string) {
   return {
     ...(mcpServerId ? { mcp_server_id: mcpServerId as MCPServerID } : {}),
@@ -47,6 +53,7 @@ function target(mcpServerId?: string) {
 
 type TrustedRecoveryErrorConstructor =
   | typeof MCPLinkAdmissionError
+  | typeof MCPCloudIdentityRequiredError
   | typeof MCPClientCredentialsConfigurationError
   | typeof MCPOAuthRefreshBusyError
   | typeof AmbiguousRefreshError
@@ -61,7 +68,8 @@ type TrustedRecoveryErrorConstructor =
   | typeof BadRequest
   | typeof OAuthDCRFailure
   | typeof OAuthConfigurationError
-  | typeof PublicBaseUrlNotConfiguredError;
+  | typeof PublicBaseUrlNotConfiguredError
+  | typeof MCPOAuthWorkspaceUrlUnavailableError;
 
 function safeInstanceOf(error: unknown, errorClass: TrustedRecoveryErrorConstructor) {
   try {
@@ -81,6 +89,9 @@ function safeOwnDataValue(value: unknown, field: string): unknown {
   }
 }
 
+const CLOUD_IDENTITY_REQUIRED_MESSAGE =
+  'This connection needs your Agor Cloud account. Sign in through Agor Cloud and try again.';
+
 const OAUTH_FAILURE_GUIDANCE: Record<MCPOAuthFailureReason, string> = {
   dcr_disabled: 'Dynamic Client Registration is explicitly disabled.',
   registration_endpoint_missing: 'No usable registration endpoint was advertised.',
@@ -96,6 +107,7 @@ const OAUTH_FAILURE_GUIDANCE: Record<MCPOAuthFailureReason, string> = {
     'A saved OAuth endpoint override does not match the provider metadata. Review the saved authorization and token endpoints.',
   redirect_uri_mismatch:
     'The OAuth client is registered under a different Agor callback URL than this authorization request would use. Reconnect so a client is registered for the current callback URL.',
+  cloud_identity_required: CLOUD_IDENTITY_REQUIRED_MESSAGE,
 };
 
 /**
@@ -140,6 +152,15 @@ export function classifyMCPAuthRecovery(
       action: 'request_new_link',
       message:
         'This one-use sign-in link was not accepted — it may have expired, already been used, or been replaced by a newer request. Your access has not changed. Ask the agent for a new link, then open it while signed in as the same Agor user.',
+    };
+  }
+  if (safeInstanceOf(error, MCPCloudIdentityRequiredError)) {
+    return {
+      ...common,
+      category: 'authentication_required',
+      action: 'reauthenticate',
+      failure_reason: 'cloud_identity_required',
+      message: CLOUD_IDENTITY_REQUIRED_MESSAGE,
     };
   }
   if (safeInstanceOf(error, Forbidden)) {
@@ -258,6 +279,16 @@ export function classifyMCPAuthRecovery(
           message:
             'OAuth metadata could not be discovered. Verify the MCP URL or save explicit authorization and token endpoints on this MCP server, then retry.',
         };
+  }
+
+  if (safeInstanceOf(error, MCPOAuthWorkspaceUrlUnavailableError)) {
+    return {
+      ...common,
+      category: 'configuration_required',
+      action: 'retry',
+      message:
+        "Agor can't finish this sign-in because this workspace's address isn't known yet. Open the workspace through Agor Cloud, then connect again.",
+    };
   }
 
   if (safeInstanceOf(error, PublicBaseUrlNotConfiguredError)) {

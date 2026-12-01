@@ -43,7 +43,13 @@ export {
   mayMemberWriteMCPServers,
 } from './member-policy';
 export {
+  hasPreregisteredMCPOAuthClient,
+  MCPSignInNoticeCollector,
+  renderMCPSignInRequiredNotice,
+} from './oauth-sign-in';
+export {
   filterMCPServersForSession,
+  isMCPServerNotUsableError,
   isMCPServerUsableBy,
   isMCPServerUsableInSession,
   MCPServerNotUsableError,
@@ -62,6 +68,7 @@ export {
   type MCPScopingServerRepository,
   type MCPScopingSessionRepository,
   type MCPServerWithSource,
+  resolveEffectiveSessionMcpServers,
   resolveScopedMCPAuthHeaders,
 } from './scoping';
 export {

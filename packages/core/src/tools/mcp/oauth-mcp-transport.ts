@@ -15,11 +15,12 @@ import type {
   MCPOAuthDCRMode,
   MCPOAuthFailureReason,
   MCPOAuthRuntimeCompatibilityMode,
+  MCPOAuthTokenEndpointAuthMethod,
 } from '../../types/mcp.js';
 import { MCP_OAUTH_DEFAULT_DCR_MODE } from '../../types/mcp.js';
 import { assertSafeOAuthUrl, safeOutboundFetch } from '../../utils/safe-outbound-fetch';
 import { asMCPExternalError } from './external-error.js';
-import type { OAuthTokenResponse } from './oauth-auth.js';
+import { applyTokenEndpointClientAuth, type OAuthTokenResponse } from './oauth-auth.js';
 import { resolveTokenExpiry } from './oauth-token-expiry.js';
 
 export interface OAuthMetadata {
@@ -210,6 +211,7 @@ export interface AuthorizationServerMetadata {
   grant_types_supported?: string[];
   code_challenge_methods_supported?: string[];
   authorization_response_iss_parameter_supported?: boolean;
+  token_endpoint_auth_methods_supported?: string[];
 }
 
 // Re-export the canonical OAuthTokenResponse from oauth-auth to avoid duplication
@@ -707,8 +709,7 @@ export function __seedDynamicClientCacheForTests(
  *
  * A per-deployment name was tried once, for a Datadog `Mismatching redirect
  * URI`, and reverted: the failure reproduced under both names while the same
- * integration kept working on deployments that sent this one. See §7.1.16 of
- * `docs/internal/slack-mcp-oauth-connect-2026-09-16.md`.
+ * integration kept working on deployments that sent this one.
  */
 export const MCP_OAUTH_DCR_CLIENT_NAME = 'Agor MCP Client';
 
@@ -719,6 +720,68 @@ function dcrApplicationType(redirectUri: string): 'native' | 'web' {
     ['127.0.0.1', '[::1]', 'localhost'].includes(callback.hostname)
     ? 'native'
     : 'web';
+}
+
+/** Drop the process-local DCR cache entry for one registration endpoint. */
+function forgetLocalDynamicClient(registrationEndpoint: string): void {
+  dynamicClientCache.delete(registrationEndpoint);
+}
+
+/**
+ * Hooks for recovering from an authorization server that has forgotten the
+ * client Agor registered with it (RFC 7591 registration store reset or expiry).
+ */
+export interface MCPOAuthUnknownClientRecovery {
+  /** Mark the durable registration unusable so the next resolve registers again. */
+  invalidateRegistration?: (registrationId: MCPOAuthClientRegistrationID) => Promise<void>;
+}
+
+const LINK_REGISTRATION_REL = /;\s*rel\s*=\s*"?[^",;]*registration[^",;]*"?/i;
+
+/**
+ * True when `/authorize` answers HTTP 400 for an unknown `client_id`.
+ *
+ * The browser, not Agor, normally receives that answer, so Agor asks once
+ * itself with a throwaway `state` and PKCE challenge: the real flow's secrets
+ * never leave with the probe. Two server-published signals count:
+ * - a `Link` header whose `rel` names a registration relation, and
+ * - a JSON body with `error=invalid_client`, or `error=invalid_request` carrying
+ *   a `registration_endpoint` (FastMCP-style servers).
+ * A redirect (a known client), any other status, a network failure or an
+ * unreadable body is "not proven unknown": the flow continues unchanged.
+ */
+async function authorizeReportsUnknownClient(
+  authorizationUrl: string,
+  options: { allowLocalhostHttp: boolean; assertCurrent?: () => void }
+): Promise<boolean> {
+  const probe = new URL(authorizationUrl);
+  probe.searchParams.set('state', crypto.randomBytes(16).toString('base64url'));
+  probe.searchParams.set('code_challenge', crypto.randomBytes(32).toString('base64url'));
+  let response: Response;
+  try {
+    response = await safeOutboundFetch(probe, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      redirect: 'error',
+      timeoutMs: 10_000,
+      maxResponseBytes: 64 * 1024,
+      allowLocalhostHttp: options.allowLocalhostHttp,
+      assertCurrent: options.assertCurrent,
+    });
+  } catch {
+    return false;
+  }
+  if (response.status !== 400) return false;
+  if (LINK_REGISTRATION_REL.test(response.headers.get('link') ?? '')) return true;
+  try {
+    const body = (await response.json()) as { error?: unknown; registration_endpoint?: unknown };
+    return (
+      body.error === 'invalid_client' ||
+      (body.error === 'invalid_request' && typeof body.registration_endpoint === 'string')
+    );
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -830,7 +893,13 @@ function buildWellKnownUrl(issuerUrl: string, wellKnownSuffix: string): string {
  * while preserving strict RFC 8414 string comparison everywhere else. Host,
  * scheme, port, path, query, username and password must still agree.
  */
-function oauthIssuerIdentifiersMatch(left: unknown, right: unknown): boolean {
+/**
+ * Issuer identity: exact, or differing by exactly one trailing slash. A
+ * resource's `authorization_servers` entry and the AS's own `issuer` routinely
+ * disagree on that slash (Box, Google). Recipe pins state the AS spelling; the
+ * direct-flow runtime pin keeps this tolerance, relay flows require exactness.
+ */
+export function oauthIssuerIdentifiersMatch(left: unknown, right: unknown): boolean {
   if (typeof left !== 'string' || typeof right !== 'string') return false;
   if (left === right) return true;
   try {
@@ -1099,7 +1168,8 @@ async function exchangeCodeForToken(
   clientSecret?: string,
   resourceUri?: string,
   allowLocalhostHttp = false,
-  clientRegistrationInvalidatable = false
+  clientRegistrationInvalidatable = false,
+  tokenEndpointAuthMethod?: MCPOAuthTokenEndpointAuthMethod
 ): Promise<OAuthTokenResponse> {
   const body: Record<string, string> = {
     grant_type: 'authorization_code',
@@ -1119,13 +1189,10 @@ async function exchangeCodeForToken(
     Accept: 'application/json',
   };
 
-  if (clientSecret) {
-    // Slack and other providers recommend HTTP Basic auth for credentials
-    headers.Authorization = `Basic ${Buffer.from(`${clientId}:${clientSecret}`).toString('base64')}`;
-  } else {
-    // Public client — send client_id in body
-    body.client_id = clientId;
-  }
+  applyTokenEndpointClientAuth(
+    { headers, body },
+    { clientId, clientSecret, method: tokenEndpointAuthMethod }
+  );
 
   console.log('[MCP OAuth] Starting authorization-code exchange');
 
@@ -1536,6 +1603,8 @@ export function getAuthCodeTokenCacheStats(): {
  * This is returned by startMCPOAuthFlow and consumed by completeMCPOAuthFlow
  */
 export interface OAuthFlowContext {
+  /** Hosted relay authority sealed alongside PKCE; absent for direct flows. */
+  relay?: import('../../types/mcp-oauth-relay').MCPOAuthRelayBinding;
   metadataUrl: string;
   resourceUri: string;
   issuer: string;
@@ -1563,6 +1632,11 @@ export interface OAuthFlowContext {
   compatibilityMode: MCPOAuthRuntimeCompatibilityMode;
   /** Require `iss` when the AS advertised RFC 9207 support for this flow. */
   authorizationResponseIssuerParameterSupported: boolean;
+  /**
+   * Confidential-client token auth from the install's catalog recipe, set by
+   * the daemon at completion; never persisted. Absent means HTTP Basic.
+   */
+  tokenEndpointAuthMethod?: MCPOAuthTokenEndpointAuthMethod;
   /** Narrow standalone-development exception; durable daemon flows leave this false. */
   allowLocalhostHttp: boolean;
 }
@@ -2163,6 +2237,7 @@ async function startMCPOAuthFlowWithAS(opts: {
   cacheKey: string;
   clientId?: string;
   redirectUri?: string;
+  resolveRedirectUri?: (issuer: string) => string;
   authorizationUrlOverride?: string;
   tokenUrlOverride?: string;
   clientSecret?: string;
@@ -2175,6 +2250,8 @@ async function startMCPOAuthFlowWithAS(opts: {
   reuseDynamicClientRegistration?: boolean;
   /** PostgreSQL daemons inject a fleet-wide encrypted registration authority. */
   resolveDynamicClientRegistration?: MCPOAuthDynamicClientRegistrationResolver;
+  /** Re-register once when the authorization server reports the client unknown. */
+  recoverUnknownClient?: MCPOAuthUnknownClientRecovery;
   resourceUri: string;
   issuer: string;
   compatibilityMode: MCPOAuthRuntimeCompatibilityMode;
@@ -2206,7 +2283,9 @@ async function startMCPOAuthFlowWithAS(opts: {
   const pkce = generatePKCE();
 
   // Redirect URI default — preserved for legacy CLI callers
-  const actualRedirectUri = redirectUri || 'http://127.0.0.1:0/oauth/callback';
+  const actualRedirectUri = opts.resolveRedirectUri
+    ? opts.resolveRedirectUri(authServerMetadata?.issuer ?? issuer)
+    : redirectUri || 'http://127.0.0.1:0/oauth/callback';
   // Validate before registration: DCR sends this value to an external service
   // and must not turn an unsafe configured callback into durable provider-side
   // client metadata.
@@ -2235,48 +2314,81 @@ async function startMCPOAuthFlowWithAS(opts: {
   });
   console.log('[MCP OAuth] OAuth endpoints resolved');
 
-  const resolvedClient = await resolveOAuthClient({
-    clientId,
-    clientSecret: opts.clientSecret,
-    dcrMode,
-    authServerMetadata,
-    fallbackRegistrationEndpoint,
-    hasFullOverrides,
-    actualRedirectUri,
-    scope: scopeString,
-    cacheKey,
-    resourceUri,
-    issuer,
-    authorizationEndpoint,
-    tokenEndpoint,
-    compatibilityMode,
-    allowLocalhostHttp,
-    reuseDynamicClientRegistration: opts.reuseDynamicClientRegistration,
-    resolveDynamicClientRegistration: opts.resolveDynamicClientRegistration,
-    assertCurrent: opts.assertCurrent,
-  });
+  const resolveClient = () =>
+    resolveOAuthClient({
+      clientId,
+      clientSecret: opts.clientSecret,
+      dcrMode,
+      authServerMetadata,
+      fallbackRegistrationEndpoint,
+      hasFullOverrides,
+      actualRedirectUri,
+      scope: scopeString,
+      cacheKey,
+      resourceUri,
+      issuer,
+      authorizationEndpoint,
+      tokenEndpoint,
+      compatibilityMode,
+      allowLocalhostHttp,
+      reuseDynamicClientRegistration: opts.reuseDynamicClientRegistration,
+      resolveDynamicClientRegistration: opts.resolveDynamicClientRegistration,
+      assertCurrent: opts.assertCurrent,
+    });
+  let resolvedClient = await resolveClient();
 
   // CSRF state
-  const state = crypto.randomUUID();
+  const state = crypto.randomBytes(32).toString('base64url');
 
-  // Before the URL exists, not after: a mismatch here is one Agor already
-  // knows about, and the provider's rejection of it is front-channel.
-  assertAuthorizeRedirectUriMatchesClient(resolvedClient, actualRedirectUri);
+  const buildAuthorizationUrl = (client: MCPOAuthResolvedClient): URL => {
+    // Before the URL exists, not after: a mismatch here is one Agor already
+    // knows about, and the provider's rejection of it is front-channel.
+    assertAuthorizeRedirectUriMatchesClient(client, actualRedirectUri);
 
-  // The only record of what Agor sent that survives a front-channel refusal.
-  logOAuthAuthorizeBuilt(resolvedClient, actualRedirectUri, authorizationEndpoint);
+    // The only record of what Agor sent that survives a front-channel refusal.
+    logOAuthAuthorizeBuilt(client, actualRedirectUri, authorizationEndpoint);
 
-  const authUrl = new URL(authorizationEndpoint);
-  authUrl.searchParams.set('response_type', 'code');
-  authUrl.searchParams.set('client_id', resolvedClient.clientId);
-  authUrl.searchParams.set('redirect_uri', actualRedirectUri);
-  authUrl.searchParams.set('code_challenge', pkce.challenge);
-  authUrl.searchParams.set('code_challenge_method', 'S256');
-  authUrl.searchParams.set('state', state);
-  authUrl.searchParams.set('resource', resourceUri);
-  applyProviderAuthorizationParameters(authUrl);
-  if (scopeString) {
-    authUrl.searchParams.set('scope', scopeString);
+    const url = new URL(authorizationEndpoint);
+    url.searchParams.set('response_type', 'code');
+    url.searchParams.set('client_id', client.clientId);
+    url.searchParams.set('redirect_uri', actualRedirectUri);
+    url.searchParams.set('code_challenge', pkce.challenge);
+    url.searchParams.set('code_challenge_method', 'S256');
+    url.searchParams.set('state', state);
+    url.searchParams.set('resource', resourceUri);
+    applyProviderAuthorizationParameters(url);
+    if (scopeString) {
+      url.searchParams.set('scope', scopeString);
+    }
+    return url;
+  };
+
+  let authUrl = buildAuthorizationUrl(resolvedClient);
+
+  // A server that lost its registration store rejects every authorize for the
+  // cached client_id. Drop the cached registration, register again, and build
+  // the URL once more. One recovery per attempt: a server that rejects every
+  // registration must not loop, so the replacement is not probed.
+  if (
+    opts.recoverUnknownClient &&
+    resolvedClient.method === 'dynamic_registration' &&
+    (await authorizeReportsUnknownClient(authUrl.toString(), {
+      allowLocalhostHttp,
+      assertCurrent: opts.assertCurrent,
+    }))
+  ) {
+    console.log(
+      '[MCP OAuth] Authorization server does not recognize the cached client; re-registering'
+    );
+    if (resolvedClient.registrationEndpoint) {
+      forgetLocalDynamicClient(resolvedClient.registrationEndpoint);
+    }
+    if (resolvedClient.clientRegistrationId) {
+      await opts.recoverUnknownClient.invalidateRegistration?.(resolvedClient.clientRegistrationId);
+    }
+    opts.assertCurrent?.();
+    resolvedClient = await resolveClient();
+    authUrl = buildAuthorizationUrl(resolvedClient);
   }
 
   opts.assertCurrent?.();
@@ -2317,6 +2429,8 @@ export async function startMCPOAuthFlow(
   clientId?: string,
   redirectUri?: string,
   options?: {
+    /** Deployment-owned issuer-distinct callback selection, never a browser return URL. */
+    resolveRedirectUri?: (issuer: string) => string;
     authorizationUrlOverride?: string;
     tokenUrlOverride?: string;
     clientSecret?: string;
@@ -2346,6 +2460,8 @@ export async function startMCPOAuthFlow(
     reuseDynamicClientRegistration?: boolean;
     /** Fleet-wide DCR lease/persistence boundary for multi-daemon callers. */
     resolveDynamicClientRegistration?: MCPOAuthDynamicClientRegistrationResolver;
+    /** Re-register once when `/authorize` reports the registered client unknown. */
+    recoverUnknownClient?: MCPOAuthUnknownClientRecovery;
     /** Exact protected resource identifier sent to authorization/token endpoints. */
     resourceUri?: string;
     compatibilityMode?: MCPOAuthRuntimeCompatibilityMode;
@@ -2407,12 +2523,14 @@ export async function startMCPOAuthFlow(
       cacheKey: options.cacheKey,
       clientId,
       redirectUri,
+      resolveRedirectUri: options.resolveRedirectUri,
       authorizationUrlOverride: options.authorizationUrlOverride,
       tokenUrlOverride: options.tokenUrlOverride,
       clientSecret: options.clientSecret,
       scope: options.scope,
       reuseDynamicClientRegistration: options.reuseDynamicClientRegistration,
       resolveDynamicClientRegistration: options.resolveDynamicClientRegistration,
+      recoverUnknownClient: options.recoverUnknownClient,
       resourceUri,
       issuer: options.prefetchedAuthServerMetadata.issuer,
       compatibilityMode,
@@ -2507,6 +2625,7 @@ export async function startMCPOAuthFlow(
     cacheKey: metadataUrl,
     clientId,
     redirectUri,
+    resolveRedirectUri: options?.resolveRedirectUri,
     authorizationUrlOverride: options?.authorizationUrlOverride,
     tokenUrlOverride: options?.tokenUrlOverride,
     clientSecret: options?.clientSecret,
@@ -2518,6 +2637,7 @@ export async function startMCPOAuthFlow(
     resourceScopesSupported: resourceMetadata.scopes_supported,
     reuseDynamicClientRegistration: options?.reuseDynamicClientRegistration,
     resolveDynamicClientRegistration: options?.resolveDynamicClientRegistration,
+    recoverUnknownClient: options?.recoverUnknownClient,
     resourceUri,
     issuer: authServerUrl,
     compatibilityMode,
@@ -2571,7 +2691,8 @@ export async function completeMCPOAuthFlow(
     context.clientSecret,
     context.resourceUri,
     context.allowLocalhostHttp,
-    Boolean(context.clientRegistrationId)
+    Boolean(context.clientRegistrationId),
+    context.tokenEndpointAuthMethod
   );
 
   console.log('[MCP OAuth] Access token received successfully');

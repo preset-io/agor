@@ -1,10 +1,17 @@
+import { getBranchPath } from '@agor/core/config';
 import { BranchRepository, CapabilityPolicyRepository } from '@agor/core/db';
 import { Forbidden, feathers } from '@agor/core/feathers';
 import type { Branch, BranchPermissionLevel } from '@agor/core/types';
-import type { McpServer, ServerContext } from '@modelcontextprotocol/server';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport, McpServer, type ServerContext } from '@modelcontextprotocol/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DrizzleService, type Repository } from '../../adapters/drizzle.js';
 import { loadBranch } from '../../utils/branch-authorization.js';
+import {
+  type McpPromptProvenanceStamp,
+  resolvePromptProvenance,
+} from '../../utils/prompt-provenance.js';
+import { requestExecutor } from '../../utils/spawn-executor.js';
 import { registerBranchTools } from './branches.js';
 
 vi.mock('../../utils/executor-delegated-home.js', () => ({
@@ -439,6 +446,42 @@ describe('agor_branches_delete authorization boundary', () => {
   });
 });
 
+describe('agor_branches_release_deletion authorization boundary', () => {
+  it('goes through the administrator-gated route and never the service directly', async () => {
+    const branchId = '01900000-0000-7000-8000-000000000001';
+    const baseServiceParams = {
+      authenticated: true,
+      provider: 'mcp',
+      user: { user_id: 'member', role: 'member' },
+    };
+    const directRelease = vi.fn();
+    const routeCreate = vi.fn(async () => {
+      throw new Forbidden('Administrator role required to release fenced branch deletions');
+    });
+    const app = {
+      get: () => ({ execution: { allow_superadmin: false } }),
+      service(name: string) {
+        if (name === 'branches')
+          return {
+            get: vi.fn(async () => ({ branch_id: branchId })),
+            forceReleaseDeletion: directRelease,
+          };
+        if (name === '/branches/:id/release-deletion') return { create: routeCreate };
+        throw new Error(`Unexpected service call: ${name}`);
+      },
+    };
+    const release = registerAndCaptureHandler('agor_branches_release_deletion', {
+      app,
+      userId: 'member',
+      baseServiceParams,
+    });
+
+    await expect(release({ branchId })).rejects.toBeInstanceOf(Forbidden);
+    expect(routeCreate).toHaveBeenCalledWith({}, { ...baseServiceParams, route: { id: branchId } });
+    expect(directRelease).not.toHaveBeenCalled();
+  });
+});
+
 describe('agor_branches_update', () => {
   it('replaces an explicit normalized override package', async () => {
     const permissions = {
@@ -816,6 +859,166 @@ describe('agor_branches_create', () => {
     });
   });
 
+  it('returns parseable created JSON over tools/call when the readiness read fails after creation', async () => {
+    const { app, branchId, creating, observed, createBranch, branchesGet } = waitFixture({
+      name: 'flaky-read',
+    });
+    branchesGet
+      .mockResolvedValueOnce(observed)
+      .mockRejectedValueOnce(new Error('Connection terminated unexpectedly'));
+    const server = new McpServer({ name: 'branches-create-test', version: '1.0.0' });
+    registerBranchTools(server, {
+      app: app as unknown as Parameters<typeof registerBranchTools>[1]['app'],
+      db: { run: () => undefined } as unknown as Parameters<typeof registerBranchTools>[1]['db'],
+      userId: 'user-1' as Parameters<typeof registerBranchTools>[1]['userId'],
+      authenticatedUser: {
+        user_id: 'user-1',
+        email: 'user@example.test',
+        role: 'member',
+      } as Parameters<typeof registerBranchTools>[1]['authenticatedUser'],
+      baseServiceParams: {},
+    } as Parameters<typeof registerBranchTools>[1]);
+    const client = new Client({ name: 'branches-create-client', version: '1.0.0' });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+
+    let result: { content: Array<{ type: string; text: string }>; isError?: boolean };
+    try {
+      result = (await client.callTool({
+        name: 'agor_branches_create',
+        arguments: {
+          repoId: 'repo-1',
+          branchName: 'flaky-read',
+          boardId: 'board-1',
+          autoSuffix: false,
+          waitForReady: true,
+        },
+      })) as typeof result;
+    } finally {
+      await client.close();
+      await server.close();
+    }
+
+    expect(createBranch).toHaveBeenCalledOnce();
+    const payload = JSON.parse(result.content[0].text);
+    expect(result.isError).toBeFalsy();
+    expect(payload).toMatchObject({
+      ...creating,
+      _create: { outcome: 'created', branch_id: branchId, retry_safe: false },
+      _resolution: { outcome: 'resolved' },
+      _readiness: {
+        outcome: 'unknown',
+        reason: 'read_failed',
+        poll: { tool: 'agor_branches_wait_for_ready', arguments: { branchId } },
+      },
+    });
+  });
+
+  it('reports created with unknown resolution and readiness when the first read after creation fails', async () => {
+    const { app, branchId, createBranch, branchesGet } = waitFixture({ name: 'no-read' });
+    branchesGet.mockRejectedValue(new Error('statement timeout'));
+    const create = registerAndCaptureHandler('agor_branches_create', { app, userId: 'user-1' });
+
+    const result = await create(
+      {
+        repoId: 'repo-1',
+        branchName: 'no-read',
+        boardId: 'board-1',
+        autoSuffix: false,
+        waitForReady: true,
+      },
+      requestContext()
+    );
+    const payload = JSON.parse(result.content[0].text);
+
+    expect(createBranch).toHaveBeenCalledOnce();
+    expect(result.isError).toBeUndefined();
+    expect(payload).toMatchObject({
+      branch_id: branchId,
+      _create: { outcome: 'created', branch_id: branchId, retry_safe: false },
+      _resolution: { outcome: 'unknown', reason: 'read_failed' },
+      _readiness: {
+        outcome: 'unknown',
+        poll: { tool: 'agor_branches_wait_for_ready', arguments: { branchId } },
+      },
+    });
+  });
+
+  it('returns a structured created result when the request is cancelled during the readiness wait', async () => {
+    vi.useFakeTimers();
+    const { app, branchId, createBranch } = waitFixture({ name: 'cancelled-wait' });
+    const create = registerAndCaptureHandler('agor_branches_create', { app, userId: 'user-1' });
+    const controller = new AbortController();
+
+    const waiting = create(
+      {
+        repoId: 'repo-1',
+        branchName: 'cancelled-wait',
+        boardId: 'board-1',
+        autoSuffix: false,
+        waitForReady: true,
+      },
+      requestContext(controller.signal)
+    );
+    await vi.advanceTimersByTimeAsync(100);
+    await vi.advanceTimersByTimeAsync(0);
+    controller.abort('Request cancelled by client');
+    const result = await waiting;
+    const payload = JSON.parse(result.content[0].text);
+
+    expect(createBranch).toHaveBeenCalledOnce();
+    expect(result.isError).toBeUndefined();
+    expect(payload).toMatchObject({
+      branch_id: branchId,
+      _create: { outcome: 'created', branch_id: branchId, retry_safe: false },
+      _readiness: { outcome: 'unknown', reason: 'cancelled' },
+    });
+  });
+
+  it('does not flag a still-creating branch as an error when ref resolution times out', async () => {
+    vi.useFakeTimers();
+    const { app, branchId, branchesGet } = waitFixture({
+      name: 'slow-resolve',
+      observed: { base_ref: undefined, base_sha: undefined },
+    });
+    const create = registerAndCaptureHandler('agor_branches_create', { app, userId: 'user-1' });
+
+    const waiting = create(
+      { repoId: 'repo-1', branchName: 'slow-resolve', boardId: 'board-1', autoSuffix: false },
+      requestContext()
+    );
+    await vi.advanceTimersByTimeAsync(45_100);
+    const result = await waiting;
+    const payload = JSON.parse(result.content[0].text);
+
+    expect(branchesGet).toHaveBeenCalled();
+    expect(result.isError).toBeUndefined();
+    expect(payload).toMatchObject({
+      branch_id: branchId,
+      _create: { outcome: 'created', branch_id: branchId, retry_safe: false },
+      _resolution: { outcome: 'timeout' },
+    });
+  });
+
+  it('flags a terminal ref-resolution failure as an error', async () => {
+    const { app, branchId } = waitFixture({
+      name: 'bad-ref',
+      initial: { filesystem_status: 'failed', error_message: 'ref not found' },
+    });
+    const create = registerAndCaptureHandler('agor_branches_create', { app, userId: 'user-1' });
+
+    const result = await create(
+      { repoId: 'repo-1', branchName: 'bad-ref', boardId: 'board-1', autoSuffix: false },
+      requestContext()
+    );
+
+    expect(result.isError).toBe(true);
+    expect(JSON.parse(result.content[0].text)).toMatchObject({
+      _create: { outcome: 'created', branch_id: branchId },
+      _resolution: { outcome: 'failed', message: 'ref not found' },
+    });
+  });
+
   it('creates a one-shot teammate branch by writing teammate metadata into custom_context', async () => {
     const baseServiceParams = {
       authenticated: true,
@@ -923,6 +1126,55 @@ describe('agor_branches_create', () => {
     expect(passed).not.toHaveProperty('custom_context');
   });
 
+  it('leaves an omitted sourceBranch implicit so the executor resolves the remote default', async () => {
+    const createBranch = vi.fn(async (_repoId: string, data: unknown) => ({
+      branch_id: 'plain-branch',
+      created_by: 'user-a',
+      ...(data as Record<string, unknown>),
+      base_ref: 'master',
+      base_sha: 'a'.repeat(40),
+    }));
+    const app = {
+      get: () => ({}),
+      service(name: string) {
+        if (name === 'repos') {
+          return {
+            get: vi.fn(async () => ({ repo_id: 'repo-1', default_branch: 'master' })),
+            createBranch,
+          };
+        }
+        if (name === 'boards') return { get: vi.fn(async () => ({ board_id: 'board-1' })) };
+        throw new Error(`Unexpected service call: ${name}`);
+      },
+    };
+    const create = registerAndCaptureHandler('agor_branches_create', {
+      app,
+      userId: 'user-a',
+      baseServiceParams: {},
+    });
+
+    const implicit = await create({
+      repoId: 'repo-1',
+      branchName: 'plain',
+      boardId: 'board-1',
+      autoSuffix: false,
+    });
+    await create({
+      repoId: 'repo-1',
+      branchName: 'explicit',
+      boardId: 'board-1',
+      sourceBranch: 'master',
+      autoSuffix: false,
+    });
+
+    expect(createBranch.mock.calls[0][1]).not.toHaveProperty('sourceBranch');
+    expect(createBranch.mock.calls[1][1]).toMatchObject({ sourceBranch: 'master' });
+    expect(JSON.parse(implicit.content[0].text)._resolution).toMatchObject({
+      outcome: 'resolved',
+      requested_ref: 'master',
+    });
+  });
+
   it('auto-creates a dedicated board for a teammate when no boardId is given', async () => {
     const createBranch = vi.fn(async (_repoId: string, data: unknown) => ({
       branch_id: 'teammate-branch',
@@ -971,6 +1223,11 @@ describe('agor_branches_create', () => {
       expect.objectContaining({ name: 'Siebel CRM', icon: '🤖', created_by: 'user-a' }),
       {}
     );
+    // No sharing inputs, so the board is created private with no Others branch access.
+    const boardData = boardsCreate.mock.calls[0][0];
+    for (const field of ['access_mode', 'default_others_can', 'default_others_fs_access']) {
+      expect(boardData).not.toHaveProperty(field);
+    }
     expect(createBranch).toHaveBeenCalledWith(
       'repo-1',
       expect.objectContaining({ boardId: 'board-auto' }),
@@ -1683,6 +1940,94 @@ describe('agor_branches_set_zone', () => {
     expect(boardObjectsPatch).not.toHaveBeenCalled();
     expect(promptCreate).not.toHaveBeenCalled();
   });
+
+  it('labels the always_new trigger prompt with its tool and keeps the trusted stamp', async () => {
+    const stamp = {
+      authenticated_by: 'session_token' as const,
+      origin_user_id: 'user-1',
+      origin_user_label: 'user@example.test',
+      origin_session_id: '01a0d369-82f3-7458-8265-861a4752b7b2',
+      origin_branch_id: 'branch-origin',
+      origin_agentic_tool: 'claude-code',
+    };
+    const baseServiceParams = {
+      authenticated: true,
+      provider: 'mcp',
+      user: { user_id: 'user-1', role: 'member' },
+      _promptProvenance: stamp,
+    };
+    const branch = { branch_id: 'branch-1', board_id: 'board-1', name: 'branch-1' };
+    const zone = {
+      type: 'zone',
+      x: 0,
+      y: 0,
+      width: 400,
+      height: 400,
+      label: 'Review',
+      trigger: { template: 'Review {{branch.name}}', behavior: 'always_new' },
+    };
+    const promptCreate = vi.fn(async () => ({ task_id: 'task-1', status: 'running' }));
+    const app = {
+      get: () => ({}),
+      service(name: string) {
+        if (name === 'branches') return { get: vi.fn(async () => branch) };
+        if (name === 'boards') {
+          return {
+            get: vi.fn(async () => ({ board_id: 'board-1', objects: { 'zone-review': zone } })),
+          };
+        }
+        if (name === 'board-objects') {
+          return {
+            findByBranchId: vi.fn(async () => null),
+            create: vi.fn(async (data: Record<string, unknown>) => ({
+              object_id: 'obj-1',
+              ...data,
+            })),
+          };
+        }
+        if (name === 'users') return { get: vi.fn(async () => ({ user_id: 'user-1' })) };
+        if (name === 'sessions') {
+          return {
+            create: vi.fn(async () => ({ session_id: 'session-new', agentic_tool: 'claude-code' })),
+          };
+        }
+        if (name === '/sessions/:id/prompt') return { create: promptCreate };
+        throw new Error(`Unexpected service call: ${name}`);
+      },
+    };
+
+    const setZone = registerAndCaptureHandler('agor_branches_set_zone', {
+      app,
+      userId: 'user-1',
+      baseServiceParams,
+    });
+    await setZone({ branchId: 'branch-1', zoneId: 'zone-review' });
+
+    expect(promptCreate).toHaveBeenCalledOnce();
+    const [data, params] = promptCreate.mock.calls[0] as unknown as [
+      { prompt: string },
+      { provider?: string; _promptProvenance?: McpPromptProvenanceStamp },
+    ];
+    expect(params.provider).toBeUndefined();
+    expect(params._promptProvenance).toEqual({
+      ...stamp,
+      tool: 'agor_branches_set_zone',
+      mode: 'always_new',
+    });
+
+    // What the prompt route would admit from exactly these params.
+    const admitted = resolvePromptProvenance({
+      stamp: params._promptProvenance as McpPromptProvenanceStamp,
+      body: data.prompt,
+      escapedSentinels: 0,
+    });
+    expect(admitted.metadata).toMatchObject({
+      origin_session_id: stamp.origin_session_id,
+      tool: 'agor_branches_set_zone',
+      mode: 'always_new',
+    });
+    expect(admitted.prompt).toContain('via agor_branches_set_zone (always_new)');
+  });
 });
 
 describe('agor_branches_list', () => {
@@ -1924,7 +2269,9 @@ describe('agor_branches_cleanup_candidates', () => {
       last_used: '2026-05-19T00:00:00.000Z',
       filesystem_status: overrides.filesystem_status,
       storage_mode: overrides.storage_mode ?? 'worktree',
-      path: overrides.path ?? process.cwd(),
+      path:
+        overrides.path ??
+        getBranchPath('preset-io/agor', String(overrides.branch_id ?? 'branch-1')),
       pull_request_url: overrides.pull_request_url,
       issue_url: overrides.issue_url,
       notes: overrides.notes,
@@ -2034,6 +2381,54 @@ describe('agor_branches_cleanup_candidates', () => {
     });
   });
 
+  it('never probes a stored path outside the tenant branch root', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-06-03T00:00:00.000Z'));
+    vi.mocked(requestExecutor).mockClear();
+    const { app } = makeCleanupApp([
+      makeBranch({ branch_id: 'managed', filesystem_status: 'cleaned' }),
+      makeBranch({
+        branch_id: 'foreign',
+        filesystem_status: 'cleaned',
+        path: '/home/agor/.agor/tenants/globex/worktrees/victim-private',
+      }),
+    ]);
+    const cleanupCandidates = registerAndCaptureHandler('agor_branches_cleanup_candidates', {
+      app,
+      userId: 'user-1',
+      baseServiceParams,
+    });
+
+    const parsed = JSON.parse(
+      (await cleanupCandidates({ archivedOlderThanDays: 1, filesystemStatuses: ['cleaned'] }))
+        .content[0].text
+    );
+
+    expect(vi.mocked(requestExecutor)).toHaveBeenCalledWith(
+      expect.objectContaining({ params: { branchIds: ['managed'] } }),
+      expect.anything()
+    );
+    expect(parsed.candidates).toContainEqual(
+      expect.objectContaining({
+        branch_id: 'foreign',
+        path_exists: null,
+        path_error: 'outside_managed_branch_root',
+      })
+    );
+    const deletable = JSON.parse(
+      (
+        await cleanupCandidates({
+          archivedOlderThanDays: 1,
+          filesystemStatuses: ['cleaned'],
+          pathExists: false,
+        })
+      ).content[0].text
+    );
+    expect(deletable.candidates.map((c: { branch_id: string }) => c.branch_id)).not.toContain(
+      'foreign'
+    );
+  });
+
   it('supports explicit filters and pagination after safety filtering', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-06-03T00:00:00.000Z'));
@@ -2043,25 +2438,21 @@ describe('agor_branches_cleanup_candidates', () => {
         branch_id: 'missing-clone-a',
         storage_mode: 'clone',
         filesystem_status: 'cleaned',
-        path: '/tmp/agor-definitely-missing-a',
       }),
       makeBranch({
         branch_id: 'missing-clone-b',
         storage_mode: 'clone',
         filesystem_status: 'cleaned',
-        path: '/tmp/agor-definitely-missing-b',
       }),
       makeBranch({
         branch_id: 'existing-clone',
         storage_mode: 'clone',
         filesystem_status: 'cleaned',
-        path: process.cwd(),
       }),
       makeBranch({
         branch_id: 'missing-worktree',
         storage_mode: 'worktree',
         filesystem_status: 'cleaned',
-        path: '/tmp/agor-definitely-missing-c',
       }),
     ]);
 
@@ -2532,4 +2923,27 @@ describe('management ownership transfer tool', () => {
       { ...baseServiceParams, route: { id: 'resource-id' } }
     );
   });
+});
+
+it('MCP branch get preserves server runtime support separately from permissions', async () => {
+  const capabilities = {
+    archive_preserve: { supported: true },
+    archive_clean: { supported: true },
+    archive_remove: { supported: true },
+    permanent_delete: { supported: false, reason: 'Operator storage opt-in required' },
+  };
+  const branch = { branch_id: 'branch-1', maintenance_capabilities: capabilities };
+  const get = vi.fn(async () => branch);
+  const permissions = { find: vi.fn(async () => ({ can: 'all' })) };
+  const baseServiceParams = { tenant: { tenant_id: 'tenant-a' }, user: { user_id: 'caller' } };
+  const handler = registerAndCaptureHandler('agor_branches_get', {
+    userId: 'caller',
+    baseServiceParams,
+    app: { service: (name: string) => (name === 'branches' ? { get } : permissions) },
+  });
+  const result = await handler({ branchId: 'branch-1' });
+  expect(JSON.parse(result.content[0]!.text)).toMatchObject({
+    maintenance_capabilities: capabilities,
+  });
+  expect(get).toHaveBeenCalledWith('branch-1', expect.objectContaining(baseServiceParams));
 });

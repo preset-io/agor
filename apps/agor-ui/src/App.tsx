@@ -1,15 +1,14 @@
 import { AgorLocalAuthMode } from '@agor/core/config/browser';
 import type {
   AgenticToolName,
-  AgorClient,
   Artifact,
   AuthCheckResult,
   Board,
   BoardID,
   Branch,
   BranchArchiveOrDeleteOptions,
+  BranchID,
   CreateLocalRepoRequest,
-  CreateMCPServerInput,
   CreateRepoRequest,
   CreateUserInput,
   GatewayChannelCreateData,
@@ -29,15 +28,17 @@ import {
   ENTITY_PATH_SEGMENTS,
   hasMinimumRole,
   isAgenticToolName,
+  PAGINATION,
   ROLES,
   sessionPath,
 } from '@agor-live/client';
-import { Alert, ConfigProvider, theme } from 'antd';
+import { ConfigProvider, theme } from 'antd';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BrowserRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { AVAILABLE_AGENTS } from './components/AgentSelectionGrid';
 import { resolveAvailableUserAgenticTool } from './components/AgentSelectionGrid/availableAgents';
 import type { BranchUpdate } from './components/BranchModal/tabs/GeneralTab';
+import { ActionErrorNotice } from './components/CompactNotice';
 import { DaemonConfigurationAlert, DaemonConnectionAlert } from './components/DaemonErrorAlerts';
 import { ErrorBoundary, setCrashContext } from './components/ErrorBoundary';
 import { uploadFilesToSession } from './components/FileUpload/upload';
@@ -48,8 +49,10 @@ import { MCPCatalogModalHost } from './components/Marketplace/MCPCatalogModalHos
 import { OnboardingBanners } from './components/OnboardingBanners';
 import { type OnboardingCompletionResult, OnboardingWizard } from './components/OnboardingWizard';
 import { buildPromptWithAttachments } from './components/SessionPanel/composerAttachments';
+import { sendPromptWithReconciliation } from './components/SessionPanel/promptReconciliation';
 import { SettingsModal } from './components/SettingsModal';
 import { StreamdownPortalApp } from './components/StreamdownPortalApp';
+import { TouchTooltipConfig } from './components/TouchTooltipConfig';
 import { getDaemonUrl } from './config/daemon';
 import { CanvasNavigationProvider } from './contexts/CanvasNavigationContext';
 import { ConnectionProvider } from './contexts/ConnectionContext';
@@ -75,6 +78,7 @@ import {
   useServerVersion,
   useSessionActions,
 } from './hooks';
+import { useAuthenticatedInstanceConfig } from './hooks/useAuthenticatedInstanceConfig';
 import { useAuthorityOperationGuard } from './hooks/useAuthorityOperationGuard';
 import { useEnsureFrameworkRepo } from './hooks/useEnsureFrameworkRepo';
 import { useEnvironmentStart } from './hooks/useEnvironmentStart';
@@ -83,9 +87,10 @@ import {
   type OnboardingOperationOwner,
   useOnboardingLifecycle,
 } from './hooks/useOnboardingLifecycle';
+import { usePinnedOpenRows } from './hooks/usePinnedRows';
 import { useSurfaceBranding } from './hooks/useSurfaceBranding';
 import { useUnarchiveBranch } from './hooks/useUnarchiveBranch';
-import { sessionCreated } from './store/agorRealtimeActions';
+import { repoPatched, sessionCreated } from './store/agorRealtimeActions';
 import { agorStore, useAgorStore } from './store/agorStore';
 import { DeviceRouter } from './surfaces/DeviceRouter';
 import { SharedUserSettingsModal } from './surfaces/SharedUserSettingsModal';
@@ -95,19 +100,29 @@ import {
   CLI_LOGIN_ROUTE_PATHS,
   KNOWLEDGE_ROUTE_PATHS,
   MCP_CONNECT_ROUTE_PATHS,
+  MCP_OAUTH_RETURN_ROUTE_PATHS,
   MCP_RECOVERY_ROUTE_PATHS,
   RBAC_POLICY_PROTOTYPE_ROUTE_PATH,
 } from './surfaces/surfaceRegistry';
 import { useWorkspaceSurfaceLifecycle } from './surfaces/useWorkspaceSurfaceLifecycle';
 import type { CreateRepoOptions } from './types';
-import { cloneErrorHint } from './utils/cloneErrorHint';
+import {
+  CLIENT_NOT_CONNECTED_ERROR,
+  describeActionError,
+  formatActionError,
+  isInFlightConnectionLossError,
+  notConnectedMessage,
+  sessionStartedMessageNotSent,
+  withRawDetail,
+} from './utils/connectionErrors';
+import { createRepository } from './utils/createRepository';
 import {
   enrichAuthenticatedUser,
   hasObservedOnboardingCompletion,
 } from './utils/currentUserAuthority';
+import { ensureOnboardingFrameworkRepo } from './utils/ensureOnboardingFrameworkRepo';
 import { completeLocalPasswordChange } from './utils/forcePasswordChange';
 import { useThemedMessage } from './utils/message';
-import { buildCompletedOnboardingPreferences } from './utils/onboardingGoals';
 import {
   buildDeferredOnboardingPreferences,
   buildRestartedOnboardingPreferences,
@@ -115,7 +130,7 @@ import {
   isOnboardingDeferred,
   type OnboardingReopenMode,
 } from './utils/onboardingLifecycle';
-import { resolveOnboardingSlackIntent } from './utils/onboardingSlack';
+import { buildCompletedOnboardingPreferences } from './utils/onboardingPreferences';
 import { savePromptDraft } from './utils/promptDrafts';
 import { seedOnboardingTeammate } from './utils/seedOnboardingTeammate';
 import { updateSessionMcpServers } from './utils/sessionMcpServers';
@@ -123,7 +138,8 @@ import {
   type LatestSessionUpdateRequests,
   runSessionUpdateWithLatestNotification,
 } from './utils/sessionUpdateNotifications';
-import { getRouterBasename } from './utils/uiRoutes';
+import { OPEN_CREATE_FLOW_EVENT, requestShellPicker } from './utils/shellEvents';
+import { getRouterBasename, isMobileShellPath } from './utils/uiRoutes';
 
 type RouteModuleKey = RouteSurfaceId | 'mobile';
 
@@ -132,7 +148,8 @@ type EnvironmentAction = 'start' | 'stop' | 'nuke';
 interface PendingEnvironmentToast {
   action: EnvironmentAction;
   key: string;
-  requestedAt: number;
+  /** `last_command.attempt_id` before the request; a result only counts once it changes. */
+  previousAttemptId: string | undefined;
 }
 
 // Stable reference — an inline object here re-processes the modal on every App
@@ -143,45 +160,10 @@ const ONBOARDING_DARK_THEME = { algorithm: theme.darkAlgorithm };
 // identity while the wizard is closed (no framework repo resolved yet).
 const EMPTY_REPOS: Repo[] = [];
 
-/**
- * Resolve the framework repo once it reaches `clone_status: 'ready'`, up to a
- * hard deadline. Resolves with the ready repo, or `undefined` if the deadline
- * elapses first — it never hangs. Used at onboarding completion so a fresh user
- * whose background clone is just-barely-not-done still gets their first teammate.
- */
-function waitForFrameworkRepoReady(
-  client: AgorClient,
-  deadlineMs: number
-): Promise<Repo | undefined> {
-  const readyNow = findFrameworkRepo(agorStore.getState().repoById, { readyOnly: true })?.[1];
-  if (readyNow) return Promise.resolve(readyNow);
-
-  return new Promise<Repo | undefined>((resolve) => {
-    const reposService = client.service('repos');
-    let settled = false;
-    const finish = (repo: Repo | undefined) => {
-      if (settled) return;
-      settled = true;
-      reposService.removeListener('patched', onPatched);
-      clearTimeout(timer);
-      resolve(repo);
-    };
-    const onPatched = () => {
-      const ready = findFrameworkRepo(agorStore.getState().repoById, { readyOnly: true })?.[1];
-      if (ready) finish(ready);
-    };
-    const timer = setTimeout(() => finish(undefined), deadlineMs);
-    reposService.on('patched', onPatched);
-    // Re-check in case readiness landed between the initial read and the listener
-    // attaching above.
-    onPatched();
-  });
-}
-
-const ENV_ACTION_COPY: Record<EnvironmentAction, { present: string; gerund: string }> = {
-  start: { present: 'start', gerund: 'Starting' },
-  stop: { present: 'stop', gerund: 'Stopping' },
-  nuke: { present: 'nuke', gerund: 'Nuking' },
+const ENV_ACTION_COPY: Record<EnvironmentAction, { present: string; done: string }> = {
+  start: { present: 'start', done: 'started' },
+  stop: { present: 'stop', done: 'stopped' },
+  nuke: { present: 'nuke', done: 'nuked' },
 };
 
 const loadedRouteModuleKeys = new Set<RouteModuleKey>();
@@ -227,6 +209,11 @@ const loadMcpConnectPage = cacheRouteLoader(
   () => import('./pages/MCPOAuthConnectPage'),
   (module) => ({ default: module.MCPOAuthConnectPage })
 );
+const loadMcpOAuthReturnPage = cacheRouteLoader(
+  'mcp-oauth-return',
+  () => import('./pages/MCPOAuthReturnPage'),
+  (module) => ({ default: module.MCPOAuthReturnPage })
+);
 const loadCliLoginPage = cacheRouteLoader(
   'cli-login',
   () => import('./pages/CLILoginPage'),
@@ -265,6 +252,7 @@ const KnowledgePage = lazy(loadKnowledgePage);
 const ArtifactFullscreenPage = lazy(loadArtifactFullscreenPage);
 const MCPSlackRecoveryPage = lazy(loadMcpRecoveryPage);
 const MCPOAuthConnectPage = lazy(loadMcpConnectPage);
+const MCPOAuthReturnPage = lazy(loadMcpOAuthReturnPage);
 const CLILoginPage = lazy(loadCliLoginPage);
 const MobileApp = lazy(loadMobileApp);
 const StreamdownDemoPage = lazy(loadStreamdownDemoPage);
@@ -275,13 +263,14 @@ const routeModuleLoaders = {
   'artifact-fullscreen': loadArtifactFullscreenPage,
   'mcp-recovery': loadMcpRecoveryPage,
   'mcp-connect': loadMcpConnectPage,
+  'mcp-oauth-return': loadMcpOAuthReturnPage,
   'cli-login': loadCliLoginPage,
   demo: loadStreamdownDemoPage,
   mobile: loadMobileApp,
 } satisfies Record<RouteModuleKey, () => Promise<unknown>>;
 
 function getRouteModuleKey(surfaceId: RouteSurfaceId, pathname: string): RouteModuleKey {
-  if (pathname.startsWith('/m')) return 'mobile';
+  if (isMobileShellPath(pathname)) return 'mobile';
   return surfaceId;
 }
 
@@ -291,7 +280,8 @@ function preloadRouteModule(moduleKey: RouteModuleKey): Promise<unknown> {
 }
 
 function AppContent() {
-  const { showSuccess, showError, showWarning, showLoading, destroy } = useThemedMessage();
+  const { showSuccess, showError, showWarning, showInfo, showLoading, destroy } =
+    useThemedMessage();
   const navigate = useNavigate();
   const location = useLocation();
   const { currentSurface, workspaceSurfaceShouldRun } = useWorkspaceSurfaceLifecycle(
@@ -304,7 +294,7 @@ function AppContent() {
   // static surface can't forget to wire it.
   useSurfaceBranding(currentSurface);
   const sharedSurfaceOwnsUserSettings =
-    currentSurface.usesSharedUserSettings || location.pathname.startsWith('/m');
+    currentSurface.usesSharedUserSettings || isMobileShellPath(location.pathname);
   const routeModuleKey = getRouteModuleKey(currentSurface.id, location.pathname);
   const [routeModuleReady, setRouteModuleReady] = useState(() =>
     loadedRouteModuleKeys.has(routeModuleKey)
@@ -361,6 +351,7 @@ function AppContent() {
     loginForAuthorityCycle,
     logout,
     logoutForAuthorityCycle,
+    reconcileStoredCredentials,
     refreshCurrentUserForAuthorityCycle,
   } = useAuth();
 
@@ -378,9 +369,24 @@ function AppContent() {
   } = useAgorClient({
     accessToken: authenticated ? accessToken : null,
     authorityGeneration: authenticationGeneration,
+    reconcileCredentials: reconcileStoredCredentials,
+    isAuthorityGenerationCurrent: isAuthenticationGenerationCurrent,
   });
+  const clientRef = useRef(client);
+  clientRef.current = client;
   const startEnvironmentWithConfirmation = useEnvironmentStart(client);
   const handleUnarchiveBranch = useUnarchiveBranch(client);
+  // Authenticated callers see their tenant's label; pre-login config is the fallback.
+  const authenticatedInstanceConfig = useAuthenticatedInstanceConfig({
+    client,
+    user,
+    connected,
+    connecting,
+    authGeneration,
+    authenticationGeneration,
+    isAuthenticationGenerationCurrent,
+  });
+  const headerInstanceConfig = authenticatedInstanceConfig ?? instanceConfig;
   const appAuthorityGuard = useAuthorityOperationGuard(
     user?.user_id && user.role && client && connected && !connecting
       ? [user.user_id, user.role, client, authGeneration]
@@ -394,14 +400,13 @@ function AppContent() {
     reauthenticate: loginForAuthorityCycle,
     logout: logoutForAuthorityCycle,
     onCompleted: (signedIn) => {
-      showSuccess(
-        signedIn
-          ? 'Password changed successfully!'
-          : 'Password changed successfully. Please sign in again.'
-      );
+      showSuccess(signedIn ? 'Password changed.' : 'Password changed. Sign in again to continue.');
     },
   });
   const pendingEnvironmentToastsRef = useRef<Map<string, PendingEnvironmentToast>>(new Map());
+  const previousEnvironmentAttemptId = (branchId: string) =>
+    agorStore.getState().branchById.get(branchId as BranchID)?.environment_instance?.last_command
+      ?.attempt_id;
   const latestSessionUpdateRequestsRef = useRef<LatestSessionUpdateRequests>(new Map());
 
   useEffect(() => {
@@ -415,27 +420,32 @@ function AppContent() {
       const lastCommand = branch.environment_instance?.last_command;
       if (!lastCommand || lastCommand.action !== pending.action) return;
 
-      const completedAt = Date.parse(lastCommand.timestamp);
-      if (Number.isFinite(completedAt) && completedAt + 1000 < pending.requestedAt) return;
+      if (!lastCommand.attempt_id || lastCommand.attempt_id === pending.previousAttemptId) return;
 
       const copy = ENV_ACTION_COPY[pending.action];
       if (lastCommand.status === 'succeeded') {
-        showSuccess(`Environment ${copy.present} command executed successfully`, {
-          key: pending.key,
-        });
-        pendingEnvironmentToastsRef.current.delete(branch.branch_id);
+        showSuccess(`Environment ${copy.done}.`, { key: pending.key });
       } else if (lastCommand.status === 'failed') {
-        const detail = lastCommand.message ? `: ${lastCommand.message}` : '';
-        showError(`Environment ${copy.present} command failed${detail}`, { key: pending.key });
-        pendingEnvironmentToastsRef.current.delete(branch.branch_id);
+        showError(
+          lastCommand.message
+            ? `Couldn't ${copy.present} the environment. (${lastCommand.message})`
+            : `Couldn't ${copy.present} the environment.`,
+          { key: pending.key }
+        );
+      } else {
+        showWarning(
+          `Agor couldn't confirm the last ${copy.present}. Check the logs before you try again.`,
+          { key: pending.key, duration: 0 }
+        );
       }
+      pendingEnvironmentToastsRef.current.delete(branch.branch_id);
     };
 
     branchesService.on('patched', handleBranchPatched);
     return () => {
       branchesService.removeListener('patched', handleBranchPatched);
     };
-  }, [client, showError, showSuccess]);
+  }, [client, showError, showSuccess, showWarning]);
 
   // Track FE/BE drift: capture the daemon's build SHA on first load (via
   // /health) and flip outOfSync when the daemon later reports a different
@@ -453,7 +463,11 @@ function AppContent() {
 
   const directSessionIdFromPath =
     location.pathname.match(/^\/(?:s|m\/session)\/([^/]+)\/?$/)?.[1] ?? null;
+  const directBranchIdFromPath = location.pathname.match(/^\/w\/([^/]+)\/?$/)?.[1] ?? null;
   const authenticatedUserCanListUsers = hasMinimumRole(user?.role, ROLES.MEMBER);
+  // A deep link's target (and an open session's branch) stays while routed
+  // to, whatever scope evicts; a short id is pinned once the UI resolves it.
+  usePinnedOpenRows({ sessions: [directSessionIdFromPath], branches: [directBranchIdFromPath] });
 
   // Pass the stable client lifetime, not `connected ? client : null`:
   // useAgorData owns reconnect refetches and `null` is reserved for logout /
@@ -466,9 +480,11 @@ function AppContent() {
     loadingStage,
     loading,
     error: dataError,
+    refetch: refetchData,
   } = useAgorData(client, {
     enabled: workspaceSurfaceShouldRun && !(user?.must_change_password && passwordWriteAvailable),
     directSessionId: directSessionIdFromPath,
+    directBranchId: directBranchIdFromPath,
     authenticatedUserId: user?.user_id,
     authenticatedUserRole: user?.role,
     authGeneration,
@@ -645,165 +661,10 @@ function AppContent() {
     onboardingSeedResultRef.current.clear();
   }, [onboardingWizardOwner]);
 
-  // Clone a repository (framework repo, GitHub repos, etc.). Defined here —
-  // above the early returns and the onboarding auto-clone hook below — so it can
-  // be passed directly to `useEnsureFrameworkRepo` without a ref indirection
-  // that could race the hook's one-shot clone effect.
   const handleCreateRepo = useCallback(
-    async (data: CreateRepoRequest, options: CreateRepoOptions = {}) => {
-      if (options.shouldApply && !options.shouldApply()) return;
-      if (!client) {
-        showError('Not connected to daemon — cannot clone repository');
-        return;
-      }
-
-      // POST /repos/clone returns `{ status: 'pending', repo_id }` immediately;
-      // the daemon pre-creates the repo row with `clone_status: 'cloning'` and
-      // the executor patches it to `'ready'`/`'failed'`. Listen for `patched`
-      // (the durable outcome) — `created` only fires for the placeholder now,
-      // unless the row is a legacy `create_local` (no `clone_status`).
-      // `repo:cloneError` is kept as a belt-and-suspenders fallback so older
-      // executors that don't patch still surface failures.
-      const toastKey = `clone-repo-${data.slug}`;
-      const CLONE_TIMEOUT_MS = 120_000;
-      if (!options.silent) showLoading(`Cloning ${data.slug}...`, { key: toastKey });
-
-      const reposService = client.service('repos');
-      let settled = false;
-
-      const cleanup = () => {
-        reposService.removeListener('created', handleCreated);
-        reposService.removeListener('patched', handlePatched);
-        client.io.off('repo:cloneError', handleCloneError);
-        clearTimeout(timeoutHandle);
-      };
-      const handleCreated = (repo: Repo) => {
-        if (settled || repo.slug !== data.slug) return;
-        if (options.shouldApply && !options.shouldApply()) {
-          settled = true;
-          cleanup();
-          return;
-        }
-        // Skip the `'cloning'` placeholder — `handlePatched` will declare the
-        // outcome once the executor finishes. `undefined` covers legacy rows
-        // and any direct executor-path that bypasses the placeholder.
-        if (repo.clone_status === 'cloning') return;
-        settled = true;
-        if (!options.silent) showSuccess(`Cloned ${data.slug}`, { key: toastKey });
-        cleanup();
-      };
-      const handlePatched = (repo: Repo) => {
-        if (settled || repo.slug !== data.slug) return;
-        if (options.shouldApply && !options.shouldApply()) {
-          settled = true;
-          cleanup();
-          return;
-        }
-        if (repo.clone_status === 'ready') {
-          settled = true;
-          if (!options.silent) showSuccess(`Cloned ${data.slug}`, { key: toastKey });
-          cleanup();
-        } else if (repo.clone_status === 'failed') {
-          settled = true;
-          const err = repo.clone_error;
-          // Keep Git's first-line diagnostic, then add category-specific
-          // remediation. In particular, TLS failures need a CA-store hint;
-          // never suggest disabling certificate verification.
-          const hint = cloneErrorHint(err);
-          if (!options.silent || options.showErrors) {
-            showError(`Failed to clone ${data.slug}: ${err?.message ?? 'unknown error'}${hint}`, {
-              key: toastKey,
-            });
-          }
-          cleanup();
-        }
-      };
-      const handleCloneError = (payload: {
-        slug?: string;
-        url?: string;
-        error?: string;
-        clone_error?: Repo['clone_error'];
-      }) => {
-        if (settled) return;
-        if (options.shouldApply && !options.shouldApply()) {
-          settled = true;
-          cleanup();
-          return;
-        }
-        if (payload.slug !== data.slug && payload.url !== data.url) return;
-        settled = true;
-        const hint = cloneErrorHint(payload.clone_error);
-        if (!options.silent || options.showErrors) {
-          showError(
-            `Failed to clone ${data.slug}: ${payload.clone_error?.message ?? payload.error ?? 'unknown error'}${hint}`,
-            { key: toastKey }
-          );
-        }
-        cleanup();
-      };
-      const timeoutHandle = setTimeout(() => {
-        if (settled) return;
-        if (options.shouldApply && !options.shouldApply()) {
-          settled = true;
-          cleanup();
-          return;
-        }
-        settled = true;
-        if (!options.silent || options.showErrors) {
-          showError(`Clone of ${data.slug} timed out after 2 minutes. Check daemon logs.`, {
-            key: toastKey,
-          });
-        }
-        cleanup();
-      }, CLONE_TIMEOUT_MS);
-
-      reposService.on('created', handleCreated);
-      reposService.on('patched', handlePatched);
-      client.io.on('repo:cloneError', handleCloneError);
-
-      try {
-        const result = await client.service('repos/clone').create({
-          url: data.url,
-          slug: data.slug,
-          default_branch: data.default_branch,
-        });
-        if (options.shouldApply && !options.shouldApply()) {
-          settled = true;
-          cleanup();
-          return;
-        }
-
-        // Daemon short-circuits with `status: 'exists'` when a repo with this
-        // slug is already registered — no `repos.created` event will fire, so
-        // resolve the loading toast here instead of waiting for the timeout.
-        if (result?.status === 'exists' && !settled) {
-          settled = true;
-          if (!options.silent) {
-            showWarning(`Repository "${data.slug}" is already added`, { key: toastKey });
-          }
-          cleanup();
-        }
-        return result;
-      } catch (error) {
-        if (options.shouldApply && !options.shouldApply()) {
-          settled = true;
-          cleanup();
-          return;
-        }
-        if (!settled) {
-          settled = true;
-          if (!options.silent || options.showErrors) {
-            showError(
-              `Failed to clone repository: ${error instanceof Error ? error.message : String(error)}`,
-              { key: toastKey }
-            );
-          }
-          cleanup();
-        }
-        throw error;
-      }
-    },
-    [client, showError, showLoading, showSuccess, showWarning]
+    (data: CreateRepoRequest, options: CreateRepoOptions = {}) =>
+      createRepository(client, data, options, { showError, showInfo, showWarning }, repoPatched),
+    [client, showError, showInfo, showWarning]
   );
 
   // Auto-clone the AI-teammate framework repo in the background while the user
@@ -820,15 +681,20 @@ function AppContent() {
     () => (frameworkRepo ? [frameworkRepo] : EMPTY_REPOS),
     [frameworkRepo]
   );
-  // Suppress loading/success toasts for the onboarding auto-clone — a fresh user
-  // mid-wizard shouldn't see "Cloning…"/"Cloned" toasts from behind the modal.
-  // Keep failures visible: a CA/Git/auth error needs to be actionable now.
+  // Prefetch is not a user request: no global toasts. Keep local status and
+  // durable repo diagnostics; completion below owns required-step errors.
   const onboardingCreateRepo = useCallback(
-    (data: CreateRepoRequest) => handleCreateRepo(data, { silent: true, showErrors: true }),
-    [handleCreateRepo]
+    (data: CreateRepoRequest) =>
+      handleCreateRepo(data, {
+        silent: true,
+        shouldApply: () =>
+          !!onboardingWizardOwner && isOnboardingOwnerCurrent(onboardingWizardOwner),
+      }),
+    [handleCreateRepo, onboardingWizardOwner, isOnboardingOwnerCurrent]
   );
-  useEnsureFrameworkRepo(frameworkRepoList, onboardingCreateRepo, {
+  const frameworkSetup = useEnsureFrameworkRepo(frameworkRepoList, onboardingCreateRepo, {
     enabled: onboardingWizardOpen && canRunOnboarding,
+    ownerKey: onboardingWizardOwner,
   });
 
   // Handle wizard completion
@@ -861,46 +727,31 @@ function AppContent() {
     }
     if (!isCurrentUser()) return;
 
-    // Seed the user's first AI teammate on the board they just named. The
-    // framework repo has been cloning in the background since the wizard opened
-    // (useEnsureFrameworkRepo above). This is best-effort: any failure must NOT
-    // block completion — seedOnboardingTeammate falls back to a non-fatal
-    // warning so the user can always finish and add a teammate later. It reuses
-    // the wizard's board (createTeammateBranch's optional `boardId`) so the user
-    // never ends up with two boards for one teammate.
-    //
-    // Resolve the framework repo FRESH and READY-ONLY at completion time. The
-    // daemon pre-creates the repo row as `clone_status: 'cloning'`, so the
-    // render-time `frameworkRepo` above is truthy the instant the wizard opens —
-    // branching from it before the clone lands would fail with a bare "Failed to
-    // create branch". `readyOnly` skips the cloning/failed placeholder so the
-    // `!frameworkRepo` guard in seedOnboardingTeammate takes the graceful path.
-    let readyFrameworkRepo = findFrameworkRepo(agorStore.getState().repoById, {
-      readyOnly: true,
-    })?.[1];
-
-    // A fresh user can finish the wizard while the background clone is just a
-    // beat from done. If we have a teammate to seed but no ready repo yet, wait
-    // for readiness with a HARD deadline before falling back to the warning, so
-    // the common near-miss still yields a teammate. The wizard stays in its
-    // loading state throughout, so a short wait reads as part of setup.
-    if (!readyFrameworkRepo && result.teammateName?.trim() && client) {
-      readyFrameworkRepo = await waitForFrameworkRepoReady(client, 20_000);
-    }
+    // A named teammate is a required step. Re-read shared metadata, retry a
+    // settled failure in place, and keep the wizard open on a contextual error.
+    // Prefetch failure must not masquerade as completed onboarding.
+    const readyFrameworkRepo = result.teammateName?.trim()
+      ? await ensureOnboardingFrameworkRepo({
+          getRepoById: () => agorStore.getState().repoById,
+          subscribe: (listener) => agorStore.subscribe(listener),
+          fetchRepos: () =>
+            client.service('repos').findAll({ query: { $limit: PAGINATION.DEFAULT_LIMIT } }),
+          applyRepo: (repo) => {
+            if (isCurrentUser()) repoPatched(repo);
+          },
+          createRepo: (data) =>
+            handleCreateRepo(data, { silent: true, shouldApply: isCurrentUser }),
+          isCurrent: isCurrentUser,
+          deadlineMs: 20_000,
+        })
+      : undefined;
     if (!isCurrentUser()) return;
 
-    const slackGatewayIntent = await resolveOnboardingSlackIntent(
-      client,
-      currentUser,
-      result.slackGatewayIntent
-    );
-    if (!isCurrentUser()) return;
     const retainedSeed = onboardingSeedResultRef.current.get(result.boardId);
     // Always end onboarding inside the first-task composer: if the user skipped
     // the LLM step, fall back to their governed default agent so the pre-seeded
-    // bootstrap session still opens. When no model is connected, that session's
-    // first turn surfaces the inline connect-model panel (MissingCredentialPanel)
-    // rather than dropping the user on a bare board with a passive banner.
+    // session still opens. Without a configured model, keep the starter as an
+    // editable draft instead of manufacturing a failed credential-less turn.
     const bootstrapAgent =
       result.agent ??
       resolveAvailableUserAgenticTool(
@@ -909,8 +760,6 @@ function AppContent() {
         AVAILABLE_AGENTS
       );
     const seeded = await seedOnboardingTeammate({
-      slackGatewayIntent,
-      connectedMcpServerIds: result.connectedMcpServerIds,
       frameworkRepo: readyFrameworkRepo,
       boardId: result.boardId,
       teammateName: result.teammateName,
@@ -918,12 +767,10 @@ function AppContent() {
       sourceBranch: result.sourceBranch,
       sourceRemoteUrl: result.sourceRemoteUrl,
       agent: bootstrapAgent,
-      suggestedIntegrations: result.suggestedIntegrations,
-      // Goals drive the first-session prompt; [] (skipped) yields the generic
-      // follow-the-user guidance. Passed straight from the wizard.
-      goals: result.goals,
+      startInitialTurn: result.agent != null,
       // Template persona for the first-session opener.
       templateId: result.templateId,
+      requestedTools: result.requestedTools,
       user: {
         name: currentUser.name,
         email: currentUser.email,
@@ -960,9 +807,20 @@ function AppContent() {
       ...(sessionId ? { sessionId } : {}),
     });
 
+    if (
+      result.teammateName?.trim() &&
+      (!seeded.workspaceReady || !branchId || (bootstrapAgent && !sessionId))
+    ) {
+      throw new Error(
+        branchId
+          ? 'Your board and teammate are saved, but setup has not finished. Check the teammate workspace status; if setup failed, use Retry on that teammate, then finish onboarding again.'
+          : 'Your board is saved, but the teammate workspace could not be created. Check repository setup and your board permissions, then try again.'
+      );
+    }
+
     // Completion is the commit point of the client-side saga. Do it only after
-    // durable teammate work has either succeeded or reached its documented
-    // best-effort fallback, so closing/reloading during provisioning leaves an
+    // required teammate work has succeeded (or the user skipped naming one),
+    // so closing/reloading during provisioning leaves an
     // incomplete wizard that can resume instead of a falsely completed user.
     // Fetch immediately before the whole-preferences patch to preserve any
     // unrelated setting changed while the wizard was open.
@@ -1041,7 +899,7 @@ function AppContent() {
     // this authority generation.
     if (!deferOnboardingWizard(owner)) return;
     if (!client) {
-      showError('Onboarding is closed, but “finish later” could not be saved while offline.');
+      showError('Onboarding is closed, but “finish later” couldn’t be saved while offline.');
       return;
     }
 
@@ -1080,10 +938,8 @@ function AppContent() {
       } catch (error) {
         if (!isAuthenticationOwnerCurrent(owner.userId, owner.authenticationGeneration)) return;
         showError(
-          `Onboarding is closed, but “finish later” could not be saved: ${
-            error instanceof Error ? error.message : String(error)
-          }`,
-          { key: 'onboarding-defer', duration: 8 }
+          withRawDetail('Onboarding is closed, but “finish later” couldn’t be saved.', error),
+          { key: 'onboarding-defer' }
         );
       }
     })();
@@ -1166,7 +1022,7 @@ function AppContent() {
   // Show reconnecting state if we have tokens but lost connection.
   // ONLY show fullscreen on initial connection, not during reconnections.
   if (hasTokens && (!connected || !authenticated) && workspaceSurfaceShouldRun && !hasLoadedOnce) {
-    return <InitialLoadingScreen message="Reconnecting to daemon…" />;
+    return <InitialLoadingScreen message="Reconnecting to Agor…" />;
   }
 
   // Show loading while checking authentication
@@ -1175,7 +1031,7 @@ function AppContent() {
   }
 
   // Show connection error
-  if (connectionError) {
+  if (connectionError && !hasLoadedOnce) {
     return (
       <div
         style={{
@@ -1209,7 +1065,14 @@ function AppContent() {
           padding: '2rem',
         }}
       >
-        <Alert type="error" title="Failed to load data" description={dataError} showIcon />
+        <ActionErrorNotice
+          error={
+            isInFlightConnectionLossError(dataError)
+              ? { message: notConnectedMessage('load your workspace'), raw: dataError }
+              : describeActionError('load your workspace', dataError, { idempotent: true })
+          }
+          action={{ label: 'Try again', onClick: () => void refetchData() }}
+        />
       </div>
     );
   }
@@ -1225,11 +1088,15 @@ function AppContent() {
   ): Promise<SessionCreationResult | null> => {
     const branch_id = config.branch_id;
     if (!branch_id) {
-      showError('Failed to create session: Branch ID is required to create a session');
+      showError("Couldn't start the session. No branch was selected.");
       return null;
     }
-    if (!client || !currentUser) {
-      showError('Failed to create session: Authentication required');
+    if (!client) {
+      showError(notConnectedMessage('start the session'));
+      return null;
+    }
+    if (!currentUser) {
+      showError("Couldn't start the session. Sign in again to continue.");
       return null;
     }
 
@@ -1245,7 +1112,7 @@ function AppContent() {
         sessionCreated(session);
         const warning = getSessionCreationWarning(session);
         if (warning) showWarning(warning, { duration: 10 });
-        else showSuccess('Session created!');
+        else showSuccess('Session started.');
       },
       initialPrompt: config.initialPrompt ?? '',
       preparePrompt: attachmentFiles?.length
@@ -1274,9 +1141,7 @@ function AppContent() {
     if (outcome.status === 'cancelled') return null;
     if (outcome.status === 'create-failed') {
       if (!shouldContinue()) return null;
-      showError(
-        `Failed to create session: ${outcome.error instanceof Error ? outcome.error.message : String(outcome.error)}`
-      );
+      showError(formatActionError('start the session', outcome.error, { idempotent: false }));
       return null;
     }
 
@@ -1295,11 +1160,7 @@ function AppContent() {
 
     if (!shouldContinue()) return null;
     savePromptDraft(operationUserId, outcome.session.session_id, outcome.prompt);
-    showError(
-      `Session created, but it did not start: ${
-        outcome.error instanceof Error ? outcome.error.message : String(outcome.error)
-      }. Open the session to review its setup and retry the prompt.`
-    );
+    showError(sessionStartedMessageNotSent(outcome.error));
     return { sessionId: outcome.session.session_id };
   };
 
@@ -1311,10 +1172,9 @@ function AppContent() {
   const handleForkSession = async (sessionId: string, prompt: string) => {
     try {
       await forkSession(sessionId as SessionID, prompt);
-      showSuccess('Session forked successfully!');
+      showSuccess('Session forked.');
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to fork session';
-      showError(`Failed to fork session: ${message}`);
+      showError(formatActionError('fork the session', err, { idempotent: false }));
       throw err;
     }
   };
@@ -1323,10 +1183,9 @@ function AppContent() {
   const handleBtwForkSession = async (sessionId: string, prompt: string) => {
     try {
       await btwForkSession(sessionId as SessionID, prompt);
-      showSuccess('Side question sent via btw fork');
+      showSuccess('Side question started.');
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to create btw fork';
-      showError(`Failed to create btw fork: ${message}`);
+      showError(formatActionError('start the side question', err, { idempotent: false }));
       throw err;
     }
   };
@@ -1337,10 +1196,9 @@ function AppContent() {
     const spawnConfig = typeof config === 'string' ? { prompt: config } : config;
     try {
       await spawnSession(sessionId as SessionID, spawnConfig);
-      showSuccess('Subsession session spawned successfully!');
+      showSuccess('Subsession started.');
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to spawn session';
-      showError(`Failed to spawn session: ${message}`);
+      showError(formatActionError('start the subsession', err, { idempotent: false }));
       throw err;
     }
   };
@@ -1354,18 +1212,14 @@ function AppContent() {
     if (!client || !currentUser) return false;
     const operationUserId = currentUser.user_id;
     const operationAuthenticationGeneration = authenticationGeneration;
-    try {
-      await client.sessions.prompt(sessionId, prompt, { permissionMode });
-      return isAuthenticationOwnerCurrent(operationUserId, operationAuthenticationGeneration);
-    } catch (error) {
-      if (isAuthenticationOwnerCurrent(operationUserId, operationAuthenticationGeneration)) {
-        showError(
-          `Failed to send prompt: ${error instanceof Error ? error.message : String(error)}`
-        );
-        console.error('Prompt error:', error);
-      }
-      return false;
-    }
+    return sendPromptWithReconciliation({
+      send: () => client.sessions.prompt(sessionId, prompt, { permissionMode }),
+      getClient: () => clientRef.current,
+      attempt: { sessionId, userId: operationUserId, prompt },
+      showError,
+      isCurrent: () =>
+        isAuthenticationOwnerCurrent(operationUserId, operationAuthenticationGeneration),
+    });
   };
 
   // Handle update session
@@ -1384,13 +1238,21 @@ function AppContent() {
 
   // Handle delete session
   const handleDeleteSession = async (sessionId: string) => {
-    const success = await deleteSession(sessionId as SessionID);
-    if (success) {
-      showSuccess('Session deleted successfully!');
-    } else {
-      showError('Failed to delete session');
+    try {
+      await deleteSession(sessionId as SessionID);
+      showSuccess('Session deleted.');
+    } catch (error) {
+      showError(formatActionError('delete the session', error, { idempotent: true }));
     }
   };
+
+  // Settings show their own save error inline, so they opt out of the toast.
+  const handleUpdateUserFromSettings = (
+    userId: string,
+    updates: UpdateUserInput,
+    shouldApply?: () => boolean,
+    options?: { errorShownInline?: boolean }
+  ) => handleUpdateUser(userId, updates, { ...options, shouldApply });
 
   // Handle create user
   const handleCreateUser = async (data: CreateUserInput, shouldApply?: () => boolean) => {
@@ -1398,10 +1260,10 @@ function AppContent() {
     try {
       await client.service('users').create(data);
       if (shouldApply && !shouldApply()) return;
-      showSuccess('User created successfully!');
+      showSuccess('User created.');
     } catch (error) {
       if (shouldApply && !shouldApply()) return;
-      showError(`Failed to create user: ${error instanceof Error ? error.message : String(error)}`);
+      showError(formatActionError('create the user', error, { idempotent: false }));
       throw error;
     }
   };
@@ -1409,7 +1271,7 @@ function AppContent() {
   const handleUpdateUser = async (
     userId: string,
     updates: UpdateUserInput,
-    options: { silent?: boolean; shouldApply?: () => boolean } = {}
+    options: { silent?: boolean; errorShownInline?: boolean; shouldApply?: () => boolean } = {}
   ) => {
     if (!client || (options.shouldApply && !options.shouldApply())) return;
     const authorityOperation = appAuthorityGuard.begin();
@@ -1445,18 +1307,12 @@ function AppContent() {
         setCredentialVersion((v) => v + 1);
       }
       if (!options.silent) {
-        showSuccess(
-          signedIn
-            ? 'User updated successfully!'
-            : 'Password changed successfully. Please sign in again.'
-        );
+        showSuccess(signedIn ? 'User updated.' : 'Password changed. Sign in again to continue.');
       }
     } catch (error) {
       if (options.shouldApply && !options.shouldApply()) return;
-      if (!options.silent) {
-        showError(
-          `Failed to update user: ${error instanceof Error ? error.message : String(error)}`
-        );
+      if (!options.silent && !options.errorShownInline) {
+        showError(formatActionError('update the user', error, { idempotent: true }));
       }
       throw error;
     }
@@ -1485,7 +1341,10 @@ function AppContent() {
       const resumable =
         latestUser.onboarding_completed !== true && isOnboardingDeferred(latestUser.preferences);
       if (mode === 'resume' && !resumable) {
-        throw new Error('Saved onboarding progress is no longer available. Reopen Settings.');
+        showError(
+          "Couldn't reopen onboarding. Saved onboarding progress is no longer available, so reopen Settings."
+        );
+        return;
       }
       const preferences =
         mode === 'resume'
@@ -1501,9 +1360,7 @@ function AppContent() {
       );
     } catch (error) {
       if (!shouldApply()) return;
-      showError(
-        `Failed to reopen onboarding: ${error instanceof Error ? error.message : String(error)}`
-      );
+      showError(formatActionError('reopen onboarding', error, { idempotent: true }));
       return;
     }
 
@@ -1519,10 +1376,10 @@ function AppContent() {
     try {
       await client.service('users').remove(userId);
       if (shouldApply && !shouldApply()) return;
-      showSuccess('User deleted successfully!');
+      showSuccess('User deleted.');
     } catch (error) {
       if (shouldApply && !shouldApply()) return;
-      showError(`Failed to delete user: ${error instanceof Error ? error.message : String(error)}`);
+      showError(formatActionError('delete the user', error, { idempotent: true }));
     }
   };
 
@@ -1536,7 +1393,7 @@ function AppContent() {
 
     const created = await createBoard(board);
     if (created) {
-      showSuccess('Board created successfully!');
+      showSuccess('Board created.');
     }
     return created;
   };
@@ -1544,29 +1401,26 @@ function AppContent() {
   const handleUpdateBoard = async (boardId: string, updates: Partial<Board>) => {
     const updated = await updateBoard(boardId as UUID, updates);
     if (updated) {
-      showSuccess('Board updated successfully!');
+      showSuccess('Board updated.');
     }
     return Boolean(updated);
   };
 
   const handleDeleteBoard = async (boardId: string) => {
-    const success = await deleteBoard(boardId as UUID);
-    if (success) {
-      showSuccess('Board deleted successfully!');
+    if (await deleteBoard(boardId as UUID)) {
+      showSuccess('Board deleted.');
     }
   };
 
   const handleArchiveBoard = async (boardId: string) => {
-    const archived = await archiveBoard(boardId as UUID);
-    if (archived) {
-      showSuccess('Board archived successfully!');
+    if (await archiveBoard(boardId as UUID)) {
+      showSuccess('Board archived.');
     }
   };
 
   const handleUnarchiveBoard = async (boardId: string) => {
-    const unarchived = await unarchiveBoard(boardId as UUID);
-    if (unarchived) {
-      showSuccess('Board unarchived successfully!');
+    if (await unarchiveBoard(boardId as UUID)) {
+      showSuccess('Board unarchived.');
     }
   };
 
@@ -1576,7 +1430,7 @@ function AppContent() {
   ) => {
     if (shouldApply && !shouldApply()) return;
     if (!client) {
-      showError('Not connected to daemon — cannot add local repository');
+      showError(notConnectedMessage('add the repository'));
       return;
     }
     try {
@@ -1589,13 +1443,12 @@ function AppContent() {
 
       if (shouldApply && !shouldApply()) return;
 
-      showSuccess('Local repository added successfully!', { key: 'add-local-repo' });
+      showSuccess('Repository added.', { key: 'add-local-repo' });
     } catch (error) {
       if (shouldApply && !shouldApply()) return;
-      showError(
-        `Failed to add local repository: ${error instanceof Error ? error.message : String(error)}`,
-        { key: 'add-local-repo' }
-      );
+      showError(formatActionError('add the repository', error, { idempotent: false }), {
+        key: 'add-local-repo',
+      });
       throw error;
     }
   };
@@ -1609,12 +1462,10 @@ function AppContent() {
     try {
       await client.service('repos').patch(repoId, updates);
       if (shouldApply && !shouldApply()) return;
-      showSuccess('Repository updated successfully!');
+      showSuccess('Repository updated.');
     } catch (error) {
       if (shouldApply && !shouldApply()) return;
-      showError(
-        `Failed to update repository: ${error instanceof Error ? error.message : String(error)}`
-      );
+      showError(formatActionError('update the repository', error, { idempotent: true }));
     }
   };
 
@@ -1630,25 +1481,24 @@ function AppContent() {
       });
       if (shouldApply && !shouldApply()) return;
       if (cleanup) {
-        showSuccess('Repository and files deleted successfully!');
+        showSuccess('Repository and its files deleted.');
       } else {
-        showSuccess('Repository removed from Agor (files preserved)');
+        showSuccess('Repository removed from Agor. Its files were kept.');
       }
     } catch (error) {
       if (shouldApply && !shouldApply()) return;
       const errorMessage = error instanceof Error ? error.message : String(error);
-
-      // Check for partial deletion (some files deleted, some failed)
       if (errorMessage.includes('Partial deletion occurred:')) {
-        showError(`⚠️ PARTIAL DELETION: Some files were permanently deleted. ${errorMessage}`);
-      }
-      // Check for complete failure (no files deleted)
-      else if (errorMessage.includes('No files were deleted')) {
-        showError(`Deletion failed, but no files were removed. ${errorMessage}`);
-      }
-      // Generic failure
-      else {
-        showError(`Failed to delete repository: ${errorMessage}`);
+        showError(
+          withRawDetail(
+            "Couldn't delete the repository. Some of its files were already removed and need manual cleanup.",
+            error
+          )
+        );
+      } else if (errorMessage.includes('No files were deleted')) {
+        showError(withRawDetail("Couldn't delete the repository. No files were removed.", error));
+      } else {
+        showError(formatActionError('delete the repository', error, { idempotent: true }));
       }
     }
   };
@@ -1657,31 +1507,40 @@ function AppContent() {
     branchId: string,
     options: BranchArchiveOrDeleteOptions
   ) => {
-    if (!client) {
-      throw new Error('Not connected to daemon');
-    }
+    let result: Branch;
     try {
+      if (!client) throw new Error(CLIENT_NOT_CONNECTED_ERROR);
       showLoading(`${options.metadataAction === 'archive' ? 'Archiving' : 'Deleting'} branch...`, {
         key: 'archive-delete',
       });
-      const result = (await client
+      result = (await client
         .service(`branches/${branchId}/archive-or-delete`)
         .create(options)) as Branch;
-      if (result.deletion_status === 'deletion_failed')
-        throw new Error(result.deletion_error || 'Deletion requires reconciliation');
-      showSuccess(
-        options.metadataAction === 'archive'
-          ? 'Branch archived successfully!'
-          : 'Deletion requested. The branch remains visible until cleanup finishes.',
-        { key: 'archive-delete' }
-      );
     } catch (error) {
       showError(
-        `Failed to ${options.metadataAction} branch: ${error instanceof Error ? error.message : String(error)}`,
-        { key: 'archive-delete' }
+        formatActionError(
+          options.metadataAction === 'archive' ? 'archive the branch' : 'delete the branch',
+          error,
+          { idempotent: true }
+        ),
+        {
+          key: 'archive-delete',
+        }
       );
       throw error;
     }
+    if (result.deletion_status === 'deletion_failed') {
+      showError("Couldn't finish deleting the branch. Check the branch card for details.", {
+        key: 'archive-delete',
+      });
+      throw new Error(result.deletion_error || 'Deletion requires reconciliation');
+    }
+    showSuccess(
+      options.metadataAction === 'archive'
+        ? 'Branch archived.'
+        : 'Deleting the branch. It stays on the board until cleanup finishes.',
+      { key: 'archive-delete' }
+    );
   };
 
   const handleUpdateBranch = async (
@@ -1694,11 +1553,9 @@ function AppContent() {
       // Cast to Partial<Branch> to satisfy Feathers type checking
       // The backend MCP handler properly handles null values for clearing fields
       await client.service('branches').patch(branchId, updates as Partial<Branch>);
-      if (!options.silent) showSuccess('Branch updated successfully!');
+      if (!options.silent) showSuccess('Branch updated.');
     } catch (error) {
-      showError(
-        `Failed to update branch: ${error instanceof Error ? error.message : String(error)}`
-      );
+      showError(formatActionError('update the branch', error, { idempotent: true }));
     }
   };
 
@@ -1709,7 +1566,7 @@ function AppContent() {
       ref: string;
       refType?: 'branch' | 'tag';
       createBranch: boolean;
-      sourceBranch: string;
+      sourceBranch?: string;
       sourceRemoteUrl?: string;
       pullLatest: boolean;
       issue_url?: string;
@@ -1720,7 +1577,10 @@ function AppContent() {
       position?: { x: number; y: number };
       storage_mode?: 'worktree' | 'clone';
       clone_depth?: number;
-    }
+    },
+    // Teammate creation composes this with its own success toast, so it opts out
+    // of the generic "Branch created" message to avoid a misleading double toast.
+    options: { silent?: boolean } = {}
   ): Promise<Branch | null> => {
     if (!client) return null;
     try {
@@ -1744,83 +1604,93 @@ function AppContent() {
         clone_depth: data.clone_depth,
       })) as Branch;
 
-      // Dismiss loading message - branch will appear on board via WebSocket broadcast
-      destroy('create-branch');
+      // Branch appears on the board via WebSocket broadcast; confirm the action
+      // (silent for composed flows like teammate creation, which toast their own).
+      if (options.silent) {
+        destroy('create-branch');
+      } else {
+        showSuccess('Branch created successfully!', { key: 'create-branch' });
+      }
       return branch;
     } catch (error) {
-      showError(
-        `Failed to create branch: ${error instanceof Error ? error.message : String(error)}`,
-        { key: 'create-branch' }
-      );
+      showError(formatActionError('create the branch', error, { idempotent: false }), {
+        key: 'create-branch',
+      });
       return null;
     }
   };
 
   // Handle environment control
   const handleStartEnvironment = async (branchId: string) => {
-    if (!client) return;
+    if (!client) {
+      showError(notConnectedMessage('start the environment'));
+      return;
+    }
     const key = `start-env-${branchId}`;
     try {
       pendingEnvironmentToastsRef.current.set(branchId, {
         action: 'start',
         key,
-        requestedAt: Date.now(),
+        previousAttemptId: previousEnvironmentAttemptId(branchId),
       });
-      showLoading('Starting environment...', { key });
+      showLoading('Starting the environment…', { key });
       if (!(await startEnvironmentWithConfirmation(branchId))) {
         pendingEnvironmentToastsRef.current.delete(branchId);
         destroy(key);
         return;
       }
-      showSuccess('Environment start requested', { key });
+      showInfo('Starting the environment…', { key });
     } catch (error) {
       pendingEnvironmentToastsRef.current.delete(branchId);
-      showError(
-        `Failed to start environment: ${error instanceof Error ? error.message : String(error)}`,
-        { key }
-      );
+      showError(formatActionError('start the environment', error, { idempotent: false }), {
+        key,
+      });
     }
   };
 
   const handleStopEnvironment = async (branchId: string) => {
-    if (!client) return;
+    if (!client) {
+      showError(notConnectedMessage('stop the environment'));
+      return;
+    }
     const key = `stop-env-${branchId}`;
     try {
       pendingEnvironmentToastsRef.current.set(branchId, {
         action: 'stop',
         key,
-        requestedAt: Date.now(),
+        previousAttemptId: previousEnvironmentAttemptId(branchId),
       });
-      showLoading('Stopping environment...', { key });
+      showLoading('Stopping the environment…', { key });
       await client.service(`branches/${branchId}/stop`).create({});
-      showSuccess('Environment stop requested', { key });
+      showInfo('Stopping the environment…', { key });
     } catch (error) {
       pendingEnvironmentToastsRef.current.delete(branchId);
-      showError(
-        `Failed to stop environment: ${error instanceof Error ? error.message : String(error)}`,
-        { key }
-      );
+      showError(formatActionError('stop the environment', error, { idempotent: true }), {
+        key,
+      });
     }
   };
 
   const handleNukeEnvironment = async (branchId: string) => {
-    if (!client) return;
+    if (!client) {
+      showError(notConnectedMessage('nuke the environment'));
+      return;
+    }
     const key = `nuke-env-${branchId}`;
     try {
       pendingEnvironmentToastsRef.current.set(branchId, {
         action: 'nuke',
         key,
-        requestedAt: Date.now(),
+        previousAttemptId: previousEnvironmentAttemptId(branchId),
       });
-      showLoading('Nuking environment...', { key });
+      showLoading('Nuking the environment…', { key });
       await client.service(`branches/${branchId}/nuke`).create({});
-      showSuccess('Environment nuke requested', { key });
+      showInfo('Nuking the environment…', { key });
     } catch (error) {
       pendingEnvironmentToastsRef.current.delete(branchId);
-      showError(
-        `Failed to nuke environment: ${error instanceof Error ? error.message : String(error)}`,
-        { key }
-      );
+      showError(formatActionError('nuke the environment', error, { idempotent: true }), {
+        key,
+      });
     }
   };
 
@@ -1843,31 +1713,15 @@ function AppContent() {
   };
 
   // Handle MCP server CRUD
-  const handleCreateMCPServer = async (data: CreateMCPServerInput, shouldApply?: () => boolean) => {
-    if (!client || (shouldApply && !shouldApply())) return;
-    try {
-      await client.service('mcp-servers').create(data);
-      if (shouldApply && !shouldApply()) return;
-      showSuccess('MCP server added successfully!');
-    } catch (error) {
-      if (shouldApply && !shouldApply()) return;
-      showError(
-        `Failed to add MCP server: ${error instanceof Error ? error.message : String(error)}`
-      );
-    }
-  };
-
   const handleDeleteMCPServer = async (serverId: string, shouldApply?: () => boolean) => {
     if (!client || (shouldApply && !shouldApply())) return;
     try {
       await client.service('mcp-servers').remove(serverId);
       if (shouldApply && !shouldApply()) return;
-      showSuccess('MCP server deleted successfully!');
+      showSuccess('MCP server deleted.');
     } catch (error) {
       if (shouldApply && !shouldApply()) return;
-      showError(
-        `Failed to delete MCP server: ${error instanceof Error ? error.message : String(error)}`
-      );
+      showError(formatActionError('delete the MCP server', error, { idempotent: true }));
     }
   };
 
@@ -1876,11 +1730,9 @@ function AppContent() {
     if (!client) return;
     try {
       await client.service('gateway-channels').create(data);
-      showSuccess('Gateway channel created!');
+      showSuccess('Channel created.');
     } catch (error) {
-      showError(
-        `Failed to create gateway channel: ${error instanceof Error ? error.message : String(error)}`
-      );
+      showError(formatActionError('create the channel', error, { idempotent: false }));
     }
   };
 
@@ -1889,16 +1741,17 @@ function AppContent() {
     updates: GatewayChannelPatchData,
     shouldApply?: () => boolean
   ) => {
-    if (!client || (shouldApply && !shouldApply())) return;
+    if (shouldApply && !shouldApply()) return;
+    // The form stays open and shows the not-connected copy.
+    if (!client) throw new Error(CLIENT_NOT_CONNECTED_ERROR);
     try {
       await client.service('gateway-channels').patch(channelId, updates);
       if (shouldApply && !shouldApply()) return;
-      showSuccess('Gateway channel updated!');
+      showSuccess('Channel saved.');
     } catch (error) {
       if (shouldApply && !shouldApply()) return;
-      showError(
-        `Failed to update gateway channel: ${error instanceof Error ? error.message : String(error)}`
-      );
+      // The form keeps its edits and shows why (GatewayChannelsTable).
+      throw error;
     }
   };
 
@@ -1907,12 +1760,10 @@ function AppContent() {
     try {
       await client.service('gateway-channels').remove(channelId);
       if (shouldApply && !shouldApply()) return;
-      showSuccess('Gateway channel deleted!');
+      showSuccess('Channel deleted.');
     } catch (error) {
       if (shouldApply && !shouldApply()) return;
-      showError(
-        `Failed to delete gateway channel: ${error instanceof Error ? error.message : String(error)}`
-      );
+      showError(formatActionError('delete the channel', error, { idempotent: true }));
     }
   };
 
@@ -1921,11 +1772,9 @@ function AppContent() {
     if (!client) return;
     try {
       await client.service('artifacts').patch(artifactId, updates);
-      showSuccess('Artifact updated!');
+      showSuccess('Artifact updated.');
     } catch (error) {
-      showError(
-        `Failed to update artifact: ${error instanceof Error ? error.message : String(error)}`
-      );
+      showError(formatActionError('update the artifact', error, { idempotent: true }));
     }
   };
 
@@ -1933,11 +1782,9 @@ function AppContent() {
     if (!client) return;
     try {
       await client.service('artifacts').remove(artifactId);
-      showSuccess('Artifact deleted!');
+      showSuccess('Artifact deleted.');
     } catch (error) {
-      showError(
-        `Failed to delete artifact: ${error instanceof Error ? error.message : String(error)}`
-      );
+      showError(formatActionError('delete the artifact', error, { idempotent: true }));
     }
   };
 
@@ -1951,26 +1798,32 @@ function AppContent() {
       });
     } catch (error) {
       showError(
-        `Failed to update session env var selections: ${error instanceof Error ? error.message : String(error)}`
+        formatActionError("update the session's environment variables", error, {
+          idempotent: true,
+        })
       );
     }
   };
 
   // Handle update session-MCP server relationships
-  const handleUpdateSessionMcpServers = async (sessionId: string, mcpServerIds: string[]) => {
+  const handleUpdateSessionMcpServers = async (
+    sessionId: string,
+    mcpServerIds: string[],
+    baselineIds?: string[]
+  ) => {
     if (!client) return;
 
     try {
-      // Get current session-MCP relationships for this session
-      const currentIds = agorStore.getState().sessionMcpServerIds.get(sessionId) || [];
+      // Diff against the links the user was shown (the settings form's
+      // baseline), never against links that loaded after they last looked.
+      const currentIds =
+        baselineIds ?? agorStore.getState().sessionMcpServerIds.get(sessionId) ?? [];
       await updateSessionMcpServers(client, sessionId, currentIds, mcpServerIds);
 
       // Note: Don't show success message here - it's part of the session settings save
       // The main "Session updated" message will appear from handleUpdateSession
     } catch (error) {
-      showError(
-        `Failed to update MCP servers: ${error instanceof Error ? error.message : String(error)}`
-      );
+      showError(formatActionError('update MCP servers', error, { idempotent: true }));
     }
   };
 
@@ -1983,22 +1836,20 @@ function AppContent() {
         content,
       });
     } catch (error) {
-      showError(
-        `Failed to send comment: ${error instanceof Error ? error.message : String(error)}`
-      );
+      showError(formatActionError('post the comment', error, { idempotent: false }));
     }
   };
 
   const handleResolveComment = async (commentId: string) => {
     if (!client) return;
+    const resolved = !agorStore.getState().commentById.get(commentId)?.resolved;
     try {
-      const comment = agorStore.getState().commentById.get(commentId);
-      await client.service('board-comments').patch(commentId, {
-        resolved: !comment?.resolved,
-      });
+      await client.service('board-comments').patch(commentId, { resolved });
     } catch (error) {
       showError(
-        `Failed to resolve comment: ${error instanceof Error ? error.message : String(error)}`
+        formatActionError(resolved ? 'resolve the comment' : 'reopen the comment', error, {
+          idempotent: true,
+        })
       );
     }
   };
@@ -2007,11 +1858,9 @@ function AppContent() {
     if (!client) return;
     try {
       await client.service('board-comments').remove(commentId);
-      showSuccess('Comment deleted');
+      showSuccess('Comment deleted.');
     } catch (error) {
-      showError(
-        `Failed to delete comment: ${error instanceof Error ? error.message : String(error)}`
-      );
+      showError(formatActionError('delete the comment', error, { idempotent: true }));
     }
   };
 
@@ -2023,7 +1872,7 @@ function AppContent() {
         content,
       });
     } catch (error) {
-      showError(`Failed to send reply: ${error instanceof Error ? error.message : String(error)}`);
+      showError(formatActionError('post the reply', error, { idempotent: false }));
     }
   };
 
@@ -2037,9 +1886,7 @@ function AppContent() {
         emoji,
       });
     } catch (error) {
-      showError(
-        `Failed to toggle reaction: ${error instanceof Error ? error.message : String(error)}`
-      );
+      showError(formatActionError('update your reaction', error, { idempotent: false }));
     }
   };
 
@@ -2063,6 +1910,8 @@ function AppContent() {
       currentUser={currentUser}
       onUserSettingsClick={() => setOpenUserSettings(true)}
       onLogout={logout}
+      externalAppLink={headerInstanceConfig?.externalAppLink}
+      externalAppLabel={headerInstanceConfig?.externalAppLabel}
     />
   );
 
@@ -2072,12 +1921,16 @@ function AppContent() {
       currentUser={currentUser}
       onUserSettingsClick={() => setOpenUserSettings(true)}
       onLogout={logout}
+      externalAppLink={headerInstanceConfig?.externalAppLink}
+      externalAppLabel={headerInstanceConfig?.externalAppLabel}
     />
   );
 
   const mcpRecoveryElement = <MCPSlackRecoveryPage client={client} />;
 
   const mcpConnectElement = <MCPOAuthConnectPage client={client} />;
+
+  const mcpOAuthReturnElement = <MCPOAuthReturnPage client={client} />;
 
   const cliLoginElement = (
     <CLILoginPage
@@ -2157,12 +2010,9 @@ function AppContent() {
       onNukeEnvironment={handleNukeEnvironment}
       onExecuteScheduleNow={handleExecuteScheduleNow}
       onCreateUser={handleCreateUser}
-      onUpdateUser={(userId, updates, shouldApply) =>
-        handleUpdateUser(userId, updates, { shouldApply })
-      }
+      onUpdateUser={handleUpdateUserFromSettings}
       onRefreshCurrentUser={refreshCurrentUserForAuthorityCycle}
       onDeleteUser={handleDeleteUser}
-      onCreateMCPServer={handleCreateMCPServer}
       onDeleteMCPServer={handleDeleteMCPServer}
       onCreateGatewayChannel={handleCreateGatewayChannel}
       onUpdateGatewayChannel={handleUpdateGatewayChannel}
@@ -2178,8 +2028,10 @@ function AppContent() {
       onDeleteComment={handleDeleteComment}
       onLogout={logout}
       onRetryConnection={retryConnection}
-      instanceLabel={instanceConfig?.label}
-      instanceDescription={instanceConfig?.description}
+      instanceLabel={headerInstanceConfig?.label}
+      instanceDescription={headerInstanceConfig?.description}
+      externalAppLink={headerInstanceConfig?.externalAppLink}
+      externalAppLabel={headerInstanceConfig?.externalAppLabel}
       webTerminalEnabled={featuresConfig?.webTerminal === true}
       branchStorageConfig={featuresConfig?.branchStorage}
       uploadPolicy={featuresConfig?.uploadPolicy}
@@ -2220,16 +2072,14 @@ function AppContent() {
             }}
             user={currentUser}
             client={client}
-            onUpdateUser={(userId, updates, shouldApply) =>
-              handleUpdateUser(userId, updates, { shouldApply })
-            }
+            onUpdateUser={handleUpdateUserFromSettings}
             onRefreshCurrentUser={refreshCurrentUserForAuthorityCycle}
             onReopenOnboarding={canRunOnboarding ? handleReopenOnboarding : undefined}
             initialTab={userSettingsInitialTab}
           />
         )}
 
-        {location.pathname.startsWith('/m') && (
+        {isMobileShellPath(location.pathname) && (
           <SettingsModal
             open={settingsTabToOpen !== null}
             onClose={handleSettingsClose}
@@ -2253,17 +2103,23 @@ function AppContent() {
             onStartEnvironment={handleStartEnvironment}
             onStopEnvironment={handleStopEnvironment}
             onCreateUser={handleCreateUser}
-            onUpdateUser={(userId, updates, shouldApply) =>
-              handleUpdateUser(userId, updates, { shouldApply })
-            }
+            onUpdateUser={handleUpdateUserFromSettings}
             onDeleteUser={handleDeleteUser}
-            onCreateMCPServer={handleCreateMCPServer}
             onDeleteMCPServer={handleDeleteMCPServer}
             onCreateGatewayChannel={handleCreateGatewayChannel}
             onUpdateGatewayChannel={handleUpdateGatewayChannel}
             onDeleteGatewayChannel={handleDeleteGatewayChannel}
             onUpdateArtifact={handleUpdateArtifact}
             onDeleteArtifact={handleDeleteArtifact}
+            // As on desktop: member-only; close Settings, then the shared create-teammate flow (owned by MobileApp).
+            onCreateTeammate={
+              hasMinimumRole(currentUser?.role, ROLES.MEMBER)
+                ? () => {
+                    handleSettingsClose();
+                    requestShellPicker(OPEN_CREATE_FLOW_EVENT, 'teammate');
+                  }
+                : undefined
+            }
             branchStorageConfig={featuresConfig?.branchStorage}
           />
         )}
@@ -2276,6 +2132,7 @@ function AppContent() {
           <OnboardingWizard
             key={`${onboardingWizardOwner?.userId ?? '__anon__'}:${onboardingWizardOwner?.authenticationGeneration ?? authenticationGeneration}:${onboardingWizardOwner?.activationGeneration ?? 0}`}
             open={onboardingWizardOpen}
+            repositorySetupNotice={frameworkSetup.error}
             isCurrent={() =>
               !!onboardingWizardOwner && isOnboardingOwnerCurrent(onboardingWizardOwner)
             }
@@ -2351,6 +2208,10 @@ function AppContent() {
               <Route key={path} path={path} element={mcpConnectElement} />
             ))}
 
+            {MCP_OAUTH_RETURN_ROUTE_PATHS.map((path) => (
+              <Route key={path} path={path} element={mcpOAuthReturnElement} />
+            ))}
+
             {CLI_LOGIN_ROUTE_PATHS.map((path) => (
               <Route key={path} path={path} element={cliLoginElement} />
             ))}
@@ -2373,6 +2234,11 @@ function AppContent() {
                   topBanner={onboardingBanners}
                   onSendPrompt={handleSendPrompt}
                   onCreateSession={handleCreateSession}
+                  onCreateBranch={handleCreateBranch}
+                  onCreateBoard={handleCreateBoard}
+                  onCreateRepo={handleCreateRepo}
+                  onCreateLocalRepo={handleCreateLocalRepo}
+                  branchStorageConfig={featuresConfig?.branchStorage}
                   onForkSession={handleForkSession}
                   onBtwForkSession={handleBtwForkSession}
                   onSpawnSession={handleSpawnSession}
@@ -2386,6 +2252,9 @@ function AppContent() {
                   onToggleReaction={handleToggleReaction}
                   onDeleteComment={handleDeleteComment}
                   onLogout={logout}
+                  onRetryConnection={retryConnection}
+                  externalAppLink={headerInstanceConfig?.externalAppLink}
+                  externalAppLabel={headerInstanceConfig?.externalAppLabel}
                   onOpenWorkspaceSettings={setSettingsTabToOpen}
                   onOpenUserSettings={() => setOpenUserSettings(true)}
                   onOpenAgenticToolSettings={(tool) => {
@@ -2396,6 +2265,7 @@ function AppContent() {
                   onUpdateRepo={handleUpdateRepo}
                   onArchiveOrDeleteBranch={handleArchiveOrDeleteBranch}
                   onExecuteScheduleNow={handleExecuteScheduleNow}
+                  onUpdateBoard={handleUpdateBoard}
                 />
               }
             />
@@ -2445,31 +2315,33 @@ function AppWrapper() {
 
   return (
     <ConfigProvider theme={getCurrentThemeConfig()}>
-      <StreamdownPortalApp>
-        <ErrorBoundary variant="global">
-          {/* CanvasNavigationProvider lives outside the agor `App` body so
+      <TouchTooltipConfig>
+        <StreamdownPortalApp>
+          <ErrorBoundary variant="global">
+            {/* CanvasNavigationProvider lives outside the agor `App` body so
               hooks called in that body (useUrlState, useAppNavigation) can
               read the canvas-nav context. The inner App component used to
               wrap its own JSX in this provider; that's been removed. */}
-          <CanvasNavigationProvider>
-            {isMarketingScreenshotRoute ? (
-              <Suspense fallback={<InitialLoadingScreen message="Loading demo fixture…" />}>
-                <MarketingScreenshotPage />
-              </Suspense>
-            ) : isMarketingVideoRoute ? (
-              <Suspense fallback={<InitialLoadingScreen message="Loading demo fixture…" />}>
-                <MarketingVideoPage />
-              </Suspense>
-            ) : isRbacPolicyPrototypeRoute && RbacPolicyPrototypePage ? (
-              <Suspense fallback={<InitialLoadingScreen message="Loading RBAC prototype…" />}>
-                <RbacPolicyPrototypePage />
-              </Suspense>
-            ) : (
-              <AppContent />
-            )}
-          </CanvasNavigationProvider>
-        </ErrorBoundary>
-      </StreamdownPortalApp>
+            <CanvasNavigationProvider>
+              {isMarketingScreenshotRoute ? (
+                <Suspense fallback={<InitialLoadingScreen message="Loading demo fixture…" />}>
+                  <MarketingScreenshotPage />
+                </Suspense>
+              ) : isMarketingVideoRoute ? (
+                <Suspense fallback={<InitialLoadingScreen message="Loading demo fixture…" />}>
+                  <MarketingVideoPage />
+                </Suspense>
+              ) : isRbacPolicyPrototypeRoute && RbacPolicyPrototypePage ? (
+                <Suspense fallback={<InitialLoadingScreen message="Loading RBAC prototype…" />}>
+                  <RbacPolicyPrototypePage />
+                </Suspense>
+              ) : (
+                <AppContent />
+              )}
+            </CanvasNavigationProvider>
+          </ErrorBoundary>
+        </StreamdownPortalApp>
+      </TouchTooltipConfig>
     </ConfigProvider>
   );
 }

@@ -14,14 +14,14 @@ import {
   ROTATING_GRANT_OBSERVE_TIMEOUT_MS,
   refreshRotatingGrant,
 } from '../../oauth/rotating-grant-refresh';
-import type { MCPServerID, UserID } from '../../types';
+import type { MCPOAuthTokenEndpointAuthMethod, MCPServer, MCPServerID, UserID } from '../../types';
 import {
   type OutboundDnsLookup,
   OutboundPreDispatchAuthorityError,
   safeOutboundFetch,
 } from '../../utils/safe-outbound-fetch';
 import { assertMcpGrantSubjectEntitled } from './grant-entitlement';
-import { inferOAuthTokenUrl } from './oauth-auth';
+import { applyTokenEndpointClientAuth, inferOAuthTokenUrl } from './oauth-auth';
 import { resolveTokenExpiry } from './oauth-token-expiry';
 
 export const REFRESH_BUFFER_MS = 60_000;
@@ -75,7 +75,15 @@ export function classifyFailedRefreshClaimStatus(
 
 export class InvalidGrantError extends Error {
   readonly code = 'invalid_grant';
-  constructor(message = 'OAuth refresh grant is no longer valid') {
+  constructor(
+    message = 'OAuth refresh grant is no longer valid',
+    /**
+     * The token endpoint answered `invalid_client` (RFC 6749 §5.2): the server
+     * no longer recognizes the client the grant was issued to, so the saved
+     * registration is stale and not only the grant.
+     */
+    readonly invalidClient = false
+  ) {
     super(message);
     this.name = 'InvalidGrantError';
   }
@@ -154,6 +162,8 @@ export interface RefreshMCPTokenOptions {
   refreshToken: string;
   clientId: string;
   clientSecret?: string;
+  /** Method chosen when the grant was issued; absent means HTTP Basic. */
+  tokenEndpointAuthMethod?: MCPOAuthTokenEndpointAuthMethod;
   resourceUri?: string;
   /** Exact redirect used to issue this grant (required by GitLab on refresh). */
   redirectUri?: string;
@@ -195,11 +205,14 @@ export async function refreshMCPToken(
     'Content-Type': 'application/x-www-form-urlencoded',
     Accept: 'application/json',
   };
-  if (opts.clientSecret) {
-    headers.Authorization = `Basic ${Buffer.from(`${opts.clientId}:${opts.clientSecret}`).toString('base64')}`;
-  } else {
-    body.client_id = opts.clientId;
-  }
+  applyTokenEndpointClientAuth(
+    { headers, body },
+    {
+      clientId: opts.clientId,
+      clientSecret: opts.clientSecret,
+      method: opts.tokenEndpointAuthMethod,
+    }
+  );
 
   let response: Response;
   try {
@@ -243,7 +256,7 @@ export async function refreshMCPToken(
       throw new OAuthRefreshExchangeError('response_ambiguous', true);
     }
     if (['invalid_grant', 'invalid_client', 'unauthorized_client'].includes(parsed.error)) {
-      throw new InvalidGrantError();
+      throw new InvalidGrantError(undefined, parsed.error === 'invalid_client');
     }
     throw new OAuthRefreshExchangeError('provider_rejected', false);
   }
@@ -318,11 +331,29 @@ export interface RefreshAndPersistDeps {
     db: Database | TenantScopeAwareDatabase
   ) => boolean | Promise<boolean>;
   onInvalidGrant?: (info: { userId: UserID | null; mcpServerId: MCPServerID }) => void;
+  /**
+   * Called when the refresh was rejected with `invalid_client`, after the grant
+   * is deleted. The daemon drops only the rejected client's dynamic registration here
+   * so the reconnect registers a new client instead of reusing the stale one.
+   */
+  onInvalidClient?: (info: {
+    userId: UserID | null;
+    mcpServerId: MCPServerID;
+    clientId: string;
+  }) => void | Promise<void>;
   /** Internal test/development seam; daemon PostgreSQL callers leave this false. */
   allowLocalhostHttpDevelopment?: boolean;
   assertCurrent?: () => void | Promise<void>;
   /** Deterministic DNS seam used by pre-dispatch authority race tests. */
   resolveDns?: OutboundDnsLookup;
+  /**
+   * Token endpoint client authentication for this server, read from the
+   * authoritative row. The daemon passes the catalog-recipe resolver it also
+   * uses for the code exchange, so both agree. Omitted means HTTP Basic.
+   */
+  resolveTokenEndpointAuthMethod?: (
+    server: MCPServer | null
+  ) => Promise<MCPOAuthTokenEndpointAuthMethod | undefined>;
 }
 
 function exactGrantMatches(
@@ -403,6 +434,19 @@ async function standaloneWork<T>(
   );
 }
 
+async function notifyInvalidClient(
+  deps: RefreshAndPersistDeps,
+  error: unknown,
+  clientId: string
+): Promise<void> {
+  if (!(error instanceof InvalidGrantError) || !error.invalidClient) return;
+  try {
+    await deps.onInvalidClient?.({ userId: deps.userId, mcpServerId: deps.mcpServerId, clientId });
+  } catch {
+    console.error('[MCP OAuth Refresh] callback_failed category=invalid_client_notification');
+  }
+}
+
 function notifyInvalidGrant(deps: RefreshAndPersistDeps): void {
   try {
     deps.onInvalidGrant?.({ userId: deps.userId, mcpServerId: deps.mcpServerId });
@@ -463,6 +507,8 @@ async function settleObservedRefresh(
 }
 
 async function refreshPostgres(deps: RefreshAndPersistDeps): Promise<string> {
+  // Resolved in `prepare` (inside the authorized tenant unit), used by `exchange`.
+  let tokenEndpointAuthMethod: MCPOAuthTokenEndpointAuthMethod | undefined;
   const expected = deps.observedRefreshVersion;
   if (!expected) {
     throw new Error('PostgreSQL MCP OAuth refresh requires an observed grant version');
@@ -501,7 +547,12 @@ async function refreshPostgres(deps: RefreshAndPersistDeps): Promise<string> {
       if (!row.oauth_refresh_token) throw new MissingRefreshTokenError();
       if (!row.oauth_client_id) throw new MissingClientIdError();
       if (!row.oauth_token_endpoint) throw new MissingTokenEndpointError();
-      await tenantWork(deps, (db) => assertGrantStillAuthorized(deps, row, db));
+      await tenantWork(deps, async (db) => {
+        await assertGrantStillAuthorized(deps, row, db);
+        tokenEndpointAuthMethod = await deps.resolveTokenEndpointAuthMethod?.(
+          await new MCPServerRepository(db).findById(deps.mcpServerId)
+        );
+      });
     },
     exchange: ({ row }) =>
       refreshMCPToken({
@@ -509,6 +560,7 @@ async function refreshPostgres(deps: RefreshAndPersistDeps): Promise<string> {
         refreshToken: row.oauth_refresh_token!,
         clientId: row.oauth_client_id!,
         clientSecret: row.oauth_client_secret,
+        tokenEndpointAuthMethod,
         resourceUri: row.oauth_resource_uri,
         redirectUri: row.oauth_redirect_uri,
         allowLocalhostHttp: deps.allowLocalhostHttpDevelopment,
@@ -551,7 +603,7 @@ async function refreshPostgres(deps: RefreshAndPersistDeps): Promise<string> {
       if (error instanceof OAuthRefreshExchangeError && !error.ambiguous) return 'rejected';
       return 'ambiguous';
     },
-    async settle({ row, fence }, outcome) {
+    async settle({ row, fence }, outcome, error) {
       if (outcome === 'invalid') {
         const deleted = await tenantWork(deps, (db) =>
           new UserMCPOAuthTokenRepository(db).deleteClaimedInvalidGrant(
@@ -560,8 +612,10 @@ async function refreshPostgres(deps: RefreshAndPersistDeps): Promise<string> {
             fence
           )
         );
-        if (deleted) notifyInvalidGrant(deps);
-        else await observeCommittedRefresh(deps, fence);
+        if (deleted) {
+          notifyInvalidGrant(deps);
+          await notifyInvalidClient(deps, error, row.oauth_client_id!);
+        } else await observeCommittedRefresh(deps, fence);
         return;
       }
       await tenantWork(deps, (db) =>
@@ -669,6 +723,7 @@ async function refreshStandalone(
       refreshToken: row.oauth_refresh_token,
       clientId,
       clientSecret: row.oauth_client_secret ?? server?.auth?.oauth_client_secret,
+      tokenEndpointAuthMethod: await deps.resolveTokenEndpointAuthMethod?.(server ?? null),
       resourceUri: row.oauth_resource_uri,
       redirectUri: row.oauth_redirect_uri,
       allowLocalhostHttp: true,
@@ -706,8 +761,10 @@ async function refreshStandalone(
           exactGrantVersion.grantBindingFingerprint
         )
       );
-      if (deleted) notifyInvalidGrant(deps);
-      else throw new GrantConfigurationChangedError();
+      if (deleted) {
+        notifyInvalidGrant(deps);
+        await notifyInvalidClient(deps, error, clientId);
+      } else throw new GrantConfigurationChangedError();
     }
     if (!(error instanceof InvalidGrantError)) {
       const retrySafe =

@@ -21,20 +21,29 @@ import {
   Tooltip,
   Typography,
 } from 'antd';
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { useAuthorityOperationGuard } from '@/hooks/useAuthorityOperationGuard';
+import { formatActionError, notConnectedMessage } from '@/utils/connectionErrors';
 import { useThemedMessage } from '@/utils/message';
 import { sanitizeSecretValue } from '@/utils/sanitizeSecret';
+import { CompactNotice, type CompactNoticeProps } from '../CompactNotice';
 import { MCPOAuthRecoveryAlert } from './MCPOAuthRecoveryAlert';
 import { describeMissingForOAuth, missingMCPFieldLabels } from './mcp-form-requirements';
 import {
   extractOAuthConfigForTesting,
+  isTemplateValue,
   validateEnvJSON,
   validateHeadersJSON,
 } from './mcp-oauth-utils';
+import { connectionTestErrorMessage } from './useMCPServerDiscovery';
 import { useMCPServerOAuthStart } from './useMCPServerOAuthStart';
 
 const { TextArea } = Input;
+
+const REMOVE_SIGN_IN_ACTION = 'remove the sign-in';
+const TEST_AUTH_ACTION = 'test authentication';
+
+type AuthTestNotice = Pick<CompactNoticeProps, 'type' | 'message' | 'details'>;
 
 function isRemoteTransportValue(transport?: MCPTransport): boolean {
   return transport !== 'stdio';
@@ -49,7 +58,7 @@ const TRANSPORT_LABELS: Record<MCPTransport, string> = {
 const ALL_TRANSPORTS: MCPTransport[] = [...MCP_TRANSPORTS];
 
 const SCOPE_LABELS: Record<MCPScope, string> = {
-  global: 'Global (all sessions)',
+  global: 'Global (all eligible sessions)',
   session: 'Session',
 };
 
@@ -67,6 +76,9 @@ export interface MCPServerFormFieldsProps {
   offeredTransports?: MCPTransport[];
   /** The scopes this user may configure, on the same terms as the transports. */
   offeredScopes?: MCPScope[];
+  allowSharedOwnership?: boolean;
+  /** Immutable saved ownership; edit forms never submit an ownership change. */
+  savedOwnership?: 'private' | 'shared';
   authType?: 'none' | 'bearer' | 'jwt' | 'oauth';
   onAuthTypeChange?: (authType: 'none' | 'bearer' | 'jwt' | 'oauth') => void;
   form: FormInstance;
@@ -77,6 +89,8 @@ export interface MCPServerFormFieldsProps {
   onTestConnection?: () => Promise<void>;
   testing?: boolean;
   testResult?: MCPDiscoveryResult | null;
+  /** The owner is persisting this form; actions that save first wait for it. */
+  saving?: boolean;
   /** Persist current settings and return the authoritative server ID before every OAuth start. */
   onPrepareOAuthStart: () => Promise<string | null>;
   /** Whether persistent mutations/OAuth preparation remain authorized. */
@@ -106,10 +120,12 @@ export interface MCPServerFormFieldsProps {
  */
 export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
   mode,
+  savedOwnership,
   transport,
   onTransportChange,
   offeredTransports = ALL_TRANSPORTS,
   offeredScopes = ALL_SCOPES,
+  allowSharedOwnership = false,
   authType = 'none',
   onAuthTypeChange,
   form,
@@ -118,12 +134,13 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
   serverId,
   onTestConnection,
   testing = false,
+  saving = false,
   testResult,
   onPrepareOAuthStart,
   mutationAllowed = true,
   mutationBlockedReason = 'You can no longer change this MCP server.',
-  // Consumed by re-rendering, not by reading — see `formRevision` above.
-  formRevision: _formRevision,
+  // Re-renders on every edit (see `formRevision` above) and dates the auth test notice.
+  formRevision,
   managedOAuthCompatibilityMode,
 }) => {
   const { showSuccess, showError, showWarning, showInfo } = useThemedMessage();
@@ -132,6 +149,17 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
   const [oauthAdvancedOpen, setOauthAdvancedOpen] = useState(false);
 
   const [disconnectingOAuth, setDisconnectingOAuth] = useState(false);
+  // Tied to the draft it tested, like `testResult`: an edit clears it.
+  const [authTest, setAuthTest] = useState<{ notice: AuthTestNotice; revision?: number } | null>(
+    null
+  );
+  const setAuthTestNotice = (notice: AuthTestNotice | null) =>
+    setAuthTest(notice && { notice, revision: formRevision });
+  const authTestNotice = authTest && authTest.revision === formRevision ? authTest.notice : null;
+  const showPersistentWarning = useCallback(
+    (warning: string) => showWarning(warning, { duration: 0 }),
+    [showWarning]
+  );
   const oauthStartAllowed = mutationAllowed && authorityKey !== null;
   const operationGuard = useAuthorityOperationGuard(
     oauthStartAllowed ? [authorityKey, client, mutationAllowed] : null
@@ -161,8 +189,10 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
     showError,
     showInfo,
     showSuccess,
+    showWarning: showPersistentWarning,
+    errorShownInline: true,
     startAllowed: oauthStartAllowed,
-    startBlockedReason: mutationBlockedReason,
+    blockedMessage: mutationBlockedReason,
   });
 
   // Watch advanced OAuth field values so we can show a "customized" dot on
@@ -173,6 +203,7 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
   const watchedClientId = Form.useWatch('oauth_client_id', form);
   const watchedClientSecret = Form.useWatch('oauth_client_secret', form);
   const watchedOauthMode = Form.useWatch('oauth_mode', form);
+  const ownership = Form.useWatch('ownership', form);
   const watchedCompatibilityMode = Form.useWatch('oauth_compatibility_mode', form);
   const watchedDcrMode = Form.useWatch('oauth_dcr_mode', form);
   const watchedEnv = Form.useWatch('env', form);
@@ -182,6 +213,19 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
     isRemoteTransportValue(transport) &&
     typeof watchedHeaders === 'string' &&
     watchedHeaders.trim().length > 0;
+  // Only per-user OAuth with no literal client secret is user-specific. A secret
+  // (saved ones hydrate masked) is what a client-credentials grant mints machine
+  // tokens with; the form always carries that grant type, so the secret decides.
+  const hasLiteralClientSecret =
+    typeof watchedClientSecret === 'string' &&
+    watchedClientSecret.trim().length > 0 &&
+    !isTemplateValue(watchedClientSecret);
+  const configSharesCredential =
+    authType !== 'oauth' ||
+    watchedOauthMode === 'shared' ||
+    hasLiteralClientSecret ||
+    hasEnvConfigured ||
+    hasHeadersConfigured;
   const hasCustomizedAdvanced =
     [
       watchedAuthorizationUrl,
@@ -196,17 +240,10 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
 
   const handleDisconnectOAuth = async () => {
     const operation = operationGuard.begin();
-    if (!operation.isCurrent()) return;
-    if (!mutationAllowed) {
-      showError(mutationBlockedReason);
-      return;
-    }
+    // Disconnect is disabled while blocked and hidden until the server is saved.
+    if (!operation.isCurrent() || !mutationAllowed || !serverId) return;
     if (!client) {
-      showError('Client not available');
-      return;
-    }
-    if (!serverId) {
-      showError('Cannot disconnect: MCP server must be saved first');
+      showError(notConnectedMessage(REMOVE_SIGN_IN_ACTION));
       return;
     }
 
@@ -218,14 +255,18 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
       if (!operation.isCurrent()) return;
 
       if (data.success) {
-        showSuccess(data.message || 'OAuth connection removed');
+        showSuccess(data.message || 'Sign-in removed.');
         setOauthBrowserFlowAvailable(true);
       } else {
-        showError(data.error || 'Failed to disconnect OAuth');
+        showError(
+          data.error
+            ? formatActionError(REMOVE_SIGN_IN_ACTION, new Error(data.error), { idempotent: true })
+            : `Couldn't ${REMOVE_SIGN_IN_ACTION}.`
+        );
       }
-    } catch {
+    } catch (error) {
       if (!operation.isCurrent()) return;
-      showError('OAuth disconnect failed. Check the connection and try again.');
+      showError(formatActionError(REMOVE_SIGN_IN_ACTION, error, { idempotent: true }));
     } finally {
       if (operation.isCurrent()) setDisconnectingOAuth(false);
     }
@@ -235,9 +276,10 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
     const operation = operationGuard.begin();
     if (!operation.isCurrent()) return;
     if (!client) {
-      showError('Client not available');
+      showError(notConnectedMessage(TEST_AUTH_ACTION));
       return;
     }
+    setAuthTestNotice(null);
 
     const values = form.getFieldsValue(true);
     const currentAuthType = values.auth_type || authType;
@@ -257,7 +299,7 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
             : values.jwt_api_secret;
 
         if (!apiUrl || !apiToken || !apiSecret) {
-          showError('Please fill in all JWT authentication fields');
+          setAuthTestNotice({ type: 'warning', message: 'Fill in all the JWT fields to test.' });
           return;
         }
 
@@ -265,13 +307,23 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
           api_url: apiUrl,
           api_token: apiToken,
           api_secret: apiSecret,
-        })) as { success: boolean; error?: string };
+        })) as { success: boolean; error?: string; category?: string };
         if (!operation.isCurrent()) return;
 
         if (data.success) {
           showSuccess('JWT authentication successful - token received');
+        } else if (data.category === 'provider_rejected') {
+          // The test uses the unsaved values, so the server's "saved credentials" wording is wrong here.
+          setAuthTestNotice({
+            type: 'error',
+            message: 'The provider rejected these credentials. Check them and test again.',
+          });
         } else {
-          showError(data.error || 'JWT authentication failed');
+          setAuthTestNotice({
+            type: 'error',
+            message: `Couldn't ${TEST_AUTH_ACTION}.`,
+            details: data.error ? [{ label: 'Error', value: data.error, code: true }] : undefined,
+          });
         }
       } else if (currentAuthType === 'oauth') {
         const requestData = extractOAuthConfigForTesting({
@@ -279,7 +331,10 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
           ...(serverId && managedOAuthCompatibilityMode ? { mcp_server_id: serverId } : {}),
         });
         if (!requestData) {
-          showWarning('Please enter MCP URL first to test OAuth authentication');
+          setAuthTestNotice({
+            type: 'warning',
+            message: `Enter the server URL to ${TEST_AUTH_ACTION}.`,
+          });
           return;
         }
 
@@ -293,8 +348,6 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
           mcpStatusText?: string;
           tokenUrlSource?: string;
           requiresBrowserFlow?: boolean;
-          metadataUrl?: string;
-          authorizationServers?: string[];
           wwwAuthenticate?: string;
           responseHeaders?: Record<string, string>;
           hint?: string;
@@ -311,7 +364,7 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
             );
           } else if (data.oauthType === 'none') {
             setOauthBrowserFlowAvailable(false);
-            showSuccess('MCP server accessible without authentication');
+            showSuccess('This MCP server works without signing in.');
           } else {
             let message = data.message || 'OAuth authentication successful';
             if (data.tokenUrlSource === 'auto-detected') {
@@ -323,25 +376,32 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
             showSuccess(message);
           }
         } else {
-          let errorMsg = data.error || 'OAuth authentication failed';
-          if (data.hint) {
-            errorMsg += `\n\nHint: ${data.hint}`;
-          }
-          showError(errorMsg);
+          const details = [
+            ...(data.error ? [{ label: 'Error', value: data.error, code: true }] : []),
+            ...(data.hint ? [{ label: 'Hint', value: data.hint }] : []),
+          ];
+          setAuthTestNotice({
+            type: 'error',
+            message: "Couldn't sign in to this server.",
+            details: details.length > 0 ? details : undefined,
+          });
         }
       } else if (currentAuthType === 'bearer') {
         const token = values.auth_token;
         if (token) {
           showSuccess('Bearer token configured');
         } else {
-          showWarning('No bearer token provided');
+          setAuthTestNotice({ type: 'warning', message: 'Enter a token to test.' });
         }
       } else {
         showInfo('No authentication required - ready to use');
       }
-    } catch {
+    } catch (error) {
       if (!operation.isCurrent()) return;
-      showError('Connection test failed. Check the saved configuration and try again.');
+      setAuthTestNotice({
+        type: 'error',
+        message: connectionTestErrorMessage(error, TEST_AUTH_ACTION),
+      });
     } finally {
       if (operation.isCurrent()) setTestingAuth(false);
     }
@@ -418,10 +478,39 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
           </Form.Item>
         </Col>
       </Row>
+      {isCreate && (
+        <Form.Item
+          label="Installation ownership"
+          name="ownership"
+          initialValue="private"
+          extra="Ownership controls who can use the configuration. Scope below controls automatic availability."
+        >
+          <Select
+            options={[
+              { value: 'private', label: 'Private (only you)' },
+              ...(allowSharedOwnership ? [{ value: 'shared', label: 'Shared (workspace)' }] : []),
+            ]}
+          />
+        </Form.Item>
+      )}
+      {(isCreate ? ownership : savedOwnership) === 'shared' && configSharesCredential && (
+        <Alert
+          type="warning"
+          showIcon
+          title="Shared configuration can share credentials"
+          description="Bearer tokens, custom headers, literal environment values, and shared OAuth grants can be used by everyone with access. Per-user OAuth requires each user to sign in separately; user environment references resolve for the acting user."
+        />
+      )}
       <Row gutter={16}>
         <Col span={12}>
           <Form.Item
             label="Scope"
+            extra={
+              (isCreate ? ownership : savedOwnership) === 'private' &&
+              offeredScopes.includes('global')
+                ? "Private + Global applies only to the owner's sessions, not everyone in the workspace."
+                : undefined
+            }
             name="scope"
             initialValue={isCreate ? 'session' : 'global'}
             tooltip={
@@ -660,7 +749,12 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
                   </span>
                 </Tooltip>
               ) : (
-                <Button type="primary" loading={startingOAuthFlow} onClick={handleStartOAuthFlow}>
+                <Button
+                  type="primary"
+                  loading={startingOAuthFlow}
+                  disabled={saving}
+                  onClick={handleStartOAuthFlow}
+                >
                   {oauthStartLabel}
                 </Button>
               ))}
@@ -692,6 +786,7 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
                 disabled={
                   !oauthStartAllowed ||
                   !onTestConnection ||
+                  saving ||
                   ((!!serverId || authType === 'oauth') && missingRequiredFields.length > 0)
                 }
               >
@@ -704,6 +799,14 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
             )}
           </Space>
         </Form.Item>
+      )}
+
+      {authTestNotice && (
+        <CompactNotice
+          {...authTestNotice}
+          role={authTestNotice.type === 'error' ? 'alert' : 'status'}
+          style={{ marginBottom: 16 }}
+        />
       )}
 
       {/* Test connection result alerts (shown directly under the action buttons) */}
@@ -940,10 +1043,11 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
                     />
                   </Form.Item>
                   <Form.Item
-                    label="OAuth Mode"
+                    label="OAuth credential mode"
                     name="oauth_mode"
                     initialValue="per_user"
-                    tooltip="Per User: Each user authenticates separately (recommended). Shared: One token for all users."
+                    tooltip="Separate from configuration ownership. Per User: each user signs in separately. Shared: one account is used by everyone with access to this server (admin-managed)."
+                    extra="This setting controls whose provider account is used, not who owns the server configuration."
                   >
                     <Select>
                       <Select.Option value="per_user">

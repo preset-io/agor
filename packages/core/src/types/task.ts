@@ -1,7 +1,7 @@
 // src/types/task.ts
 import type { PersistedAgenticToolName } from './agentic-tool';
 import type { GatewayInboundEventID } from './gateway';
-import type { MessageID, SessionID, TaskID, UserID } from './id';
+import type { BranchID, MessageID, SessionID, TaskID, UserID } from './id';
 import type { PersistedMessageSource } from './message';
 import type { ReportPath, ReportTemplate } from './report';
 
@@ -66,7 +66,16 @@ export type SdkFailureReason =
   | 'startup_timeout'
   | SdkWatchdogFailureReason
   | 'heartbeat_lost'
-  | 'termination_unverified';
+  | 'executor_interrupted'
+  | 'termination_unverified'
+  | 'launch_refused';
+
+/**
+ * Reserved exit code (sysexits `EX_TEMPFAIL`) of a templated launcher that
+ * refused admission before creating anything. Read as a refusal only when the
+ * daemon env opts in with `AGOR_EXECUTOR_LAUNCH_REFUSED_EXIT=75`.
+ */
+export const EXECUTOR_LAUNCH_REFUSED_EXIT_CODE = 75;
 
 export interface SdkFailure {
   reason: SdkFailureReason;
@@ -85,12 +94,23 @@ export type SdkHealthFailureInput = Pick<
   'elapsed_ms' | 'watchdog_action' | 'unknown_event_count' | 'sdk_version'
 > & { task_id: string; reason: SdkWatchdogFailureReason };
 
-export type TerminationCause =
-  | 'user_stop'
-  | 'startup_timeout'
-  | 'heartbeat_lost'
-  | 'sdk_health_failure'
-  | 'authorization_revoked';
+// Wire values for ExecutorCleanupContext v1; keep additions coordinated with helpers.
+export const TERMINATION_CAUSES = [
+  'user_stop',
+  'startup_timeout',
+  'heartbeat_lost',
+  'sdk_health_failure',
+  'executor_interrupted',
+  'authorization_revoked',
+  'launch_refused',
+] as const;
+export type TerminationCause = (typeof TERMINATION_CAUSES)[number];
+
+/** A live executor's signal observation, not evidence of process absence or OOM. */
+export interface ExecutorInterruptionInput {
+  task_id: string;
+  signal: 'SIGTERM' | 'SIGINT';
+}
 
 /** Fixed server/executor copy for runtime authorization withdrawal. */
 export const AUTHORIZATION_REVOKED_TERMINATION_MESSAGE =
@@ -129,9 +149,33 @@ export interface TerminationCoordinationClaim {
   boot_id: string;
 }
 
+/** How a termination request reached Agor; absent on requests recorded before this existed. */
+export type TerminationRequestVia = 'ui' | 'api' | 'mcp' | 'agor';
+
+/** Trusted supervisor stdin. Task IDs are immutable dispatch identities, never reused for replay. */
+export interface ExecutorCleanupContext {
+  version: 1;
+  tenant_id: string;
+  task_id: string;
+  session_id: string;
+  branch_id: string;
+  requested_at: string;
+  attempt_id: string;
+  cause: TerminationCause;
+}
+
 export interface TerminationRequest {
+  /** Changed on explicit Retry cleanup; fences duplicate/stale browser requests. */
+  recovery_revision?: string;
+  /** Bounded daemon-authored diagnostic, never raw command output. */
+  cleanup_diagnostic?: string;
+  /** Written before invoking the external command. Never automatically invoked twice. */
+  cleanup_attempt?: { attempt_id: string; started_at: string };
   cause: TerminationCause;
   requested_at: string;
+  /** Authenticated user whose request won the claim, when a person or their agent asked. */
+  requested_by_user_id?: string;
+  requested_via?: TerminationRequestVia;
   /** Failure/stop reason captured with the winning claim. */
   error_message?: string;
   /**
@@ -205,6 +249,8 @@ export interface TaskMetadata {
   widget_resolved_by_user_id?: UserID;
   /** Provider-event occurrence that durably admitted this gateway prompt. */
   gateway_inbound_event_id?: GatewayInboundEventID;
+  /** Teams catch-up cursor this admission earns; a retry that finds the Task repairs it from here. */
+  gateway_teams_cursor?: string;
   /** Provider reply target captured for this gateway Task (for example an editable ack ID). */
   gateway_reply_metadata?: Record<string, unknown>;
   /** Immutable gateway coordinates; stripped from API/realtime Task DTOs. */
@@ -212,6 +258,23 @@ export interface TaskMetadata {
     gateway_channel_id: string;
     channel_type: import('./gateway').ChannelType;
     thread_id: string;
+    /**
+     * The `thread_session_map` row this prompt was admitted through — the
+     * Task's reply address.
+     *
+     * Outbound routing used to ask which thread a *Session* belongs to, which
+     * is only answerable while a session has exactly one mapping. This is the
+     * per-Task answer, resolved once at admission and never re-derived.
+     *
+     * It is stamped rather than recomputed from `thread_id` because the
+     * mapping is keyed on the outbound seed's platform thread when there is
+     * one, plus reply aliases — so a seed-originated thread does not find its
+     * own mapping by the inbound thread id. Absent on Tasks admitted before
+     * this was persisted; readers resolve those older Tasks by their recorded
+     * channel/thread coordinates (including reply aliases). An invalid stamp
+     * must not fall back to a different thread of the Session.
+     */
+    thread_session_map_id?: import('./gateway').ThreadSessionMapID;
     provider_user_id: string;
     provider_message_id?: string;
     slack_team_id?: string;
@@ -267,6 +330,63 @@ export interface TaskMetadata {
 
   /** Internal Slack delivery projection for the structured MCP recovery above. */
   mcp_slack_recovery_notice?: import('./mcp').MCPSlackRecoveryNotice;
+
+  /**
+   * Immutable origin of an agent-originated prompt, stamped server-side at
+   * admission from the daemon's own authenticated request context.
+   *
+   * Callers cannot supply or influence any field: the key is stripped from
+   * caller metadata unconditionally in `buildPromptTaskMetadata` (including
+   * for trusted daemon-internal producers, which is strictly stronger than the
+   * treatment of `source`), and the value is applied from a trusted param that
+   * only the MCP layer sets. The same reviewed shape as `completion_callback`.
+   *
+   * Presence means an MCP caller delivered this prompt. Absence means it did
+   * not arrive over MCP: it came from a provider-carrying (browser/REST)
+   * transport or a daemon-internal producer. A session MCP token reaches
+   * neither, so an agent using it cannot suppress its own stamp. A personal API
+   * key also authenticates REST, so absence alone is not proof that a human
+   * typed the prompt.
+   *
+   * IDs only, deliberately, and `rendered_block` likewise names the origin
+   * only by Session ID. Every reader of the recipient Session can read this
+   * row and `full_prompt`, so neither may carry an origin branch or teammate
+   * name; a reader resolves those through `agor_sessions_get` under their own
+   * branch access.
+   */
+  prompt_provenance?: {
+    version: 1;
+    /**
+     * How the origin Session identity was established. Never flattened: the
+     * MCP session-token path carries a signed session binding, while the
+     * personal-API-key path only re-authorizes an `X-Agor-Session-Id` the
+     * caller chose. Emitting one value for both would launder the weaker
+     * claim into the stronger one.
+     */
+    authenticated_by: 'session_token' | 'personal_api_key';
+    /** Absent when the caller named no Agor session (admitted, rendered unattributed). */
+    origin_session_id?: SessionID;
+    origin_branch_id?: BranchID;
+    /**
+     * No `origin_task_id`. The session MCP token binds a Session, not a Task,
+     * and nothing else on the authenticated request names one - so the only
+     * way to fill it would be to query the origin Session's current Task and
+     * attest a guess. An envelope that exists to stop inferred identity from
+     * looking attested must not do that.
+     */
+    /** Agor account the calling agent ran under. Not evidence of human approval. */
+    origin_user_id: UserID;
+    origin_agentic_tool?: PersistedAgenticToolName;
+    tool: string;
+    mode?: string;
+    stamped_at: string;
+    /** Exact block text rendered into `full_prompt`, for audit and re-application. */
+    rendered_block: string;
+    /** Where the block sits relative to the caller body. */
+    placement: 'prefix' | 'suffix';
+    /** Sentinel occurrences neutralized out of the caller body, when any. */
+    escaped_sentinels?: number;
+  };
 
   /**
    * Immutable one-shot completion callback requested for this exact task.
@@ -401,8 +521,9 @@ export interface Task {
    * Structured metadata for the task. Fields here are load-bearing for
    * auth, lineage, and UI styling — see the per-field comments. When a
    * QUEUED task transitions to RUNNING and a user-message row is written,
-   * `is_agor_callback` and `source` are copied onto the new message.metadata
-   * so the UI styling for callbacks survives the queue → run hop.
+   * `is_agor_callback`, `source`, and `prompt_provenance` are copied onto the
+   * new message.metadata so callback styling and prompt origin survive the
+   * queue → run hop.
    */
   metadata?: TaskMetadata;
 
@@ -453,6 +574,8 @@ export interface Task {
   // then projected again by the daemon before persistence/realtime.
   // Stored here so UI doesn't need SDK-specific normalization logic
   // Will be empty for legacy tasks (pre-normalization)
+  // Some tools record session running totals here, not this task's own usage;
+  // aggregate through `taskUsageTable` (`@agor/core/db`), never a plain SUM.
   normalized_sdk_response?: {
     tokenUsage: {
       inputTokens: number;

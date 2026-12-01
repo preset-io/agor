@@ -13,7 +13,10 @@ import {
   renderAgorSessionIdentity,
   renderAgorSystemPrompt,
 } from '@agor/core/templates/session-context';
-import { mergeMCPRemoteHeaders } from '@agor/core/tools/mcp/http-headers';
+import {
+  hasPrescribedMCPAuthHeader,
+  mergeMCPRemoteHeaders,
+} from '@agor/core/tools/mcp/http-headers';
 import type {
   MCPRuntimeRefreshRequest,
   MCPRuntimeReprojection,
@@ -32,6 +35,7 @@ import {
   AGOR_MCP_SERVER_NAME,
   getMcpServersForSession,
   listMcpToolsWithPermission,
+  MCPSignInNoticeCollector,
   PERMISSIONS_BLOCKED_WITHOUT_PROMPT,
   resolveScopedMCPAuthHeaders,
   sanitizeMCPExternalError,
@@ -60,6 +64,7 @@ import {
   mcpToolNameAliasesForTool,
 } from '../base/mcp-tool-permissions.js';
 import { createCanUseToolCallback } from '../base/permission-hooks.js';
+import { AgorSetupError, sanitizeClaudeExecutionError } from './claude-error.js';
 import { CLAUDE_CODE_DISALLOWED_TOOLS, CLAUDE_CODE_TODO_TOOLS } from './constants.js';
 import { DEFAULT_CLAUDE_MODEL } from './models.js';
 
@@ -177,7 +182,7 @@ export async function setupQuery(
 
   const session = await deps.sessionsRepo.findById(sessionId);
   if (!session) {
-    throw new Error(`Session not found: ${sessionId}`);
+    throw new AgorSetupError(`Session not found: ${sessionId}`);
   }
   const shouldBlockOnMcpStartup = isGatewaySession(session);
 
@@ -240,16 +245,12 @@ export async function setupQuery(
     } catch (listError) {
       console.warn(`⚠️  Could not list directory contents:`, listError);
     }
-  } catch (error) {
-    const errorMessage = error instanceof Error ? error.message : String(error);
-    console.error(`❌ Working directory validation failed: ${errorMessage}`);
-    throw new Error(
-      `${errorMessage}${
-        session.branch_id
-          ? ` Session references branch ${session.branch_id} which may not be initialized.`
-          : ''
-      }`
-    );
+  } catch {
+    console.error('[claude.query] working_directory_unavailable');
+    const branchSuffix = session.branch_id
+      ? ` Session references branch ${session.branch_id} which may not be initialized.`
+      : ' The branch may not be initialized.';
+    throw new AgorSetupError(`Working directory for this session is unavailable.${branchSuffix}`);
   }
 
   // Get Claude Code path
@@ -453,7 +454,10 @@ export async function setupQuery(
     // -> queryOptions.resume not set, SDK will start fresh and return new session ID
   }
 
-  // Configure Agor MCP server (self-access to daemon) - only if MCP is enabled
+  // Configure Agor MCP server (self-access to daemon) - only if MCP is enabled.
+  // Its bearer is applied over the SDK control channel before the first prompt,
+  // never in `options.mcpServers`, which the SDK serializes onto the CLI's argv.
+  let agorMcpServer: Record<string, unknown> | undefined;
   if (deps.mcpEnabled !== false) {
     const mcpToken = session.mcp_token;
 
@@ -461,18 +465,15 @@ export async function setupQuery(
       // Get daemon URL from config
       const daemonUrl = await getDaemonUrl();
 
-      const mcpConfig = {
-        agor: {
-          type: 'http' as const,
-          url: `${daemonUrl}/mcp`,
-          headers: {
-            Authorization: `Bearer ${mcpToken}`,
-            [MCP_CLIENT_HINT_HEADER]: MCP_CLIENT_HINTS.claude,
-          },
-          ...(shouldBlockOnMcpStartup ? { alwaysLoad: true } : {}),
+      agorMcpServer = {
+        type: 'http' as const,
+        url: `${daemonUrl}/mcp`,
+        headers: {
+          Authorization: `Bearer ${mcpToken}`,
+          [MCP_CLIENT_HINT_HEADER]: MCP_CLIENT_HINTS.claude,
         },
+        ...(shouldBlockOnMcpStartup ? { alwaysLoad: true } : {}),
       };
-      queryOptions.mcpServers = mcpConfig;
     } else {
       console.warn(
         `⚠️  No MCP token found for session ${shortId(sessionId)} - MCP tools unavailable`
@@ -532,6 +533,7 @@ export async function setupQuery(
         const mcpConfig: MCPServersConfig = {};
         const deniedTools: string[] = [];
         const authDiagnostics = new McpAuthDiagnosticAccumulator();
+        const signIn = new MCPSignInNoticeCollector();
 
         for (const scoped of attachableServers) {
           const { server } = scoped; // Infer transport if missing (backwards compatibility)
@@ -560,10 +562,7 @@ export async function setupQuery(
               surfaceAuthorityError: true,
             });
             const missingRequiredAuth =
-              !!server.auth &&
-              server.auth.type !== 'none' &&
-              transport !== 'stdio' &&
-              !authHeaders?.Authorization;
+              transport !== 'stdio' && !hasPrescribedMCPAuthHeader(server.auth, authHeaders);
             const headers = mergeMCPRemoteHeaders({ custom: server.headers, auth: authHeaders });
             if (headers && transport !== 'stdio') {
               serverConfig.headers = headers;
@@ -572,10 +571,17 @@ export async function setupQuery(
               // Auth-backed remote server but no usable token. Track one concise summary below.
               authDiagnostics.recordUnavailable();
               canAlwaysLoad = false;
+              // Without a grant, Claude Code would run its own OAuth discovery
+              // and fail on Dynamic Client Registration a pre-registered client
+              // never uses. Withhold it and point the agent at Agor's Connect
+              // flow, which attaches the server once the grant lands.
+              if (signIn.recordMissingGrant(scoped)) continue;
             }
           } catch {
             authDiagnostics.recordResolutionFailure();
             canAlwaysLoad = false;
+            // Same withholding when the credential lookup itself failed.
+            if (transport !== 'stdio' && signIn.recordResolutionFailure(scoped)) continue;
           }
 
           if (canAlwaysLoad) {
@@ -604,12 +610,13 @@ export async function setupQuery(
           }
         }
 
-        // Merge with existing MCP servers (preserve Agor MCP server)
-        queryOptions.mcpServers = {
-          ...(queryOptions.mcpServers || {}),
-          ...mcpConfig,
-        };
+        queryOptions.mcpServers = mcpConfig;
         authDiagnostics.emitSummary('claude');
+        const signInNotice = signIn.render();
+        if (signInNotice) {
+          const systemPrompt = queryOptions.systemPrompt as { append: string };
+          systemPrompt.append = `${systemPrompt.append}\n\n${signInNotice}`;
+        }
         if (deniedTools.length > 0) {
           queryOptions.disallowedTools = [
             ...(queryOptions.disallowedTools as string[]),
@@ -680,7 +687,70 @@ export async function setupQuery(
     releaseInputResolve = resolve;
   });
 
+  // Every MCP server (and its credentials) is applied over the control channel
+  // as one set, like a refresh, so none of it reaches the CLI argv.
+  const startupMcpServers: MCPServersConfig = {
+    ...((queryOptions.mcpServers as MCPServersConfig | undefined) ?? {}),
+    ...(agorMcpServer ? { [AGOR_MCP_SERVER_NAME]: agorMcpServer } : {}),
+  };
+  delete queryOptions.mcpServers;
+  // The CLI handles a pending set before the next user message, so only these hold the first turn.
+  const blockingMcpServers: MCPServersConfig = Object.fromEntries(
+    Object.entries(startupMcpServers).filter(
+      ([name, config]) =>
+        name === AGOR_MCP_SERVER_NAME || (config as { alwaysLoad?: boolean }).alwaysLoad === true
+    )
+  );
+  let refreshApplyTail: Promise<unknown> = Promise.resolve();
+  const MCP_SET_SERVERS_TIMEOUT_MS = 15_000;
+  // The SDK starts reading the prompt inside query(), before it returns the Query.
+  let resolveQueryReady: (query: InterruptibleQuery) => void = () => {};
+  const queryReady = new Promise<InterruptibleQuery>((resolve) => {
+    resolveQueryReady = resolve;
+  });
+  const applyStartupMcpServers = async (servers: MCPServersConfig): Promise<void> => {
+    if (Object.keys(servers).length === 0) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const query = await queryReady;
+      const result = await Promise.race([
+        query.setMcpServers(servers as unknown as Record<string, ClaudeSdk.McpServerConfig>),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('timeout')), MCP_SET_SERVERS_TIMEOUT_MS);
+        }),
+      ]);
+      if (result.errors[AGOR_MCP_SERVER_NAME]) {
+        console.warn(
+          '⚠️  [executor.mcp] event=agor_mcp_connect_failed - Agor MCP tools unavailable'
+        );
+      }
+    } catch (error) {
+      // After a timeout the CLI may still finish connecting; the turn proceeds either way.
+      const reason = error instanceof Error && error.message === 'timeout' ? 'timeout' : 'error';
+      console.warn(`⚠️  [executor.mcp] event=mcp_startup_apply_failed reason=${reason}`);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
   async function* asUserMessageIterable(text: string) {
+    // Connect Agor and alwaysLoad servers before the first message so the first turn
+    // sees their tools. The SDK reads the prompt inside query(), so this is queued
+    // before any refresh can be.
+    const blockingApply = applyStartupMcpServers(blockingMcpServers);
+    // The full set joins the refresh queue now, ahead of any refresh, and runs once the
+    // CLI has taken the first message, so it no longer holds that message.
+    let markFirstMessageSent: () => void = () => {};
+    const firstMessageSent = new Promise<void>((resolve) => {
+      markFirstMessageSent = resolve;
+    });
+    refreshApplyTail =
+      Object.keys(startupMcpServers).length > Object.keys(blockingMcpServers).length
+        ? blockingApply
+            .then(() => firstMessageSent)
+            .then(() => applyStartupMcpServers(startupMcpServers))
+        : blockingApply;
+    await blockingApply;
     yield {
       type: 'user' as const,
       message: { role: 'user' as const, content: [{ type: 'text' as const, text }] },
@@ -690,13 +760,21 @@ export async function setupQuery(
       // Session state; synthesized prompts deliberately leave it undefined.
       ...(promptOrigin ? { origin: promptOrigin } : {}),
     };
+    markFirstMessageSent();
     // Hold the iterable open until releaseInput() is called, keeping stdin alive
     await inputHeldPromise;
   }
 
+  let Claude: typeof ClaudeSdk;
+  try {
+    Claude = await loadManagedAgenticToolSdk<typeof ClaudeSdk>('claude-code');
+  } catch {
+    throw new AgorSetupError(
+      'Claude Code runtime could not be loaded. Ask your administrator to check the managed runtime installation.'
+    );
+  }
   let result: AsyncGenerator<unknown>;
   try {
-    const Claude = await loadManagedAgenticToolSdk<typeof ClaudeSdk>('claude-code');
     result = Claude.query({
       prompt: asUserMessageIterable(prompt),
       // queryOptions uses Record<string,unknown> to accommodate apiKey, which is valid at
@@ -704,12 +782,9 @@ export async function setupQuery(
       options: queryOptions as unknown as Options,
     });
   } catch (syncError) {
-    // This is rare - SDK usually returns AsyncGenerator that throws later
-    const safe = sanitizeMCPExternalError(syncError, { stage: 'runtime' });
-    console.error(
-      `❌ CRITICAL: query() threw synchronously category=${safe.category} type=${safe.diagnostic.type}`
-    );
-    throw new Error(safe.message);
+    // This is rare - SDK usually returns AsyncGenerator that throws later.
+    // Query setup failures are logged authoritatively by the calling prompt service.
+    throw sanitizeClaudeExecutionError(syncError);
   }
 
   const getStderrMetadata = () => ({
@@ -723,13 +798,12 @@ export async function setupQuery(
   queryObj.releaseInput = () => {
     releaseInputResolve?.();
   };
+  resolveQueryReady(queryObj);
 
-  let refreshApplyTail = Promise.resolve();
   let mcpRefreshTransportUncertain = false;
   let appliedRefreshAwaitingSettlement:
     | { identity: string; projection: MCPRuntimeReprojection }
     | undefined;
-  const MCP_SET_SERVERS_TIMEOUT_MS = 15_000;
   const serializeRefreshApply = <T>(apply: () => Promise<T>): Promise<T> => {
     const result = refreshApplyTail.then(apply, apply);
     refreshApplyTail = result.then(

@@ -1,4 +1,11 @@
-import type { AgorClient, Branch, Session, SessionID, SpawnConfig, User } from '@agor-live/client';
+import type {
+  AgorClient,
+  Branch,
+  DirectoryUser,
+  Session,
+  SessionID,
+  SpawnConfig,
+} from '@agor-live/client';
 import {
   getGatewaySource as getGatewaySourceCore,
   isGatewaySession as isGatewaySessionCore,
@@ -15,7 +22,6 @@ import {
   SettingOutlined,
 } from '@ant-design/icons';
 import {
-  App,
   Button,
   Collapse,
   ConfigProvider,
@@ -27,13 +33,14 @@ import {
   theme,
 } from 'antd';
 import type React from 'react';
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { getSignedInUserRow } from '@/utils/currentUserAuthority';
 import { useConnectionDisabled } from '../../contexts/ConnectionContext';
+import { useConfirmArchiveSession } from '../../hooks/useConfirmArchiveSession';
 import { useIdleReady } from '../../hooks/useIdleReady';
 import { useIsMobileViewport } from '../../hooks/useIsMobileViewport';
 import { useLocalStorage } from '../../hooks/useLocalStorage';
 import { usePrefersReducedMotion } from '../../hooks/usePrefersReducedMotion';
-import { ARCHIVE_REFRESH_WARNING, useSessionActions } from '../../hooks/useSessionActions';
 import { useStableCallback } from '../../hooks/useStableCallback';
 import {
   type BranchSectionKey,
@@ -44,6 +51,7 @@ import {
   EMPTY_COLLAPSED_BRANCH_NODES,
   setCollapsedBranchNode,
 } from '../../utils/collapsedBranchNodes';
+import { formatActionError } from '../../utils/connectionErrors';
 import { MOBILE_TOUCH_TARGET } from '../../utils/deviceDetection';
 import { useThemedMessage } from '../../utils/message';
 import {
@@ -83,9 +91,7 @@ import {
   type SessionTreeNode,
 } from './buildSessionTree';
 import { PagedSessions } from './PagedSessions';
-
-// Stable theme object so the ConfigProvider context value doesn't churn.
-const NO_MOTION_THEME = { token: { motion: false } };
+import { parentCssVarScopeId, sharedCssVarScope } from './sharedCssVarScope';
 
 const SECTION_KEYS: BranchSectionKey[] = ['sessions', 'scheduled-runs', 'gateway-sessions'];
 /** Revealed rows animate in with a short stagger; later rows share the last delay. */
@@ -124,7 +130,7 @@ type RemoteRelationshipRef = {
 export interface BranchSessionSectionsProps {
   branch: Branch;
   sessions: Session[];
-  userById: Map<string, User>;
+  userById: Map<string, DirectoryUser>;
   currentUserId?: string;
   selectedSessionId?: string | null;
   onSessionClick?: (sessionId: string) => void;
@@ -392,20 +398,40 @@ export const BranchSessionSections: React.FC<BranchSessionSectionsProps> = ({
   client,
 }) => {
   const { token } = theme.useToken();
-  const { modal } = App.useApp();
-  const { showSuccess, showError, showWarning } = useThemedMessage();
+  const { showSuccess, showError } = useThemedMessage();
   const connectionDisabled = useConnectionDisabled();
   const isMobileViewport = useIsMobileViewport();
   // One idle flag per list mounts every row's hover toolbar in a single commit.
   const rowActionsReady = useIdleReady();
+  const isPanel = mode === 'panel';
+  // A nested theme otherwise gets its own useId cssVar scope, so every card on a board
+  // re-injects the full token and component style set. Keying by the parent's token
+  // hash plus its theme recipe (see sharedCssVarScope) makes cards under the same parent
+  // theme share one scope, while light/dark, custom themes, or different algorithms get
+  // their own. If either is unknown, antd falls back to a per-instance scope.
+  const parentThemeConfig = useContext(ConfigProvider.ConfigContext).theme;
+  const parentScopeId = parentCssVarScopeId(
+    (token as { _tokenKey?: string })._tokenKey,
+    parentThemeConfig
+  );
+  // Card mode disables antd motion: 30 cards animating their collapse/tree
+  // mounts multiplies board-mount commits (#1768). Panel mode keeps motion.
+  const noMotionTheme = useMemo(
+    () =>
+      isPanel
+        ? undefined
+        : { token: { motion: false }, ...sharedCssVarScope('card', parentScopeId) },
+    [isPanel, parentScopeId]
+  );
   // Compact chevron column and nesting step for Tree (its defaults are controlHeightSM).
   const compactTreeTheme = useMemo(
     () => ({
       components: {
         Tree: { switcherSize: token.controlHeightXS, indentSize: token.controlHeightXS },
       },
+      ...sharedCssVarScope(isPanel ? 'session-tree' : 'card-session-tree', parentScopeId),
     }),
-    [token.controlHeightXS]
+    [token.controlHeightXS, isPanel, parentScopeId]
   );
   const prefersReducedMotion = usePrefersReducedMotion();
   const [enteringRows, setEnteringRows] = useState(EMPTY_ENTERING_ROWS);
@@ -424,9 +450,8 @@ export const BranchSessionSections: React.FC<BranchSessionSectionsProps> = ({
     }),
     [rowGap]
   );
-  const { archiveSession: archiveSessionUnstable } = useSessionActions(client);
-  // useSessionActions returns a new function per render; keep row handlers memo-stable.
-  const archiveSession = useStableCallback(archiveSessionUnstable);
+  // The confirm helper is recreated per render; keep row handlers memo-stable.
+  const confirmArchive = useStableCallback(useConfirmArchiveSession(client));
 
   const [forkSpawnModal, setForkSpawnModal] = useState<{
     open: boolean;
@@ -441,7 +466,6 @@ export const BranchSessionSections: React.FC<BranchSessionSectionsProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [sort, setSort] = useLocalStorage<SessionSort>(SESSION_SORT_STORAGE_KEY, 'recent');
 
-  const isPanel = mode === 'panel';
   const animatePanel = isPanel && token.motion !== false && !prefersReducedMotion;
   const fillPanel = isPanel && fillAvailableHeight;
   const manualTreeSection = useTreeSectionHeight();
@@ -582,8 +606,8 @@ export const BranchSessionSections: React.FC<BranchSessionSectionsProps> = ({
         enabled,
         disabled: connectionDisabled || !client,
         tooltip: enabled
-          ? 'Callbacks linked — click to stop callback notifications while keeping the relationship'
-          : 'Callbacks unlinked — click to resume callback notifications for this relationship',
+          ? 'Callbacks on. Click to stop notifications but keep the link.'
+          : 'Callbacks off. Click to turn notifications back on.',
       };
     },
     [client, connectionDisabled, getCallbackRelationship, getCallbackTargetId]
@@ -611,10 +635,12 @@ export const BranchSessionSections: React.FC<BranchSessionSectionsProps> = ({
             enabled: nextEnabled,
           },
         });
-        showSuccess(nextEnabled ? 'Callbacks linked' : 'Callbacks unlinked');
+        showSuccess(nextEnabled ? 'Callbacks linked.' : 'Callbacks unlinked.');
       } catch (error) {
         showError(
-          `Failed to update callbacks: ${error instanceof Error ? error.message : String(error)}`
+          formatActionError(nextEnabled ? 'link callbacks' : 'unlink callbacks', error, {
+            idempotent: true,
+          })
         );
       }
     },
@@ -650,35 +676,17 @@ export const BranchSessionSections: React.FC<BranchSessionSectionsProps> = ({
   const handleArchiveSession = useCallback(
     (sessionId: string, e: React.MouseEvent) => {
       e.stopPropagation();
-
-      modal.confirm({
-        title: 'Archive session and same-branch children?',
-        content:
-          'This archives the session and its same-branch forked or spawned descendants. Remote-created sessions stay active in their own branch.',
-        okText: 'Archive',
-        cancelText: 'Cancel',
-        onOk: async () => {
-          setArchivingSessionIds((prev) => new Set(prev).add(sessionId));
-          try {
-            const result = await archiveSession(sessionId as SessionID);
-            if (result?.reconciliation === 'refresh-required') {
-              showWarning(ARCHIVE_REFRESH_WARNING);
-            } else if (result) {
-              showSuccess('Session and same-branch children archived');
-            } else {
-              showError('Failed to archive session');
-            }
-          } finally {
-            setArchivingSessionIds((prev) => {
-              const next = new Set(prev);
-              next.delete(sessionId);
-              return next;
-            });
-          }
-        },
+      confirmArchive(sessionId, {
+        onStart: () => setArchivingSessionIds((prev) => new Set(prev).add(sessionId)),
+        onSettled: () =>
+          setArchivingSessionIds((prev) => {
+            const next = new Set(prev);
+            next.delete(sessionId);
+            return next;
+          }),
       });
     },
-    [archiveSession, modal, showSuccess, showError, showWarning]
+    [confirmArchive]
   );
 
   const getGatewaySource = useCallback(
@@ -920,12 +928,10 @@ export const BranchSessionSections: React.FC<BranchSessionSectionsProps> = ({
     );
   };
 
-  // Section headers use the session panel's uppercase label ("Queued Tasks").
+  // Section headers match the session panel's queue label ("Queued tasks").
   const sectionLabelStyle: React.CSSProperties = {
     fontSize: token.fontSizeSM,
     fontWeight: 500,
-    letterSpacing: '0.5px',
-    textTransform: 'uppercase',
   };
   const renderSectionLabel = (label: string) => (
     <Typography.Text type="secondary" style={sectionLabelStyle}>
@@ -1391,7 +1397,7 @@ export const BranchSessionSections: React.FC<BranchSessionSectionsProps> = ({
                 e.stopPropagation();
                 onCreateSession(branch.branch_id);
               }}
-              title={isCreating ? 'Branch is being created...' : undefined}
+              title={isCreating ? 'Agor is setting up this branch…' : undefined}
               style={
                 isMobileViewport
                   ? { minWidth: MOBILE_TOUCH_TARGET, minHeight: MOBILE_TOUCH_TARGET }
@@ -1557,7 +1563,7 @@ export const BranchSessionSections: React.FC<BranchSessionSectionsProps> = ({
             open={forkSpawnModal.open}
             action={forkSpawnModal.action}
             session={forkSpawnModal.session}
-            currentUser={currentUserId ? userById.get(currentUserId) : undefined}
+            currentUser={getSignedInUserRow(userById, currentUserId)}
             onConfirm={handleForkSpawnConfirm}
             onCancel={closeForkSpawnModal}
             afterClose={unmountForkSpawnModal}
@@ -1570,9 +1576,7 @@ export const BranchSessionSections: React.FC<BranchSessionSectionsProps> = ({
   }
 
   return (
-    // Card mode disables antd motion: 30 cards animating their collapse/tree
-    // mounts multiplies board-mount commits (#1768). Panel mode keeps motion.
-    <ConfigProvider theme={isPanel ? undefined : NO_MOTION_THEME}>
+    <ConfigProvider theme={noMotionTheme}>
       {sessionSearchBar}
       {activeSessions.length === 0 ? (
         <div
@@ -1585,32 +1589,8 @@ export const BranchSessionSections: React.FC<BranchSessionSectionsProps> = ({
             marginTop: 8,
           }}
         >
-          {isCreating ? (
-            <Typography.Text type="secondary">Creating branch on filesystem...</Typography.Text>
-          ) : isFailed ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, textAlign: 'center' }}>
-              <Typography.Text type="danger" strong>
-                Branch creation failed
-              </Typography.Text>
-              {branch.error_message && (
-                <Tooltip title={branch.error_message} placement="bottom">
-                  <Typography.Text
-                    type="secondary"
-                    style={{
-                      fontSize: 12,
-                      maxWidth: 220,
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap',
-                      cursor: 'help',
-                    }}
-                  >
-                    {branch.error_message}
-                  </Typography.Text>
-                </Tooltip>
-              )}
-            </div>
-          ) : onCreateSession ? (
+          {/* Setup state is told once, by the branch's status notice. */}
+          {isCreating || isFailed ? null : onCreateSession ? (
             <Button
               type="primary"
               icon={<PlusOutlined />}
@@ -1723,7 +1703,7 @@ export const BranchSessionSections: React.FC<BranchSessionSectionsProps> = ({
           open={forkSpawnModal.open}
           action={forkSpawnModal.action}
           session={forkSpawnModal.session}
-          currentUser={currentUserId ? userById.get(currentUserId) : undefined}
+          currentUser={getSignedInUserRow(userById, currentUserId)}
           onConfirm={handleForkSpawnConfirm}
           onCancel={closeForkSpawnModal}
           afterClose={unmountForkSpawnModal}

@@ -1,16 +1,29 @@
 import type { AgorClient, Branch, GatewayChannel, MCPServer, User } from '@agor-live/client';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { App as AntdApp } from 'antd';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { GatewayChannelsTable } from './GatewayChannelsTable';
+import { StandaloneSettingsDrillProvider } from './SettingsDrill';
 
 vi.mock('./BranchSelect', () => ({
-  BranchSelect: ({ value, onChange }: { value?: string; onChange?: (value: string) => void }) => (
+  BranchSelect: ({
+    value,
+    onChange,
+  }: {
+    value?: string;
+    onChange?: (value: string, branch?: Branch) => void;
+  }) => (
     <input
       aria-label="branch-select"
       value={value ?? ''}
-      onChange={(event) => onChange?.(event.target.value)}
+      onChange={(event) =>
+        onChange?.(event.target.value, {
+          branch_id: event.target.value,
+          name: 'main',
+          ref: 'main',
+        } as Branch)
+      }
     />
   ),
 }));
@@ -126,17 +139,19 @@ function renderTable(
   return render(
     <MemoryRouter>
       <AntdApp>
-        <GatewayChannelsTable
-          client={client}
-          gatewayChannelById={
-            new Map((options.channels ?? []).map((channel) => [channel.id, channel]))
-          }
-          onUpdate={options.onUpdate as never}
-          branchById={new Map([[branch.branch_id, branch]])}
-          userById={new Map([[user.user_id, user]])}
-          mcpServerById={new Map<string, MCPServer>()}
-          currentUser={user}
-        />
+        <StandaloneSettingsDrillProvider>
+          <GatewayChannelsTable
+            client={client}
+            gatewayChannelById={
+              new Map((options.channels ?? []).map((channel) => [channel.id, channel]))
+            }
+            onUpdate={options.onUpdate as never}
+            branchById={new Map([[branch.branch_id, branch]])}
+            userById={new Map([[user.user_id, user]])}
+            mcpServerById={new Map<string, MCPServer>()}
+            currentUser={user}
+          />
+        </StandaloneSettingsDrillProvider>
       </AntdApp>
     </MemoryRouter>
   );
@@ -198,20 +213,21 @@ async function fillDiscordWizard({
   allowedUserId,
   allowedRoleId,
   files = false,
+  directMessages = false,
   channelHistory = false,
 }: {
   allowedUserId?: string;
   allowedRoleId?: string;
   files?: boolean;
+  directMessages?: boolean;
   channelHistory?: boolean;
 }) {
   clickButton(/Add Channel/);
   selectDiscord();
   await waitForAvailableStep('Access');
-  fireEvent.change(screen.getByPlaceholderText('e.g., Team Slack, Personal Discord'), {
-    target: { value: 'My Discord' },
+  await act(async () => {
+    fireEvent.change(screen.getByLabelText('branch-select'), { target: { value: 'branch-1' } });
   });
-  fireEvent.change(screen.getByLabelText('branch-select'), { target: { value: 'branch-1' } });
   clickButton(/^Continue$/);
   await waitForStep('Create app');
 
@@ -230,12 +246,13 @@ async function fillDiscordWizard({
   clickButton(/^Continue$/);
   await waitForStep('Access');
 
-  expect(screen.getByLabelText('Allowed public text channel IDs')).toBeInTheDocument();
+  expect(screen.getByLabelText('Allowed public channel IDs')).toBeInTheDocument();
   expect(screen.getByLabelText('Application ID')).not.toBeVisible();
-  if (files) fireEvent.click(screen.getByLabelText(/Enable inbound PNG\/JPEG image attachments/));
+  if (directMessages) fireEvent.click(screen.getByLabelText('Direct messages'));
+  if (files) fireEvent.click(screen.getByLabelText(/Enable inbound image and text attachments/));
   if (channelHistory)
     fireEvent.click(screen.getByLabelText(/Let session agents read channel history/));
-  addTag('Allowed public text channel IDs', CHANNEL_ID);
+  addTag('Allowed public channel IDs', CHANNEL_ID);
   if (allowedUserId) addTag('Allowed user IDs', allowedUserId);
   if (allowedRoleId) addTag('Allowed role IDs', allowedRoleId);
   fireEvent.change(screen.getByLabelText('user-select'), { target: { value: 'user-1' } });
@@ -269,6 +286,7 @@ describe('GatewayChannelsTable Discord create wizard', () => {
         allowed_channel_ids: [CHANNEL_ID],
         allowed_user_ids: [USER_ID],
         allowed_role_ids: [],
+        direct_messages_enabled: false,
       },
     });
     expect(channelCreate.mock.calls[0][0].config.bot_token).toBeUndefined();
@@ -288,12 +306,13 @@ describe('GatewayChannelsTable Discord create wizard', () => {
       allowedUserId: USER_ID,
       allowedRoleId: ROLE_ID,
       files: true,
+      directMessages: true,
       channelHistory: true,
     });
     await createDraft(channelCreate);
 
     expect(channelCreate.mock.calls[0][0]).toMatchObject({
-      name: 'My Discord',
+      name: 'main · Discord',
       channel_type: 'discord',
       target_branch_id: 'branch-1',
       agor_user_id: 'user-1',
@@ -317,6 +336,7 @@ describe('GatewayChannelsTable Discord create wizard', () => {
           rate_limit_max_total_delay_ms: 10000,
         },
         files: true,
+        direct_messages_enabled: true,
         agent_tools: { channel_history: true },
       },
     });
@@ -347,12 +367,41 @@ describe('GatewayChannelsTable Discord create wizard', () => {
     );
     expect(channelPatch.mock.calls[1]).toEqual(['channel-discord', { enabled: true }]);
   }, 30_000);
+  it('blocks a second draft create after a lost reply until the form changes', async () => {
+    const { client, channelCreate } = makeClient();
+    channelCreate.mockRejectedValue(new Error('socket has been disconnected'));
+    renderTable(client);
+    await fillDiscordWizard({ allowedUserId: USER_ID });
+    clickButton(/Create secure draft/);
+    expect(
+      await screen.findByText(
+        'The connection to Agor dropped before this was confirmed. Refresh to see if it went through before you try to create the channel again.',
+        undefined,
+        ASYNC
+      )
+    ).toBeInTheDocument();
+    expect(getButton(/Create secure draft/)).toBeDisabled();
+    for (const step of ['Access', 'Create app', 'Channel']) {
+      clickButton(/^Back$/);
+      await waitForStep(step);
+    }
+    fireEvent.click(screen.getByLabelText('Rename gateway'));
+    fireEvent.change(screen.getByLabelText('Channel name'), {
+      target: { value: 'My Discord 2' },
+    });
+    for (const step of ['Create app', 'Access', 'Token & test']) {
+      clickButton(/^Continue$/);
+      await waitForStep(step);
+    }
+    expect(getButton(/Create secure draft/)).toBeEnabled();
+    expect(channelCreate).toHaveBeenCalledTimes(1);
+  }, 30_000);
 });
 
 describe('GatewayChannelsTable Discord edit', () => {
   const storedChannel = {
     id: 'channel-discord',
-    name: 'My Discord',
+    name: 'main · Discord',
     channel_type: 'discord',
     target_branch_id: 'branch-1',
     agor_user_id: 'user-1',
@@ -370,6 +419,7 @@ describe('GatewayChannelsTable Discord edit', () => {
       thread_auto_archive_minutes: 1440,
       align_discord_users: false,
       files: false,
+      direct_messages_enabled: true,
       agent_tools: { channel_history: true },
       outbound_enabled: false,
       default_outbound_target: null,
@@ -384,6 +434,7 @@ describe('GatewayChannelsTable Discord edit', () => {
     fireEvent.click(screen.getByTitle('Edit'));
     const checkbox = await screen.findByLabelText(/Let session agents read channel history/);
     const checked = (checkbox as HTMLInputElement).checked;
+    expect(await screen.findByLabelText('Direct messages')).toHaveAttribute('aria-checked', 'true');
     clickButton(/^Save$/);
     await waitFor(() => expect(onUpdate).toHaveBeenCalledTimes(1), ASYNC);
     return { checked, updates: onUpdate.mock.calls[0]![1] as { config: Record<string, unknown> } };
@@ -393,6 +444,7 @@ describe('GatewayChannelsTable Discord edit', () => {
     const { checked, updates } = await saveEdit(storedChannel);
     expect(checked).toBe(true);
     expect(updates.config.agent_tools).toEqual({ channel_history: true });
+    expect(updates.config.direct_messages_enabled).toBe(true);
   }, 30_000);
 
   it('shows a legacy agent_tools:[] row as off', async () => {
@@ -403,5 +455,73 @@ describe('GatewayChannelsTable Discord edit', () => {
     const { checked, updates } = await saveEdit(legacy);
     expect(checked).toBe(false);
     expect(updates.config.agent_tools).toEqual({ channel_history: false });
+  }, 30_000);
+  it('keeps all public channels and their exclusions through an edit', async () => {
+    const allPublic = {
+      ...storedChannel,
+      config: {
+        ...storedChannel.config,
+        allowed_channel_ids: [],
+        allow_all_public_channels: true,
+        denied_channel_ids: ['723456789012345678'],
+      },
+    } as unknown as GatewayChannel;
+    const onUpdate = vi.fn().mockResolvedValue(undefined);
+    renderTable(makeClient().client, { channels: [allPublic], onUpdate });
+    fireEvent.click(screen.getByTitle('Edit'));
+    const toggle = await screen.findByLabelText('All public channels');
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByLabelText('Excluded channel IDs')).toBeInTheDocument();
+    clickButton(/^Save$/);
+    await waitFor(() => expect(onUpdate).toHaveBeenCalledTimes(1), ASYNC);
+    expect(onUpdate.mock.calls[0]![1].config).toMatchObject({
+      allowed_channel_ids: [],
+      allow_all_public_channels: true,
+      denied_channel_ids: ['723456789012345678'],
+    });
+  }, 30_000);
+
+  it('requires a listed channel again once all public channels is turned off', async () => {
+    const onUpdate = vi.fn().mockResolvedValue(undefined);
+    const allPublic = {
+      ...storedChannel,
+      config: { ...storedChannel.config, allowed_channel_ids: [], allow_all_public_channels: true },
+    } as unknown as GatewayChannel;
+    renderTable(makeClient().client, { channels: [allPublic], onUpdate });
+    fireEvent.click(screen.getByTitle('Edit'));
+    fireEvent.click(await screen.findByLabelText('All public channels'));
+    await waitFor(() => expect(screen.queryByLabelText('Excluded channel IDs')).toBeNull());
+    clickButton(/^Save$/);
+    expect(
+      (
+        await screen.findAllByText(
+          'Add at least one Discord channel ID, or allow all public channels.',
+          undefined,
+          ASYNC
+        )
+      )[0]
+    ).toBeVisible();
+    expect(onUpdate).not.toHaveBeenCalled();
+  }, 30_000);
+
+  it('keeps the edit open and names a non-numeric Discord ID', async () => {
+    const onUpdate = vi.fn().mockResolvedValue(undefined);
+    const invalid = {
+      ...storedChannel,
+      config: { ...storedChannel.config, application_id: 'my-app' },
+    } as unknown as GatewayChannel;
+    renderTable(makeClient().client, { channels: [invalid], onUpdate });
+    fireEvent.click(screen.getByTitle('Edit'));
+    await screen.findByLabelText(/Let session agents read channel history/);
+    clickButton(/^Save$/);
+    expect(
+      await screen.findByText(
+        "Couldn't save the channel. Use the numeric Discord ID for Application ID.",
+        undefined,
+        ASYNC
+      )
+    ).toBeVisible();
+    expect(onUpdate).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: /^Save$/ })).toBeVisible();
   }, 30_000);
 });
