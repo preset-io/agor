@@ -13,7 +13,10 @@ import {
   resolveManagedBranchDeletionPath,
 } from '@agor/git';
 import type { BranchArchivePayload, BranchCleanPayload, ExecutorResult } from '../payload-types.js';
-import { verifyDelegatedWorkspaceStorage } from './branch-workspace-storage.js';
+import {
+  delegatedCheckoutAbsent,
+  verifyDelegatedWorkspaceStorage,
+} from './branch-workspace-storage.js';
 import type { CommandOptions } from './index.js';
 
 type Outcome = 'succeeded' | 'failed' | 'unknown';
@@ -24,6 +27,7 @@ export async function runBranchWorkspaceFiles(
 ): Promise<Outcome> {
   const p = payload.params;
   if (Date.now() >= p.deadlineAt) return 'failed';
+  let checkoutMount: Awaited<ReturnType<typeof verifyDelegatedWorkspaceStorage>> | undefined;
   if (p.delegatedStorage) {
     const storage = p.delegatedStorage;
     // All targets come from the same admitted tenant/branch snapshot. Reject a
@@ -37,7 +41,7 @@ export async function runBranchWorkspaceFiles(
     )
       return 'failed';
     try {
-      await verifyDelegatedWorkspaceStorage(storage);
+      checkoutMount = await verifyDelegatedWorkspaceStorage(storage);
       if (p.filesystemAction === 'cleaned') {
         const gitDir = join(p.cwd, '.git');
         await resolveManagedBranchDeletionPath(gitDir, p.cwd);
@@ -57,6 +61,12 @@ export async function runBranchWorkspaceFiles(
     try {
       await removeBranchWorkspace({ ...p.removal, branchId: p.branchId });
     } catch {
+      if (
+        p.delegatedStorage &&
+        checkoutMount &&
+        (await delegatedCheckoutAbsent(p.delegatedStorage, checkoutMount))
+      )
+        return 'succeeded';
       return 'unknown';
     }
   } else {
@@ -96,32 +106,39 @@ async function run(
       },
     };
   const p = payload.params;
-  const report = async (action: BranchWorkspaceReportAction) => {
-    const response = await fetch(
-      `${payload.daemonUrl.replace(/\/$/, '')}/${BRANCH_CLEANUP_REPORT_SERVICE}`,
-      {
-        method: 'POST',
-        redirect: 'error',
-        signal: AbortSignal.timeout(30_000),
-        headers: {
-          Authorization: `Bearer ${payload.sessionToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          branch_id: p.branchId,
-          operation_id: p.operationId,
-          generation: p.generation,
-          execution_id: p.executionId,
-          action,
-        }),
-      }
-    );
+  const report = async (action: BranchWorkspaceReportAction, retry: boolean): Promise<void> => {
+    let response: Response;
+    try {
+      response = await fetch(
+        `${payload.daemonUrl.replace(/\/$/, '')}/${BRANCH_CLEANUP_REPORT_SERVICE}`,
+        {
+          method: 'POST',
+          redirect: 'error',
+          signal: AbortSignal.timeout(30_000),
+          headers: {
+            Authorization: `Bearer ${payload.sessionToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            branch_id: p.branchId,
+            operation_id: p.operationId,
+            generation: p.generation,
+            execution_id: p.executionId,
+            action,
+          }),
+        }
+      );
+    } catch (error) {
+      if (retry) return report(action, false);
+      throw error;
+    }
+    if (retry && response.status >= 500) return report(action, false);
     if (!response.ok) throw new Error('Workspace report rejected');
     const result = (await response.json()) as { ok?: boolean };
     if (result.ok !== true) throw new Error('Workspace report was not acknowledged');
   };
   try {
-    await report('claim');
+    await report('claim', false);
   } catch {
     return {
       success: false,
@@ -138,7 +155,8 @@ async function run(
     outcome = 'unknown';
   }
   try {
-    await report(outcome);
+    // Retrying the exact terminal acknowledgement never repeats filesystem work.
+    await report(outcome, true);
   } catch {
     return {
       success: false,
