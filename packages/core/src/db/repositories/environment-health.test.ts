@@ -284,7 +284,7 @@ describe('EnvironmentHealthRepository lifecycle fencing', () => {
           ...data,
           environment_instance: {
             ...data.environment_instance,
-            command_attempt: { command_budget_ms: 60_000 },
+            command_attempt: { id: 'pending-attempt', command_budget_ms: 60_000 },
           },
         },
       } as never)
@@ -293,6 +293,22 @@ describe('EnvironmentHealthRepository lifecycle fencing', () => {
     expect(
       await health.peekClaimRefusal(seeded.branch_id, { admitCommandAttempts: true })
     ).toBeNull();
+
+    await update(db, branches)
+      .set({
+        data: {
+          ...data,
+          environment_instance: {
+            ...data.environment_instance,
+            command_attempt: { id: 'finished-attempt', finished_at: new Date().toISOString() },
+          },
+        },
+      } as never)
+      .where(eq(branches.branch_id, seeded.branch_id))
+      .run();
+    expect(
+      await health.peekClaimRefusal(seeded.branch_id, { admitCommandAttempts: true })
+    ).toMatchObject({ outcome: 'held' });
   });
 
   dbTest(

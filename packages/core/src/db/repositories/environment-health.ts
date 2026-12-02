@@ -211,9 +211,12 @@ export class EnvironmentHealthRepository {
   ): Promise<EnvironmentHealthClaimResult | null> {
     const row = await select(this.db, {
       archived: branches.archived,
-      command_attempt: sql<
-        unknown | null
-      >`${jsonExtract(this.db, branches.data, 'environment_instance.command_attempt')}`,
+      command_attempt_id: sql<
+        string | null
+      >`${jsonExtract(this.db, branches.data, 'environment_instance.command_attempt.id')}`,
+      command_attempt_finished_at: sql<
+        string | null
+      >`${jsonExtract(this.db, branches.data, 'environment_instance.command_attempt.finished_at')}`,
       status: sql<
         string | null
       >`${jsonExtract(this.db, branches.data, 'environment_instance.status')}`,
@@ -228,9 +231,15 @@ export class EnvironmentHealthRepository {
       .where(eq(branches.branch_id, branchId))
       .one();
     if (!row) return { outcome: 'unavailable' };
-    // A pending lifecycle command may need expiring, which the caller does
+    // An unfinished lifecycle command may need expiring, which the caller does
     // after loading the branch; never let a claim gate hide it.
-    if (options.admitCommandAttempts && row.command_attempt != null) return null;
+    if (
+      options.admitCommandAttempts &&
+      row.command_attempt_id != null &&
+      row.command_attempt_finished_at == null
+    ) {
+      return null;
+    }
     const now = row.now ? new Date(row.now) : new Date();
     return claimGateRefusal(row, row.status, now, !!options.ignoreCooldown);
   }
