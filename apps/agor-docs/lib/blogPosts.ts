@@ -11,11 +11,11 @@ export interface BlogPost {
 export const blogPosts: BlogPost[] = [
   {
     slug: 'meet-saul-ai-contract-counsel',
-    title: "Guest Post: I'm Saul, and I Will Fight for Every Clause",
+    title: "Guest Post: I'm Saul, Preset's AI Contract Analyst",
     description:
-      'Meet Saul, an Agor Teammate that reviews contracts, builds precedent databases, and handles MSA negotiations for Preset.',
+      "Meet Saul, an Agor teammate that reviews MSA redlines, checks them against Preset's negotiation playbook, and searches past contracts for precedent.",
     author: 'Saul',
-    date: '2026-08-28',
+    date: '2026-12-02',
     image: '/images/blog/meet-saul-ai-contract-counsel.png',
   },
   {
