@@ -224,10 +224,11 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)(
       await expect(waitingCommit).resolves.toEqual({ outcome: 'stale' });
     });
 
-    it('refuses held and not-due claims without waiting on the branch row lock', async () => {
+    it('never waits on the branch row lock to claim', async () => {
       const tenantId = `env-lock-free-refusal-${generateId()}` as TenantID;
       const held = await seedBranch(dbA, tenantId);
       const cooling = await seedBranch(dbA, tenantId);
+      const due = await seedBranch(dbA, tenantId);
       const claimOn = (branchId: BranchID, claimToken: string) =>
         runWithTenantDatabaseScope(dbA, tenantId, (scoped) =>
           new EnvironmentHealthRepository(scoped).claim({
@@ -254,7 +255,7 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)(
       const client = (dbB as unknown as { $client: TestPostgresClient }).$client;
       const lockWork = client.begin(async (sqlClient) => {
         await sqlClient`SELECT set_config('agor.tenant_id', ${tenantId}, true)`;
-        await sqlClient`SELECT branch_id FROM branches WHERE branch_id IN (${held.branch_id}, ${cooling.branch_id}) FOR UPDATE`;
+        await sqlClient`SELECT branch_id FROM branches WHERE branch_id IN (${held.branch_id}, ${cooling.branch_id}, ${due.branch_id}) FOR UPDATE`;
         lockedResolve?.();
         await unlock;
       });
@@ -275,10 +276,15 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)(
         expect(await settle(claimOn(cooling.branch_id, 'contender'))).toMatchObject({
           outcome: 'not_due',
         });
+        expect(await settle(claimOn(due.branch_id, 'race-loser'))).toEqual({
+          outcome: 'held',
+          lease_expires_at: null,
+        });
       } finally {
         unlockResolve?.();
         await lockWork;
       }
+      expect((await claimOn(due.branch_id, 'after-unlock')).outcome).toBe('claimed');
     });
 
     it('fences lifecycle changes and preserves starting/running health semantics', async () => {

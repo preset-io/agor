@@ -3000,6 +3000,7 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
           claimToken,
           environmentGeneration: claimResult.claim.environment_generation,
           observation,
+          forceRecord: internalOptions?.intent !== 'automatic',
         })
       );
       const current = await this.withTenantDatabase(params, loadCurrent);
