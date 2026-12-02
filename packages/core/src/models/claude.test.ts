@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   AVAILABLE_CLAUDE_MODEL_ALIASES,
+  alignContextUsageSnapshot,
   getClaudeAdvisorPairingIssue,
   getClaudeContextWindowLimit,
   hasNativeMillionContext,
@@ -118,5 +119,46 @@ describe('getClaudeAdvisorPairingIssue', () => {
     [undefined, 'claude-fable-5-1'],
   ])('accepts %s with a %s advisor', (model, advisor) => {
     expect(getClaudeAdvisorPairingIssue(model, advisor)).toBeUndefined();
+  });
+});
+
+describe('alignContextUsageSnapshot', () => {
+  const sdkReports1m = { totalTokens: 72_320, maxTokens: 1_000_000, percentage: 7 };
+
+  it('rebases a 1M SDK snapshot onto the selected 200k Claude window', () => {
+    expect(alignContextUsageSnapshot(sdkReports1m, 'claude-opus-4-8')).toEqual({
+      totalTokens: 72_320,
+      maxTokens: 200_000,
+      percentage: 36.16,
+    });
+  });
+
+  it('leaves the snapshot alone when the 1M window was selected', () => {
+    expect(alignContextUsageSnapshot(sdkReports1m, 'claude-opus-4-8[1m]')).toEqual(sdkReports1m);
+  });
+
+  it('leaves the snapshot alone for unknown or non-Claude models', () => {
+    expect(alignContextUsageSnapshot(sdkReports1m, 'gpt-6.2-astra')).toEqual(sdkReports1m);
+    expect(alignContextUsageSnapshot(sdkReports1m, undefined)).toEqual(sdkReports1m);
+  });
+
+  it('leaves a snapshot that already matches the selected 200k window', () => {
+    const snapshot = { totalTokens: 72_320, maxTokens: 200_000, percentage: 36 };
+    expect(alignContextUsageSnapshot(snapshot, 'claude-opus-4-8')).toEqual(snapshot);
+  });
+
+  it('clamps a rebased percentage to the 0-100 range', () => {
+    expect(
+      alignContextUsageSnapshot(
+        { totalTokens: 0, maxTokens: 1_000_000, percentage: 0 },
+        'claude-opus-4-8'
+      )
+    ).toEqual({ totalTokens: 0, maxTokens: 200_000, percentage: 0 });
+    expect(
+      alignContextUsageSnapshot(
+        { totalTokens: 300_000, maxTokens: 1_000_000, percentage: 30 },
+        'claude-opus-4-8'
+      )
+    ).toEqual({ totalTokens: 300_000, maxTokens: 200_000, percentage: 100 });
   });
 });
