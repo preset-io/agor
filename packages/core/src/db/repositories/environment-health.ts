@@ -207,10 +207,13 @@ export class EnvironmentHealthRepository {
    */
   async peekClaimRefusal(
     branchId: BranchID,
-    ignoreCooldown = false
+    options: { ignoreCooldown?: boolean; admitCommandAttempts?: boolean } = {}
   ): Promise<EnvironmentHealthClaimResult | null> {
     const row = await select(this.db, {
       archived: branches.archived,
+      command_attempt: sql<
+        unknown | null
+      >`${jsonExtract(this.db, branches.data, 'environment_instance.command_attempt')}`,
       status: sql<
         string | null
       >`${jsonExtract(this.db, branches.data, 'environment_instance.status')}`,
@@ -225,8 +228,11 @@ export class EnvironmentHealthRepository {
       .where(eq(branches.branch_id, branchId))
       .one();
     if (!row) return { outcome: 'unavailable' };
+    // A pending lifecycle command may need expiring, which the caller does
+    // after loading the branch; never let a claim gate hide it.
+    if (options.admitCommandAttempts && row.command_attempt != null) return null;
     const now = row.now ? new Date(row.now) : new Date();
-    return claimGateRefusal(row, row.status, now, ignoreCooldown);
+    return claimGateRefusal(row, row.status, now, !!options.ignoreCooldown);
   }
 
   async claim(input: {
@@ -238,7 +244,9 @@ export class EnvironmentHealthRepository {
     ignoreCooldown?: boolean;
   }): Promise<EnvironmentHealthClaimResult> {
     this.validateClaimInput(input);
-    const refusal = await this.peekClaimRefusal(input.branchId, !!input.ignoreCooldown);
+    const refusal = await this.peekClaimRefusal(input.branchId, {
+      ignoreCooldown: !!input.ignoreCooldown,
+    });
     if (refusal) return refusal;
     return runDatabaseTransaction(
       this.db,
@@ -399,6 +407,8 @@ export class EnvironmentHealthRepository {
     claimToken: string;
     environmentGeneration: number;
     observation: EnvironmentHealthObservation;
+    /** Explicit probes always record their own observation time. */
+    forceRecord?: boolean;
   }): Promise<EnvironmentHealthCommitResult> {
     return runDatabaseTransaction(
       this.db,
@@ -449,7 +459,8 @@ export class EnvironmentHealthRepository {
           !!previousHealth?.timestamp &&
           now.getTime() - new Date(previousHealth.timestamp).getTime() <
             UNCHANGED_HEALTH_RECORD_INTERVAL_MS;
-        const shouldWrite = shouldRecord && (stateChanged || !recordedRecently);
+        const shouldWrite =
+          shouldRecord && (stateChanged || !recordedRecently || !!input.forceRecord);
         const nextEnvironment: BranchEnvironmentInstance = shouldRecord
           ? {
               ...activeEnvironment,

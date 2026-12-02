@@ -3,7 +3,7 @@ import { eq } from 'drizzle-orm';
 import { describe, expect } from 'vitest';
 import { generateId } from '../../lib/ids';
 import type { Database } from '../client';
-import { deleteFrom } from '../database-wrapper';
+import { deleteFrom, select, update } from '../database-wrapper';
 import { branches } from '../schema';
 import { dbTest } from '../test-helpers';
 import { BranchRepository } from './branches';
@@ -225,6 +225,75 @@ describe('EnvironmentHealthRepository lifecycle fencing', () => {
       ).resolves.toMatchObject({ mutated: true, stateChanged: true });
     }
   );
+
+  dbTest('explicit probes record an unchanged observation time immediately', async ({ db }) => {
+    const branches = new BranchRepository(db);
+    const health = new EnvironmentHealthRepository(db);
+    const seeded = await seedStartingBranch(db, 'running');
+    const recentlyChecked = new Date(Date.now() - 10_000).toISOString();
+    await branches.update(seeded.branch_id, {
+      environment_instance: {
+        status: 'running',
+        last_health_check: { timestamp: recentlyChecked, status: 'healthy', message: 'HTTP 200' },
+      },
+    });
+    const claim = await health.claim({
+      branchId: seeded.branch_id,
+      claimToken: 'explicit-probe',
+      leaseDurationMs: 30_000,
+      identity: { instanceId: 'daemon-a', bootId: 'boot-a' },
+      ignoreCooldown: true,
+    });
+    if (claim.outcome !== 'claimed') throw new Error('Expected claim');
+
+    await expect(
+      health.commit({
+        branchId: seeded.branch_id,
+        claimToken: claim.claim.claim_token,
+        environmentGeneration: claim.claim.environment_generation,
+        observation: { status: 'healthy', message: 'HTTP 200', recordWhileStarting: true },
+        forceRecord: true,
+      })
+    ).resolves.toMatchObject({ mutated: true, stateChanged: false });
+    expect(
+      (await branches.findById(seeded.branch_id))?.environment_instance?.last_health_check
+        ?.timestamp
+    ).not.toBe(recentlyChecked);
+  });
+
+  dbTest('the scan peek never hides a branch with a pending command', async ({ db }) => {
+    const health = new EnvironmentHealthRepository(db);
+    const seeded = await seedStartingBranch(db, 'starting');
+    const owner = await health.claim({
+      branchId: seeded.branch_id,
+      claimToken: 'live-owner',
+      leaseDurationMs: 30_000,
+      identity: { instanceId: 'daemon-a', bootId: 'boot-a' },
+    });
+    expect(owner.outcome).toBe('claimed');
+    expect(await health.peekClaimRefusal(seeded.branch_id)).toMatchObject({ outcome: 'held' });
+
+    const row = await select(db)
+      .from(branches)
+      .where(eq(branches.branch_id, seeded.branch_id))
+      .one();
+    const data = row?.data as { environment_instance?: Record<string, unknown> };
+    await update(db, branches)
+      .set({
+        data: {
+          ...data,
+          environment_instance: {
+            ...data.environment_instance,
+            command_attempt: { command_budget_ms: 60_000 },
+          },
+        },
+      } as never)
+      .where(eq(branches.branch_id, seeded.branch_id))
+      .run();
+    expect(
+      await health.peekClaimRefusal(seeded.branch_id, { admitCommandAttempts: true })
+    ).toBeNull();
+  });
 
   dbTest(
     'persists repeated healthy and unhealthy observation times without state churn',

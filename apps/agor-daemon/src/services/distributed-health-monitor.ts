@@ -380,9 +380,12 @@ export class DistributedHealthMonitor {
     return runWithTenantContext(tenantId, async () => {
       // Every replica scans every active branch, and most of them are owned or
       // cooling down: skip those before loading the full branch. Unavailable
-      // rows (e.g. stopping) still load, so command expiry keeps running.
+      // rows and rows with a pending command still load, so command expiry
+      // keeps running.
       const refusal = await runWithTenantDatabaseScope(this.db, tenantId, (scopedDb) =>
-        new EnvironmentHealthRepository(scopedDb).peekClaimRefusal(branchId)
+        new EnvironmentHealthRepository(scopedDb).peekClaimRefusal(branchId, {
+          admitCommandAttempts: true,
+        })
       );
       if (refusal?.outcome === 'held' || refusal?.outcome === 'not_due') {
         return { claimed: 0, committed: 0, failed: 0 };
