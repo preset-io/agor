@@ -119,6 +119,50 @@ export class EnvironmentHealthDiscoveryRepository {
   }
 }
 
+interface ClaimGateRow {
+  archived: boolean;
+  environment_health_claim_token: string | null;
+  environment_health_claim_expires_at: Date | string | number | null;
+  environment_health_next_observation_at: Date | string | number | null;
+}
+
+/** Why a claim must not be taken now, or null when the branch is claimable. */
+function claimGateRefusal(
+  row: ClaimGateRow,
+  status: string | null | undefined,
+  now: Date,
+  ignoreCooldown: boolean
+): EnvironmentHealthClaimResult | null {
+  if (row.archived || (status !== 'starting' && status !== 'running')) {
+    return { outcome: 'unavailable' };
+  }
+  if (
+    row.environment_health_claim_token &&
+    row.environment_health_claim_expires_at &&
+    new Date(row.environment_health_claim_expires_at).getTime() > now.getTime()
+  ) {
+    return {
+      outcome: 'held',
+      lease_expires_at: new Date(row.environment_health_claim_expires_at).toISOString(),
+    };
+  }
+  // A cleared token means the previous observation completed and set a
+  // fleet-wide cooldown. An expired token means its owner died, so
+  // takeover is admitted after lease expiry regardless of the cooldown.
+  if (
+    !ignoreCooldown &&
+    !row.environment_health_claim_token &&
+    row.environment_health_next_observation_at &&
+    new Date(row.environment_health_next_observation_at).getTime() > now.getTime()
+  ) {
+    return {
+      outcome: 'not_due',
+      next_observation_at: new Date(row.environment_health_next_observation_at).toISOString(),
+    };
+  }
+  return null;
+}
+
 /** Thin, tenant-scoped coordination and fenced-result API. */
 export class EnvironmentHealthRepository {
   constructor(private readonly db: Database) {}
@@ -151,6 +195,37 @@ export class EnvironmentHealthRepository {
     return row.value instanceof Date ? row.value : new Date(row.value);
   }
 
+  /**
+   * Lock-free read of the claim gate. Most scans find a live owner or a
+   * cooldown; answering those without the row lock keeps replicas from queuing
+   * behind each other. A stale read can only defer an observation to the next
+   * scan, never admit one: a branch that looks claimable re-validates under the
+   * lock.
+   */
+  private async refuseClaimWithoutLock(
+    branchId: BranchID,
+    ignoreCooldown: boolean
+  ): Promise<EnvironmentHealthClaimResult | null> {
+    const row = await select(this.db, {
+      archived: branches.archived,
+      status: sql<
+        string | null
+      >`${jsonExtract(this.db, branches.data, 'environment_instance.status')}`,
+      environment_health_claim_token: branches.environment_health_claim_token,
+      environment_health_claim_expires_at: branches.environment_health_claim_expires_at,
+      environment_health_next_observation_at: branches.environment_health_next_observation_at,
+      now: isPostgresDatabase(this.db)
+        ? sql<Date | null>`clock_timestamp()`
+        : sql<Date | null>`NULL`,
+    })
+      .from(branches)
+      .where(eq(branches.branch_id, branchId))
+      .one();
+    if (!row) return { outcome: 'unavailable' };
+    const now = row.now ? new Date(row.now) : new Date();
+    return claimGateRefusal(row, row.status, now, ignoreCooldown);
+  }
+
   async claim(input: {
     branchId: BranchID;
     claimToken: string;
@@ -160,6 +235,8 @@ export class EnvironmentHealthRepository {
     ignoreCooldown?: boolean;
   }): Promise<EnvironmentHealthClaimResult> {
     this.validateClaimInput(input);
+    const refusal = await this.refuseClaimWithoutLock(input.branchId, !!input.ignoreCooldown);
+    if (refusal) return refusal;
     return runDatabaseTransaction(
       this.db,
       async (txDb) => {
@@ -168,37 +245,13 @@ export class EnvironmentHealthRepository {
           .from(branches)
           .where(eq(branches.branch_id, input.branchId))
           .one();
+        if (!row) return { outcome: 'unavailable' };
         const status = (
-          row?.data as { environment_instance?: BranchEnvironmentInstance } | undefined
+          row.data as { environment_instance?: BranchEnvironmentInstance } | undefined
         )?.environment_instance?.status;
-        if (!row || row.archived || (status !== 'starting' && status !== 'running')) {
-          return { outcome: 'unavailable' };
-        }
         const now = await this.mutationNow(txDb, input.branchId);
-        if (
-          row.environment_health_claim_token &&
-          row.environment_health_claim_expires_at &&
-          new Date(row.environment_health_claim_expires_at).getTime() > now.getTime()
-        ) {
-          return {
-            outcome: 'held',
-            lease_expires_at: new Date(row.environment_health_claim_expires_at).toISOString(),
-          };
-        }
-        // A cleared token means the previous observation completed and set a
-        // fleet-wide cooldown. An expired token means its owner died, so
-        // takeover is admitted after lease expiry regardless of the cooldown.
-        if (
-          !input.ignoreCooldown &&
-          !row.environment_health_claim_token &&
-          row.environment_health_next_observation_at &&
-          new Date(row.environment_health_next_observation_at).getTime() > now.getTime()
-        ) {
-          return {
-            outcome: 'not_due',
-            next_observation_at: new Date(row.environment_health_next_observation_at).toISOString(),
-          };
-        }
+        const lockedRefusal = claimGateRefusal(row, status, now, !!input.ignoreCooldown);
+        if (lockedRefusal) return lockedRefusal;
 
         const claimGeneration = row.environment_health_claim_generation + 1;
         const expiresAt = new Date(now.getTime() + input.leaseDurationMs);
