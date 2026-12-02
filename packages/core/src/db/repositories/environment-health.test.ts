@@ -178,6 +178,55 @@ describe('EnvironmentHealthRepository lifecycle fencing', () => {
   );
 
   dbTest(
+    'skips rewriting an unchanged observation recorded within the last minute',
+    async ({ db }) => {
+      const branches = new BranchRepository(db);
+      const health = new EnvironmentHealthRepository(db);
+      const seeded = await seedStartingBranch(db, 'running');
+      const recentlyChecked = new Date(Date.now() - 10_000).toISOString();
+      await branches.update(seeded.branch_id, {
+        environment_instance: {
+          status: 'running',
+          last_health_check: { timestamp: recentlyChecked, status: 'healthy', message: 'HTTP 200' },
+        },
+      });
+      const claim = await health.claim({
+        branchId: seeded.branch_id,
+        claimToken: 'unchanged-recent',
+        leaseDurationMs: 30_000,
+        identity: { instanceId: 'daemon-a', bootId: 'boot-a' },
+      });
+      if (claim.outcome !== 'claimed') throw new Error('Expected claim');
+
+      await expect(
+        health.commit({
+          branchId: seeded.branch_id,
+          claimToken: claim.claim.claim_token,
+          environmentGeneration: claim.claim.environment_generation,
+          observation: { status: 'healthy', message: 'HTTP 200', recordWhileStarting: true },
+        })
+      ).resolves.toEqual({
+        outcome: 'committed',
+        mutated: false,
+        stateChanged: false,
+        environmentStatus: 'running',
+      });
+      expect(
+        (await branches.findById(seeded.branch_id))?.environment_instance?.last_health_check
+      ).toEqual({ timestamp: recentlyChecked, status: 'healthy', message: 'HTTP 200' });
+
+      await expect(
+        health.commit({
+          branchId: seeded.branch_id,
+          claimToken: claim.claim.claim_token,
+          environmentGeneration: claim.claim.environment_generation,
+          observation: { status: 'unhealthy', message: 'HTTP 503', recordWhileStarting: true },
+        })
+      ).resolves.toMatchObject({ mutated: true, stateChanged: true });
+    }
+  );
+
+  dbTest(
     'persists repeated healthy and unhealthy observation times without state churn',
     async ({ db }) => {
       const branches = new BranchRepository(db);

@@ -9,10 +9,13 @@ import {
   lockRowForUpdate,
   runDatabaseTransaction,
   select,
+  tryLockRowForUpdate,
   update,
 } from '../database-wrapper';
 import { branches } from '../schema';
 import { EntityNotFoundError, RepositoryError } from './base';
+
+const UNCHANGED_HEALTH_RECORD_INTERVAL_MS = 60_000;
 
 export interface EnvironmentHealthRoutingRef {
   branch_id: BranchID;
@@ -202,9 +205,9 @@ export class EnvironmentHealthRepository {
    * scan, never admit one: a branch that looks claimable re-validates under the
    * lock.
    */
-  private async refuseClaimWithoutLock(
+  async peekClaimRefusal(
     branchId: BranchID,
-    ignoreCooldown: boolean
+    ignoreCooldown = false
   ): Promise<EnvironmentHealthClaimResult | null> {
     const row = await select(this.db, {
       archived: branches.archived,
@@ -235,12 +238,23 @@ export class EnvironmentHealthRepository {
     ignoreCooldown?: boolean;
   }): Promise<EnvironmentHealthClaimResult> {
     this.validateClaimInput(input);
-    const refusal = await this.refuseClaimWithoutLock(input.branchId, !!input.ignoreCooldown);
+    const refusal = await this.peekClaimRefusal(input.branchId, !!input.ignoreCooldown);
     if (refusal) return refusal;
     return runDatabaseTransaction(
       this.db,
-      async (txDb) => {
-        await lockRowForUpdate(txDb, this.db, branches, eq(branches.branch_id, input.branchId));
+      async (txDb): Promise<EnvironmentHealthClaimResult> => {
+        // Replicas that pass the peek together race for one due branch; the
+        // losers skip it rather than queue behind the winner's transaction.
+        if (
+          !(await tryLockRowForUpdate(
+            txDb,
+            this.db,
+            branches,
+            eq(branches.branch_id, input.branchId)
+          ))
+        ) {
+          return { outcome: 'held', lease_expires_at: null };
+        }
         const row = await select(txDb)
           .from(branches)
           .where(eq(branches.branch_id, input.branchId))
@@ -429,6 +443,13 @@ export class EnvironmentHealthRepository {
           (nextStatus !== status ||
             previousHealth?.status !== input.observation.status ||
             previousHealth?.message !== input.observation.message);
+        // Recording rewrites the whole branch `data` document, so an unchanged
+        // result only refreshes its timestamp once per interval.
+        const recordedRecently =
+          !!previousHealth?.timestamp &&
+          now.getTime() - new Date(previousHealth.timestamp).getTime() <
+            UNCHANGED_HEALTH_RECORD_INTERVAL_MS;
+        const shouldWrite = shouldRecord && (stateChanged || !recordedRecently);
         const nextEnvironment: BranchEnvironmentInstance = shouldRecord
           ? {
               ...activeEnvironment,
@@ -447,7 +468,7 @@ export class EnvironmentHealthRepository {
         // observation, but there are no branch columns to mutate. Do not hand
         // an empty update to Drizzle, whose dialect-independent set mapper
         // rejects it with "No values to set".
-        if (shouldRecord) {
+        if (shouldWrite) {
           await update(txDb, branches)
             .set({
               data: { ...data, environment_instance: nextEnvironment },
@@ -463,7 +484,7 @@ export class EnvironmentHealthRepository {
         }
         return {
           outcome: 'committed',
-          mutated: shouldRecord,
+          mutated: shouldWrite,
           stateChanged,
           environmentStatus: nextStatus,
         };
