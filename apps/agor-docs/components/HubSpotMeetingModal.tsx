@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AGOR_CLOUD_DEMO_URL } from '../lib/links';
 import styles from './HubSpotMeetingModal.module.css';
 
@@ -64,6 +64,19 @@ export function HubSpotMeetingModal({
   onClose,
   title = 'Book a demo',
 }: HubSpotMeetingModalProps) {
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+
+  // Focus moves into the dialog so keyboard and screen-reader users land in
+  // it, and goes back to whatever opened it on close. Keyed on isOpen alone:
+  // callers pass an inline onClose, and re-running on every parent render
+  // would keep pulling focus back to the close button.
+  useEffect(() => {
+    if (!isOpen) return;
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    closeButtonRef.current?.focus();
+    return () => opener?.focus();
+  }, [isOpen]);
+
   // Esc-to-close + lock background scroll while open.
   useEffect(() => {
     if (!isOpen) return;
@@ -83,7 +96,8 @@ export function HubSpotMeetingModal({
   if (!isOpen) return null;
 
   return (
-    <div className={styles.backdrop} onClick={onClose} role="presentation" aria-hidden="true">
+    // No aria-hidden here: it would hide the dialog inside from assistive tech.
+    <div className={styles.backdrop} onClick={onClose} role="presentation">
       <div
         className={`${styles.content} ${styles.contentWide}`}
         onClick={(e) => e.stopPropagation()}
@@ -91,7 +105,13 @@ export function HubSpotMeetingModal({
         aria-modal="true"
         aria-label={title}
       >
-        <button type="button" className={styles.closeButton} onClick={onClose} aria-label="Close">
+        <button
+          ref={closeButtonRef}
+          type="button"
+          className={styles.closeButton}
+          onClick={onClose}
+          aria-label="Close"
+        >
           ✕
         </button>
         <h2 className={styles.title}>{title}</h2>
