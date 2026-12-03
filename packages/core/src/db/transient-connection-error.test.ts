@@ -332,6 +332,20 @@ describe('isTransientDbConnectionError', () => {
     expect(isTransientDbConnectionError('read ECONNRESET fe80::1%eth0:5432')).toBe(false);
   });
 
+  it('retries raw postgres.js transaction begin socket failure', async () => {
+    vi.stubEnv('DATABASE_URL', 'postgresql://db.internal/agor');
+    const error = Object.assign(new Error('read ECONNRESET 172.18.0.3:5432'), {
+      code: 'ECONNRESET',
+      query: 'begin',
+      parameters: [],
+    });
+    const operation = vi.fn().mockRejectedValueOnce(error).mockResolvedValueOnce('committed');
+    await expect(
+      retryOnTransientDbError(operation, { sleep: async () => undefined })
+    ).resolves.toBe('committed');
+    expect(operation).toHaveBeenCalledTimes(2);
+  });
+
   it('stops on a cyclic cause chain', () => {
     const error = new Error('outer') as Error & { cause?: unknown };
     error.cause = error;
