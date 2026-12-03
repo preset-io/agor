@@ -326,6 +326,24 @@ describe('ClaudePromptService background task query lifetime', () => {
       num_turns: 0,
       duration_ms: 108,
     });
+    const init = {
+      type: 'system',
+      subtype: 'init',
+      uuid: 'init',
+      session_id: 'sdk-session',
+    } as unknown as SDKMessage;
+    const status = (value: 'requesting' | null): SDKMessage => ({
+      type: 'system',
+      subtype: 'status',
+      status: value,
+      uuid: `status-${value}`,
+      session_id: 'sdk-session',
+    });
+    // Housekeeping the CLI may emit between the held result and our turn.
+    const housekeeping: Array<[string, SDKMessage[]]> = [
+      ['nothing', []],
+      ['init and status', [init, status(null)]],
+    ];
     const assistant = {
       type: 'assistant',
       message: { role: 'assistant', content: [{ type: 'text', text: 'PONG' }] },
@@ -372,6 +390,20 @@ describe('ClaudePromptService background task query lifetime', () => {
       expect(query.releaseInput).toHaveBeenCalledOnce();
     });
 
+    it('keeps the hold across init and settles on the real result in the live order', async () => {
+      const { events } = await run([
+        notice('shell-1'),
+        init,
+        zeroTurn('orphan-1'),
+        init,
+        status('requesting'),
+        assistant,
+        sdkResult('real-result'),
+      ]);
+      expect(resultIds(events)).toEqual(['real-result']);
+      expect(JSON.stringify(events)).not.toContain(SAFE_ZERO_TURN_PROVIDER_RESULT_MESSAGE);
+    });
+
     it('does not skip an error result after a notice', async () => {
       const { events } = await silenced(() =>
         run([
@@ -384,44 +416,53 @@ describe('ClaudePromptService background task query lifetime', () => {
       expect(events.find((event) => event.type === 'result')?.failure).toBeDefined();
     });
 
-    it('settles a held zero-turn result as the zero-turn failure when the stream closes', async () => {
-      const { events, query } = await silenced(() => run([notice('shell-1'), zeroTurn('empty')]));
-      expect(resultIds(events)).toEqual(['empty']);
-      expect(JSON.stringify(events)).toContain(SAFE_ZERO_TURN_PROVIDER_RESULT_MESSAGE);
-      expect(query.releaseInput).toHaveBeenCalled();
-    });
-
-    it('settles a held zero-turn result as the zero-turn failure when the stream stalls', async () => {
-      vi.useFakeTimers();
-      try {
-        const query = fakeQuery((transportClosed) =>
-          (async function* () {
-            yield notice('shell-1');
-            yield zeroTurn('empty');
-            // The CLI never starts the prompt's turn.
-            await transportClosed;
-          })()
+    it.each(housekeeping)(
+      'settles a held zero-turn result as the zero-turn failure when the stream closes after %s',
+      async (_label, between) => {
+        const { events, query } = await silenced(() =>
+          run([notice('shell-1'), zeroTurn('empty'), ...between])
         );
-        vi.mocked(setupQuery).mockResolvedValue({
-          query: query as never,
-          resolvedModel: 'claude-sonnet-4-6',
-          getStderrMetadata: () => ({ hasStderr: false, byteLength: 0 }),
-        });
-        const events: Array<{ type: string; raw_sdk_message?: { uuid?: string } }> = [];
-        const drained = silenced(async () => {
-          for await (const event of service().promptSessionStreaming(sessionId, 'prompt'))
-            events.push(event);
-        });
-        await vi.advanceTimersByTimeAsync(ClaudePromptService.POST_RESULT_CONTINUATION_GRACE_MS);
-        await vi.advanceTimersByTimeAsync(ClaudePromptService.QUERY_CLOSE_TIMEOUT_MS);
-        await drained;
         expect(resultIds(events)).toEqual(['empty']);
         expect(JSON.stringify(events)).toContain(SAFE_ZERO_TURN_PROVIDER_RESULT_MESSAGE);
         expect(query.releaseInput).toHaveBeenCalled();
-      } finally {
-        vi.useRealTimers();
       }
-    });
+    );
+
+    it.each(housekeeping)(
+      'settles a held zero-turn result as the zero-turn failure when the stream stalls after %s',
+      async (_label, between) => {
+        vi.useFakeTimers();
+        try {
+          const query = fakeQuery((transportClosed) =>
+            (async function* () {
+              yield notice('shell-1');
+              yield zeroTurn('empty');
+              yield* between;
+              // The CLI never starts the prompt's turn.
+              await transportClosed;
+            })()
+          );
+          vi.mocked(setupQuery).mockResolvedValue({
+            query: query as never,
+            resolvedModel: 'claude-sonnet-4-6',
+            getStderrMetadata: () => ({ hasStderr: false, byteLength: 0 }),
+          });
+          const events: Array<{ type: string; raw_sdk_message?: { uuid?: string } }> = [];
+          const drained = silenced(async () => {
+            for await (const event of service().promptSessionStreaming(sessionId, 'prompt'))
+              events.push(event);
+          });
+          await vi.advanceTimersByTimeAsync(ClaudePromptService.POST_RESULT_CONTINUATION_GRACE_MS);
+          await vi.advanceTimersByTimeAsync(ClaudePromptService.QUERY_CLOSE_TIMEOUT_MS);
+          await drained;
+          expect(resultIds(events)).toEqual(['empty']);
+          expect(JSON.stringify(events)).toContain(SAFE_ZERO_TURN_PROVIDER_RESULT_MESSAGE);
+          expect(query.releaseInput).toHaveBeenCalled();
+        } finally {
+          vi.useRealTimers();
+        }
+      }
+    );
 
     it('does not skip a zero-turn result without a system task notification', async () => {
       const { events } = await silenced(() =>

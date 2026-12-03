@@ -480,10 +480,19 @@ If you continue to see authentication errors, please contact your Agor administr
         // transcript-only notice BEFORE starting our prompt's turn. Nothing of
         // ours can have started a task before the first assistant message, so
         // such a notification there is an orphan notice. Hold each following
-        // zero-turn result; any other message drops the hold, and a stream that
-        // goes quiet or closes settles on the held result as the zero-turn
-        // failure (see above).
-        heldZeroTurnResult = undefined;
+        // zero-turn result until our turn visibly starts (model output, an API
+        // request/retry, compaction) or another result arrives; housekeeping
+        // like `init` keeps the hold. A stream that goes quiet or closes while
+        // held settles on the held result as the zero-turn failure (see above).
+        if (
+          msg.type === 'assistant' ||
+          msg.type === 'stream_event' ||
+          msg.type === 'result' ||
+          (msg.type === 'system' &&
+            (msg.subtype === 'api_retry' || (msg.subtype === 'status' && msg.status !== null)))
+        ) {
+          heldZeroTurnResult = undefined;
+        }
         if (processor.getState().assistantMessageCount === 0) {
           if (
             msg.type === 'system' &&
