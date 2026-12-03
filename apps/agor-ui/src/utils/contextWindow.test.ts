@@ -91,4 +91,25 @@ describe('selectLatestContextWindow', () => {
     expect(selectLatestContextWindow(undefined, [loaded], 'claude-code')).toBeNull();
     expect(selectLatestContextWindow(projection, [loaded], undefined)).toBeNull();
   });
+
+  it('rebases a 1M SDK snapshot when the selected Claude model is 200k', () => {
+    const opus200k = {
+      ...projection,
+      model: 'claude-opus-4-8',
+      computed_context_window: 72_320,
+      normalized_sdk_response: {
+        ...projection.normalized_sdk_response,
+        contextWindowLimit: 1_000_000,
+        contextUsageSnapshot: { totalTokens: 72_320, maxTokens: 1_000_000, percentage: 7 },
+      },
+    };
+    const selected = selectLatestContextWindow(opus200k, [], 'claude-code');
+    expect(selected?.used).toBe(72_320);
+    expect(selected?.limit).toBe(200_000);
+    expect(selected?.taskMetadata.normalized_sdk_response?.contextUsageSnapshot).toEqual({
+      totalTokens: 72_320,
+      maxTokens: 200_000,
+      percentage: 36.16,
+    });
+  });
 });
