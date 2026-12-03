@@ -113,12 +113,16 @@ describe('isTransientDbConnectionError', () => {
   });
 
   it.each([
-    ['resolved IPv4', 'connect ECONNREFUSED 172.18.0.3:5432', 'postgresql://db.internal:5432/agor'],
-    ['resolved IPv6', 'write EPIPE [2001:db8::3]:6432', 'postgresql://db.internal:6432/agor'],
     [
-      'resolved default port',
+      'configured IPv4',
+      'connect ECONNREFUSED 172.18.0.3:5432',
+      'postgresql://172.18.0.3:5432/agor',
+    ],
+    ['configured IPv6', 'write EPIPE [2001:db8::3]:6432', 'postgresql://[2001:db8::3]:6432/agor'],
+    [
+      'configured default port',
       new Error('read ECONNRESET 192.0.2.8:5432'),
-      'postgresql://db.internal/agor',
+      'postgresql://192.0.2.8/agor',
     ],
     ['punctuation period', 'connect ETIMEDOUT db.internal:5432.', 'postgresql://db.internal/agor'],
     [
@@ -144,8 +148,17 @@ describe('isTransientDbConnectionError', () => {
   });
 
   it('retries numeric peers with normalized endpoint tokens', () => {
-    vi.stubEnv('DATABASE_URL', 'postgresql://DB.Internal:6432/agor');
+    vi.stubEnv('DATABASE_URL', 'postgresql://[2001:db8::8]:6432/agor');
     expect(isTransientDbConnectionError('write EPIPE [2001:db8::8]:6432.)')).toBe(true);
+  });
+
+  it('retries a resolved database address with driver context', () => {
+    vi.stubEnv('DATABASE_URL', 'postgresql://db.internal/agor');
+    expect(
+      isTransientDbConnectionError(
+        Object.assign(new Error('read ECONNRESET 172.18.0.3:5432'), { name: 'PostgresError' })
+      )
+    ).toBe(true);
   });
 
   it.each([
@@ -214,6 +227,57 @@ describe('isTransientDbConnectionError', () => {
   ] as const;
   it.each(nonDbCases)('rejects non-DB %s', (_label, error, databaseUrl?: string) => {
     vi.stubEnv('DATABASE_URL', databaseUrl ?? 'postgresql://postgres:5544/agor');
+    expect(isTransientDbConnectionError(error)).toBe(false);
+  });
+
+  it.each([
+    ['::1', '::1:1', '1'],
+    ['::1', '::1:5432', '5432'],
+    ['::ffff:172.18.0.3', '::ffff:172.18.0.3:5432', '5432'],
+    ['2001:db8::3', '2001:db8::3:5432', '5432'],
+    ['2001:db8:1::9', '2001:db8:1::9:6432', '6432'],
+    ['::', ':::5432', '5432'],
+    ['fe80::abcd', 'fe80::abcd:5544', '5544'],
+  ])('IPv6 peer regression %s %s', (host, peer, port) => {
+    vi.stubEnv('DATABASE_URL', `postgresql://[${host}]:${port}/agor`);
+    expect(isTransientDbConnectionError(`connect ECONNREFUSED ${peer}`)).toBe(true);
+  });
+
+  it.each([
+    ['db.internal', "'db.internal:5432'"],
+    ['db.internal', '"db.internal:5432"'],
+    ['172.18.0.3', '(172.18.0.3:5432)'],
+    ['db.internal', 'db.internal:5432:'],
+    ['db.internal', '{db.internal:5432}'],
+    ['db.internal', '`db.internal:5432`'],
+    ['db.internal', '("db.internal:5432"),'],
+    ['::1', '([::1]:5432)'],
+  ])('wrapped peer regression %s %s', (host, peer) => {
+    vi.stubEnv('DATABASE_URL', `postgresql://${host.includes(':') ? `[${host}]` : host}:5432/agor`);
+    expect(isTransientDbConnectionError(`read ECONNRESET ${peer}`)).toBe(true);
+  });
+
+  it.each([
+    new TypeError('fetch failed', { cause: new Error('connect ECONNREFUSED 10.0.0.9:5432') }),
+    'git clone failed: connect ETIMEDOUT 10.0.0.9:5432',
+    'vault: read ECONNRESET 10.0.0.9:5432',
+    'analytics-pg read ECONNRESET 10.20.30.40:5432',
+    'upload write EPIPE 192.0.2.50:5432',
+    new Error('search failed', { cause: new Error('connect ETIMEDOUT 198.51.100.9:5432') }),
+    'cache connect ECONNREFUSED [2001:db8::99]:5432',
+  ])('unknown IP regression %s', (error) => {
+    vi.stubEnv('DATABASE_URL', 'postgresql://db.internal:5432/agor');
+    expect(isTransientDbConnectionError(error)).toBe(false);
+  });
+
+  it.each([
+    ['postgresql://10.0.0.5/agor', 'read ECONNRESET (10.0.0.9:5432)'],
+    ['postgresql://[::1]/agor', 'connect ECONNREFUSED ::1:6432'],
+    ['postgresql://[::1]/agor', 'connect ECONNREFUSED 2001:db8::3:5432'],
+    ['postgresql://db.internal/agor', 'read ECONNRESET 172.18.0.3:5432'],
+    ['postgresql://db.internal/agor', 'read ECONNRESET fe80::1%eth0:5432'],
+  ])('does not widen endpoint ownership %s %s', (url, error) => {
+    vi.stubEnv('DATABASE_URL', url);
     expect(isTransientDbConnectionError(error)).toBe(false);
   });
 
