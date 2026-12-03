@@ -112,6 +112,63 @@ describe('isTransientDbConnectionError', () => {
     expect(isTransientDbConnectionError(error)).toBe(false);
   });
 
+  it.each([
+    ['resolved IPv4', 'connect ECONNREFUSED 172.18.0.3:5432', 'postgresql://db.internal:5432/agor'],
+    ['resolved IPv6', 'write EPIPE [2001:db8::3]:6432', 'postgresql://db.internal:6432/agor'],
+    [
+      'resolved default port',
+      new Error('read ECONNRESET 192.0.2.8:5432'),
+      'postgresql://db.internal/agor',
+    ],
+    ['punctuation period', 'connect ETIMEDOUT db.internal:5432.', 'postgresql://db.internal/agor'],
+    [
+      'punctuation comma',
+      new Error('write EPIPE db.internal:6432,'),
+      'postgresql://db.internal:6432/agor',
+    ],
+    ['punctuation semicolon', 'connect ECONNREFUSED [::1]:5432;', 'postgresql://[::1]/agor'],
+    [
+      'mixed-case hostname',
+      'connect ECONNREFUSED DB.Internal:5432',
+      'postgresql://db.internal/agor',
+    ],
+    [
+      'mixed-case proxy',
+      new Error('write EPIPE Db.INTERNAL:6432'),
+      'postgresql://db.internal:6432/agor',
+    ],
+    ['mixed-case DNS', 'getaddrinfo ENOTFOUND DB.Internal', 'postgresql://db.internal/agor'],
+  ])('retries endpoint class %s', (_label, error, url) => {
+    vi.stubEnv('DATABASE_URL', url);
+    expect(isTransientDbConnectionError(error)).toBe(true);
+  });
+
+  it.each([
+    'connect ECONNREFUSED 10.0.0.5:5432',
+    'write EPIPE [::1]:6432',
+    'connect ETIMEDOUT db.internal:6543',
+    'vault credential fetch ECONNREFUSED vault.internal:5432',
+  ])('requires DB evidence without a Postgres URL: %s', (error) => {
+    vi.stubEnv('DATABASE_URL', 'file:/nonexistent/agor.db');
+    expect(isTransientDbConnectionError(error)).toBe(false);
+  });
+
+  it.each([
+    'connect ETIMEDOUT db.internal.evil:5432.',
+    'connect ECONNREFUSED 172.18.0.3:8200',
+    'vault credential fetch ECONNREFUSED vault.internal:5432',
+    'vault credential fetch ECONNREFUSED vault.internal:8200',
+    'git ECONNRESET',
+    'request https://example.invalid/?target=db.internal:5432 ETIMEDOUT',
+    'http://db.internal:5432 ECONNRESET',
+    'https://db.internal:6543 ETIMEDOUT',
+    'password authentication failed for db.internal:5432',
+    'connect ETIMEDOUT db.internal:6432',
+  ])('keeps endpoint negative control: %s', (error) => {
+    vi.stubEnv('DATABASE_URL', 'postgresql://db.internal:5432/agor');
+    expect(isTransientDbConnectionError(error)).toBe(false);
+  });
+
   const dbCases = [
     ['DNS EAI_AGAIN', new Error('getaddrinfo EAI_AGAIN postgres')],
     [

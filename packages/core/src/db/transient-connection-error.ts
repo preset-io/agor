@@ -1,3 +1,4 @@
+import { isIP } from 'node:net';
 import { getDatabaseUrl } from './client';
 
 /**
@@ -57,13 +58,34 @@ function configuredEndpoint(): URL | undefined {
 }
 
 function matchesDatabaseEndpoint(message: string, endpoint: URL | undefined): boolean {
+  // Executors may receive a bare daemon error without DB configuration. A
+  // well-known port alone cannot distinguish PostgreSQL from another service;
+  // those callers still need driver/query evidence rather than a port fallback.
   if (!endpoint) return false;
   // Do not infer a database connection from an HTTP URL, even on the DB host.
   const socketMessage = message.replace(/https?:\/\/[^\s]+/gi, '');
-  const host = endpoint.hostname;
+  const host = endpoint.hostname.toLowerCase();
   const port = endpoint.port || '5432';
-  const tokens = socketMessage.split(/\s+/);
+  // Error serialization can append sentence/list punctuation. Keep brackets and
+  // colons intact so IPv6 and exact port boundaries remain unambiguous.
+  const tokens = socketMessage
+    .toLowerCase()
+    .split(/\s+/)
+    .map((token) => token.replace(/[.,;!?]+$/, ''));
   if (tokens.includes(`${host}:${port}`)) return true;
+  // Node reports a resolved address rather than the configured DNS name. A
+  // numeric socket peer on the configured DB port is evidence only when the
+  // configured host is a DNS name; never widen an explicit IP configuration.
+  // This synchronous classifier cannot prove DNS membership: no DNS lookup or
+  // shared address cache is introduced on the error/retry path.
+  if (
+    !isIP(host.replace(/^\[|\]$/g, '')) &&
+    tokens.some((token) => {
+      const peer = /^(\[[^\]]+\]|[^:]+):(\d+)$/.exec(token);
+      return peer?.[2] === port && isIP(peer[1].replace(/^\[|\]$/g, '')) !== 0;
+    })
+  )
+    return true;
   // Node DNS failures have no port. Require the DNS operation and exact host.
   return (
     /\bgetaddrinfo\s+(?:EAI_AGAIN|ENOTFOUND)\s+/i.test(socketMessage) &&
