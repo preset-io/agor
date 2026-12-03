@@ -112,7 +112,7 @@ describe('isTransientDbConnectionError', () => {
     expect(isTransientDbConnectionError(error)).toBe(false);
   });
 
-  it.each([
+  const dbCases = [
     ['DNS EAI_AGAIN', new Error('getaddrinfo EAI_AGAIN postgres')],
     [
       'DNS ENOTFOUND',
@@ -132,12 +132,13 @@ describe('isTransientDbConnectionError', () => {
       'prefixed query nested',
       'RepositoryError: Error: Failed query: select 1\nparams: \ncause: write EPIPE',
     ],
-  ])('regression retries %s with database evidence', (_label, error) => {
+  ] as const;
+  it.each(dbCases)('retries DB %s', (_label, error) => {
     vi.stubEnv('DATABASE_URL', 'postgresql://postgres:5544/agor');
     expect(isTransientDbConnectionError(error)).toBe(true);
   });
 
-  it.each([
+  const nonDbCases = [
     ['HTTPS DB port', 'https://api.example.invalid:5432 ETIMEDOUT'],
     ['HTTP proxy port', new Error('request http://upload.example.invalid:6432 ECONNRESET')],
     ['HTTPS configured host', 'https://postgres:5432 ETIMEDOUT', 'postgresql://postgres:5432/agor'],
@@ -148,7 +149,8 @@ describe('isTransientDbConnectionError', () => {
     ['DNS host suffix', 'getaddrinfo ENOTFOUND postgres.evil.invalid'],
     ['wrong socket port', 'connect ETIMEDOUT postgres:5432'],
     ['unconfigured DB port', 'connect ECONNREFUSED other.internal:5432'],
-  ])('regression rejects %s without database evidence', (_label, error, databaseUrl?: string) => {
+  ] as const;
+  it.each(nonDbCases)('rejects non-DB %s', (_label, error, databaseUrl?: string) => {
     vi.stubEnv('DATABASE_URL', databaseUrl ?? 'postgresql://postgres:5544/agor');
     expect(isTransientDbConnectionError(error)).toBe(false);
   });
