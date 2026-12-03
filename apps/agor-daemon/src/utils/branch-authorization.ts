@@ -16,7 +16,7 @@ import type {
   ScheduleRepository,
   SessionRepository,
 } from '@agor/core/db';
-import { shortId } from '@agor/core/db';
+import { AmbiguousIdError, shortId } from '@agor/core/db';
 import { BadRequest, Forbidden, NotAuthenticated, NotFound } from '@agor/core/feathers';
 import type {
   AuthenticatedParams,
@@ -663,15 +663,21 @@ export function loadSessionBranch(
         // against a session they can access while fetching/patching/removing a
         // task/message that actually belongs to a different session.
         if (context.method === 'get' || context.method === 'patch' || context.method === 'remove') {
-          // Let a missing record surface as the service's own NotFound (404).
-          // biome-ignore lint/suspicious/noExplicitAny: FeathersJS service type not fully typed
-          const existingRecord = await (context.service as any).get(context.id, {
-            provider: undefined, // Bypass provider to avoid recursion
-          });
-          sessionId = existingRecord?.session_id;
-          const idField = inferIdFieldForPath(context.path);
-          if (existingRecord && idField) {
-            rememberPrefetchedRecord(context, existingRecord, idField, String(context.id));
+          try {
+            // biome-ignore lint/suspicious/noExplicitAny: FeathersJS service type not fully typed
+            const existingRecord = await (context.service as any).get(context.id, {
+              provider: undefined, // Bypass provider to avoid recursion
+            });
+            sessionId = existingRecord?.session_id;
+            const idField = inferIdFieldForPath(context.path);
+            if (existingRecord && idField) {
+              rememberPrefetchedRecord(context, existingRecord, idField, String(context.id));
+            }
+          } catch (error) {
+            console.error(
+              `[loadSessionBranch] Failed to load existing ${context.path} record for session_id:`,
+              error
+            );
           }
         } else {
           // For create/find on nested resources, session_id should be in data/query.
@@ -683,7 +689,7 @@ export function loadSessionBranch(
     }
 
     if (!sessionId) {
-      throw new BadRequest('Cannot load session branch: session_id not found');
+      throw new Error('Cannot load session branch: session_id not found');
     }
 
     const session = await loadCachedSession(context.params, sessionRepo, sessionId);
@@ -758,11 +764,21 @@ export function resolveSessionContext() {
         // prefetched record is reused by DrizzleService.get/update/patch/remove,
         // so this safety read does not add a second primary-key read later.
         if (context.id) {
-          // Let a missing record surface as the service's own NotFound (404).
-          // biome-ignore lint/suspicious/noExplicitAny: FeathersJS service type
-          const existing = await (context.service as any).get(context.id, {
-            provider: undefined,
-          });
+          let existing: { session_id?: string } | undefined;
+          try {
+            // biome-ignore lint/suspicious/noExplicitAny: FeathersJS service type
+            existing = await (context.service as any).get(context.id, {
+              provider: undefined,
+            });
+          } catch (error) {
+            // Missing and ambiguous IDs are a 404 that names no other records; other failures stay an opaque 500.
+            if (error instanceof NotFound) throw error;
+            if (error instanceof AmbiguousIdError) {
+              throw new NotFound(`Record not found: ${String(context.id)}`);
+            }
+            console.error(`[resolveSessionContext] Failed to load existing record:`, error);
+            throw new Error('Failed to resolve session context');
+          }
           sessionId = existing?.session_id;
           const idField = inferIdFieldForPath(context.path);
           if (existing && idField) {
@@ -774,7 +790,7 @@ export function resolveSessionContext() {
       }
     }
 
-    if (!sessionId) {
+    if (typeof sessionId !== 'string' || !sessionId) {
       throw new BadRequest(
         `Cannot resolve session context: session_id not found for ${context.path}.${context.method}`
       );

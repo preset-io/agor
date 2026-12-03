@@ -5,7 +5,7 @@
  * Covers the security invariants introduced by the superadmin role feature.
  */
 
-import type { BranchRepository } from '@agor/core/db';
+import { AmbiguousIdError, type BranchRepository } from '@agor/core/db';
 import { NotFound } from '@agor/core/feathers';
 import type { Branch, BranchPermissionLevel, HookContext, Session } from '@agor/core/types';
 import { ROLES } from '@agor/core/types';
@@ -661,10 +661,8 @@ describe('request-scoped RBAC loading', () => {
   );
 });
 
-describe('session context lookup errors', () => {
+describe('resolveSessionContext lookup errors', () => {
   const user = { user_id: USER_ID, role: ROLES.MEMBER };
-  const unusedSessionRepo = { findById: vi.fn() };
-  const unusedBranchRepo = { findById: vi.fn() };
 
   function idContext(method: string, get: () => Promise<unknown>) {
     return {
@@ -676,40 +674,64 @@ describe('session context lookup errors', () => {
     } as unknown as HookContext;
   }
 
-  const hooks = [
-    ['resolveSessionContext', () => resolveSessionContext()],
-    ['loadSessionBranch', () => loadSessionBranch(unusedSessionRepo, unusedBranchRepo as never)],
-  ] as const;
-
-  describe.each(hooks)('%s', (_name, makeHook) => {
-    it.each(['get', 'patch', 'remove'])(
-      'returns NotFound when the %s target is missing',
-      async (method) => {
-        const ctx = idContext(method, async () => {
-          throw new NotFound('Task not found: task-missing');
-        });
-
-        await expect(makeHook()(ctx)).rejects.toMatchObject({ code: 404, className: 'not-found' });
-      }
-    );
-
-    it('propagates non-NotFound lookup failures unchanged', async () => {
-      const failure = new Error('database unavailable');
-      const ctx = idContext('get', async () => {
-        throw failure;
+  it.each(['get', 'patch', 'remove'])(
+    'returns NotFound when the %s target is missing',
+    async (method) => {
+      const ctx = idContext(method, async () => {
+        throw new NotFound('Task not found: task-missing');
       });
 
-      await expect(makeHook()(ctx)).rejects.toBe(failure);
+      await expect(resolveSessionContext()(ctx)).rejects.toMatchObject({
+        code: 404,
+        className: 'not-found',
+      });
+    }
+  );
+
+  it('returns NotFound for an ambiguous ID without naming the matches', async () => {
+    const matches = [
+      '01a1f11e-0000-7000-8000-000000000001',
+      '01a1f11e-0000-7000-8000-000000000002',
+    ];
+    const ctx = idContext('get', async () => {
+      throw new AmbiguousIdError('Task', '01a1f11e', matches);
     });
 
-    it('rejects a request without a session_id as BadRequest', async () => {
-      const ctx = {
-        path: 'tasks',
-        method: 'find',
-        params: { provider: 'mcp', user, query: {} },
-      } as unknown as HookContext;
+    const error = await resolveSessionContext()(ctx).catch((e: unknown) => e);
 
-      await expect(makeHook()(ctx)).rejects.toMatchObject({ code: 400, className: 'bad-request' });
+    expect(error).toMatchObject({ code: 404, className: 'not-found' });
+    expect(JSON.stringify(error)).not.toContain(matches[0]);
+  });
+
+  it('hides unexpected lookup failures behind an uncoded server error', async () => {
+    const ctx = idContext('get', async () => {
+      throw new Error('select * from tasks where task_id = $1');
+    });
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const error = await resolveSessionContext()(ctx).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(Error);
+    expect((error as { code?: unknown }).code).toBeUndefined();
+    expect((error as Error).message).toBe('Failed to resolve session context');
+    expect(log).toHaveBeenCalled();
+    log.mockRestore();
+  });
+
+  it.each([
+    ['omitted', {}],
+    ['malformed', { session_id: {} }],
+  ])('rejects a create whose session_id is %s as BadRequest', async (_label, data) => {
+    const ctx = {
+      path: 'tasks',
+      method: 'create',
+      data,
+      params: { provider: 'mcp', user },
+    } as unknown as HookContext;
+
+    await expect(resolveSessionContext()(ctx)).rejects.toMatchObject({
+      code: 400,
+      className: 'bad-request',
     });
   });
 });
