@@ -63,8 +63,7 @@ export async function tryMarkTaskTerminal(
   errorMessage?: string
 ): Promise<void> {
   try {
-    // Read-then-patch is safe to repeat after a dropped daemon database
-    // connection: the read sees a terminal write that already landed.
+    // Read-then-patch is safe to repeat: the read sees a terminal write that landed.
     await retryOnTransientDbError(async () => {
       const current = (await client.service('tasks').get(taskId)) as Task;
       if (TERMINAL_STATUSES.has(current.status)) {

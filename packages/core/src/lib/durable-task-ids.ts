@@ -28,10 +28,7 @@ export function widgetAutoResumeTaskId(widgetId: MessageID): TaskID {
   return stableTaskId(widgetId, 'widget_auto_resume');
 }
 
-/**
- * One re-admission Task per Task that failed to start on a transient database
- * error, so racing failure handlers converge on a single retry.
- */
+/** One re-admission per Task that failed to start, so racing handlers converge. */
 export function taskStartRetryTaskId(failedTaskId: TaskID): TaskID {
   return stableTaskId(failedTaskId, 'task_start_retry');
 }

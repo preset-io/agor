@@ -115,33 +115,12 @@ compatibility/reconciliation. Direct admission has the same dispatch
 connection timeout/recovery contract: a crash after commit never silently
 requeues or replays a possibly launched prompt.
 
-### Launch on a dropped database connection
-
-A transient connection error (postgres.js `CONNECTION_CLOSED`, `ECONNRESET`,
-SQLSTATE class `08`/`57P0x`; see `isTransientDbConnectionError` in
-`@agor/core/db`) during launch preparation is retried in place with bounded
-backoff: the failed unit rolled back with the dead socket and the pool
-reconnects. The retry stops once launch reached executor spawn
-(`markExecutorSpawnAttempted`). That veto is persisted as
-`metadata.startup_retry_blocked` with the failure transition: a spawned executor
-must not be re-admitted even if its connection claim has not arrived. If a safe,
-pre-spawn launch still fails, the Task is failed as
-before; terminal state stays immutable. The daemon then re-admits the
-same prompt as a new queued Task with the deterministic ID
-`taskStartRetryTaskId(failed)` and `metadata.startup_retry`, at most
-`MAX_TASK_START_RETRIES` times per original prompt
-(`utils/task-start-recovery.ts`). Server-stamped MCP prompts and fenced Teams
-prompts are never replayed. Gateway turn-end delivery posts a failure notice to
-chat threads and skips Tasks the launch path is retrying. The full-error
-classification is saved as `metadata.startup_failure_kind` even when retries
-are exhausted; final notices use it rather than relying on the stored error
-message. A retry notice is claimed on the admitted retry Task through
-`metadata.startup_retry_notice_claimed`, after backoff/admission, so concurrent
-sweeps and replacement daemons share one send attempt per decision. A failed
-claim remains discoverable; an uncertain provider send is not repeated. This
-is not an exactly-once external delivery guarantee. The executor's idempotent daemon
-RPCs (`connectExecutor`, credential resolution, terminal patches) retry the
-same errors.
+A launch that hits a transient database connection error
+(`isTransientDbConnectionError`) is repeated in place, never after it reached
+executor spawn. If it still fails, the failed Task stays terminal and
+`utils/task-start-recovery.ts` re-admits the same prompt as a new Task with a
+deterministic ID, at most `MAX_TASK_START_RETRIES` times. The backoff before
+re-admission is process-local: a daemon exit during it loses the retry.
 
 ## The runtime facts stored on a task
 

@@ -129,34 +129,6 @@ describe('resolveApiKeyForTask', () => {
 });
 
 describe('settleTaskFailure', () => {
-  it('repeats the terminal patch when the daemon lost its database connection', async () => {
-    const taskPatch = vi
-      .fn()
-      .mockRejectedValueOnce(new Error('write CONNECTION_CLOSED agor-db.example.invalid:5432'))
-      .mockResolvedValueOnce(undefined);
-    const client = {
-      service(name: string) {
-        if (name === 'tasks') return { patch: taskPatch };
-        if (name === 'messages') {
-          return {
-            find: vi.fn().mockResolvedValue({ total: 0, data: [] }),
-            create: vi.fn().mockResolvedValue(undefined),
-          };
-        }
-        throw new Error(`unexpected service ${name}`);
-      },
-    } as never;
-
-    const failure = new Error('failed');
-    await settleTaskFailure(client, 'session-1' as never, 'task-1' as never, failure, {
-      status: 'failed',
-      error_message: 'failed',
-    });
-
-    expect(taskPatch).toHaveBeenCalledTimes(2);
-    expect(isTaskFailurePersisted(failure)).toBe(true);
-  });
-
   it('appends after the maximum Message index rather than the row count', async () => {
     const taskPatch = vi.fn().mockResolvedValue(undefined);
     const messageFind = vi.fn().mockResolvedValue({

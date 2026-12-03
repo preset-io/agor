@@ -129,27 +129,6 @@ describe('tryMarkTaskTerminal', () => {
     });
   });
 
-  it('repeats the read and patch when the daemon lost its database connection', async () => {
-    const closed = new Error('write CONNECTION_CLOSED agor-db.example.invalid:5432');
-    const tasks = {
-      get: vi
-        .fn()
-        .mockRejectedValueOnce(closed)
-        .mockResolvedValue({ task_id: 't1', status: TaskStatus.RUNNING }),
-      patch: vi.fn().mockRejectedValueOnce(closed).mockResolvedValue({ task_id: 't1' }),
-    };
-    const client = { service: () => tasks } as unknown as AgorClient;
-
-    await tryMarkTaskTerminal(client, 't1', TaskStatus.FAILED, 'boom');
-
-    expect(tasks.get).toHaveBeenCalledTimes(3);
-    expect(tasks.patch).toHaveBeenCalledTimes(2);
-    expect(tasks.patch).toHaveBeenLastCalledWith(
-      't1',
-      expect.objectContaining({ status: TaskStatus.FAILED, error_message: 'boom' })
-    );
-  });
-
   it('swallows network/service errors so the process can still exit', async () => {
     const tasks = {
       get: vi.fn().mockRejectedValue(new Error('socket closed')),

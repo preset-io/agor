@@ -334,8 +334,9 @@ import { buildTaskLaunchState } from './utils/task-launch-state.js';
 import { normalizeMessageSource, runExistingTask } from './utils/task-runner.js';
 import {
   MAX_TASK_START_RETRIES,
-  planTaskStartRecovery,
-  recoverPendingTaskStart,
+  planTaskStartRetry,
+  type SubmitPrompt,
+  submitTaskStartRetry,
   wasExecutorSpawnAttempted,
 } from './utils/task-start-recovery.js';
 import { isAgenticToolEnabledForTenant } from './utils/tenant-agentic-tool-validation.js';
@@ -1966,44 +1967,43 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
    * entering this post-commit launch path.
    */
   /**
-   * After a launch failure is persisted, re-admit the prompt when the cause
-   * was a transient database connection error (see task-start-recovery.ts).
-   * Final failures are announced to the gateway thread by turn-end delivery;
-   * this path only announces the retry, or the final failure when the
-   * re-admission itself cannot be made.
+   * Re-admit a prompt whose launch lost its database connection (see
+   * task-start-recovery.ts). When it cannot be re-admitted, announce the
+   * failure; gateway turn-end delivery skips Tasks planned for a retry.
    */
-  async function recoverFailedTaskStart(failedTask: Task): Promise<void> {
-    const gateway = () => app.service('gateway') as unknown as GatewayService;
-    const promptService = app.service('/sessions/:id/prompt') as unknown as {
-      create: (data: unknown, params: unknown) => Promise<Task>;
-    };
-    await recoverPendingTaskStart(
-      {
-        loadRetryTask: (taskId) =>
-          inCurrentTenantDatabaseScope(() => new TaskRepository(db).findById(taskId)),
-        submitPrompt: (data, params) =>
-          retryOnTransientDbError(() => promptService.create(data, params)),
-        loadUser: (userId) =>
-          inCurrentTenantDatabaseScope(() => new UsersRepository(db).findById(userId)),
-        notifyRetry: (task, attempt) =>
-          gateway().notifyTaskStartRetry(task, attempt, MAX_TASK_START_RETRIES),
-        notifyFailure: (task) =>
-          retryOnTransientDbError(() =>
-            gateway().flushOutboundBuffer(task.session_id, {
-              taskId: task.task_id,
-              ignoreStartRetry: true,
-            })
-          ),
-        settle: (task, retryAdmitted) =>
-          inCurrentTenantDatabaseScope(async () => {
-            await new TaskRepository(db).update(task.task_id, {
-              metadata: { startup_retry_pending: retryAdmitted, startup_retry_settled: true },
-            });
-          }),
-      },
-      failedTask,
-      getCurrentTenantId()
-    );
+  async function recoverFailedTaskStart(taskId: TaskID, spawnAttempted: boolean): Promise<void> {
+    const tenantId = getCurrentTenantId();
+    if (!tenantId) return;
+    const failed = await retryOnTransientDbError(() =>
+      inCurrentTenantDatabaseScope(() => new TaskRepository(db).findById(taskId))
+    ).catch(() => null);
+    const plan = failed && planTaskStartRetry(failed);
+    if (!failed || !plan) return;
+    try {
+      if (spawnAttempted) throw new Error('Launch reached executor spawn');
+      await new Promise((resolve) => setTimeout(resolve, 2_000 * plan.attempt));
+      const user = await inCurrentTenantDatabaseScope(() =>
+        new UsersRepository(db).findById(failed.created_by)
+      );
+      if (!user) throw new Error('Task actor no longer exists');
+      const promptService = app.service('/sessions/:id/prompt') as unknown as {
+        create: SubmitPrompt;
+      };
+      const retry = await retryOnTransientDbError(() =>
+        submitTaskStartRetry(promptService.create.bind(promptService), user, failed, plan, tenantId)
+      );
+      console.warn(
+        `[task.start_recovery] task=${shortId(taskId)} lost its database connection at launch; re-admitted as ${shortId(retry.task_id)} (retry ${plan.attempt} of ${MAX_TASK_START_RETRIES})`
+      );
+    } catch (error) {
+      console.error(
+        `[task.start_recovery] task=${shortId(taskId)} not re-admitted sqlstate=${getPostgresSqlState(error) ?? 'unknown'}`
+      );
+      const gateway = app.service('gateway') as unknown as GatewayService;
+      await retryOnTransientDbError(() =>
+        gateway.flushOutboundBuffer(failed.session_id, { taskId, ignoreStartRetry: true })
+      ).catch(() => console.warn(`[task.start_recovery] task=${shortId(taskId)} notice failed`));
+    }
   }
 
   async function spawnTaskExecutor(
@@ -2176,7 +2176,7 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
 
         // A dropped database connection during launch preparation rolls back
         // with the dead socket and the pool reconnects, so the launch is
-        // repeated in place. Never after the executor spawn was reached.
+        // repeated in place, never after the executor spawn was reached.
         await retryOnTransientDbError(
           () =>
             sessionsService.executeTask(
@@ -2191,13 +2191,7 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
               },
               params
             ),
-          {
-            shouldRetry: (error) => !wasExecutorSpawnAttempted(error),
-            onRetry: (_error, attempt, delayMs) =>
-              console.warn(
-                `[Daemon] Executor launch for task ${shortId(taskId)} lost its database connection (attempt ${attempt}); retrying in ${delayMs}ms`
-              ),
-          }
+          { shouldRetry: (error) => !wasExecutorSpawnAttempted(error) }
         );
 
         console.log(
@@ -2214,46 +2208,15 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
           `❌ [Daemon] Executor spawn failed for session=${shortId(sessionId)} task=${shortId(taskId)} agent=${session.agentic_tool} unix_username=${session.unix_username ?? 'null'}: ${errorMessage}`,
           error
         );
-        // The failure write meets the same flaky connection. Without it the
-        // Task stays dispatching and new gateway prompts queue behind it.
+        // Without this write the Task stays dispatching and new gateway
+        // prompts queue silently behind it, so it retries the same errors.
         const completedAt = new Date().toISOString();
-        const failedStart: Task = {
-          ...updatedTask,
-          status: TaskStatus.FAILED,
-          completed_at: completedAt,
-          error_message: errorMessage,
-          metadata: {
-            ...updatedTask.metadata,
-            ...(wasExecutorSpawnAttempted(error)
-              ? { startup_retry_blocked: 'executor_spawn_attempted' as const }
-              : {}),
-          },
-        };
-        // Decide once using the full error (SQLSTATE/cause included), and save
-        // both the spawn veto and retry intent in the terminal write. No read
-        // after that write or process-local timer owns the recovery plan.
-        const recoveryPlan = planTaskStartRecovery(failedStart, error);
-        const willRetry = recoveryPlan?.kind === 'retry';
-        if (recoveryPlan) {
-          failedStart.metadata = {
-            ...failedStart.metadata,
-            startup_failure_kind: 'transient_database_connection',
-          };
-        }
-        const failedTask = await retryOnTransientDbError(() =>
+        await retryOnTransientDbError(() =>
           patchUnlessRemoved(
             app,
             'tasks',
             taskId,
-            {
-              status: TaskStatus.FAILED,
-              completed_at: completedAt,
-              error_message: errorMessage,
-              metadata: {
-                ...failedStart.metadata,
-                startup_retry_pending: willRetry,
-              },
-            },
+            { status: TaskStatus.FAILED, completed_at: completedAt, error_message: errorMessage },
             'Task',
             failureParams
           )
@@ -2270,24 +2233,18 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
           // count, so it lands the system error at the true tail whether
           // the user-message row exists or not (no gap, no collision).
           const errorContent = `⚠️ The agent failed to start.\n\n${errorMessage}`;
-          // One stable ID: a retry after a lost commit acknowledgement fails
-          // on the duplicate key instead of writing the notice twice.
-          const failureMessageId = generateId() as MessageID;
           // Deferred work carries tenant identity only; open the DB unit here.
-          await retryOnTransientDbError(() =>
-            inCurrentTenantDatabaseScope(() =>
-              appendSystemMessage({
-                app,
-                db,
-                sessionId,
-                taskId,
-                content: errorContent,
-                role: MessageRole.ASSISTANT,
-                metadata: { is_meta: true },
-                messageId: failureMessageId,
-                params: failureParams,
-              })
-            )
+          await inCurrentTenantDatabaseScope(() =>
+            appendSystemMessage({
+              app,
+              db,
+              sessionId,
+              taskId,
+              content: errorContent,
+              role: MessageRole.ASSISTANT,
+              metadata: { is_meta: true },
+              params: failureParams,
+            })
           );
         } catch (sysErr) {
           console.warn(
@@ -2306,16 +2263,7 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
           console.warn('[Daemon] Failed to emit tasks:failed event:', emitErr);
         }
 
-        if (failedTask) {
-          await recoverFailedTaskStart({
-            ...failedStart,
-            metadata: { ...failedStart.metadata, startup_retry_pending: willRetry },
-          }).catch(() => {
-            console.warn(
-              `[task.start_recovery] task=${shortId(taskId)} deferred to durable recovery`
-            );
-          });
-        }
+        await recoverFailedTaskStart(taskId, wasExecutorSpawnAttempted(error));
       }
     });
 
@@ -3759,15 +3707,7 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
         params,
         label: 'processNextQueuedTask',
       },
-      async (scopedParams) => {
-        // Recover before taking the local turn lock: re-admission uses the
-        // prompt route, which acquires that same lock itself.
-        const taskRepo = bindRepositoryToTenantUnitOfWork(db, new TaskRepository(db));
-        for (const failed of await taskRepo.findPendingStartRetries(sessionId)) {
-          await recoverFailedTaskStart(failed);
-        }
-        await processNextQueuedTaskInTenantScope(sessionId, scopedParams);
-      }
+      async (scopedParams) => processNextQueuedTaskInTenantScope(sessionId, scopedParams)
     );
   }
 

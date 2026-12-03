@@ -897,8 +897,7 @@ export class TasksService extends DrizzleService<Task, Partial<Task>, TaskParams
       params,
       async () => {
         const gateway = this.app.service('gateway') as unknown as GatewayService;
-        // Delivery is claim-fenced, so a repeat after a dropped connection
-        // cannot post twice; giving up would leave the thread silent.
+        // Claim-fenced, so a repeat after a dropped connection cannot post twice.
         await retryOnTransientDbError(() =>
           gateway.flushOutboundBuffer(task.session_id, { taskId: task.task_id })
         );

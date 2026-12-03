@@ -113,8 +113,7 @@ export async function settleTaskFailure(
   await appendTaskFailureMessage(client, sessionId, taskId, failure);
   // A signal can arrive during the message RPCs; it then owns STOPPING→terminal.
   if (shouldSkipTerminal()) return false;
-  // Terminal state is immutable, so repeating the patch after a dropped
-  // daemon database connection cannot overwrite a different outcome.
+  // Terminal state is immutable, so a repeated patch cannot overwrite another outcome.
   await retryOnTransientDbError(() =>
     client.service('tasks').patch(taskId, {
       ...patch,
@@ -440,13 +439,9 @@ export async function resolveApiKeyForTask(
   // This keeps executors independent of direct database access in every substrate.
   // `tool` scopes the per-user lookup to the calling SDK's bucket so a Codex spawn
   // never resolves a key stored under `agentic_tools['claude-code']`, and vice versa.
-  // A read: repeat it when the daemon's database connection dropped mid-call.
+  // A read, so it is repeated when the daemon's database connection dropped.
   const result = (await retryOnTransientDbError(() =>
-    client.service('config/resolve-api-key').create({
-      taskId,
-      keyName,
-      tool,
-    })
+    client.service('config/resolve-api-key').create({ taskId, keyName, tool })
   )) as import('@agor/core/config').KeyResolutionResult;
   if (!result || typeof result !== 'object') {
     throw new InvalidCredentialResolutionResponseError(

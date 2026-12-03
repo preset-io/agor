@@ -154,7 +154,7 @@ export class AgorExecutor {
       // before starting heartbeats or SDK work; a late executor cannot revive a
       // stopped or terminal task.
       // The claim is idempotent for this executor, so a dropped daemon
-      // database connection is retried rather than failing a task that never ran.
+      // database connection is retried instead of failing a task that never ran.
       const client = this.client;
       const connectedTask = await retryOnTransientDbError(() =>
         client.service('tasks').connectExecutor({ task_id: this.config.taskId })

@@ -34,7 +34,6 @@ import {
   isDatabaseUniqueConstraintError,
   isMCPSlackConnectCardEnabled,
   isPostgresDatabase,
-  isTransientDbConnectionError,
   MCPServerRepository,
   type MCPSlackConnectDueCursor,
   MessagesRepository,
@@ -184,11 +183,7 @@ import { gatewayAgenticConfigToInlineConfiguration } from '../utils/agentic-conf
 import { requireActiveAgenticTool } from '../utils/agentic-tool-runtime.js';
 import { hasBranchPermission, sessionPromptDeniedMessage } from '../utils/branch-authorization.js';
 import { isBrowserReachableUrl } from '../utils/browser-reachable-url.js';
-import {
-  gatewayInboundSessionId,
-  gatewayInboundTaskId,
-  taskStartRetryTaskId,
-} from '../utils/durable-task-id.js';
+import { gatewayInboundSessionId, gatewayInboundTaskId } from '../utils/durable-task-id.js';
 import { emitServiceEvent } from '../utils/emit-service-event.js';
 import {
   buildPromptWithAttachments,
@@ -208,7 +203,7 @@ import {
 } from '../utils/gateway-read-failure.js';
 import { isMcpRuntimeRecoveryEnabled } from '../utils/mcp-runtime-hints.js';
 import { issueMCPSlackRecoveryToken } from '../utils/mcp-slack-recovery-token.js';
-import { failedBeforeExecutorConnected, taskStartAttempts } from '../utils/task-start-recovery.js';
+import { planTaskStartRetry } from '../utils/task-start-recovery.js';
 import { prepareTeamsCatchUp, type TeamsCatchUpTrigger } from '../utils/teams-catch-up.js';
 import { listTeamsAnchoredChannels, TEAMS_ANCHOR_TEAMS } from '../utils/teams-channel-anchors.js';
 import { readTeamsChannelMessageFiles } from '../utils/teams-channel-files.js';
@@ -456,10 +451,7 @@ interface RouteMessageResult {
 
 interface FlushOutboundBufferOptions {
   taskId: TaskID;
-  /**
-   * Announce a failure even though the Task qualifies for an automatic start
-   * retry: the launch path calls this when the re-admission itself failed.
-   */
+  /** Announce a failed start the launch path planned to retry but could not. */
   ignoreStartRetry?: boolean;
 }
 
@@ -468,43 +460,6 @@ const GATEWAY_FAILED_TURN_REPLY =
   "I couldn't complete this request because the Agor session stopped with an error. Mention me again to retry.";
 const GATEWAY_STOPPED_TURN_REPLY =
   'This request was stopped before it finished. Mention me again to continue.';
-const GATEWAY_FAILURE_NOTICE_KEY = 'gateway_failure_notice';
-
-/**
- * Reply for a failed or timed-out turn; specific when the agent never started
- * because the database connection dropped, so the user knows nothing ran.
- */
-export function gatewayFailedTurnReply(
-  task: Pick<Task, 'status' | 'executor_connected_at' | 'error_message' | 'metadata'>
-): string {
-  if (
-    !failedBeforeExecutorConnected(task) ||
-    task.metadata?.startup_retry_blocked ||
-    !(
-      task.metadata?.startup_failure_kind === 'transient_database_connection' ||
-      task.metadata?.startup_retry_pending ||
-      isTransientDbConnectionError(task.error_message)
-    )
-  ) {
-    return GATEWAY_FAILED_TURN_REPLY;
-  }
-  const attempts = taskStartAttempts(task);
-  const tries = attempts > 1 ? ` after ${attempts} attempts` : '';
-  return `I couldn't start this request${tries} because Agor lost its database connection before the agent ran. Nothing was changed. The session is still available: mention me again to retry.`;
-}
-
-export function gatewayStartRetryNotice(attempt: number, maxAttempts: number): string {
-  return `Agor lost its database connection while starting this request. Retrying automatically (retry ${attempt} of ${maxAttempts}).`;
-}
-
-/** Chat surfaces where a failed turn is announced by a posted notice. */
-function isChatFailureNoticeChannel(channelType: string | undefined): boolean {
-  return channelType === 'slack' || channelType === 'discord' || channelType === 'teams';
-}
-
-function isFailedTurnStatus(status: Task['status']): boolean {
-  return status === TaskStatus.FAILED || status === TaskStatus.TIMED_OUT;
-}
 
 type GatewayFinalReplyState =
   | { status: 'pending' }
@@ -7910,33 +7865,9 @@ export class GatewayService {
   }
 
   /**
-   * Tell the gateway thread that this Task failed to start and is being
-   * re-admitted, so the user is not left waiting in silence. GitHub and
-   * Shortcut keep their editable acknowledgement until the final reply.
-   */
-  async notifyTaskStartRetry(task: Task, attempt: number, maxAttempts: number): Promise<void> {
-    const mapping = await this.resolveOutboundMapping({
-      purpose: 'flush_outbound_buffer',
-      sessionId: task.session_id,
-      taskId: task.task_id,
-    });
-    if (!mapping) return;
-    const channel = await this.channelRepo.findById(mapping.channel_id);
-    if (!channel?.enabled || !isChatFailureNoticeChannel(channel.channel_type)) return;
-    if (!(await this.taskRepo.claimTaskStartRetryNotice(taskStartRetryTaskId(task.task_id))))
-      return;
-    await this.sendSystemMessage(
-      channel,
-      channel.channel_type === 'slack' ? this.getActiveSlackThreadId(mapping) : mapping.thread_id,
-      gatewayStartRetryNotice(attempt, maxAttempts)
-    );
-  }
-
-  /**
-   * Deliver one task's terminal reply: edit the exact provider acknowledgement
-   * on GitHub/Shortcut, or post a failure notice into a chat thread. Chat
-   * replies themselves stream as assistant messages, so only failures need a
-   * turn-end post there; without it a failed turn ends in silence.
+   * Deliver one task's terminal reply: edit the provider acknowledgement on
+   * GitHub/Shortcut. Chat replies stream as they are written, so chat threads
+   * only get a notice when the turn failed; otherwise a failure is silent.
    */
   async flushOutboundBuffer(sessionId: string, options: FlushOutboundBufferOptions): Promise<void> {
     const mapping = await this.resolveOutboundMapping({
@@ -7948,9 +7879,8 @@ export class GatewayService {
 
     const channel = await this.channelRepo.findById(mapping.channel_id);
     const editsAck = channel?.channel_type === 'github' || channel?.channel_type === 'shortcut';
-    if (!channel?.enabled || (!editsAck && !isChatFailureNoticeChannel(channel.channel_type))) {
-      return;
-    }
+    const chat = ['slack', 'discord', 'teams'].includes(channel?.channel_type ?? '');
+    if (!channel?.enabled || (!editsAck && !chat)) return;
 
     const taskId = options.taskId;
     const terminalTask = await this.taskRepo.findById(taskId);
@@ -7961,15 +7891,12 @@ export class GatewayService {
     ) {
       return;
     }
-    // The launch path owns this outcome: it re-admits the prompt and posts
-    // the retry notice, or calls back here with `ignoreStartRetry`.
-    if (!options.ignoreStartRetry && terminalTask.metadata?.startup_retry_pending) {
-      return;
-    }
-    if (!editsAck) {
-      if (isFailedTurnStatus(terminalTask.status)) {
-        await this.deliverChatFailureNotice(channel, mapping, terminalTask);
-      }
+    // The launch path is re-admitting this prompt; it announces only if it cannot.
+    if (!options.ignoreStartRetry && planTaskStartRetry(terminalTask)) return;
+    const failed =
+      terminalTask.status === TaskStatus.FAILED || terminalTask.status === TaskStatus.TIMED_OUT;
+    if (chat) {
+      if (failed) await this.deliverChatFailureNotice(channel, mapping, terminalTask);
       return;
     }
     const processingCommentId =
@@ -7994,9 +7921,9 @@ export class GatewayService {
     if (!claimMessage) return;
 
     let finalMessage = latestAssistant ? gatewayMessageText(latestAssistant) : undefined;
-    if (isFailedTurnStatus(terminalTask.status)) {
+    if (failed) {
       finalMessage = await this.formatTerminalGatewayReply(
-        gatewayFailedTurnReply(terminalTask),
+        GATEWAY_FAILED_TURN_REPLY,
         sessionId as SessionID
       );
     } else if (terminalTask.status === TaskStatus.STOPPED) {
@@ -8100,10 +8027,9 @@ export class GatewayService {
   }
 
   /**
-   * Post a failed turn's notice into its chat thread once. Turn end is
-   * flushed from more than one hook, so a row-locked marker on the Task's
-   * first transcript row elects one sender across daemons; a Task whose
-   * transcript write itself failed falls back to this process's memory.
+   * Post a failed turn's notice into its chat thread once. Turn end is flushed
+   * from more than one hook, so a row-locked marker on the Task's first
+   * transcript row elects one sender; without a row, this process remembers.
    */
   private async deliverChatFailureNotice(
     channel: GatewayChannel,
@@ -8111,36 +8037,23 @@ export class GatewayService {
     task: Task
   ): Promise<void> {
     if (this.chatFailureNoticeTaskIds.has(task.task_id)) return;
-    const [claimMessage] = await this.messagesRepo.findByTaskId(task.task_id);
-    if (claimMessage) {
-      const claim = await this.messagesRepo.mutateMetadataLocked(
-        claimMessage.message_id,
-        (metadata) =>
-          metadata?.[GATEWAY_FAILURE_NOTICE_KEY]
-            ? null
-            : {
-                ...(metadata ?? {}),
-                [GATEWAY_FAILURE_NOTICE_KEY]: { sent_at: new Date().toISOString() },
-              }
+    const [first] = await this.messagesRepo.findByTaskId(task.task_id);
+    if (first) {
+      const claim = await this.messagesRepo.mutateMetadataLocked(first.message_id, (metadata) =>
+        metadata?.gateway_failure_notice
+          ? null
+          : { ...(metadata ?? {}), gateway_failure_notice: new Date().toISOString() }
       );
       if (!claim.changed) return;
     }
+    if (this.chatFailureNoticeTaskIds.size >= 1000) this.chatFailureNoticeTaskIds.clear();
     this.chatFailureNoticeTaskIds.add(task.task_id);
-    if (this.chatFailureNoticeTaskIds.size > GatewayService.SLACK_STREAMED_MESSAGE_CACHE_MAX) {
-      const oldest = this.chatFailureNoticeTaskIds.values().next().value;
-      if (oldest) this.chatFailureNoticeTaskIds.delete(oldest);
-    }
-    const text = await this.formatTerminalGatewayReply(
-      gatewayFailedTurnReply(task),
-      task.session_id
-    );
+    const threadId =
+      channel.channel_type === 'slack' ? this.getActiveSlackThreadId(mapping) : mapping.thread_id;
     await this.sendSystemMessage(
       channel,
-      channel.channel_type === 'slack' ? this.getActiveSlackThreadId(mapping) : mapping.thread_id,
-      text
-    );
-    console.log(
-      `[gateway] Posted ${channel.channel_type} failure notice for task ${shortId(task.task_id)}`
+      threadId,
+      await this.formatTerminalGatewayReply(GATEWAY_FAILED_TURN_REPLY, task.session_id)
     );
   }
 
