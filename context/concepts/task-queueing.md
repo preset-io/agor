@@ -132,6 +132,17 @@ etiquette and fairness only. A process-local `SessionTurnLocks` map and
 `queueRetryScheduled` set similarly coalesce work inside one daemon; process
 death or duplicate triggers cannot affect correctness.
 
+Launch failures before executor spawn may persist a bounded start-retry decision
+with the terminal Task. Gateway turn-end delivery reads that decision rather
+than reclassifying the stored error text. Queue discovery also returns routing
+refs for FAILED Tasks with unsettled retry intent, then hydrates them only in
+their originating tenant. A restart or failed read during backoff therefore
+cannot discard the plan. Re-admission uses a deterministic Task ID and the
+original actor's current authority; successful admission settles discovery while
+retaining the gateway suppression decision. Permanent admission failures are
+announced before settlement. Spawn-attempted and provider-fenced prompts are
+never replayed by this recovery path.
+
 Queued rows survive daemon restart. Completion, Stop, callbacks, widgets,
 scheduled initialization, and the recovery worker may all trigger draining;
 duplicate triggers converge at the same durable claim. Callback and widget

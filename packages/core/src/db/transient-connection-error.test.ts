@@ -16,7 +16,16 @@ describe('isTransientDbConnectionError', () => {
   it.each([
     ['postgres.js CONNECTION_CLOSED', connectionClosed()],
     ['postgres.js CONNECTION_ENDED', Object.assign(new Error('x'), { code: 'CONNECTION_ENDED' })],
-    ['node ECONNRESET', Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' })],
+    [
+      'database socket reset',
+      new Error('database query failed', {
+        cause: Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }),
+      }),
+    ],
+    ...['ETIMEDOUT', 'EAI_AGAIN'].map((code) => [
+      code,
+      Object.assign(new Error(`connect ${code} 10.0.0.5:5432`), { code }),
+    ]),
     ['admin shutdown SQLSTATE', Object.assign(new Error('terminating'), { code: '57P01' })],
     ['connection exception class 08', Object.assign(new Error('x'), { code: '08006' })],
     [
@@ -34,6 +43,19 @@ describe('isTransientDbConnectionError', () => {
   });
 
   it.each([
+    [
+      'non-DB fetch refused',
+      new TypeError('fetch failed', {
+        cause: Object.assign(new Error('connect ECONNREFUSED 10.0.0.5:443'), {
+          code: 'ECONNREFUSED',
+        }),
+      }),
+    ],
+    [
+      'unattributed socket reset',
+      Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }),
+    ],
+    ['stored non-DB socket error', 'fetch failed: ECONNREFUSED'],
     ['unique violation', Object.assign(new Error('duplicate key'), { code: '23505' })],
     ['permission error', new Error('Authorization to launch this task is unavailable')],
     ['missing env vars', new Error('Missing required environment variables: FOO')],

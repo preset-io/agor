@@ -6,9 +6,9 @@
  * Terminal Task state is immutable, so recovery re-admits the same prompt as
  * a new queued Task (deterministic ID per failed Task) through the normal
  * prompt route, at most {@link MAX_TASK_START_RETRIES} times per original
- * prompt. The plan is derived only from the persisted Task so every reader
- * (the launch failure path and gateway turn-end delivery) reaches the same
- * decision without coordination.
+ * prompt. The launch path persists its decision with FAILED. Queue recovery
+ * rediscovers unsettled decisions after process loss; gateway delivery reads
+ * that decision rather than classifying a lossy error string.
  */
 import { isTransientDbConnectionError } from '@agor/core/db';
 import type { MessageSource, Task, TaskID, TaskMetadata, User } from '@agor/core/types';
@@ -74,8 +74,13 @@ export function planTaskStartRecovery(
   task: TaskStartRecoveryTask,
   error: unknown = task.error_message
 ): TaskStartRecoveryPlan | null {
-  if (!failedBeforeExecutorConnected(task) || task.metadata?.startup_retry_blocked) return null;
   if (!isTransientDbConnectionError(error)) return null;
+  return planEligibleTaskStartRecovery(task);
+}
+
+/** Reconstruct IDs/backoff without reclassifying the launch error. */
+function planEligibleTaskStartRecovery(task: TaskStartRecoveryTask): TaskStartRecoveryPlan | null {
+  if (!failedBeforeExecutorConnected(task) || task.metadata?.startup_retry_blocked) return null;
   const attempts = taskStartAttempts(task);
   if (
     !task.full_prompt ||
@@ -156,7 +161,10 @@ export async function submitTaskStartRetry(
   tenantId: string
 ): Promise<Task> {
   await (deps.sleep ?? ((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms))))(
-    plan.delayMs
+    Math.max(
+      0,
+      plan.delayMs - (failed.completed_at ? Date.now() - Date.parse(failed.completed_at) : 0)
+    )
   );
   const user = await deps.loadUser(failed.created_by);
   if (!user) throw new Error('Task actor no longer exists');
@@ -176,6 +184,61 @@ export async function submitTaskStartRetry(
       ...(completionCallback ? { _taskCompletionCallback: completionCallback } : {}),
     }
   );
+}
+
+export interface RecoverTaskStartDeps extends SubmitTaskStartRetryDeps {
+  loadRetryTask: (taskId: TaskID) => Promise<Task | null>;
+  notifyRetry: (task: Task, attempt: number) => Promise<void>;
+  notifyFailure: (task: Task) => Promise<void>;
+  settle: (task: Task, retryAdmitted: boolean) => Promise<void>;
+}
+
+/** Replay a durable launch decision; an interrupted attempt stays discoverable. */
+export async function recoverPendingTaskStart(
+  deps: RecoverTaskStartDeps,
+  failed: Task,
+  tenantId: string | undefined
+): Promise<void> {
+  if (!tenantId || !failed.metadata?.startup_retry_pending || failed.metadata.startup_retry_settled)
+    return;
+  const plan = planEligibleTaskStartRecovery(failed);
+  if (plan?.kind !== 'retry') return;
+  const alreadyAdmitted = async () => {
+    const retry = await deps.loadRetryTask(plan.retryTaskId);
+    return (
+      retry?.session_id === failed.session_id &&
+      retry.created_by === failed.created_by &&
+      retry.full_prompt === failed.full_prompt
+    );
+  };
+  // A previous daemon may have admitted the stable retry but lost the commit
+  // acknowledgement or died before settlement. Do not announce a fresh retry.
+  if (await alreadyAdmitted()) {
+    await deps.settle(failed, true);
+    return;
+  }
+  try {
+    // A notification failure must not discard durable user intent.
+    await deps.notifyRetry(failed, plan.attempt).catch(() => undefined);
+    await submitTaskStartRetry(deps, failed, plan, tenantId);
+  } catch (error) {
+    // A dead database (including a failed actor lookup) is not a final outcome.
+    // Leave the plan for the worker. Non-replayable authority/config changes
+    // get a final notice before settling, so a failed notice remains recoverable.
+    if (isTransientDbConnectionError(error)) return;
+    // A competing daemon may have admitted before authority/config changed.
+    // Never announce failure for that winner's now-durable retry.
+    if (await alreadyAdmitted()) {
+      await deps.settle(failed, true);
+      return;
+    }
+    await deps.notifyFailure(failed);
+    await deps.settle(failed, false);
+    return;
+  }
+  // Outside the catch: a lost acknowledgement while settling must never turn
+  // a successfully admitted retry into a generic failure notice.
+  await deps.settle(failed, true);
 }
 
 const spawnAttemptedErrors = new WeakSet<object>();

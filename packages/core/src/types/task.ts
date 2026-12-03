@@ -301,6 +301,11 @@ export interface TaskMetadata {
   /** A spawned executor may already be live even before its claim arrives. Never replay it. */
   startup_retry_blocked?: 'executor_spawn_attempted';
 
+  /** Launch-time retry decision, persisted with FAILED before turn-end delivery. */
+  startup_retry_pending?: boolean;
+  /** Re-admission or final failure delivery completed; excludes the durable recovery sweep. */
+  startup_retry_settled?: boolean;
+
   /**
    * Set on a Task the daemon re-admitted because an earlier attempt at the
    * same prompt failed to start on a transient database connection error.

@@ -23,12 +23,6 @@ const TRANSIENT_CONNECTION_CODES = new Set([
   'CONNECTION_ENDED',
   'CONNECTION_DESTROYED',
   'CONNECT_TIMEOUT',
-  // Node socket errors.
-  'ECONNRESET',
-  'ECONNREFUSED',
-  'EPIPE',
-  'ETIMEDOUT',
-  'EAI_AGAIN',
   // PostgreSQL: admin_shutdown, crash_shutdown, cannot_connect_now.
   '57P01',
   '57P02',
@@ -38,8 +32,12 @@ const TRANSIENT_CONNECTION_CODES = new Set([
 /** SQLSTATE class 08: connection exception. */
 const CONNECTION_EXCEPTION_SQLSTATE = /^08[0-9A-Z]{3}$/;
 
+const SOCKET_CODES = new Set(['ECONNRESET', 'ECONNREFUSED', 'EPIPE', 'ETIMEDOUT', 'EAI_AGAIN']);
+const DATABASE_CONTEXT = /\b(?:database|postgres(?:ql)?|postgres\.js)\b|:5432\b|failed query:/i;
+const SOCKET_MESSAGE = /\b(?:ECONNRESET|ECONNREFUSED|EPIPE|ETIMEDOUT|EAI_AGAIN)\b/i;
+
 const TRANSIENT_CONNECTION_MESSAGE =
-  /\b(?:CONNECTION_CLOSED|CONNECTION_ENDED|CONNECTION_DESTROYED|CONNECT_TIMEOUT|ECONNRESET|ECONNREFUSED|EPIPE)\b|connection terminated|terminating connection due to administrator command|server closed the connection unexpectedly/i;
+  /\b(?:CONNECTION_CLOSED|CONNECTION_ENDED|CONNECTION_DESTROYED|CONNECT_TIMEOUT)\b|connection terminated|terminating connection due to administrator command|server closed the connection unexpectedly/i;
 
 function asRecord(value: unknown): ErrorRecord | undefined {
   return typeof value === 'object' && value !== null ? (value as ErrorRecord) : undefined;
@@ -58,20 +56,33 @@ function isTransientCode(code: unknown): boolean {
  * failure.
  */
 export function isTransientDbConnectionError(error: unknown): boolean {
-  if (typeof error === 'string') return TRANSIENT_CONNECTION_MESSAGE.test(error);
+  if (typeof error === 'string')
+    return (
+      TRANSIENT_CONNECTION_MESSAGE.test(error) ||
+      (DATABASE_CONTEXT.test(error) && SOCKET_MESSAGE.test(error))
+    );
+  let databaseContext = false;
+  let socketFailure = false;
   const seen = new Set<object>();
   let current: unknown = error;
   for (let depth = 0; depth < 8; depth++) {
     const record = asRecord(current);
-    if (!record || seen.has(record)) return false;
+    if (!record || seen.has(record)) break;
     seen.add(record);
+    databaseContext ||=
+      record.name === 'RepositoryError' ||
+      record.name === 'PostgresError' ||
+      (typeof record.message === 'string' && DATABASE_CONTEXT.test(record.message));
+    socketFailure ||=
+      SOCKET_CODES.has(String(record.code ?? record.errno)) ||
+      (typeof record.message === 'string' && SOCKET_MESSAGE.test(record.message));
     if (isTransientCode(record.code) || isTransientCode(record.errno)) return true;
     if (typeof record.message === 'string' && TRANSIENT_CONNECTION_MESSAGE.test(record.message)) {
       return true;
     }
     current = record.cause ?? record.originalError;
   }
-  return false;
+  return databaseContext && socketFailure;
 }
 
 export interface TransientDbRetryOptions {

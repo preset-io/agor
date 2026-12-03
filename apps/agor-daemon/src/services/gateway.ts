@@ -204,11 +204,7 @@ import {
 } from '../utils/gateway-read-failure.js';
 import { isMcpRuntimeRecoveryEnabled } from '../utils/mcp-runtime-hints.js';
 import { issueMCPSlackRecoveryToken } from '../utils/mcp-slack-recovery-token.js';
-import {
-  failedBeforeExecutorConnected,
-  planTaskStartRecovery,
-  taskStartAttempts,
-} from '../utils/task-start-recovery.js';
+import { failedBeforeExecutorConnected, taskStartAttempts } from '../utils/task-start-recovery.js';
 import { prepareTeamsCatchUp, type TeamsCatchUpTrigger } from '../utils/teams-catch-up.js';
 import { listTeamsAnchoredChannels, TEAMS_ANCHOR_TEAMS } from '../utils/teams-channel-anchors.js';
 import { readTeamsChannelMessageFiles } from '../utils/teams-channel-files.js';
@@ -7957,7 +7953,7 @@ export class GatewayService {
     }
     // The launch path owns this outcome: it re-admits the prompt and posts
     // the retry notice, or calls back here with `ignoreStartRetry`.
-    if (!options.ignoreStartRetry && planTaskStartRecovery(terminalTask)?.kind === 'retry') {
+    if (!options.ignoreStartRetry && terminalTask.metadata?.startup_retry_pending) {
       return;
     }
     if (!editsAck) {

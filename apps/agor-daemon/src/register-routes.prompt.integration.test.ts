@@ -30,6 +30,7 @@ import type {
   HookContext,
   MessageCreate,
   Session,
+  SessionID,
   SessionUpdate,
   Task,
   TaskID,
@@ -43,14 +44,21 @@ import { setTestBranchUserRole } from '../../../packages/core/src/db/test-helper
 import { createRequireAuthHook } from './auth/require-auth.js';
 import { RUNTIME_JWT_AUDIENCE, RUNTIME_JWT_ISSUER } from './auth/runtime-tokens.js';
 import { type RegisterRoutesContext, registerRoutes } from './register-routes.js';
+import { harness as failureNoticeHarness } from './services/gateway.failed-turn-notice.test-utils.js';
 import {
   type GatewayAdmissionFenceParams,
   teamsInboundAdmissionFence,
   withVerifiedHttpGatewayAuthority,
 } from './services/gateway-authority.js';
+import { SessionQueueWorker } from './services/session-queue-worker.js';
 import { TasksService } from './services/tasks.js';
 import { taskStartRetryTaskId } from './utils/durable-task-id.js';
 import { markExecutorSpawnAttempted } from './utils/task-start-recovery.js';
+
+vi.mock('@agor/core/gateway', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@agor/core/gateway')>();
+  return { ...actual, getConnector: vi.fn() };
+});
 
 const JWT_SECRET = 'disposable-test-not-a-credential';
 const cleanup: Array<() => void> = [];
@@ -61,7 +69,10 @@ afterEach(() => {
 });
 
 async function fixture(
-  options: { requireAuth?: (context: HookContext) => Promise<HookContext> } = {}
+  options: {
+    requireAuth?: (context: HookContext) => Promise<HookContext>;
+    registerQueueProcessor?: boolean;
+  } = {}
 ) {
   const rawDb = await createDatabaseAsync({ dialect: 'sqlite', url: ':memory:' });
   cleanup.push(() => (rawDb as unknown as { $client: { close(): void } }).$client.close());
@@ -121,6 +132,9 @@ async function fixture(
     launchObservations.push({ scope, ...persisted });
     events.push('launch');
   });
+  let queueProcessor:
+    | ((sessionId: SessionID, params?: AuthenticatedParams) => Promise<void>)
+    | undefined;
   const triggerQueueProcessing = vi.fn();
   const sessionsService = {
     get: (id: string) => sessionsRepository.findById(id),
@@ -128,6 +142,10 @@ async function fixture(
     materializeAgenticToolPreset: async (value: Session) => value,
     executeTask,
     triggerQueueProcessing,
+    setQueueProcessor: (processor: NonNullable<typeof queueProcessor>) => {
+      queueProcessor = processor;
+      throw stopRegistration;
+    },
   };
   app.use('sessions', sessionsService);
   app.use('messages', {
@@ -150,7 +168,7 @@ async function fixture(
   const stopRegistration = new Error('prompt route registered');
   const use = app.use.bind(app);
   const useSpy = vi.spyOn(app, 'use').mockImplementation((...args) => {
-    if (args[0] === '/tasks/:id/run') throw stopRegistration;
+    if (!options.registerQueueProcessor && args[0] === '/tasks/:id/run') throw stopRegistration;
     return use(...args);
   });
   try {
@@ -202,6 +220,10 @@ async function fixture(
     launchObservations,
     prompt,
     settle: nextTurn,
+    processQueue: async (id: SessionID, params: AuthenticatedParams) => {
+      if (!queueProcessor) throw new Error('queue processor not registered');
+      await queueProcessor(id, params);
+    },
   };
 }
 
@@ -775,8 +797,8 @@ describe('launch after a dropped database connection', () => {
     });
   }
 
-  async function recoveryFixture() {
-    const f = await fixture();
+  async function recoveryFixture(registerQueueProcessor = false) {
+    const f = await fixture({ registerQueueProcessor });
     // Production's tenant hooks scope `tasks`; the fixture registers the bare service.
     f.app.service('tasks').hooks({ around: { all: [(_context, next) => f.scoped(next)] } });
     const gateway = {
@@ -815,24 +837,46 @@ describe('launch after a dropped database connection', () => {
     f.executeTask.mockImplementationOnce(async () => {
       throw markExecutorSpawnAttempted(connectionClosed());
     });
-    const task = await f.prompt({ prompt: 'disposable fixture' });
+    const task = await f.prompt({
+      prompt: 'disposable fixture',
+      metadata: {
+        gateway_task_source: {
+          gateway_channel_id: '019fd900-0000-7000-8000-000000000010',
+          channel_type: 'slack',
+          thread_id: 'D000-1.1',
+          thread_session_map_id: '019fd900-0000-7000-8000-000000000020',
+          provider_user_id: 'U000',
+        },
+      },
+    });
 
     await vi.waitFor(
-      async () =>
+      async () => {
         expect(await f.scoped(() => f.taskRepo.findById(task.task_id))).toMatchObject({
           status: TaskStatus.FAILED,
-        }),
+        });
+      },
       { timeout: 10_000 }
     );
-    expect(await f.scoped(() => f.taskRepo.findById(task.task_id))).toMatchObject({
+    const persisted = await f.scoped(() => f.taskRepo.findById(task.task_id));
+    if (!persisted) throw new Error('missing failed task');
+    const notice = failureNoticeHarness(persisted);
+    await notice.flush();
+    expect(notice.sendMessage).toHaveBeenCalledOnce();
+    expect(notice.sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        text: expect.stringContaining('the Agor session stopped with an error'),
+      })
+    );
+    expect(persisted).toMatchObject({
       metadata: { startup_retry_blocked: 'executor_spawn_attempted' },
     });
-    // Wait past the first re-admission delay: a one-call assertion immediately
-    // after failure misses the separate, delayed recovery path.
+    // Wait past the first re-admission delay: an immediate call-count assertion
+    // misses the separate, delayed recovery path.
     await new Promise((resolve) => setTimeout(resolve, 2_200));
     expect(f.executeTask).toHaveBeenCalledTimes(1);
     expect(
-      await f.scoped(() => f.taskRepo.findById(taskStartRetryTaskId(task.task_id as TaskID)))
+      await f.scoped(() => f.taskRepo.findById(taskStartRetryTaskId(task.task_id)))
     ).toBeNull();
     expect(f.gateway.notifyTaskStartRetry).not.toHaveBeenCalled();
   });
@@ -902,6 +946,73 @@ describe('launch after a dropped database connection', () => {
       ).rejects.toThrow('Cannot enter tenant scope');
     });
   }, 30_000);
+
+  it('the restarted queue worker re-admits a persisted retry without holding the turn lock', async () => {
+    const f = await recoveryFixture(true);
+    const failed = await f.scoped(async () => {
+      const task = await f.taskRepo.createPending({
+        session_id: f.session.session_id,
+        created_by: f.actor.user_id,
+        full_prompt: 'restart recovery',
+        status: TaskStatus.QUEUED,
+      });
+      return f.taskRepo.update(task.task_id, {
+        status: TaskStatus.FAILED,
+        completed_at: '2026-01-01T00:00:00.000Z',
+        metadata: { startup_retry_pending: true },
+      });
+    });
+    // No original timer/closure exists. Production discovery + registered queue
+    // processor must hydrate the durable decision and re-enter prompt admission.
+    const worker = new SessionQueueWorker(f.db, {
+      tenantId: DEFAULT_STATIC_TENANT_ID,
+      workIdentity: { instanceId: 'replacement', bootId: 'replacement' },
+      processSession: f.processQueue,
+    });
+    expect(await worker.checkOnce()).toBe(1);
+    await vi.waitFor(() => expect(f.executeTask).toHaveBeenCalledOnce());
+    expect(
+      await f.scoped(() => f.taskRepo.findById(taskStartRetryTaskId(failed.task_id)))
+    ).toMatchObject({ status: TaskStatus.DISPATCHING });
+    expect(await f.scoped(() => f.taskRepo.findById(failed.task_id))).toMatchObject({
+      metadata: { startup_retry_settled: true },
+    });
+    expect(await worker.checkOnce()).toBe(0);
+  });
+
+  it('rediscovers an interrupted retry plan after a failed hydration read', async () => {
+    const f = await recoveryFixture();
+    const failed = await f.scoped(async () => {
+      const task = await f.taskRepo.createPending({
+        session_id: f.session.session_id,
+        created_by: f.actor.user_id,
+        full_prompt: 'recover persisted intent',
+        status: TaskStatus.QUEUED,
+      });
+      return f.taskRepo.update(task.task_id, {
+        status: TaskStatus.FAILED,
+        metadata: { startup_retry_pending: true },
+      });
+    });
+    const refs = await f.scoped(() => f.taskRepo.findQueuedSessionRefs());
+    expect(refs.map((ref) => ref.session_id)).toContain(f.session.session_id);
+    const hydration = vi
+      .spyOn(f.taskRepo, 'findPendingStartRetries')
+      .mockRejectedValueOnce(new Error('read failed'));
+    await expect(
+      f.scoped(() => f.taskRepo.findPendingStartRetries(f.session.session_id))
+    ).rejects.toThrow('read failed');
+    // Discovery is durable and repeats after a failed read / daemon replacement.
+    expect(await f.scoped(() => f.taskRepo.findQueuedSessionRefs())).toEqual(refs);
+    expect(
+      await f.scoped(() => f.taskRepo.findPendingStartRetries(f.session.session_id))
+    ).toMatchObject([{ task_id: failed.task_id }]);
+    hydration.mockRestore();
+    await f.scoped(() =>
+      f.taskRepo.update(failed.task_id, { metadata: { startup_retry_settled: true } })
+    );
+    expect(await f.scoped(() => f.taskRepo.findQueuedSessionRefs())).toEqual([]);
+  });
 
   it('revives a session whose last launch failed when the next prompt arrives', async () => {
     const f = await recoveryFixture();

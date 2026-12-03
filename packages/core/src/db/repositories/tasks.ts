@@ -3305,12 +3305,29 @@ export class TaskRepository implements BaseRepository<Task, Partial<Task>> {
     }
   }
 
+  private pendingStartRetryCondition(): SQL {
+    return sql`${tasks.status} = ${TaskStatus.FAILED}
+      AND ${jsonExtract(this.db, tasks.data, 'metadata.startup_retry_pending')} = ${isPostgresDatabase(this.db) ? 'true' : 1}
+      AND COALESCE(${jsonExtract(this.db, tasks.data, 'metadata.startup_retry_settled')}, ${isPostgresDatabase(this.db) ? 'false' : 0}) = ${isPostgresDatabase(this.db) ? 'false' : 0}`;
+  }
+
+  /** Tenant-scoped hydration only; system discovery returns routing refs. */
+  async findPendingStartRetries(sessionId: SessionID): Promise<Task[]> {
+    const rows = await select(this.db)
+      .from(tasks)
+      .where(and(eq(tasks.session_id, sessionId), this.pendingStartRetryCondition()))
+      .orderBy(asc(tasks.created_at), asc(tasks.task_id))
+      .limit(25)
+      .all();
+    return rows.map((row: TaskRow) => this.rowToTask(row));
+  }
+
   /**
    * Bounded routing-only discovery for all-daemon queue recovery.
    *
    * The cursor is fairness state only. QUEUED rows remain the durable
    * authority, and callers wrap after an empty page. PostgreSQL system scope
-   * exposes only queued rows through the dedicated RLS capability; each
+   * exposes only queued rows and unsettled start retries through its RLS capability; each
    * returned Session must be reloaded and mutated in its trusted tenant scope.
    */
   async findQueuedSessionRefs(
@@ -3340,7 +3357,12 @@ export class TaskRepository implements BaseRepository<Task, Partial<Task>> {
     };
     const grouped = select(this.db, columns)
       .from(tasks)
-      .where(and(eq(tasks.status, TaskStatus.QUEUED), afterCondition))
+      .where(
+        and(
+          or(eq(tasks.status, TaskStatus.QUEUED), this.pendingStartRetryCondition()),
+          afterCondition
+        )
+      )
       .groupBy(
         ...(postgresTenantColumn ? [postgresTenantColumn, tasks.session_id] : [tasks.session_id])
       );

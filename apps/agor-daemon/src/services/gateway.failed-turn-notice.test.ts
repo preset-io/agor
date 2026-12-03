@@ -1,102 +1,22 @@
-import type { TenantScopeAwareDatabase } from '@agor/core/db';
 import { runWithTenantContext } from '@agor/core/db';
-import { getConnector } from '@agor/core/gateway';
-import type { GatewayChannel, Message, Task, TaskID, ThreadSessionMap } from '@agor/core/types';
+import type { Message, TaskID } from '@agor/core/types';
 import { TaskStatus } from '@agor/core/types';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { taskStartRetryTaskId } from '../utils/durable-task-id.js';
-import { GatewayService, gatewayFailedTurnReply } from './gateway.js';
+import { planTaskStartRecovery } from '../utils/task-start-recovery.js';
+import { gatewayFailedTurnReply } from './gateway.js';
 
 vi.mock('@agor/core/gateway', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@agor/core/gateway')>();
   return { ...actual, getConnector: vi.fn() };
 });
 
-const tenantId = 'tenant-slack';
-const CONNECTION_CLOSED = 'write CONNECTION_CLOSED agor-db.example.invalid:5432';
-const sessionId = '019fd900-0000-7000-8000-000000000021';
-const taskId = '019fd900-0000-7000-8000-000000000060' as TaskID;
+import { gatewayTask, harness, tenantId } from './gateway.failed-turn-notice.test-utils.js';
 
-const slackChannel = {
-  id: '019fd900-0000-7000-8000-000000000010',
-  name: 'Slack Bot',
-  channel_type: 'slack',
-  enabled: true,
-  config: { bot_token: 'redacted-test-token' },
-} as unknown as GatewayChannel;
-
-const mapping = {
-  id: '019fd900-0000-7000-8000-000000000020',
-  channel_id: slackChannel.id,
-  thread_id: 'D000-1.1',
-  session_id: sessionId,
-  status: 'active',
-  metadata: { slack_active_thread_id: 'D000-1.1' },
-} as unknown as ThreadSessionMap;
-
-function gatewayTask(overrides: Partial<Task> = {}): Task {
-  return {
-    task_id: taskId,
-    session_id: sessionId,
-    status: TaskStatus.FAILED,
-    full_prompt: 'please make a video for the PR',
-    error_message: CONNECTION_CLOSED,
-    metadata: {
-      source: 'gateway',
-      gateway_task_source: {
-        gateway_channel_id: slackChannel.id,
-        channel_type: 'slack',
-        thread_id: mapping.thread_id,
-        thread_session_map_id: mapping.id,
-        provider_user_id: 'U000',
-      },
-    },
-    ...overrides,
-  } as unknown as Task;
-}
-
-function harness(task: Task, messages: Message[] = []) {
-  const sendMessage = vi.fn(async () => 'provider-message-id');
-  vi.mocked(getConnector).mockReturnValue({ sendMessage } as never);
-  const service = new GatewayService(
-    { run: vi.fn() } as unknown as TenantScopeAwareDatabase,
-    {
-      service: () => {
-        throw new Error('no app services in this harness');
-      },
-    } as never
-  );
-  const rows = [...messages];
-  Object.assign(service as unknown as Record<string, unknown>, {
-    channelRepo: { findById: vi.fn(async () => slackChannel) },
-    threadMapRepo: { findById: vi.fn(async () => mapping) },
-    taskRepo: { findById: vi.fn(async (id: string) => (id === task.task_id ? task : null)) },
-    messagesRepo: {
-      findByTaskId: vi.fn(async (id: string) => rows.filter((row) => row.task_id === id)),
-      mutateMetadataLocked: vi.fn(
-        async (
-          messageId: string,
-          mutation: (metadata: Message['metadata']) => Message['metadata'] | null
-        ) => {
-          const index = rows.findIndex((row) => row.message_id === messageId);
-          const metadata = mutation(rows[index]!.metadata);
-          if (metadata === null) return { changed: false, message: rows[index] };
-          rows[index] = { ...rows[index]!, metadata };
-          return { changed: true, message: rows[index] };
-        }
-      ),
-    },
-  });
-  const flush = (options: { ignoreStartRetry?: boolean } = {}) =>
-    runWithTenantContext(tenantId, () =>
-      service.flushOutboundBuffer(sessionId, { taskId, ...options })
-    );
-  return { service, sendMessage, flush };
-}
-
+const taskId = gatewayTask().task_id as TaskID;
 const promptMessage = {
   message_id: '019fd900-0000-7000-8000-000000000061',
-  session_id: sessionId,
+  session_id: gatewayTask().session_id,
   task_id: taskId,
   role: 'user',
   type: 'user',
@@ -140,7 +60,9 @@ describe('gateway failed-turn notice in chat threads', () => {
   });
 
   it('stays silent while the launch path re-admits a start that lost its connection', async () => {
-    const h = harness(gatewayTask(), [promptMessage]);
+    const task = gatewayTask();
+    task.metadata = { ...task.metadata, startup_retry_pending: true };
+    const h = harness(task, [promptMessage]);
     await h.flush();
     expect(h.sendMessage).not.toHaveBeenCalled();
   });
@@ -195,6 +117,37 @@ describe('gateway failed-turn notice in chat threads', () => {
     ]);
     await h.flush();
     expect(h.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['ETIMEDOUT', 'connect ETIMEDOUT 10.0.0.5:5432'],
+    ['EAI_AGAIN', 'getaddrinfo EAI_AGAIN database.internal'],
+    ['57P03', 'the database system is shutting down'],
+    ['08006', 'connection failure'],
+  ])(
+    'posts only the persisted retry decision for %s, not a generic failure',
+    async (code, message) => {
+      const task = gatewayTask({ error_message: message });
+      // Exactly the launch-time decision, made from the error object, not text.
+      const plan = planTaskStartRecovery(task, Object.assign(new Error(message), { code }));
+      expect(plan?.kind).toBe('retry');
+      task.metadata = { ...task.metadata, startup_retry_pending: plan?.kind === 'retry' };
+      const h = harness(task, [promptMessage]);
+      await runWithTenantContext(tenantId, () => h.service.notifyTaskStartRetry(task, 1, 3));
+      await h.flush();
+      expect(h.sendMessage).toHaveBeenCalledOnce();
+      expect(h.sendMessage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          text: expect.stringContaining('Retrying automatically (retry 1 of 3)'),
+        })
+      );
+    }
+  );
+
+  it('does not suppress a transient failure without a persisted retry decision', async () => {
+    const h = harness(gatewayTask(), [promptMessage]);
+    await h.flush();
+    expect(h.sendMessage).toHaveBeenCalledOnce();
   });
 
   it('tells the thread that a failed start is being retried', async () => {

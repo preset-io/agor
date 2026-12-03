@@ -289,6 +289,51 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)('Session Task queue HA (Pos
     );
   });
 
+  it('discovers only unsettled failed retry intents and cannot hydrate another tenant', async () => {
+    const a = await seedTenant(db, `retry-a-${generateId()}`);
+    const b = await seedTenant(db, `retry-b-${generateId()}`);
+    const sessionB = await createSession(db, b);
+    const failed = await runWithTenantDatabaseScope(db, b.tenantId, async (scoped) => {
+      const repo = new TaskRepository(scoped);
+      const task = await repo.createPending({
+        session_id: sessionB,
+        created_by: b.userId,
+        full_prompt: 'durable recovery intent',
+        status: TaskStatus.QUEUED,
+      });
+      return repo.update(task.task_id, {
+        status: TaskStatus.FAILED,
+        metadata: { startup_retry_pending: true },
+      });
+    });
+    const discover = () =>
+      runWithSystemDatabaseScope(
+        db,
+        'Start retry discovery test',
+        (scoped) => new TaskRepository(scoped).findQueuedSessionRefs(100),
+        { capability: 'task_queue_discovery' }
+      );
+    expect(await discover()).toContainEqual(
+      expect.objectContaining({ session_id: sessionB, tenant_id: b.tenantId })
+    );
+    await runWithTenantDatabaseScope(db, a.tenantId, async (scoped) => {
+      const repo = new TaskRepository(scoped);
+      expect(await repo.findById(failed.task_id)).toBeNull();
+      expect(await repo.findPendingStartRetries(sessionB)).toEqual([]);
+      expect(await repo.findQueuedSessionRefs(100)).not.toContainEqual(
+        expect.objectContaining({ session_id: sessionB })
+      );
+    });
+    await runWithTenantDatabaseScope(db, b.tenantId, async (scoped) => {
+      const repo = new TaskRepository(scoped);
+      expect(await repo.findPendingStartRetries(sessionB)).toMatchObject([
+        { task_id: failed.task_id },
+      ]);
+      await repo.update(failed.task_id, { metadata: { startup_retry_settled: true } });
+    });
+    expect(await discover()).not.toContainEqual(expect.objectContaining({ session_id: sessionB }));
+  });
+
   it('elects one widget resolver and hides the claim across tenants', async () => {
     const a = await seedTenant(db, `widget-tenant-a-${generateId()}`);
     const b = await seedTenant(db, `widget-tenant-b-${generateId()}`);
