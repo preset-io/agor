@@ -39,6 +39,31 @@ describe('gateway failed-turn notice in chat threads', () => {
     expect(gatewayFailedTurnReply(task)).not.toContain('Nothing was changed');
   });
 
+  it('tells the Slack thread when the executor heartbeat was lost (e.g. memory limit)', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    // The shape verified containment settles for cause=heartbeat_lost.
+    const task = gatewayTask({
+      error_message:
+        'Executor heartbeat lost; the executor may have crashed or disconnected. This can happen when the agent hits its memory limit.',
+      executor_connected_at: '2026-12-02T23:39:30.000Z',
+      termination_request: {
+        cause: 'heartbeat_lost',
+        requested_at: '2026-12-02T23:45:00.000Z',
+      } as never,
+    });
+    const h = harness(task, [promptMessage]);
+
+    await h.flush();
+
+    expect(h.sendMessage).toHaveBeenCalledOnce();
+    expect(h.sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        text: expect.stringContaining('the Agor session stopped with an error'),
+      })
+    );
+  });
+
   it('tells the Slack thread when the session failed after the agent ran', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.spyOn(console, 'log').mockImplementation(() => {});
