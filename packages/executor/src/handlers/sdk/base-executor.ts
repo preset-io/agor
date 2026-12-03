@@ -11,7 +11,7 @@ import {
   type ApiKeyName,
   stripProviderCredentialEnvironment,
 } from '@agor/core/config';
-import { generateId, sanitizeDbError, shortId } from '@agor/core/db';
+import { generateId, retryOnTransientDbError, sanitizeDbError, shortId } from '@agor/core/db';
 import type {
   AgenticToolName,
   ContextUsageSnapshot,
@@ -113,10 +113,13 @@ export async function settleTaskFailure(
   await appendTaskFailureMessage(client, sessionId, taskId, failure);
   // A signal can arrive during the message RPCs; it then owns STOPPING→terminal.
   if (shouldSkipTerminal()) return false;
-  await client.service('tasks').patch(taskId, {
-    ...patch,
-    ...(patch.error_message ? { error_message: formatExecutorFailure(failure) } : {}),
-  });
+  // Terminal state is immutable, so a repeated patch cannot overwrite another outcome.
+  await retryOnTransientDbError(() =>
+    client.service('tasks').patch(taskId, {
+      ...patch,
+      ...(patch.error_message ? { error_message: formatExecutorFailure(failure) } : {}),
+    })
+  );
   markTaskFailurePersisted(failure);
   return true;
 }
@@ -436,11 +439,10 @@ export async function resolveApiKeyForTask(
   // This keeps executors independent of direct database access in every substrate.
   // `tool` scopes the per-user lookup to the calling SDK's bucket so a Codex spawn
   // never resolves a key stored under `agentic_tools['claude-code']`, and vice versa.
-  const result = (await client.service('config/resolve-api-key').create({
-    taskId,
-    keyName,
-    tool,
-  })) as import('@agor/core/config').KeyResolutionResult;
+  // A read, so it is repeated when the daemon's database connection dropped.
+  const result = (await retryOnTransientDbError(() =>
+    client.service('config/resolve-api-key').create({ taskId, keyName, tool })
+  )) as import('@agor/core/config').KeyResolutionResult;
   if (!result || typeof result !== 'object') {
     throw new InvalidCredentialResolutionResponseError(
       'The daemon returned an invalid credential resolution response.'

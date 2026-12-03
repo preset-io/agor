@@ -1,5 +1,9 @@
 import { resolveClaudeOAuthCapability } from '@agor/core/config';
-import { getPostgresSqlState, isPostgresDatabaseHandle } from '@agor/core/db';
+import {
+  getPostgresSqlState,
+  isPostgresDatabaseHandle,
+  retryOnTransientDbError,
+} from '@agor/core/db';
 import {
   BRANCH_WORKSPACE_NOTIFICATION_DISMISS_SERVICE,
   PRODUCT_ANALYTICS_SERVICE,
@@ -328,6 +332,13 @@ import {
 } from './utils/task-initial-message.js';
 import { buildTaskLaunchState } from './utils/task-launch-state.js';
 import { normalizeMessageSource, runExistingTask } from './utils/task-runner.js';
+import {
+  MAX_TASK_START_RETRIES,
+  planTaskStartRetry,
+  type SubmitPrompt,
+  submitTaskStartRetry,
+  wasExecutorSpawnAttempted,
+} from './utils/task-start-recovery.js';
 import { isAgenticToolEnabledForTenant } from './utils/tenant-agentic-tool-validation.js';
 import { createTenantScopedAuthenticatedRouteRegistrar } from './utils/tenant-authenticated-route.js';
 import {
@@ -1955,6 +1966,46 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
    * Both repository admission paths append session.tasks atomically before
    * entering this post-commit launch path.
    */
+  /**
+   * Re-admit a prompt whose launch lost its database connection (see
+   * task-start-recovery.ts). When it cannot be re-admitted, announce the
+   * failure; gateway turn-end delivery skips Tasks planned for a retry.
+   */
+  async function recoverFailedTaskStart(taskId: TaskID, spawnAttempted: boolean): Promise<void> {
+    const tenantId = getCurrentTenantId();
+    if (!tenantId) return;
+    const failed = await retryOnTransientDbError(() =>
+      inCurrentTenantDatabaseScope(() => new TaskRepository(db).findById(taskId))
+    ).catch(() => null);
+    const plan = failed && planTaskStartRetry(failed);
+    if (!failed || !plan) return;
+    try {
+      if (spawnAttempted) throw new Error('Launch reached executor spawn');
+      await new Promise((resolve) => setTimeout(resolve, 2_000 * plan.attempt));
+      const user = await inCurrentTenantDatabaseScope(() =>
+        new UsersRepository(db).findById(failed.created_by)
+      );
+      if (!user) throw new Error('Task actor no longer exists');
+      const promptService = app.service('/sessions/:id/prompt') as unknown as {
+        create: SubmitPrompt;
+      };
+      const retry = await retryOnTransientDbError(() =>
+        submitTaskStartRetry(promptService.create.bind(promptService), user, failed, plan, tenantId)
+      );
+      console.warn(
+        `[task.start_recovery] task=${shortId(taskId)} lost its database connection at launch; re-admitted as ${shortId(retry.task_id)} (retry ${plan.attempt} of ${MAX_TASK_START_RETRIES})`
+      );
+    } catch (error) {
+      console.error(
+        `[task.start_recovery] task=${shortId(taskId)} not re-admitted sqlstate=${getPostgresSqlState(error) ?? 'unknown'}`
+      );
+      const gateway = app.service('gateway') as unknown as GatewayService;
+      await retryOnTransientDbError(() =>
+        gateway.flushOutboundBuffer(failed.session_id, { taskId, ignoreStartRetry: true })
+      ).catch(() => console.warn(`[task.start_recovery] task=${shortId(taskId)} notice failed`));
+    }
+  }
+
   async function spawnTaskExecutor(
     task: Task,
     options: {
@@ -2123,17 +2174,24 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
           `🚀 [Daemon] Routing ${session.agentic_tool} to Feathers/WebSocket executor (task ${shortId(taskId)})`
         );
 
-        await sessionsService.executeTask(
-          sessionId,
-          {
-            taskId,
-            prompt: promptForExecutor,
-            permissionMode: options.permissionMode,
-            stream: useStreaming,
-            messageSource: runtimeMessageSource,
-            promptOrigin,
-          },
-          params
+        // A dropped database connection during launch preparation rolls back
+        // with the dead socket and the pool reconnects, so the launch is
+        // repeated in place, never after the executor spawn was reached.
+        await retryOnTransientDbError(
+          () =>
+            sessionsService.executeTask(
+              sessionId,
+              {
+                taskId,
+                prompt: promptForExecutor,
+                permissionMode: options.permissionMode,
+                stream: useStreaming,
+                messageSource: runtimeMessageSource,
+                promptOrigin,
+              },
+              params
+            ),
+          { shouldRetry: (error) => !wasExecutorSpawnAttempted(error) }
         );
 
         console.log(
@@ -2150,17 +2208,18 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
           `❌ [Daemon] Executor spawn failed for session=${shortId(sessionId)} task=${shortId(taskId)} agent=${session.agentic_tool} unix_username=${session.unix_username ?? 'null'}: ${errorMessage}`,
           error
         );
-        await patchUnlessRemoved(
-          app,
-          'tasks',
-          taskId,
-          {
-            status: TaskStatus.FAILED,
-            completed_at: new Date().toISOString(),
-            error_message: errorMessage,
-          },
-          'Task',
-          failureParams
+        // Without this write the Task stays dispatching and new gateway
+        // prompts queue silently behind it, so it retries the same errors.
+        const completedAt = new Date().toISOString();
+        await retryOnTransientDbError(() =>
+          patchUnlessRemoved(
+            app,
+            'tasks',
+            taskId,
+            { status: TaskStatus.FAILED, completed_at: completedAt, error_message: errorMessage },
+            'Task',
+            failureParams
+          )
         );
 
         // Synthesize a system message so the chat surfaces *why* the agent
@@ -2203,6 +2262,8 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
         } catch (emitErr) {
           console.warn('[Daemon] Failed to emit tasks:failed event:', emitErr);
         }
+
+        await recoverFailedTaskStart(taskId, wasExecutorSpawnAttempted(error));
       }
     });
 

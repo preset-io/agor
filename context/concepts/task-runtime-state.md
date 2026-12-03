@@ -115,6 +115,13 @@ compatibility/reconciliation. Direct admission has the same dispatch
 connection timeout/recovery contract: a crash after commit never silently
 requeues or replays a possibly launched prompt.
 
+A launch that hits a transient database connection error
+(`isTransientDbConnectionError`) is repeated in place, never after it reached
+executor spawn. If it still fails, the failed Task stays terminal and
+`utils/task-start-recovery.ts` re-admits the same prompt as a new Task with a
+deterministic ID, at most `MAX_TASK_START_RETRIES` times. The backoff before
+re-admission is process-local: a daemon exit during it loses the retry.
+
 ## The runtime facts stored on a task
 
 | Fact                         | What it answers                                                        | What it does not answer                  |

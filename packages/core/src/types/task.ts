@@ -298,6 +298,9 @@ export interface TaskMetadata {
    */
   initial_message_id?: MessageID;
 
+  /** Set on a re-admission of a prompt whose launch lost its database connection. */
+  startup_retry?: { root_task_id: TaskID; attempt: number };
+
   /** Latest secret-free MCP recovery projection. Hints may be missed; this row is authoritative. */
   mcp_recovery?: import('./mcp').MCPRuntimeRecovery;
 

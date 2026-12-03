@@ -49,6 +49,7 @@ import {
   withVerifiedHttpGatewayAuthority,
 } from './services/gateway-authority.js';
 import { TasksService } from './services/tasks.js';
+import { taskStartRetryTaskId } from './utils/durable-task-id.js';
 
 const JWT_SECRET = 'disposable-test-not-a-credential';
 const cleanup: Array<() => void> = [];
@@ -763,4 +764,71 @@ describe('scheduled initial Task admission', () => {
       created_by: creator.user_id,
     });
   });
+});
+
+describe('launch after a dropped database connection', () => {
+  /** What postgres.js throws when a query writes to a socket the server closed. */
+  const connectionClosed = () =>
+    Object.assign(new Error('write CONNECTION_CLOSED agor-db.example.invalid:5432'), {
+      code: 'CONNECTION_CLOSED',
+    });
+
+  async function recoveryFixture() {
+    const f = await fixture();
+    // Production's tenant hooks scope `tasks`; the fixture registers the bare service.
+    f.app.service('tasks').hooks({ around: { all: [(_context, next) => f.scoped(next)] } });
+    const gateway = { get: vi.fn(), flushOutboundBuffer: vi.fn(async () => undefined) };
+    f.app.use('gateway', gateway as never, { methods: ['get'] } as never);
+    for (const method of ['log', 'warn', 'error'] as const) {
+      vi.spyOn(console, method).mockImplementation(() => {});
+    }
+    return { ...f, gateway };
+  }
+
+  it('repeats a launch that lost its connection instead of failing the Task', async () => {
+    const f = await recoveryFixture();
+    f.executeTask
+      .mockRejectedValueOnce(connectionClosed())
+      .mockRejectedValueOnce(connectionClosed());
+    const task = await f.prompt({ prompt: 'disposable fixture' });
+
+    await vi.waitFor(() => expect(f.launchObservations).toHaveLength(1), { timeout: 10_000 });
+    expect(f.executeTask).toHaveBeenCalledTimes(3);
+    expect(await f.scoped(() => f.taskRepo.findById(task.task_id))).toMatchObject({
+      status: TaskStatus.DISPATCHING,
+    });
+  });
+
+  it('re-admits the prompt once every launch attempt lost its connection', async () => {
+    const f = await recoveryFixture();
+    let failedTaskId: string | undefined;
+    f.executeTask.mockImplementation(async (_sessionId, input: { taskId: TaskID }) => {
+      failedTaskId ??= input.taskId;
+      if (input.taskId === failedTaskId) throw connectionClosed();
+    });
+    const task = await f.prompt({ prompt: 'please make a video for the PR' });
+
+    const retryTaskId = taskStartRetryTaskId(task.task_id as TaskID);
+    await vi.waitFor(
+      async () =>
+        expect(await f.scoped(() => f.taskRepo.findById(retryTaskId))).toMatchObject({
+          status: TaskStatus.DISPATCHING,
+          full_prompt: 'please make a video for the PR',
+          created_by: f.actor.user_id,
+          metadata: { startup_retry: { root_task_id: task.task_id, attempt: 1 } },
+        }),
+      { timeout: 20_000, interval: 200 }
+    );
+    expect(await f.scoped(() => f.taskRepo.findById(task.task_id))).toMatchObject({
+      status: TaskStatus.FAILED,
+    });
+    expect(f.executeTask.mock.calls.map(([, input]) => input.taskId)).toEqual([
+      ...Array(4).fill(task.task_id),
+      retryTaskId,
+    ]);
+    expect(f.gateway.flushOutboundBuffer).not.toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ ignoreStartRetry: true })
+    );
+  }, 30_000);
 });
