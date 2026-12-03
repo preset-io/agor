@@ -771,9 +771,8 @@ export function resolveSessionContext() {
               provider: undefined,
             });
           } catch (error) {
-            // Missing and ambiguous IDs are a 404 that names no other records; other failures stay an opaque 500.
-            if (error instanceof NotFound) throw error;
-            if (error instanceof AmbiguousIdError) {
+            // Missing and ambiguous IDs get one identical 404, so prefixes can't enumerate records; other failures stay an opaque 500.
+            if (error instanceof NotFound || error instanceof AmbiguousIdError) {
               throw new NotFound(`Record not found: ${String(context.id)}`);
             }
             console.error(`[resolveSessionContext] Failed to load existing record:`, error);

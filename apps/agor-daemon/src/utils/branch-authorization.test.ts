@@ -688,19 +688,25 @@ describe('resolveSessionContext lookup errors', () => {
     }
   );
 
-  it('returns NotFound for an ambiguous ID without naming the matches', async () => {
+  it('returns the same NotFound for an ambiguous ID as for a missing one', async () => {
     const matches = [
       '01a1f11e-0000-7000-8000-000000000001',
       '01a1f11e-0000-7000-8000-000000000002',
     ];
-    const ctx = idContext('get', async () => {
-      throw new AmbiguousIdError('Task', '01a1f11e', matches);
-    });
+    const ambiguous = await resolveSessionContext()(
+      idContext('get', async () => {
+        throw new AmbiguousIdError('Task', '01a1f11e', matches);
+      })
+    ).catch((e: unknown) => e);
+    const missing = await resolveSessionContext()(
+      idContext('get', async () => {
+        throw new NotFound('Task not found: task-missing');
+      })
+    ).catch((e: unknown) => e);
 
-    const error = await resolveSessionContext()(ctx).catch((e: unknown) => e);
-
-    expect(error).toMatchObject({ code: 404, className: 'not-found' });
-    expect(JSON.stringify(error)).not.toContain(matches[0]);
+    expect(ambiguous).toMatchObject({ code: 404, className: 'not-found' });
+    expect(JSON.stringify(ambiguous)).toBe(JSON.stringify(missing));
+    expect(JSON.stringify(ambiguous)).not.toContain(matches[0]);
   });
 
   it('hides unexpected lookup failures behind an uncoded server error', async () => {
