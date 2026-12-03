@@ -22,9 +22,14 @@ describe('isTransientDbConnectionError', () => {
         cause: Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }),
       }),
     ],
-    ...['ETIMEDOUT', 'EAI_AGAIN'].map(
-      (code) => [code, Object.assign(new Error(`connect ${code} 10.0.0.5:5432`), { code })] as const
-    ),
+    [
+      'ETIMEDOUT',
+      Object.assign(new Error('connect ETIMEDOUT 10.0.0.5:5432'), { code: 'ETIMEDOUT' }),
+    ],
+    [
+      'EAI_AGAIN',
+      Object.assign(new Error('connect EAI_AGAIN 10.0.0.5:5432'), { code: 'EAI_AGAIN' }),
+    ],
     ['admin shutdown SQLSTATE', Object.assign(new Error('terminating'), { code: '57P01' })],
     ['connection exception class 08', Object.assign(new Error('x'), { code: '08006' })],
     [
