@@ -424,6 +424,8 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)(
         db,
         sql`ALTER TABLE thread_session_map DROP COLUMN teams_last_admitted_activity_id`
       );
+      // Rewind 0121 (task start retry discovery); its policy is replaced in place.
+      await executeRaw(db, sql`DROP INDEX tasks_start_retry_scan_idx`);
       await withPostgresTestTransaction(db, recreateHistoricalClaudeAuthority);
       await withPostgresTestTransaction(db, restoreHistoricalOwnerImmutability);
 
