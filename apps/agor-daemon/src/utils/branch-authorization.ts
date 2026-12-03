@@ -16,7 +16,7 @@ import type {
   ScheduleRepository,
   SessionRepository,
 } from '@agor/core/db';
-import { shortId } from '@agor/core/db';
+import { AmbiguousIdError, shortId } from '@agor/core/db';
 import { BadRequest, Forbidden, NotAuthenticated, NotFound } from '@agor/core/feathers';
 import type {
   AuthenticatedParams,
@@ -764,18 +764,24 @@ export function resolveSessionContext() {
         // prefetched record is reused by DrizzleService.get/update/patch/remove,
         // so this safety read does not add a second primary-key read later.
         if (context.id) {
+          let existing: { session_id?: string } | undefined;
           try {
             // biome-ignore lint/suspicious/noExplicitAny: FeathersJS service type
-            const existing = await (context.service as any).get(context.id, {
+            existing = await (context.service as any).get(context.id, {
               provider: undefined,
             });
-            sessionId = existing?.session_id;
-            const idField = inferIdFieldForPath(context.path);
-            if (existing && idField) {
-              rememberPrefetchedRecord(context, existing, idField, String(context.id));
-            }
           } catch (error) {
+            // Missing and ambiguous IDs get one identical 404, so prefixes can't enumerate records; other failures stay an opaque 500.
+            if (error instanceof NotFound || error instanceof AmbiguousIdError) {
+              throw new NotFound(`Record not found: ${String(context.id)}`);
+            }
             console.error(`[resolveSessionContext] Failed to load existing record:`, error);
+            throw new Error('Failed to resolve session context');
+          }
+          sessionId = existing?.session_id;
+          const idField = inferIdFieldForPath(context.path);
+          if (existing && idField) {
+            rememberPrefetchedRecord(context, existing, idField, String(context.id));
           }
         }
       } else if (context.method === 'find') {
@@ -783,8 +789,8 @@ export function resolveSessionContext() {
       }
     }
 
-    if (!sessionId) {
-      throw new Error(
+    if (typeof sessionId !== 'string' || !sessionId) {
+      throw new BadRequest(
         `Cannot resolve session context: session_id not found for ${context.path}.${context.method}`
       );
     }
