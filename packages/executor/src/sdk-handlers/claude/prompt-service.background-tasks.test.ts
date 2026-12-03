@@ -308,40 +308,33 @@ describe('ClaudePromptService background task query lifetime', () => {
   });
 
   describe('orphaned background task notice on resume', () => {
-    // Replays the CLI resume sequence: a shell orphaned by the previous process
-    // is reported as stopped, and its transcript-only notice gets a zero-turn
-    // result before the human prompt's turn starts.
-    const orphanNotice: SDKMessage[] = [
-      {
-        type: 'system',
-        subtype: 'task_notification',
-        task_id: 'bxx67vcyd',
-        status: 'stopped',
-        output_file: '',
-        summary: "Background shell command didn't finish before the previous session ended",
-        uuid: 'orphan-notification',
-        session_id: 'sdk-session',
-      },
-      {
-        type: 'user',
-        message: { role: 'user', content: '<task-notification>…</task-notification>' },
-        parent_tool_use_id: null,
-        origin: { kind: 'task-notification' },
-        shouldQuery: false,
-        uuid: 'orphan-user',
-        session_id: 'sdk-session',
-      } as SDKMessage,
-      { ...sdkResult('orphan-result'), num_turns: 0, duration_ms: 108 },
-    ];
+    // Replays the live CLI resume sequence: a shell orphaned by the previous
+    // process is reported as stopped, and its transcript-only notice gets a
+    // zero-turn result before the human prompt's turn starts.
+    const notice = (taskId: string): SDKMessage => ({
+      type: 'system',
+      subtype: 'task_notification',
+      task_id: taskId,
+      status: 'stopped',
+      output_file: '',
+      summary: "Background shell command didn't finish before the previous session ended",
+      uuid: `notice-${taskId}`,
+      session_id: 'sdk-session',
+    });
+    const zeroTurn = (uuid: string): SDKMessage => ({
+      ...sdkResult(uuid),
+      num_turns: 0,
+      duration_ms: 108,
+    });
     const assistant = {
       type: 'assistant',
-      message: { role: 'assistant', content: [{ type: 'text', text: 'done' }] },
+      message: { role: 'assistant', content: [{ type: 'text', text: 'PONG' }] },
       parent_tool_use_id: null,
       uuid: 'assistant',
       session_id: 'sdk-session',
     } as unknown as SDKMessage;
 
-    async function run(messages: SDKMessage[]) {
+    async function run(messages: Parameters<typeof fakeQuery>[0]) {
       const query = fakeQuery(messages);
       vi.mocked(setupQuery).mockResolvedValue({
         query: query as never,
@@ -353,40 +346,101 @@ describe('ClaudePromptService background task query lifetime', () => {
         events.push(event);
       return { events, query };
     }
+    const resultIds = (events: Array<{ type: string; raw_sdk_message?: { uuid?: string } }>) =>
+      events.filter((event) => event.type === 'result').map((event) => event.raw_sdk_message?.uuid);
+    const silenced = async <T>(fn: () => Promise<T>) => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        return await fn();
+      } finally {
+        error.mockRestore();
+      }
+    };
 
-    it("skips the notice's zero-turn result and settles on the prompt's real result", async () => {
-      const { events, query } = await run([...orphanNotice, assistant, sdkResult('real-result')]);
-      const results = events.filter((event) => event.type === 'result');
-      expect(results.map((event) => event.raw_sdk_message.uuid)).toEqual(['real-result']);
-      expect(results[0]?.failure).toBeUndefined();
+    it("skips each notice's zero-turn result and settles on the prompt's real result", async () => {
+      const { events, query } = await run([
+        notice('shell-1'),
+        zeroTurn('orphan-1'),
+        notice('shell-2'),
+        zeroTurn('orphan-2'),
+        assistant,
+        sdkResult('real-result'),
+      ]);
+      expect(resultIds(events)).toEqual(['real-result']);
+      expect(events.find((event) => event.type === 'result')?.failure).toBeUndefined();
       expect(JSON.stringify(events)).not.toContain(SAFE_ZERO_TURN_PROVIDER_RESULT_MESSAGE);
       expect(query.releaseInput).toHaveBeenCalledOnce();
     });
 
-    it('still fails a genuine zero-turn result for the prompt after the notice', async () => {
-      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    it('does not skip an error result after a notice', async () => {
+      const { events } = await silenced(() =>
+        run([
+          notice('shell-1'),
+          { ...zeroTurn('api-error'), is_error: true },
+          sdkResult('must-not-consume'),
+        ])
+      );
+      expect(resultIds(events)).toEqual(['api-error']);
+      expect(events.find((event) => event.type === 'result')?.failure).toBeDefined();
+    });
+
+    it('settles a held zero-turn result as the zero-turn failure when the stream closes', async () => {
+      const { events, query } = await silenced(() => run([notice('shell-1'), zeroTurn('empty')]));
+      expect(resultIds(events)).toEqual(['empty']);
+      expect(JSON.stringify(events)).toContain(SAFE_ZERO_TURN_PROVIDER_RESULT_MESSAGE);
+      expect(query.releaseInput).toHaveBeenCalled();
+    });
+
+    it('settles a held zero-turn result as the zero-turn failure when the stream stalls', async () => {
+      vi.useFakeTimers();
       try {
-        const { events } = await run([
-          ...orphanNotice,
-          { ...sdkResult('empty-result'), num_turns: 0 },
-        ]);
-        const results = events.filter((event) => event.type === 'result');
-        expect(results.map((event) => event.raw_sdk_message.uuid)).toEqual(['empty-result']);
+        const query = fakeQuery((transportClosed) =>
+          (async function* () {
+            yield notice('shell-1');
+            yield zeroTurn('empty');
+            // The CLI never starts the prompt's turn.
+            await transportClosed;
+          })()
+        );
+        vi.mocked(setupQuery).mockResolvedValue({
+          query: query as never,
+          resolvedModel: 'claude-sonnet-4-6',
+          getStderrMetadata: () => ({ hasStderr: false, byteLength: 0 }),
+        });
+        const events: Array<{ type: string; raw_sdk_message?: { uuid?: string } }> = [];
+        const drained = silenced(async () => {
+          for await (const event of service().promptSessionStreaming(sessionId, 'prompt'))
+            events.push(event);
+        });
+        await vi.advanceTimersByTimeAsync(ClaudePromptService.POST_RESULT_CONTINUATION_GRACE_MS);
+        await vi.advanceTimersByTimeAsync(ClaudePromptService.QUERY_CLOSE_TIMEOUT_MS);
+        await drained;
+        expect(resultIds(events)).toEqual(['empty']);
         expect(JSON.stringify(events)).toContain(SAFE_ZERO_TURN_PROVIDER_RESULT_MESSAGE);
+        expect(query.releaseInput).toHaveBeenCalled();
       } finally {
-        error.mockRestore();
+        vi.useRealTimers();
       }
     });
 
-    it('does not skip a zero-turn result without an orphan notice', async () => {
-      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-      try {
-        const { events } = await run([{ ...sdkResult('empty-result'), num_turns: 0 }]);
-        expect(events.filter((event) => event.type === 'result')).toHaveLength(1);
-        expect(JSON.stringify(events)).toContain(SAFE_ZERO_TURN_PROVIDER_RESULT_MESSAGE);
-      } finally {
-        error.mockRestore();
-      }
+    it('does not skip a zero-turn result without a system task notification', async () => {
+      const { events } = await silenced(() =>
+        run([
+          {
+            type: 'user',
+            message: { role: 'user', content: '<task-notification>…</task-notification>' },
+            parent_tool_use_id: null,
+            origin: { kind: 'task-notification' },
+            shouldQuery: false,
+            uuid: 'scheduled-trigger',
+            session_id: 'sdk-session',
+          } as SDKMessage,
+          zeroTurn('empty'),
+          sdkResult('must-not-consume'),
+        ])
+      );
+      expect(resultIds(events)).toEqual(['empty']);
+      expect(JSON.stringify(events)).toContain(SAFE_ZERO_TURN_PROVIDER_RESULT_MESSAGE);
     });
   });
 
