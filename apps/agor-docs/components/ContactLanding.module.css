@@ -81,7 +81,7 @@
 }
 
 /* Glass frame around the scheduler iframe. MeetingEmbed sizes its own iframe
- * (height: min(680px, 74vh) from HubSpotFormModal.module.css), so this wrapper
+ * (height: min(680px, 74vh) from HubSpotMeetingModal.module.css), so this wrapper
  * only constrains width and dresses it to match the page. */
 .schedulerCard {
   width: 100%;

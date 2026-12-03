@@ -8,12 +8,7 @@ import { DocsAuroraBackground } from '../components/DocsAuroraBackground';
 import { GoogleAnalytics } from '../components/GoogleAnalytics';
 import { ADS_CONVERSIONS, adsConversionSnippet, consentBootScript } from '../lib/consent';
 import { crtIntroBootScript } from '../lib/crtIntro';
-import {
-  AGOR_CLOUD_DEMO_URL,
-  DISCORD_INVITE_URL,
-  GITHUB_REPO_URL,
-  HUBSPOT_FORM_ID,
-} from '../lib/links';
+import { AGOR_CLOUD_DEMO_URL, DISCORD_INVITE_URL, GITHUB_REPO_URL } from '../lib/links';
 import {
   BRAND_NAME,
   DEFAULT_DESCRIPTION,
@@ -165,53 +160,9 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         {/* The cookie banner. It also loads HubSpot's tracking code (portal
             246818610) and Microsoft Clarity, only once consent allows. */}
         <CookieConsent />
-        {/* GTM event on contact-form submission. HubSpot's forms-embed
-            runtime calls window.postMessage({type:'hsFormCallback', ...})
-            unconditionally on every form event — confirmed by reading its
-            shipped JS (js.hsforms.net/forms/embed/v2.js): the dispatch isn't
-            gated on iframe/cross-origin embedding, so this fires the same
-            way whether the form's rendered inline (as ours is, via
-            HubSpotForm) or in a HubSpot-hosted iframe. `id` is the form
-            GUID; `source_page` (when present in submissionValues) carries
-            the per-CTA attribution already stamped by HubSpotForm, so this
-            single site-wide listener covers every "Sign up for Agor Cloud"
-            entry point without needing one tag per placement. */}
-        <Script id="hs-form-submit-tracking" strategy="afterInteractive">
-          {`(function () {
-            window.addEventListener('message', function (event) {
-              var payload = event.data;
-              if (
-                !payload ||
-                payload.type !== 'hsFormCallback' ||
-                payload.eventName !== 'onFormSubmitted' ||
-                payload.id !== '${HUBSPOT_FORM_ID}'
-              ) {
-                return;
-              }
-              var submissionValues = (payload.data && payload.data.submissionValues) || {};
-              var sourcePage;
-              if (Array.isArray(submissionValues)) {
-                var match = submissionValues.filter(function (field) {
-                  return field.name === 'source_page';
-                })[0];
-                sourcePage = match && match.value;
-              } else {
-                sourcePage = submissionValues.source_page;
-              }
-              window.dataLayer = window.dataLayer || [];
-              window.dataLayer.push({
-                event: 'hubspot_interest_form_success',
-                form_name: 'agor_cloud_beta',
-                source_page: sourcePage || 'unknown',
-              });
-              ${adsConversionSnippet(ADS_CONVERSIONS.signup)}
-            });
-          })();`}
-        </Script>
         {/* GTM events for the "Book a demo" HubSpot meeting scheduler.
-            Unlike the contact form, this is a genuinely cross-origin iframe
-            (meetings-na2.hubspot.com), so its postMessage contract is much
-            narrower — confirmed by reading its shipped JS bundle
+            The scheduler is a cross-origin iframe (meetings-na2.hubspot.com)
+            with a narrow postMessage contract — confirmed by reading its shipped JS bundle
             (MeetingsPublic .../bundles/project.js): it only ever posts a
             consent-readiness handshake, an iframe-resize notice, and a
             final `{meetingBookSucceeded}`/`{meetingBookFailed}` on booking
@@ -220,8 +171,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
             "Opened" is tracked separately, client-side, in MeetingEmbed
             (HubSpotMeetingModal.tsx), since we already know that moment
             ourselves without needing HubSpot's cooperation. Origin-checked
-            here (unlike the form listener above) because this really is a
-            different origin posting to us, not our own same-window script. */}
+            because a different origin is posting to us. */}
         <Script id="hs-meeting-book-tracking" strategy="afterInteractive">
           {`(function () {
             window.addEventListener('message', function (event) {

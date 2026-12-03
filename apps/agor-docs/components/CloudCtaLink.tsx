@@ -1,7 +1,6 @@
 'use client';
 
 import { type MouseEvent, useEffect, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { trackEvent } from '../lib/analytics';
 import {
   adClickIds,
@@ -14,7 +13,6 @@ import {
   TEAM_SIGNUP_STATUS_URL,
   type TeamSignupStatus,
 } from '../lib/cloudCta';
-import { HubSpotFormModal } from './HubSpotFormModal';
 
 const STATUS_TIMEOUT_MS = 4000;
 
@@ -90,13 +88,12 @@ interface CloudCtaLinkProps {
 }
 
 /**
- * Links to the console when the gate status is known. While the status is
- * unknown (still loading, request failed, unexpected body) a click opens the
- * HubSpot sign-up modal instead; the href stays as the no-JS fallback.
+ * Links to the console page that matches the gate status. While the status is
+ * unknown (still loading, request failed, unexpected body) it links to the
+ * console's registration page.
  */
 export function CloudCtaLink({ placement, className, compact, labels }: CloudCtaLinkProps) {
   const { label, href, status, variant } = useCloudCta(placement);
-  const [isFormOpen, setIsFormOpen] = useState(false);
 
   const onClick = (event: MouseEvent<HTMLAnchorElement>) => {
     const params = {
@@ -105,11 +102,6 @@ export function CloudCtaLink({ placement, className, compact, labels }: CloudCta
       cloud_cta_variant: variant,
     };
     trackEvent('agor_cloud_cta_click', params);
-    if (variant === 'hubspot_modal') {
-      event.preventDefault();
-      setIsFormOpen(true);
-      return;
-    }
     // Console links carry the HubSpot visitor token (the console prefers
     // ?hutk= over its own cookie) and any Google Ads click id from this page,
     // which the console can't otherwise see once it's on its own domain;
@@ -125,22 +117,8 @@ export function CloudCtaLink({ placement, className, compact, labels }: CloudCta
   };
 
   return (
-    <>
-      <a href={href} className={className} onClick={onClick}>
-        {labels ? labels[variant] : compact ? COMPACT_CTA_LABELS[variant] : label}
-      </a>
-      {/* Portaled: CTAs sit inside transformed reveal sections, which would
-          otherwise trap the modal's position: fixed. */}
-      {isFormOpen &&
-        createPortal(
-          <HubSpotFormModal
-            isOpen
-            onClose={() => setIsFormOpen(false)}
-            title="Sign up for Agor Cloud"
-            sourceCta={placement}
-          />,
-          document.body
-        )}
-    </>
+    <a href={href} className={className} onClick={onClick}>
+      {labels ? labels[variant] : compact ? COMPACT_CTA_LABELS[variant] : label}
+    </a>
   );
 }
