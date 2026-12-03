@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   isTransientDbConnectionError,
   retryOnTransientDbError,
@@ -13,6 +13,8 @@ function connectionClosed(): Error {
 }
 
 describe('isTransientDbConnectionError', () => {
+  beforeEach(() => vi.stubEnv('DATABASE_URL', 'postgresql://10.0.0.5:5432/agor'));
+  afterEach(() => vi.unstubAllEnvs());
   it.each([
     ['postgres.js CONNECTION_CLOSED', connectionClosed()],
     ['postgres.js CONNECTION_ENDED', Object.assign(new Error('x'), { code: 'CONNECTION_ENDED' })],
@@ -33,15 +35,24 @@ describe('isTransientDbConnectionError', () => {
       'EAI_AGAIN',
       Object.assign(new Error('connect EAI_AGAIN 10.0.0.5:5432'), { code: 'EAI_AGAIN' }),
     ],
-    ['proxy refused socket', new Error('connect ECONNREFUSED 10.0.0.5:6432')],
-    ['stored proxy socket error', 'connect ECONNREFUSED 10.0.0.6:6432'],
+    [
+      'proxy refused socket',
+      new Error('connect ECONNREFUSED 10.0.0.5:6432'),
+      'postgresql://10.0.0.5:6432/agor',
+    ],
+    [
+      'stored proxy socket error',
+      'connect ECONNREFUSED 10.0.0.6:6432',
+      'postgresql://10.0.0.6:6432/agor',
+    ],
     [
       'wrapped proxy timeout',
       new Error('launch failed', {
         cause: Object.assign(new Error('connect ETIMEDOUT [::1]:6432'), { code: 'ETIMEDOUT' }),
       }),
+      'postgresql://[::1]:6432/agor',
     ],
-    ['proxy broken pipe', 'write EPIPE [::1]:6432'],
+    ['proxy broken pipe', 'write EPIPE [::1]:6432', 'postgresql://[::1]:6432/agor'],
     ['admin shutdown SQLSTATE', Object.assign(new Error('terminating'), { code: '57P01' })],
     ['connection exception class 08', Object.assign(new Error('x'), { code: '08006' })],
     [
@@ -54,7 +65,8 @@ describe('isTransientDbConnectionError', () => {
     ],
     ['stored Task.error_message string', 'write CONNECTION_CLOSED agor-db.example.invalid:5432'],
     ['pg pool termination message', new Error('Connection terminated unexpectedly')],
-  ])('classifies %s as transient', (_label, error) => {
+  ])('classifies %s as transient', (_label, error, databaseUrl?: string) => {
+    if (databaseUrl) vi.stubEnv('DATABASE_URL', databaseUrl);
     expect(isTransientDbConnectionError(error)).toBe(true);
   });
 
@@ -97,6 +109,47 @@ describe('isTransientDbConnectionError', () => {
     ['nullish', undefined],
     ['unrelated string', 'Claude access token expired'],
   ])('does not classify %s as transient', (_label, error) => {
+    expect(isTransientDbConnectionError(error)).toBe(false);
+  });
+
+  it.each([
+    ['DNS EAI_AGAIN', new Error('getaddrinfo EAI_AGAIN postgres')],
+    [
+      'DNS ENOTFOUND',
+      Object.assign(new Error('getaddrinfo ENOTFOUND postgres'), {
+        code: 'ENOTFOUND',
+        hostname: 'postgres',
+        syscall: 'getaddrinfo',
+      }),
+    ],
+    ['DNS stored ENOTFOUND', 'getaddrinfo ENOTFOUND postgres'],
+    ['prefixed query Error', 'Error: Failed query: select 1\nparams: \ncause: read ECONNRESET'],
+    [
+      'prefixed query task',
+      'Task launch failed: Failed query: select 1\nparams: \ncause: connect ETIMEDOUT',
+    ],
+    [
+      'prefixed query nested',
+      'RepositoryError: Error: Failed query: select 1\nparams: \ncause: write EPIPE',
+    ],
+  ])('regression retries %s with database evidence', (_label, error) => {
+    vi.stubEnv('DATABASE_URL', 'postgresql://postgres:5544/agor');
+    expect(isTransientDbConnectionError(error)).toBe(true);
+  });
+
+  it.each([
+    ['HTTPS DB port', 'https://api.example.invalid:5432 ETIMEDOUT'],
+    ['HTTP proxy port', new Error('request http://upload.example.invalid:6432 ECONNRESET')],
+    ['HTTPS configured host', 'https://postgres:5432 ETIMEDOUT', 'postgresql://postgres:5432/agor'],
+    ['non-DB failed query', 'failed query: search service ECONNRESET'],
+    ['non-DB index query', 'Failed query: remote index ETIMEDOUT'],
+    ['query without params', new Error('failed query: remote index EPIPE')],
+    ['unconfigured DNS host', 'getaddrinfo EAI_AGAIN vault.internal'],
+    ['DNS host suffix', 'getaddrinfo ENOTFOUND postgres.evil.invalid'],
+    ['wrong socket port', 'connect ETIMEDOUT postgres:5432'],
+    ['unconfigured DB port', 'connect ECONNREFUSED other.internal:5432'],
+  ])('regression rejects %s without database evidence', (_label, error, databaseUrl?: string) => {
+    vi.stubEnv('DATABASE_URL', databaseUrl ?? 'postgresql://postgres:5544/agor');
     expect(isTransientDbConnectionError(error)).toBe(false);
   });
 

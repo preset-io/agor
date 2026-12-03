@@ -996,7 +996,7 @@ describe('launch after a dropped database connection', () => {
   it('persists the wrapped ECONNRESET classification when the final launch exhausts retries', async () => {
     const f = await recoveryFixture();
     f.executeTask.mockRejectedValue(
-      new Error('Failed query: select task', {
+      new Error('Failed query: select task\nparams: ', {
         cause: Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }),
       })
     );

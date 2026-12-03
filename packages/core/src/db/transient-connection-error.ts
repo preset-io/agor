@@ -1,3 +1,5 @@
+import { getDatabaseUrl } from './client';
+
 /**
  * Transient database connection failures.
  *
@@ -32,11 +34,44 @@ const TRANSIENT_CONNECTION_CODES = new Set([
 /** SQLSTATE class 08: connection exception. */
 const CONNECTION_EXCEPTION_SQLSTATE = /^08[0-9A-Z]{3}$/;
 
-const SOCKET_CODES = new Set(['ECONNRESET', 'ECONNREFUSED', 'EPIPE', 'ETIMEDOUT', 'EAI_AGAIN']);
-// Generic words like "database" also occur in credential/HTTP failures. Require
-// a driver/query signature or a PostgreSQL/PgBouncer socket endpoint instead.
-const DATABASE_CONTEXT = /:(?:5432|6432)\b|^failed query:/i;
-const SOCKET_MESSAGE = /\b(?:ECONNRESET|ECONNREFUSED|EPIPE|ETIMEDOUT|EAI_AGAIN)\b/i;
+const SOCKET_CODES = new Set([
+  'ECONNRESET',
+  'ECONNREFUSED',
+  'EPIPE',
+  'ETIMEDOUT',
+  'EAI_AGAIN',
+  'ENOTFOUND',
+]);
+const SOCKET_MESSAGE = /\b(?:ECONNRESET|ECONNREFUSED|EPIPE|ETIMEDOUT|EAI_AGAIN|ENOTFOUND)\b/i;
+// Drizzle's serialized error includes both markers. "Failed query" alone can
+// come from search/HTTP clients; a port number alone is not database evidence.
+const DRIZZLE_MESSAGE = /\bfailed query:[\s\S]*\nparams:/i;
+
+function configuredEndpoint(): URL | undefined {
+  try {
+    const url = new URL(getDatabaseUrl());
+    return url.protocol === 'postgres:' || url.protocol === 'postgresql:' ? url : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function matchesDatabaseEndpoint(message: string, endpoint: URL | undefined): boolean {
+  if (!endpoint) return false;
+  // Do not infer a database connection from an HTTP URL, even on the DB host.
+  const socketMessage = message.replace(/https?:\/\/[^\s]+/gi, '');
+  const host = endpoint.hostname;
+  const port = endpoint.port || '5432';
+  const tokens = socketMessage.split(/\s+/);
+  if (tokens.includes(`${host}:${port}`)) return true;
+  // Node DNS failures have no port. Require the DNS operation and exact host.
+  return (
+    /\bgetaddrinfo\s+(?:EAI_AGAIN|ENOTFOUND)\s+/i.test(socketMessage) &&
+    tokens.some(
+      (token, index) => /^(?:EAI_AGAIN|ENOTFOUND)$/i.test(token) && tokens[index + 1] === host
+    )
+  );
+}
 
 const TRANSIENT_CONNECTION_MESSAGE =
   /\b(?:CONNECTION_CLOSED|CONNECTION_ENDED|CONNECTION_DESTROYED|CONNECT_TIMEOUT)\b|connection terminated|terminating connection due to administrator command|server closed the connection unexpectedly/i;
@@ -58,10 +93,12 @@ function isTransientCode(code: unknown): boolean {
  * failure.
  */
 export function isTransientDbConnectionError(error: unknown): boolean {
+  const endpoint = configuredEndpoint();
   if (typeof error === 'string')
     return (
       TRANSIENT_CONNECTION_MESSAGE.test(error) ||
-      (DATABASE_CONTEXT.test(error) && SOCKET_MESSAGE.test(error))
+      ((DRIZZLE_MESSAGE.test(error) || matchesDatabaseEndpoint(error, endpoint)) &&
+        SOCKET_MESSAGE.test(error))
     );
   let databaseContext = false;
   let socketFailure = false;
@@ -75,7 +112,9 @@ export function isTransientDbConnectionError(error: unknown): boolean {
       record.name === 'RepositoryError' ||
       record.name === 'PostgresError' ||
       (typeof record.query === 'string' && Array.isArray(record.params)) ||
-      (typeof record.message === 'string' && DATABASE_CONTEXT.test(record.message));
+      (typeof record.message === 'string' &&
+        (DRIZZLE_MESSAGE.test(record.message) ||
+          matchesDatabaseEndpoint(record.message, endpoint)));
     socketFailure ||=
       SOCKET_CODES.has(String(record.code ?? record.errno)) ||
       (typeof record.message === 'string' && SOCKET_MESSAGE.test(record.message));
