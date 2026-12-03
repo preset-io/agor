@@ -404,6 +404,45 @@ describe('ClaudePromptService background task query lifetime', () => {
       expect(JSON.stringify(events)).not.toContain(SAFE_ZERO_TURN_PROVIDER_RESULT_MESSAGE);
     });
 
+    it('reads without the grace bound once the turn has started requesting', async () => {
+      vi.useFakeTimers();
+      try {
+        const query = fakeQuery(
+          (async function* () {
+            yield notice('shell-1');
+            yield init;
+            yield zeroTurn('orphan-1');
+            yield init;
+            yield status('requesting');
+            // A slow but healthy API response, far longer than the grace.
+            await new Promise((resolve) =>
+              setTimeout(resolve, ClaudePromptService.POST_RESULT_CONTINUATION_GRACE_MS * 10)
+            );
+            yield assistant;
+            yield sdkResult('real-result');
+          })()
+        );
+        vi.mocked(setupQuery).mockResolvedValue({
+          query: query as never,
+          resolvedModel: 'claude-sonnet-4-6',
+          getStderrMetadata: () => ({ hasStderr: false, byteLength: 0 }),
+        });
+        const events: Array<{ type: string; raw_sdk_message?: { uuid?: string } }> = [];
+        const drained = (async () => {
+          for await (const event of service().promptSessionStreaming(sessionId, 'prompt'))
+            events.push(event);
+        })();
+        await vi.advanceTimersByTimeAsync(
+          ClaudePromptService.POST_RESULT_CONTINUATION_GRACE_MS * 10
+        );
+        await drained;
+        expect(resultIds(events)).toEqual(['real-result']);
+        expect(JSON.stringify(events)).not.toContain(SAFE_ZERO_TURN_PROVIDER_RESULT_MESSAGE);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it('does not skip an error result after a notice', async () => {
       const { events } = await silenced(() =>
         run([
