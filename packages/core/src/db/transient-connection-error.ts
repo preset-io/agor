@@ -59,6 +59,8 @@ function configuredEndpoint(): URL | undefined {
 
 function normalizeHost(host: string): string {
   const unwrapped = host.toLowerCase().replace(/^\[|\]$/g, '');
+  // Compare IPv4 endpoints and their IPv4-mapped IPv6 socket peers equally.
+  if (isIP(unwrapped) === 4) return new URL(`postgresql://[::ffff:${unwrapped}]`).hostname;
   // URL uses a canonical IPv6 spelling, including IPv4-mapped addresses.
   if (isIP(unwrapped) !== 6) return unwrapped;
   try {
@@ -83,7 +85,8 @@ function matchesDatabaseEndpoint(message: string, endpoint: URL | undefined): bo
   const tokens = socketMessage
     .toLowerCase()
     .split(/\s+/)
-    .map((token) => token.replace(/^[('"{`]+|[.,;!?)'"}`:]+$/g, ''));
+    .map((token) => token.replace(/^peer=/, ''))
+    .map((token) => token.replace(/^[<[('"{`]+|[>\].,;!?)'"}`:]+$/g, ''));
   if (
     tokens.some((token) => {
       const separator = token.lastIndexOf(':');
@@ -143,7 +146,10 @@ export function isTransientDbConnectionError(error: unknown): boolean {
     databaseContext ||=
       record.name === 'RepositoryError' ||
       record.name === 'PostgresError' ||
-      (typeof record.query === 'string' && Array.isArray(record.params)) ||
+      // Drizzle uses params; raw postgres.js (including transaction begin)
+      // attaches query and parameters without a Drizzle wrapper.
+      (typeof record.query === 'string' &&
+        (Array.isArray(record.params) || Array.isArray(record.parameters))) ||
       (typeof record.message === 'string' &&
         (DRIZZLE_MESSAGE.test(record.message) ||
           matchesDatabaseEndpoint(record.message, endpoint)));

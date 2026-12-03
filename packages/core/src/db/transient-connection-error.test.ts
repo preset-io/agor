@@ -281,6 +281,57 @@ describe('isTransientDbConnectionError', () => {
     expect(isTransientDbConnectionError(error)).toBe(false);
   });
 
+  it.each(['ECONNRESET', 'ECONNREFUSED', 'EPIPE', 'ETIMEDOUT', 'EAI_AGAIN', 'ENOTFOUND'])(
+    'raw postgres.js parameters regression %s',
+    (code) => {
+      vi.stubEnv('DATABASE_URL', 'postgresql://db.internal/agor');
+      const error = Object.assign(new Error(`read ${code} 172.18.0.3:5432`), {
+        code,
+        query: 'begin',
+        parameters: [],
+      });
+      expect(isTransientDbConnectionError(error)).toBe(true);
+    }
+  );
+
+  it.each(['<db.internal:5432>', '[db.internal:5432]', "peer='db.internal:5432'"])(
+    'additional wrapper regression %s',
+    (peer) => {
+      vi.stubEnv('DATABASE_URL', 'postgresql://db.internal/agor');
+      expect(isTransientDbConnectionError(`read ECONNRESET ${peer}`)).toBe(true);
+    }
+  );
+
+  it.each(['::ffff:172.18.0.3:5432', '[::ffff:172.18.0.3]:5432'])(
+    'IPv4 mapped peer regression %s',
+    (peer) => {
+      vi.stubEnv('DATABASE_URL', 'postgresql://172.18.0.3/agor');
+      expect(isTransientDbConnectionError(`read ECONNRESET ${peer}`)).toBe(true);
+    }
+  );
+
+  it.each([
+    { code: 'ECONNRESET', query: 'search', message: 'read ECONNRESET 172.18.0.3:5432' },
+    { code: 'ECONNRESET', parameters: [], message: 'read ECONNRESET 172.18.0.3:5432' },
+    { code: '23505', query: 'begin', parameters: [], message: 'duplicate key' },
+    'read ECONNRESET 172.18.0.3:5432',
+    'read ECONNRESET <db.internal.evil:5432>',
+    "read ECONNRESET peer='other.internal:5432'",
+  ])('keeps raw driver and wrapper negative control %j', (error) => {
+    vi.stubEnv('DATABASE_URL', 'postgresql://db.internal/agor');
+    expect(isTransientDbConnectionError(error)).toBe(false);
+  });
+
+  it('rejects a mapped address belonging to another endpoint', () => {
+    vi.stubEnv('DATABASE_URL', 'postgresql://172.18.0.3/agor');
+    expect(isTransientDbConnectionError('read ECONNRESET ::ffff:172.18.0.4:5432')).toBe(false);
+  });
+
+  it('fails closed for unsupported scoped IPv6 configuration', () => {
+    vi.stubEnv('DATABASE_URL', 'postgresql://[fe80::1%eth0]/agor');
+    expect(isTransientDbConnectionError('read ECONNRESET fe80::1%eth0:5432')).toBe(false);
+  });
+
   it('stops on a cyclic cause chain', () => {
     const error = new Error('outer') as Error & { cause?: unknown };
     error.cause = error;
