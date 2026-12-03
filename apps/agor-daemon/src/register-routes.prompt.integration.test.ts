@@ -824,7 +824,17 @@ describe('launch after a dropped database connection', () => {
         }),
       { timeout: 10_000 }
     );
+    expect(await f.scoped(() => f.taskRepo.findById(task.task_id))).toMatchObject({
+      metadata: { startup_retry_blocked: 'executor_spawn_attempted' },
+    });
+    // Wait past the first re-admission delay: a one-call assertion immediately
+    // after failure misses the separate, delayed recovery path.
+    await new Promise((resolve) => setTimeout(resolve, 2_200));
     expect(f.executeTask).toHaveBeenCalledTimes(1);
+    expect(
+      await f.scoped(() => f.taskRepo.findById(taskStartRetryTaskId(task.task_id as TaskID)))
+    ).toBeNull();
+    expect(f.gateway.notifyTaskStartRetry).not.toHaveBeenCalled();
   });
 
   it('re-admits the prompt when every launch attempt lost its connection, and tells the thread', async () => {
@@ -883,6 +893,14 @@ describe('launch after a dropped database connection', () => {
       1,
       3
     );
+    // Recovery must not reopen the originating Task in a conflicting tenant.
+    await f.scoped(async () => {
+      await expect(
+        runWithTenantDatabaseScope(f.db, 'other-recovery-tenant', () =>
+          f.taskRepo.findById(retryTaskId)
+        )
+      ).rejects.toThrow('Cannot enter tenant scope');
+    });
   }, 30_000);
 
   it('revives a session whose last launch failed when the next prompt arrives', async () => {

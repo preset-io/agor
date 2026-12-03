@@ -109,6 +109,16 @@ afterEach(() => {
 });
 
 describe('gateway failed-turn notice in chat threads', () => {
+  it('announces a post-spawn failure without promising replay or claiming nothing ran', async () => {
+    const task = gatewayTask({
+      metadata: { ...gatewayTask().metadata, startup_retry_blocked: 'executor_spawn_attempted' },
+    });
+    const h = harness(task, [promptMessage]);
+    await h.flush();
+    expect(h.sendMessage).toHaveBeenCalledOnce();
+    expect(gatewayFailedTurnReply(task)).not.toContain('Nothing was changed');
+  });
+
   it('tells the Slack thread when the session failed after the agent ran', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.spyOn(console, 'log').mockImplementation(() => {});

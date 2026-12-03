@@ -477,7 +477,11 @@ const GATEWAY_FAILURE_NOTICE_KEY = 'gateway_failure_notice';
 export function gatewayFailedTurnReply(
   task: Pick<Task, 'status' | 'executor_connected_at' | 'error_message' | 'metadata'>
 ): string {
-  if (!failedBeforeExecutorConnected(task) || !isTransientDbConnectionError(task.error_message)) {
+  if (
+    !failedBeforeExecutorConnected(task) ||
+    task.metadata?.startup_retry_blocked ||
+    !isTransientDbConnectionError(task.error_message)
+  ) {
     return GATEWAY_FAILED_TURN_REPLY;
   }
   const attempts = taskStartAttempts(task);

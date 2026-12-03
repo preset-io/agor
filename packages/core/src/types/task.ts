@@ -298,6 +298,9 @@ export interface TaskMetadata {
    */
   initial_message_id?: MessageID;
 
+  /** A spawned executor may already be live even before its claim arrives. Never replay it. */
+  startup_retry_blocked?: 'executor_spawn_attempted';
+
   /**
    * Set on a Task the daemon re-admitted because an earlier attempt at the
    * same prompt failed to start on a transient database connection error.

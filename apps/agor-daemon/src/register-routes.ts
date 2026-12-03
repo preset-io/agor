@@ -2253,6 +2253,11 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
               status: TaskStatus.FAILED,
               completed_at: completedAt,
               error_message: errorMessage,
+              // Persist the replay veto with terminality so both recovery and
+              // deferred gateway hooks see it, not just this error object.
+              ...(wasExecutorSpawnAttempted(error)
+                ? { metadata: { startup_retry_blocked: 'executor_spawn_attempted' as const } }
+                : {}),
             },
             'Task',
             failureParams

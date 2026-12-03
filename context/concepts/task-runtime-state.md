@@ -122,7 +122,10 @@ SQLSTATE class `08`/`57P0x`; see `isTransientDbConnectionError` in
 `@agor/core/db`) during launch preparation is retried in place with bounded
 backoff: the failed unit rolled back with the dead socket and the pool
 reconnects. The retry stops once launch reached executor spawn
-(`markExecutorSpawnAttempted`). If the launch still fails, the Task is failed as
+(`markExecutorSpawnAttempted`). That veto is persisted as
+`metadata.startup_retry_blocked` with the failure transition: a spawned executor
+must not be re-admitted even if its connection claim has not arrived. If a safe,
+pre-spawn launch still fails, the Task is failed as
 before; terminal state stays immutable. The daemon then re-admits the
 same prompt as a new queued Task with the deterministic ID
 `taskStartRetryTaskId(failed)` and `metadata.startup_retry`, at most

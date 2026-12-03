@@ -77,6 +77,16 @@ describe('planTaskStartRecovery', () => {
     });
   });
 
+  it('never re-admits after spawn even when the executor has not connected', () => {
+    expect(
+      planTaskStartRecovery(
+        failedStart({
+          metadata: { startup_retry_blocked: 'executor_spawn_attempted' },
+        })
+      )
+    ).toBeNull();
+  });
+
   it('uses the launch error when it is more specific than the stored message', () => {
     const wrapped = new Error('launch failed', {
       cause: Object.assign(new Error('closed'), { code: 'CONNECTION_CLOSED' }),

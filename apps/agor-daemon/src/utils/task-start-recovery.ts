@@ -74,7 +74,7 @@ export function planTaskStartRecovery(
   task: TaskStartRecoveryTask,
   error: unknown = task.error_message
 ): TaskStartRecoveryPlan | null {
-  if (!failedBeforeExecutorConnected(task)) return null;
+  if (!failedBeforeExecutorConnected(task) || task.metadata?.startup_retry_blocked) return null;
   if (!isTransientDbConnectionError(error)) return null;
   const attempts = taskStartAttempts(task);
   if (
