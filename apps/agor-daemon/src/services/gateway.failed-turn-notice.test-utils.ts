@@ -4,6 +4,7 @@ import { getConnector } from '@agor/core/gateway';
 import type { GatewayChannel, Message, Task, TaskID, ThreadSessionMap } from '@agor/core/types';
 import { TaskStatus } from '@agor/core/types';
 import { vi } from 'vitest';
+import { taskStartRetryTaskId } from '../utils/durable-task-id.js';
 import { GatewayService } from './gateway.js';
 
 export const tenantId = 'tenant-slack';
@@ -49,7 +50,15 @@ export function gatewayTask(overrides: Partial<Task> = {}): Task {
   } as unknown as Task;
 }
 
-export function harness(task: Task, messages: Message[] = []) {
+export function harness(
+  task: Task,
+  messages: Message[] = [],
+  retry: Task = {
+    ...task,
+    task_id: taskStartRetryTaskId(task.task_id),
+    metadata: { startup_retry: { root_task_id: task.task_id, attempt: 1 } },
+  }
+) {
   const sendMessage = vi.fn(async () => 'provider-message-id');
   vi.mocked(getConnector).mockReturnValue({ sendMessage } as never);
   const service = new GatewayService(
@@ -64,7 +73,16 @@ export function harness(task: Task, messages: Message[] = []) {
   Object.assign(service as unknown as Record<string, unknown>, {
     channelRepo: { findById: vi.fn(async () => slackChannel) },
     threadMapRepo: { findById: vi.fn(async () => ({ ...mapping, session_id: task.session_id })) },
-    taskRepo: { findById: vi.fn(async (id: string) => (id === task.task_id ? task : null)) },
+    taskRepo: {
+      findById: vi.fn(async (id: string) =>
+        id === task.task_id ? task : id === retry.task_id ? retry : null
+      ),
+      claimTaskStartRetryNotice: vi.fn(async () => {
+        if (retry.metadata?.startup_retry_notice_claimed) return false;
+        retry.metadata = { ...retry.metadata, startup_retry_notice_claimed: true };
+        return true;
+      }),
+    },
     messagesRepo: {
       findByTaskId: vi.fn(async (id: string) => rows.filter((row) => row.task_id === id)),
       mutateMetadataLocked: vi.fn(

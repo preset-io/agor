@@ -1,9 +1,9 @@
 import { runWithTenantContext } from '@agor/core/db';
-import type { Message, TaskID } from '@agor/core/types';
+import type { Message, Task, TaskID, User } from '@agor/core/types';
 import { TaskStatus } from '@agor/core/types';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { taskStartRetryTaskId } from '../utils/durable-task-id.js';
-import { planTaskStartRecovery } from '../utils/task-start-recovery.js';
+import { planTaskStartRecovery, recoverPendingTaskStart } from '../utils/task-start-recovery.js';
 import { gatewayFailedTurnReply } from './gateway.js';
 
 vi.mock('@agor/core/gateway', async (importOriginal) => {
@@ -154,7 +154,10 @@ describe('gateway failed-turn notice in chat threads', () => {
     async (code, message) => {
       const task = gatewayTask({ error_message: message });
       // Exactly the launch-time decision, made from the error object, not text.
-      const plan = planTaskStartRecovery(task, Object.assign(new Error(message), { code }));
+      const plan = planTaskStartRecovery(
+        task,
+        Object.assign(new Error(message), { code, name: 'PostgresError' })
+      );
       expect(plan?.kind).toBe('retry');
       task.metadata = { ...task.metadata, startup_retry_pending: plan?.kind === 'retry' };
       const h = harness(task, [promptMessage]);
@@ -188,7 +191,77 @@ describe('gateway failed-turn notice in chat threads', () => {
   });
 });
 
+describe('durable retry notices', () => {
+  it.each(['concurrent sweep', 'restart during backoff'])(
+    'announces one retry decision after %s',
+    async (mode) => {
+      const task = gatewayTask({
+        metadata: { ...gatewayTask().metadata, startup_retry_pending: true },
+      });
+      const retry = {
+        ...task,
+        task_id: taskStartRetryTaskId(taskId),
+        status: TaskStatus.QUEUED,
+        metadata: { startup_retry: { root_task_id: taskId, attempt: 1 } },
+      };
+      const h = harness(task, [], retry);
+      let admitted: Task | null = null;
+      let release!: () => void;
+      const waiting = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const deps = () => ({
+        loadRetryTask: async () => admitted,
+        loadUser: async () => ({ user_id: task.created_by }) as User,
+        submitPrompt: async () => {
+          admitted = retry;
+          return retry;
+        },
+        sleep: vi.fn(async () => undefined),
+        notifyRetry: async () =>
+          runWithTenantContext(tenantId, () => h.service.notifyTaskStartRetry(task, 1, 3)),
+        notifyFailure: vi.fn(async () => undefined),
+        settle: vi.fn(async () => undefined),
+      });
+      const first = deps();
+      first.sleep.mockImplementation(() => waiting);
+      const firstPass = recoverPendingTaskStart(first, task, tenantId);
+      await vi.waitFor(() => expect(first.sleep).toHaveBeenCalledOnce());
+      const next = deps();
+      await recoverPendingTaskStart(next, JSON.parse(JSON.stringify(task)), tenantId);
+      release();
+      await firstPass;
+      // A replacement daemon after admission sees only the persisted retry row.
+      if (mode === 'restart during backoff') {
+        await recoverPendingTaskStart(deps(), JSON.parse(JSON.stringify(task)), tenantId);
+      }
+      expect(h.sendMessage).toHaveBeenCalledOnce();
+      expect(h.sendMessage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          text: expect.stringContaining('Retrying automatically (retry 1 of 3)'),
+        })
+      );
+    }
+  );
+});
+
 describe('gatewayFailedTurnReply', () => {
+  it('uses the persisted wrapped ECONNRESET decision after retries are exhausted', async () => {
+    const task = gatewayTask({
+      error_message: 'Failed query: select task',
+      metadata: { ...gatewayTask().metadata, startup_retry: { root_task_id: taskId, attempt: 3 } },
+    });
+    Object.assign(task.metadata!, { startup_failure_kind: 'transient_database_connection' });
+    const h = harness(task, [promptMessage]);
+    await h.flush();
+    expect(h.sendMessage).toHaveBeenCalledOnce();
+    expect(h.sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        text: expect.stringContaining('after 4 attempts because Agor lost its database connection'),
+      })
+    );
+  });
+
   it('keeps the generic reply for a run that failed after the agent started', () => {
     expect(
       gatewayFailedTurnReply(gatewayTask({ executor_connected_at: '2026-12-02T23:39:30Z' }))

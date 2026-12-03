@@ -132,8 +132,14 @@ same prompt as a new queued Task with the deterministic ID
 `MAX_TASK_START_RETRIES` times per original prompt
 (`utils/task-start-recovery.ts`). Server-stamped MCP prompts and fenced Teams
 prompts are never replayed. Gateway turn-end delivery posts a failure notice to
-chat threads and skips Tasks the launch path is retrying, so the user always
-hears either "retrying" or the final failure. The executor's idempotent daemon
+chat threads and skips Tasks the launch path is retrying. The full-error
+classification is saved as `metadata.startup_failure_kind` even when retries
+are exhausted; final notices use it rather than relying on the stored error
+message. A retry notice is claimed on the admitted retry Task through
+`metadata.startup_retry_notice_claimed`, after backoff/admission, so concurrent
+sweeps and replacement daemons share one send attempt per decision. A failed
+claim remains discoverable; an uncertain provider send is not repeated. This
+is not an exactly-once external delivery guarantee. The executor's idempotent daemon
 RPCs (`connectExecutor`, credential resolution, terminal patches) retry the
 same errors.
 

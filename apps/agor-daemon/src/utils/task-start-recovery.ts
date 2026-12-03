@@ -212,14 +212,14 @@ export async function recoverPendingTaskStart(
     );
   };
   // A previous daemon may have admitted the stable retry but lost the commit
-  // acknowledgement or died before settlement. Do not announce a fresh retry.
+  // acknowledgement or died before settlement/notice delivery. Reconcile the
+  // same persisted notice claim rather than announcing a fresh retry.
   if (await alreadyAdmitted()) {
+    await deps.notifyRetry(failed, plan.attempt);
     await deps.settle(failed, true);
     return;
   }
   try {
-    // A notification failure must not discard durable user intent.
-    await deps.notifyRetry(failed, plan.attempt).catch(() => undefined);
     await submitTaskStartRetry(deps, failed, plan, tenantId);
   } catch (error) {
     // A dead database (including a failed actor lookup) is not a final outcome.
@@ -229,6 +229,7 @@ export async function recoverPendingTaskStart(
     // A competing daemon may have admitted before authority/config changed.
     // Never announce failure for that winner's now-durable retry.
     if (await alreadyAdmitted()) {
+      await deps.notifyRetry(failed, plan.attempt);
       await deps.settle(failed, true);
       return;
     }
@@ -236,6 +237,10 @@ export async function recoverPendingTaskStart(
     await deps.settle(failed, false);
     return;
   }
+  // The admitted retry Task owns the persisted notice claim, not this timer.
+  // Leave an unsuccessful claim discoverable; a replacement reconciles the
+  // same marker without replaying an uncertain provider send.
+  await deps.notifyRetry(failed, plan.attempt);
   // Outside the catch: a lost acknowledgement while settling must never turn
   // a successfully admitted retry into a generic failure notice.
   await deps.settle(failed, true);

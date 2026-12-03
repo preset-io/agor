@@ -2296,6 +2296,38 @@ export class TaskRepository implements BaseRepository<Task, Partial<Task>> {
     return this.updateTask(id, updates, false);
   }
 
+  /**
+   * One notice attempt per durably admitted retry Task, shared across daemons.
+   * Claim before provider I/O: an uncertain send must not announce the same
+   * retry again. This is not an exactly-once provider delivery guarantee.
+   */
+  async claimTaskStartRetryNotice(id: TaskID): Promise<boolean> {
+    return this.runTaskMutation(() =>
+      runDatabaseTransaction(
+        this.db,
+        async (txDb) => {
+          await lockRowForUpdate(txDb, this.db, tasks, eq(tasks.task_id, id));
+          const row = await select(txDb).from(tasks).where(eq(tasks.task_id, id)).one();
+          if (!row) return false;
+          const task = this.rowToTask(row);
+          if (!task.metadata?.startup_retry || task.metadata.startup_retry_notice_claimed)
+            return false;
+          await update(txDb, tasks)
+            .set({
+              data: {
+                ...row.data,
+                metadata: { ...task.metadata, startup_retry_notice_claimed: true },
+              },
+            })
+            .where(eq(tasks.task_id, id))
+            .run();
+          return true;
+        },
+        { sqliteImmediate: true, sqliteBusyRetries: 9 }
+      )
+    );
+  }
+
   /** Serialize the latest MCP recovery projection and its stale-tab generation. */
   async recordMCPRecovery(
     id: string,

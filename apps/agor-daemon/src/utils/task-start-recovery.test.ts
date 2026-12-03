@@ -280,7 +280,8 @@ describe('durable startup recovery', () => {
     });
     await recoverPendingTaskStart(deps, task, 'tenant-a');
     expect(deps.settle).toHaveBeenCalledWith(task, true);
-    expect(deps.notifyRetry).not.toHaveBeenCalled();
+    // Delivery reconciles the admitted Task's durable notice claim.
+    expect(deps.notifyRetry).toHaveBeenCalledWith(task, 1);
     expect(deps.notifyFailure).not.toHaveBeenCalled();
     expect(deps.submitPrompt).not.toHaveBeenCalled();
   });
@@ -321,6 +322,26 @@ describe('durable startup recovery', () => {
     await recoverPendingTaskStart(deps, task, 'tenant-a');
     expect(deps.settle).toHaveBeenCalledWith(task, false);
     expect(deps.submitPrompt).not.toHaveBeenCalled();
+  });
+
+  it('keeps an admitted retry discoverable when its notice claim fails', async () => {
+    const task = pending();
+    const deps = dependencies();
+    deps.notifyRetry.mockRejectedValueOnce(new Error('notice claim unavailable'));
+    await expect(recoverPendingTaskStart(deps, task, 'tenant-a')).rejects.toThrow(
+      'notice claim unavailable'
+    );
+    expect(deps.settle).not.toHaveBeenCalled();
+    deps.loadRetryTask.mockResolvedValue({
+      ...task,
+      task_id: taskStartRetryTaskId(TASK_ID),
+      status: TaskStatus.QUEUED,
+    });
+    await recoverPendingTaskStart(deps, task, 'tenant-a');
+    expect(deps.submitPrompt).toHaveBeenCalledOnce();
+    expect(deps.notifyRetry).toHaveBeenCalledTimes(2);
+    expect(deps.settle).toHaveBeenCalledWith(task, true);
+    expect(deps.notifyFailure).not.toHaveBeenCalled();
   });
 
   it('never announces failure after admission when settlement loses its acknowledgement', async () => {

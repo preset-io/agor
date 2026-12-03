@@ -184,7 +184,11 @@ import { gatewayAgenticConfigToInlineConfiguration } from '../utils/agentic-conf
 import { requireActiveAgenticTool } from '../utils/agentic-tool-runtime.js';
 import { hasBranchPermission, sessionPromptDeniedMessage } from '../utils/branch-authorization.js';
 import { isBrowserReachableUrl } from '../utils/browser-reachable-url.js';
-import { gatewayInboundSessionId, gatewayInboundTaskId } from '../utils/durable-task-id.js';
+import {
+  gatewayInboundSessionId,
+  gatewayInboundTaskId,
+  taskStartRetryTaskId,
+} from '../utils/durable-task-id.js';
 import { emitServiceEvent } from '../utils/emit-service-event.js';
 import {
   buildPromptWithAttachments,
@@ -476,7 +480,11 @@ export function gatewayFailedTurnReply(
   if (
     !failedBeforeExecutorConnected(task) ||
     task.metadata?.startup_retry_blocked ||
-    !isTransientDbConnectionError(task.error_message)
+    !(
+      task.metadata?.startup_failure_kind === 'transient_database_connection' ||
+      task.metadata?.startup_retry_pending ||
+      isTransientDbConnectionError(task.error_message)
+    )
   ) {
     return GATEWAY_FAILED_TURN_REPLY;
   }
@@ -7915,6 +7923,8 @@ export class GatewayService {
     if (!mapping) return;
     const channel = await this.channelRepo.findById(mapping.channel_id);
     if (!channel?.enabled || !isChatFailureNoticeChannel(channel.channel_type)) return;
+    if (!(await this.taskRepo.claimTaskStartRetryNotice(taskStartRetryTaskId(task.task_id))))
+      return;
     await this.sendSystemMessage(
       channel,
       channel.channel_type === 'slack' ? this.getActiveSlackThreadId(mapping) : mapping.thread_id,

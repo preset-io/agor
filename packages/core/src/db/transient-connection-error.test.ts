@@ -18,9 +18,12 @@ describe('isTransientDbConnectionError', () => {
     ['postgres.js CONNECTION_ENDED', Object.assign(new Error('x'), { code: 'CONNECTION_ENDED' })],
     [
       'database socket reset',
-      new Error('database query failed', {
-        cause: Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }),
-      }),
+      Object.assign(
+        new Error('database query failed', {
+          cause: Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }),
+        }),
+        { query: 'select 1', params: [] }
+      ),
     ],
     [
       'ETIMEDOUT',
@@ -30,6 +33,15 @@ describe('isTransientDbConnectionError', () => {
       'EAI_AGAIN',
       Object.assign(new Error('connect EAI_AGAIN 10.0.0.5:5432'), { code: 'EAI_AGAIN' }),
     ],
+    ['proxy refused socket', new Error('connect ECONNREFUSED 10.0.0.5:6432')],
+    ['stored proxy socket error', 'connect ECONNREFUSED 10.0.0.6:6432'],
+    [
+      'wrapped proxy timeout',
+      new Error('launch failed', {
+        cause: Object.assign(new Error('connect ETIMEDOUT [::1]:6432'), { code: 'ETIMEDOUT' }),
+      }),
+    ],
+    ['proxy broken pipe', 'write EPIPE [::1]:6432'],
     ['admin shutdown SQLSTATE', Object.assign(new Error('terminating'), { code: '57P01' })],
     ['connection exception class 08', Object.assign(new Error('x'), { code: '08006' })],
     [
@@ -60,6 +72,25 @@ describe('isTransientDbConnectionError', () => {
       Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }),
     ],
     ['stored non-DB socket error', 'fetch failed: ECONNREFUSED'],
+    [
+      'vault database credential fetch',
+      new Error('vault database credential fetch failed', {
+        cause: Object.assign(new Error('connect ECONNREFUSED 10.0.0.5:443'), {
+          code: 'ECONNREFUSED',
+        }),
+      }),
+    ],
+    ['database backup HTTP timeout', 'database backup upload failed: ETIMEDOUT 10.0.0.5:443'],
+    [
+      'database secret DNS lookup',
+      Object.assign(new Error('database secret lookup: EAI_AGAIN vault.internal'), {
+        code: 'EAI_AGAIN',
+      }),
+    ],
+    [
+      'database query tool credential lookup',
+      'database query tool credential fetch: ETIMEDOUT vault.internal:443',
+    ],
     ['unique violation', Object.assign(new Error('duplicate key'), { code: '23505' })],
     ['permission error', new Error('Authorization to launch this task is unavailable')],
     ['missing env vars', new Error('Missing required environment variables: FOO')],

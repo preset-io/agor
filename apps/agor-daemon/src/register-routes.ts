@@ -2217,7 +2217,7 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
         // The failure write meets the same flaky connection. Without it the
         // Task stays dispatching and new gateway prompts queue behind it.
         const completedAt = new Date().toISOString();
-        const failedStart = {
+        const failedStart: Task = {
           ...updatedTask,
           status: TaskStatus.FAILED,
           completed_at: completedAt,
@@ -2232,7 +2232,14 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
         // Decide once using the full error (SQLSTATE/cause included), and save
         // both the spawn veto and retry intent in the terminal write. No read
         // after that write or process-local timer owns the recovery plan.
-        const willRetry = planTaskStartRecovery(failedStart, error)?.kind === 'retry';
+        const recoveryPlan = planTaskStartRecovery(failedStart, error);
+        const willRetry = recoveryPlan?.kind === 'retry';
+        if (recoveryPlan) {
+          failedStart.metadata = {
+            ...failedStart.metadata,
+            startup_failure_kind: 'transient_database_connection',
+          };
+        }
         const failedTask = await retryOnTransientDbError(() =>
           patchUnlessRemoved(
             app,

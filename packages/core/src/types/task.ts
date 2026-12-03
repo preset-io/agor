@@ -301,6 +301,11 @@ export interface TaskMetadata {
   /** A spawned executor may already be live even before its claim arrives. Never replay it. */
   startup_retry_blocked?: 'executor_spawn_attempted';
 
+  /** Full-error launch classification, retained even when retries are exhausted. */
+  startup_failure_kind?: 'transient_database_connection';
+  /** One provider notice attempt, claimed on the durably admitted retry Task. */
+  startup_retry_notice_claimed?: boolean;
+
   /** Launch-time retry decision, persisted with FAILED before turn-end delivery. */
   startup_retry_pending?: boolean;
   /** Re-admission or final failure delivery completed; excludes the durable recovery sweep. */

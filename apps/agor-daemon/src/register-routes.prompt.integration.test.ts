@@ -44,7 +44,11 @@ import { setTestBranchUserRole } from '../../../packages/core/src/db/test-helper
 import { createRequireAuthHook } from './auth/require-auth.js';
 import { RUNTIME_JWT_AUDIENCE, RUNTIME_JWT_ISSUER } from './auth/runtime-tokens.js';
 import { type RegisterRoutesContext, registerRoutes } from './register-routes.js';
-import { harness as failureNoticeHarness } from './services/gateway.failed-turn-notice.test-utils.js';
+import {
+  harness as failureNoticeHarness,
+  gatewayTask,
+} from './services/gateway.failed-turn-notice.test-utils.js';
+import { gatewayFailedTurnReply } from './services/gateway.js';
 import {
   type GatewayAdmissionFenceParams,
   teamsInboundAdmissionFence,
@@ -946,6 +950,81 @@ describe('launch after a dropped database connection', () => {
       ).rejects.toThrow('Cannot enter tenant scope');
     });
   }, 30_000);
+
+  it('claims retry notices on the admitted Task across concurrent delivery and restart', async () => {
+    const f = await recoveryFixture();
+    const failed = await f.scoped(async () => {
+      const pending = await f.taskRepo.createPending({
+        session_id: f.session.session_id,
+        created_by: f.actor.user_id,
+        full_prompt: 'retry notice claim',
+        status: TaskStatus.QUEUED,
+        metadata: { ...gatewayTask().metadata, startup_retry_pending: true },
+      });
+      return f.taskRepo.update(pending.task_id, { status: TaskStatus.FAILED });
+    });
+    const first = failureNoticeHarness(failed);
+    Object.assign(first.service, { taskRepo: f.taskRepo });
+    const notify = () => f.scoped(() => first.service.notifyTaskStartRetry(failed, 1, 3));
+    await notify();
+    expect(first.sendMessage).not.toHaveBeenCalled();
+    await f.scoped(() =>
+      f.taskRepo.createPending({
+        task_id: taskStartRetryTaskId(failed.task_id),
+        session_id: failed.session_id,
+        created_by: failed.created_by,
+        full_prompt: failed.full_prompt,
+        status: TaskStatus.QUEUED,
+        metadata: { startup_retry: { root_task_id: failed.task_id, attempt: 1 } },
+      })
+    );
+    await Promise.all([notify(), notify()]);
+    expect(first.sendMessage).toHaveBeenCalledOnce();
+    const restarted = failureNoticeHarness(failed);
+    Object.assign(restarted.service, { taskRepo: new TaskRepository(f.db) });
+    await f.scoped(() => restarted.service.notifyTaskStartRetry(failed, 1, 3));
+    expect(restarted.sendMessage).not.toHaveBeenCalled();
+    await f.scoped(async () => {
+      await expect(
+        runWithTenantDatabaseScope(f.db, 'other-notice-tenant', () =>
+          f.taskRepo.claimTaskStartRetryNotice(taskStartRetryTaskId(failed.task_id))
+        )
+      ).rejects.toThrow('Cannot enter tenant scope');
+    });
+  });
+
+  it('persists the wrapped ECONNRESET classification when the final launch exhausts retries', async () => {
+    const f = await recoveryFixture();
+    f.executeTask.mockRejectedValue(
+      new Error('Failed query: select task', {
+        cause: Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }),
+      })
+    );
+    const task = await f.prompt({
+      prompt: 'last launch attempt',
+      metadata: {
+        startup_retry: { root_task_id: generateId() as TaskID, attempt: 3 },
+      },
+    });
+    await vi.waitFor(
+      async () => {
+        expect(await f.scoped(() => f.taskRepo.findById(task.task_id))).toMatchObject({
+          status: TaskStatus.FAILED,
+        });
+      },
+      { timeout: 10_000 }
+    );
+    const persisted = await f.scoped(() => f.taskRepo.findById(task.task_id));
+    if (!persisted) throw new Error('missing failed task');
+    expect(persisted.metadata).toMatchObject({
+      startup_failure_kind: 'transient_database_connection',
+      startup_retry_pending: false,
+    });
+    expect(gatewayFailedTurnReply(persisted)).toContain(
+      'after 4 attempts because Agor lost its database connection'
+    );
+    expect(f.gateway.notifyTaskStartRetry).not.toHaveBeenCalled();
+  });
 
   it('the restarted queue worker re-admits a persisted retry without holding the turn lock', async () => {
     const f = await recoveryFixture(true);

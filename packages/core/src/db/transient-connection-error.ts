@@ -33,7 +33,9 @@ const TRANSIENT_CONNECTION_CODES = new Set([
 const CONNECTION_EXCEPTION_SQLSTATE = /^08[0-9A-Z]{3}$/;
 
 const SOCKET_CODES = new Set(['ECONNRESET', 'ECONNREFUSED', 'EPIPE', 'ETIMEDOUT', 'EAI_AGAIN']);
-const DATABASE_CONTEXT = /\b(?:database|postgres(?:ql)?|postgres\.js)\b|:5432\b|failed query:/i;
+// Generic words like "database" also occur in credential/HTTP failures. Require
+// a driver/query signature or a PostgreSQL/PgBouncer socket endpoint instead.
+const DATABASE_CONTEXT = /:(?:5432|6432)\b|^failed query:/i;
 const SOCKET_MESSAGE = /\b(?:ECONNRESET|ECONNREFUSED|EPIPE|ETIMEDOUT|EAI_AGAIN)\b/i;
 
 const TRANSIENT_CONNECTION_MESSAGE =
@@ -72,6 +74,7 @@ export function isTransientDbConnectionError(error: unknown): boolean {
     databaseContext ||=
       record.name === 'RepositoryError' ||
       record.name === 'PostgresError' ||
+      (typeof record.query === 'string' && Array.isArray(record.params)) ||
       (typeof record.message === 'string' && DATABASE_CONTEXT.test(record.message));
     socketFailure ||=
       SOCKET_CODES.has(String(record.code ?? record.errno)) ||
