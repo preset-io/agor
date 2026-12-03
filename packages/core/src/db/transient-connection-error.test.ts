@@ -1,0 +1,113 @@
+import { describe, expect, it, vi } from 'vitest';
+import {
+  isTransientDbConnectionError,
+  retryOnTransientDbError,
+} from './transient-connection-error';
+
+/** The shape postgres.js throws when a write hits a socket the server closed. */
+function connectionClosed(): Error {
+  return Object.assign(new Error('write CONNECTION_CLOSED db.example.invalid:5432'), {
+    code: 'CONNECTION_CLOSED',
+    errno: 'CONNECTION_CLOSED',
+  });
+}
+
+describe('isTransientDbConnectionError', () => {
+  it.each([
+    ['postgres.js CONNECTION_CLOSED', connectionClosed()],
+    ['postgres.js CONNECTION_ENDED', Object.assign(new Error('x'), { code: 'CONNECTION_ENDED' })],
+    ['node ECONNRESET', Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' })],
+    ['admin shutdown SQLSTATE', Object.assign(new Error('terminating'), { code: '57P01' })],
+    ['connection exception class 08', Object.assign(new Error('x'), { code: '08006' })],
+    [
+      'repository wrapper with the driver error as cause',
+      new Error('Failed to update task: boom', { cause: connectionClosed() }),
+    ],
+    [
+      'message only, as relayed across Feathers or stored on a Task',
+      new Error('write CONNECTION_CLOSED agor-db.example.invalid:5432'),
+    ],
+    ['stored Task.error_message string', 'write CONNECTION_CLOSED agor-db.example.invalid:5432'],
+    ['pg pool termination message', new Error('Connection terminated unexpectedly')],
+  ])('classifies %s as transient', (_label, error) => {
+    expect(isTransientDbConnectionError(error)).toBe(true);
+  });
+
+  it.each([
+    ['unique violation', Object.assign(new Error('duplicate key'), { code: '23505' })],
+    ['permission error', new Error('Authorization to launch this task is unavailable')],
+    ['missing env vars', new Error('Missing required environment variables: FOO')],
+    ['nullish', undefined],
+    ['unrelated string', 'Claude access token expired'],
+  ])('does not classify %s as transient', (_label, error) => {
+    expect(isTransientDbConnectionError(error)).toBe(false);
+  });
+
+  it('stops on a cyclic cause chain', () => {
+    const error = new Error('outer') as Error & { cause?: unknown };
+    error.cause = error;
+    expect(isTransientDbConnectionError(error)).toBe(false);
+  });
+});
+
+describe('retryOnTransientDbError', () => {
+  const sleep = vi.fn(async () => undefined);
+
+  it('repeats an operation that lost its connection until it succeeds', async () => {
+    sleep.mockClear();
+    const operation = vi
+      .fn<(attempt: number) => Promise<string>>()
+      .mockRejectedValueOnce(connectionClosed())
+      .mockRejectedValueOnce(connectionClosed())
+      .mockResolvedValueOnce('ok');
+    await expect(retryOnTransientDbError(operation, { sleep })).resolves.toBe('ok');
+    expect(operation).toHaveBeenCalledTimes(3);
+    expect(sleep.mock.calls).toEqual([[250], [500]]);
+  });
+
+  it('rethrows a non-transient error at once', async () => {
+    const failure = new Error('constraint');
+    const operation = vi.fn(async () => {
+      throw failure;
+    });
+    await expect(retryOnTransientDbError(operation, { sleep })).rejects.toBe(failure);
+    expect(operation).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives up after the bounded number of attempts with the last error', async () => {
+    const last = connectionClosed();
+    const operation = vi
+      .fn<() => Promise<never>>()
+      .mockRejectedValueOnce(connectionClosed())
+      .mockRejectedValueOnce(last);
+    await expect(retryOnTransientDbError(operation, { attempts: 2, sleep })).rejects.toBe(last);
+    expect(operation).toHaveBeenCalledTimes(2);
+  });
+
+  it('honours a veto for a side effect that must not repeat', async () => {
+    const operation = vi.fn(async () => {
+      throw connectionClosed();
+    });
+    await expect(
+      retryOnTransientDbError(operation, { sleep, shouldRetry: () => false })
+    ).rejects.toThrow(/CONNECTION_CLOSED/);
+    expect(operation).toHaveBeenCalledTimes(1);
+  });
+
+  it('caps the backoff delay', async () => {
+    const delays: number[] = [];
+    const operation = vi.fn(async () => {
+      throw connectionClosed();
+    });
+    await expect(
+      retryOnTransientDbError(operation, {
+        attempts: 5,
+        baseDelayMs: 1000,
+        maxDelayMs: 2500,
+        sleep,
+        onRetry: (_error, _attempt, delayMs) => delays.push(delayMs),
+      })
+    ).rejects.toThrow();
+    expect(delays).toEqual([1000, 2000, 2500, 2500]);
+  });
+});

@@ -15,7 +15,7 @@
  * the package's public surface, and so the unit tests don't have to
  * import from the file that bootstraps the executor.
  */
-import { shortId } from '@agor/core/db';
+import { retryOnTransientDbError, shortId } from '@agor/core/db';
 import type { Task } from '@agor/core/types';
 import { TaskStatus } from '@agor/core/types';
 import type { AgorClient } from './services/feathers-client.js';
@@ -63,17 +63,21 @@ export async function tryMarkTaskTerminal(
   errorMessage?: string
 ): Promise<void> {
   try {
-    const current = (await client.service('tasks').get(taskId)) as Task;
-    if (TERMINAL_STATUSES.has(current.status)) {
-      console.log(
-        `[executor] Task ${shortId(taskId)} already terminal (${current.status}), skipping ${status} patch`
-      );
-      return;
-    }
-    await client.service('tasks').patch(taskId, {
-      status,
-      completed_at: new Date().toISOString(),
-      ...(errorMessage ? { error_message: errorMessage } : {}),
+    // Read-then-patch is safe to repeat after a dropped daemon database
+    // connection: the read sees a terminal write that already landed.
+    await retryOnTransientDbError(async () => {
+      const current = (await client.service('tasks').get(taskId)) as Task;
+      if (TERMINAL_STATUSES.has(current.status)) {
+        console.log(
+          `[executor] Task ${shortId(taskId)} already terminal (${current.status}), skipping ${status} patch`
+        );
+        return;
+      }
+      await client.service('tasks').patch(taskId, {
+        status,
+        completed_at: new Date().toISOString(),
+        ...(errorMessage ? { error_message: errorMessage } : {}),
+      });
     });
   } catch (patchError) {
     console.error('[executor] Failed to update task status:', patchError);

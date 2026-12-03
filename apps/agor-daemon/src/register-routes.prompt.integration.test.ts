@@ -49,6 +49,8 @@ import {
   withVerifiedHttpGatewayAuthority,
 } from './services/gateway-authority.js';
 import { TasksService } from './services/tasks.js';
+import { taskStartRetryTaskId } from './utils/durable-task-id.js';
+import { markExecutorSpawnAttempted } from './utils/task-start-recovery.js';
 
 const JWT_SECRET = 'disposable-test-not-a-credential';
 const cleanup: Array<() => void> = [];
@@ -762,5 +764,151 @@ describe('scheduled initial Task admission', () => {
     await expect(f.prompt({ prompt: 'Follow up' }, { user: creator })).resolves.toMatchObject({
       created_by: creator.user_id,
     });
+  });
+});
+
+describe('launch after a dropped database connection', () => {
+  /** What postgres.js throws when a query writes to a socket the server closed. */
+  function connectionClosed(): Error {
+    return Object.assign(new Error('write CONNECTION_CLOSED agor-db.example.invalid:5432'), {
+      code: 'CONNECTION_CLOSED',
+    });
+  }
+
+  async function recoveryFixture() {
+    const f = await fixture();
+    // Production's tenant hooks scope `tasks`; the fixture registers the bare service.
+    f.app.service('tasks').hooks({ around: { all: [(_context, next) => f.scoped(next)] } });
+    const gateway = {
+      get: vi.fn(),
+      notifyTaskStartRetry: vi.fn(async () => undefined),
+      flushOutboundBuffer: vi.fn(async () => undefined),
+      updateProgress: vi.fn(async () => undefined),
+    };
+    f.app.use('gateway', gateway as never, { methods: ['get'] } as never);
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    return { ...f, gateway };
+  }
+
+  it('repeats a launch that lost its connection instead of failing the Task', async () => {
+    const f = await recoveryFixture();
+    f.executeTask
+      .mockImplementationOnce(async () => {
+        throw connectionClosed();
+      })
+      .mockImplementationOnce(async () => {
+        throw connectionClosed();
+      });
+    const task = await f.prompt({ prompt: 'disposable fixture' });
+
+    await vi.waitFor(() => expect(f.launchObservations).toHaveLength(1), { timeout: 10_000 });
+    expect(f.executeTask).toHaveBeenCalledTimes(3);
+    const persisted = await f.scoped(() => f.taskRepo.findById(task.task_id));
+    expect(persisted).toMatchObject({ status: TaskStatus.DISPATCHING });
+    expect(persisted?.error_message).toBeUndefined();
+  });
+
+  it('never repeats a launch that already reached executor spawn', async () => {
+    const f = await recoveryFixture();
+    f.executeTask.mockImplementationOnce(async () => {
+      throw markExecutorSpawnAttempted(connectionClosed());
+    });
+    const task = await f.prompt({ prompt: 'disposable fixture' });
+
+    await vi.waitFor(
+      async () =>
+        expect(await f.scoped(() => f.taskRepo.findById(task.task_id))).toMatchObject({
+          status: TaskStatus.FAILED,
+        }),
+      { timeout: 10_000 }
+    );
+    expect(f.executeTask).toHaveBeenCalledTimes(1);
+  });
+
+  it('re-admits the prompt when every launch attempt lost its connection, and tells the thread', async () => {
+    const f = await recoveryFixture();
+    // The first Task's launch never gets a working connection; its re-admission does.
+    let failedTaskId: string | undefined;
+    f.executeTask.mockImplementation(async (_sessionId, input: { taskId: TaskID }) => {
+      failedTaskId ??= input.taskId;
+      if (input.taskId === failedTaskId) throw connectionClosed();
+      f.launchObservations.push({ scope: undefined, task: null, session: null });
+    });
+    const task = await f.prompt({
+      prompt: 'please make a video for the PR',
+      metadata: {
+        gateway_task_source: {
+          gateway_channel_id: generateId(),
+          channel_type: 'slack',
+          thread_id: 'D000-1.1',
+          provider_user_id: 'U000',
+        },
+      },
+    });
+
+    const retryTaskId = taskStartRetryTaskId(task.task_id as TaskID);
+    await vi.waitFor(
+      async () =>
+        expect(await f.scoped(() => f.taskRepo.findById(retryTaskId))).toMatchObject({
+          status: TaskStatus.DISPATCHING,
+        }),
+      { timeout: 20_000, interval: 200 }
+    );
+    // Four bounded launch attempts, then one launch of the re-admitted Task.
+    expect(f.executeTask.mock.calls.map(([, input]) => input.taskId)).toEqual([
+      task.task_id,
+      task.task_id,
+      task.task_id,
+      task.task_id,
+      retryTaskId,
+    ]);
+    const failed = await f.scoped(() => f.taskRepo.findById(task.task_id));
+    expect(failed).toMatchObject({
+      status: TaskStatus.FAILED,
+      error_message: 'write CONNECTION_CLOSED agor-db.example.invalid:5432',
+    });
+    const retry = await f.scoped(() => f.taskRepo.findById(retryTaskId));
+    expect(retry).toMatchObject({
+      full_prompt: 'please make a video for the PR',
+      created_by: f.actor.user_id,
+      metadata: {
+        startup_retry: { root_task_id: task.task_id, attempt: 1 },
+        gateway_task_source: { channel_type: 'slack', thread_id: 'D000-1.1' },
+      },
+    });
+    expect(f.gateway.notifyTaskStartRetry).toHaveBeenCalledWith(
+      expect.objectContaining({ task_id: task.task_id }),
+      1,
+      3
+    );
+  }, 30_000);
+
+  it('revives a session whose last launch failed when the next prompt arrives', async () => {
+    const f = await recoveryFixture();
+    f.executeTask.mockImplementationOnce(async () => {
+      throw new Error('launch prerequisites failed');
+    });
+    const failed = await f.prompt({ prompt: 'first' });
+    await vi.waitFor(
+      async () =>
+        expect(
+          await f.scoped(() => f.sessionsRepository.findById(f.session.session_id))
+        ).toMatchObject({ status: SessionStatus.FAILED, ready_for_prompt: true }),
+      { timeout: 10_000 }
+    );
+    expect(await f.scoped(() => f.taskRepo.findById(failed.task_id))).toMatchObject({
+      status: TaskStatus.FAILED,
+    });
+
+    const next = await f.prompt({ prompt: 'second' });
+    expect(next.status).toBe(TaskStatus.DISPATCHING);
+    await vi.waitFor(() => expect(f.launchObservations).toHaveLength(1), { timeout: 10_000 });
+    expect(f.executeTask).toHaveBeenLastCalledWith(
+      f.session.session_id,
+      expect.objectContaining({ taskId: next.task_id }),
+      expect.anything()
+    );
   });
 });

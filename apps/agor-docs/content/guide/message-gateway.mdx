@@ -91,6 +91,8 @@ When a message arrives from a platform (e.g., a Slack bot mention or a GitHub `@
 5. **Route response back.** When the agent produces a response, Agor's outbound routing hook intercepts it and posts it back into the same platform thread. Formatting is adapted per platform (Slack mrkdwn conversion, GitHub markdown pass-through).
 6. **Repeat.** Slack follow-ups require another explicit mention. When mentioned again, Agor fetches intervening Slack thread replies and includes them as catch-up context before prompting the agent.
 
+If a turn fails, Agor says so in the thread instead of going quiet: Slack, Discord, and Teams get a short notice with a link to the session, and GitHub and Shortcut get it in place of the final reply. The session stays usable, so mentioning the bot again starts a new turn. If the agent could not start because Agor briefly lost its database connection, Agor retries the same message automatically, up to three times. In Slack, Discord, and Teams it posts a notice for each retry.
+
 ```
 Slack DM                    Agor Daemon                    Agent
 ────────                    ───────────                    ─────

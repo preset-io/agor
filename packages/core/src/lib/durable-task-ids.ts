@@ -28,6 +28,14 @@ export function widgetAutoResumeTaskId(widgetId: MessageID): TaskID {
   return stableTaskId(widgetId, 'widget_auto_resume');
 }
 
+/**
+ * One re-admission Task per Task that failed to start on a transient database
+ * error, so racing failure handlers converge on a single retry.
+ */
+export function taskStartRetryTaskId(failedTaskId: TaskID): TaskID {
+  return stableTaskId(failedTaskId, 'task_start_retry');
+}
+
 /** One stable prompt Task for one durably admitted provider event. */
 export function gatewayInboundTaskId(eventId: GatewayInboundEventID): TaskID {
   return stableTaskId(eventId, 'gateway_inbound_prompt');

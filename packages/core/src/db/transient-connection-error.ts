@@ -1,0 +1,129 @@
+/**
+ * Transient database connection failures.
+ *
+ * A dropped PostgreSQL socket (proxy idle cut, server restart, failover,
+ * `idle_in_transaction_session_timeout`) surfaces from postgres.js as an error
+ * whose `code` is `CONNECTION_CLOSED` / `CONNECTION_ENDED` /
+ * `CONNECTION_DESTROYED` and whose message is e.g.
+ * `write CONNECTION_CLOSED host:5432`. postgres.js drops the dead connection
+ * from its pool and opens a fresh one for the next query, so the pool recovers
+ * on its own; the operation that hit the dead socket is the only casualty and
+ * is safe to repeat when the caller's operation is idempotent.
+ *
+ * Errors also cross process boundaries as plain messages (Feathers errors seen
+ * by the executor, `Task.error_message`), so a bare string is classified by
+ * its message as well.
+ */
+
+type ErrorRecord = Record<string, unknown>;
+
+const TRANSIENT_CONNECTION_CODES = new Set([
+  // postgres.js connection lifecycle codes.
+  'CONNECTION_CLOSED',
+  'CONNECTION_ENDED',
+  'CONNECTION_DESTROYED',
+  'CONNECT_TIMEOUT',
+  // Node socket errors.
+  'ECONNRESET',
+  'ECONNREFUSED',
+  'EPIPE',
+  'ETIMEDOUT',
+  'EAI_AGAIN',
+  // PostgreSQL: admin_shutdown, crash_shutdown, cannot_connect_now.
+  '57P01',
+  '57P02',
+  '57P03',
+]);
+
+/** SQLSTATE class 08: connection exception. */
+const CONNECTION_EXCEPTION_SQLSTATE = /^08[0-9A-Z]{3}$/;
+
+const TRANSIENT_CONNECTION_MESSAGE =
+  /\b(?:CONNECTION_CLOSED|CONNECTION_ENDED|CONNECTION_DESTROYED|CONNECT_TIMEOUT|ECONNRESET|ECONNREFUSED|EPIPE)\b|connection terminated|terminating connection due to administrator command|server closed the connection unexpectedly/i;
+
+function asRecord(value: unknown): ErrorRecord | undefined {
+  return typeof value === 'object' && value !== null ? (value as ErrorRecord) : undefined;
+}
+
+function isTransientCode(code: unknown): boolean {
+  return (
+    typeof code === 'string' &&
+    (TRANSIENT_CONNECTION_CODES.has(code) || CONNECTION_EXCEPTION_SQLSTATE.test(code))
+  );
+}
+
+/**
+ * True when `error` (or anything in its bounded `cause` chain) is a dropped or
+ * refused database connection rather than a query, constraint, or permission
+ * failure.
+ */
+export function isTransientDbConnectionError(error: unknown): boolean {
+  if (typeof error === 'string') return TRANSIENT_CONNECTION_MESSAGE.test(error);
+  const seen = new Set<object>();
+  let current: unknown = error;
+  for (let depth = 0; depth < 8; depth++) {
+    const record = asRecord(current);
+    if (!record || seen.has(record)) return false;
+    seen.add(record);
+    if (isTransientCode(record.code) || isTransientCode(record.errno)) return true;
+    if (typeof record.message === 'string' && TRANSIENT_CONNECTION_MESSAGE.test(record.message)) {
+      return true;
+    }
+    current = record.cause ?? record.originalError;
+  }
+  return false;
+}
+
+export interface TransientDbRetryOptions {
+  /** Total attempts including the first. Defaults to 4. */
+  attempts?: number;
+  /** First backoff delay; doubles per retry. Defaults to 250ms. */
+  baseDelayMs?: number;
+  /** Upper bound for one backoff delay. Defaults to 4000ms. */
+  maxDelayMs?: number;
+  /**
+   * Extra veto for a transient error, e.g. once a side effect that must not
+   * repeat has happened. Return false to rethrow at once.
+   */
+  shouldRetry?: (error: unknown, attempt: number) => boolean;
+  /** Called before each backoff. `attempt` is the attempt that just failed. */
+  onRetry?: (error: unknown, attempt: number, delayMs: number) => void;
+  /** Test seam. */
+  sleep?: (ms: number) => Promise<void>;
+}
+
+const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Run `operation`, repeating it with exponential backoff while it fails with a
+ * transient database connection error. Any other error, or the last transient
+ * one, is rethrown unchanged.
+ *
+ * Only wrap operations that are safe to repeat: reads, idempotent writes, or a
+ * whole unit of work that rolled back with the dead connection.
+ */
+export async function retryOnTransientDbError<T>(
+  operation: (attempt: number) => Promise<T>,
+  options: TransientDbRetryOptions = {}
+): Promise<T> {
+  const attempts = Math.max(1, options.attempts ?? 4);
+  const baseDelayMs = options.baseDelayMs ?? 250;
+  const maxDelayMs = options.maxDelayMs ?? 4000;
+  const sleep = options.sleep ?? defaultSleep;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await operation(attempt);
+    } catch (error) {
+      if (
+        attempt >= attempts ||
+        !isTransientDbConnectionError(error) ||
+        options.shouldRetry?.(error, attempt) === false
+      ) {
+        throw error;
+      }
+      const delayMs = Math.min(maxDelayMs, baseDelayMs * 2 ** (attempt - 1));
+      options.onRetry?.(error, attempt, delayMs);
+      await sleep(delayMs);
+    }
+  }
+}

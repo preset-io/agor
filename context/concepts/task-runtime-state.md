@@ -115,6 +115,25 @@ compatibility/reconciliation. Direct admission has the same dispatch
 connection timeout/recovery contract: a crash after commit never silently
 requeues or replays a possibly launched prompt.
 
+### Launch on a dropped database connection
+
+A transient connection error (postgres.js `CONNECTION_CLOSED`, `ECONNRESET`,
+SQLSTATE class `08`/`57P0x`; see `isTransientDbConnectionError` in
+`@agor/core/db`) during launch preparation is retried in place with bounded
+backoff: the failed unit rolled back with the dead socket and the pool
+reconnects. The retry stops once launch reached executor spawn
+(`markExecutorSpawnAttempted`). If the launch still fails, the Task is failed as
+before; terminal state stays immutable. The daemon then re-admits the
+same prompt as a new queued Task with the deterministic ID
+`taskStartRetryTaskId(failed)` and `metadata.startup_retry`, at most
+`MAX_TASK_START_RETRIES` times per original prompt
+(`utils/task-start-recovery.ts`). Server-stamped MCP prompts and fenced Teams
+prompts are never replayed. Gateway turn-end delivery posts a failure notice to
+chat threads and skips Tasks the launch path is retrying, so the user always
+hears either "retrying" or the final failure. The executor's idempotent daemon
+RPCs (`connectExecutor`, credential resolution, terminal patches) retry the
+same errors.
+
 ## The runtime facts stored on a task
 
 | Fact                         | What it answers                                                        | What it does not answer                  |

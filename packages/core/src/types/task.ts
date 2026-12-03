@@ -298,6 +298,16 @@ export interface TaskMetadata {
    */
   initial_message_id?: MessageID;
 
+  /**
+   * Set on a Task the daemon re-admitted because an earlier attempt at the
+   * same prompt failed to start on a transient database connection error.
+   * `root_task_id` is the first attempt; `attempt` counts re-admissions (1..N).
+   */
+  startup_retry?: {
+    root_task_id: TaskID;
+    attempt: number;
+  };
+
   /** Latest secret-free MCP recovery projection. Hints may be missed; this row is authoritative. */
   mcp_recovery?: import('./mcp').MCPRuntimeRecovery;
 

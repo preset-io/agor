@@ -15,7 +15,7 @@
  */
 
 import { resolveSdkWatchdogConfig } from '@agor/core/config';
-import { shortId } from '@agor/core/db';
+import { retryOnTransientDbError, shortId } from '@agor/core/db';
 import type {
   ExecutorInterruptionInput,
   MessageSource,
@@ -153,9 +153,12 @@ export class AgorExecutor {
       // Authentication is complete. Atomically claim the daemon-dispatched task
       // before starting heartbeats or SDK work; a late executor cannot revive a
       // stopped or terminal task.
-      const connectedTask = await this.client
-        .service('tasks')
-        .connectExecutor({ task_id: this.config.taskId });
+      // The claim is idempotent for this executor, so a dropped daemon
+      // database connection is retried rather than failing a task that never ran.
+      const client = this.client;
+      const connectedTask = await retryOnTransientDbError(() =>
+        client.service('tasks').connectExecutor({ task_id: this.config.taskId })
+      );
       this.handleTaskLifecycleUpdate(connectedTask, 'connect_claim');
 
       // Execute the task

@@ -1,5 +1,9 @@
 import { resolveClaudeOAuthCapability } from '@agor/core/config';
-import { getPostgresSqlState, isPostgresDatabaseHandle } from '@agor/core/db';
+import {
+  getPostgresSqlState,
+  isPostgresDatabaseHandle,
+  retryOnTransientDbError,
+} from '@agor/core/db';
 import {
   BRANCH_WORKSPACE_NOTIFICATION_DISMISS_SERVICE,
   PRODUCT_ANALYTICS_SERVICE,
@@ -328,6 +332,12 @@ import {
 } from './utils/task-initial-message.js';
 import { buildTaskLaunchState } from './utils/task-launch-state.js';
 import { normalizeMessageSource, runExistingTask } from './utils/task-runner.js';
+import {
+  MAX_TASK_START_RETRIES,
+  planTaskStartRecovery,
+  submitTaskStartRetry,
+  wasExecutorSpawnAttempted,
+} from './utils/task-start-recovery.js';
 import { isAgenticToolEnabledForTenant } from './utils/tenant-agentic-tool-validation.js';
 import { createTenantScopedAuthenticatedRouteRegistrar } from './utils/tenant-authenticated-route.js';
 import {
@@ -1955,6 +1965,74 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
    * Both repository admission paths append session.tasks atomically before
    * entering this post-commit launch path.
    */
+  /**
+   * After a launch failure is persisted, re-admit the prompt when the cause
+   * was a transient database connection error (see task-start-recovery.ts).
+   * Final failures are announced to the gateway thread by turn-end delivery;
+   * this path only announces the retry, or the final failure when the
+   * re-admission itself cannot be made.
+   */
+  async function recoverFailedTaskStart(taskId: TaskID, launchError: unknown): Promise<void> {
+    const tenantId = getCurrentTenantId();
+    if (!tenantId) return;
+    const gateway = () => app.service('gateway') as unknown as GatewayService;
+    const failedTask = await retryOnTransientDbError(() =>
+      inCurrentTenantDatabaseScope(() => new TaskRepository(db).findById(taskId))
+    ).catch((error: unknown) => {
+      console.error(
+        `[task.start_recovery] task=${shortId(taskId)} read failed sqlstate=${getPostgresSqlState(error) ?? 'unknown'}`
+      );
+      return null;
+    });
+    if (!failedTask) return;
+    const plan = planTaskStartRecovery(failedTask, launchError);
+    if (plan?.kind !== 'retry') return;
+
+    console.warn(
+      `[task.start_recovery] task=${shortId(taskId)} failed to start on a transient database error; re-admitting as ${shortId(plan.retryTaskId)} (retry ${plan.attempt} of ${MAX_TASK_START_RETRIES}) in ${plan.delayMs}ms`
+    );
+    try {
+      await gateway().notifyTaskStartRetry(failedTask, plan.attempt, MAX_TASK_START_RETRIES);
+    } catch (_error) {
+      console.warn(`[task.start_recovery] task=${shortId(taskId)} retry notice failed`);
+    }
+
+    const promptService = app.service('/sessions/:id/prompt') as unknown as {
+      create: (data: unknown, params: unknown) => Promise<Task>;
+    };
+    try {
+      const retry = await retryOnTransientDbError(() =>
+        submitTaskStartRetry(
+          {
+            submitPrompt: (data, params) => promptService.create(data, params),
+            loadUser: (userId) =>
+              inCurrentTenantDatabaseScope(() => new UsersRepository(db).findById(userId)),
+          },
+          failedTask,
+          plan,
+          tenantId
+        )
+      );
+      console.log(
+        `[task.start_recovery] task=${shortId(taskId)} re-admitted as ${shortId(retry.task_id)} status=${retry.status}`
+      );
+    } catch (error) {
+      console.error(
+        `[task.start_recovery] task=${shortId(taskId)} re-admission failed sqlstate=${getPostgresSqlState(error) ?? 'unknown'}; announcing the failure`
+      );
+      try {
+        await retryOnTransientDbError(() =>
+          gateway().flushOutboundBuffer(failedTask.session_id, {
+            taskId,
+            ignoreStartRetry: true,
+          })
+        );
+      } catch (_notifyError) {
+        console.warn(`[task.start_recovery] task=${shortId(taskId)} failure notice failed`);
+      }
+    }
+  }
+
   async function spawnTaskExecutor(
     task: Task,
     options: {
@@ -2123,17 +2201,30 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
           `🚀 [Daemon] Routing ${session.agentic_tool} to Feathers/WebSocket executor (task ${shortId(taskId)})`
         );
 
-        await sessionsService.executeTask(
-          sessionId,
+        // A dropped database connection during launch preparation rolls back
+        // with the dead socket and the pool reconnects, so the launch is
+        // repeated in place. Never after the executor spawn was reached.
+        await retryOnTransientDbError(
+          () =>
+            sessionsService.executeTask(
+              sessionId,
+              {
+                taskId,
+                prompt: promptForExecutor,
+                permissionMode: options.permissionMode,
+                stream: useStreaming,
+                messageSource: runtimeMessageSource,
+                promptOrigin,
+              },
+              params
+            ),
           {
-            taskId,
-            prompt: promptForExecutor,
-            permissionMode: options.permissionMode,
-            stream: useStreaming,
-            messageSource: runtimeMessageSource,
-            promptOrigin,
-          },
-          params
+            shouldRetry: (error) => !wasExecutorSpawnAttempted(error),
+            onRetry: (_error, attempt, delayMs) =>
+              console.warn(
+                `[Daemon] Executor launch for task ${shortId(taskId)} lost its database connection (attempt ${attempt}); retrying in ${delayMs}ms`
+              ),
+          }
         );
 
         console.log(
@@ -2150,17 +2241,22 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
           `❌ [Daemon] Executor spawn failed for session=${shortId(sessionId)} task=${shortId(taskId)} agent=${session.agentic_tool} unix_username=${session.unix_username ?? 'null'}: ${errorMessage}`,
           error
         );
-        await patchUnlessRemoved(
-          app,
-          'tasks',
-          taskId,
-          {
-            status: TaskStatus.FAILED,
-            completed_at: new Date().toISOString(),
-            error_message: errorMessage,
-          },
-          'Task',
-          failureParams
+        // The failure write meets the same flaky connection. Without it the
+        // Task stays dispatching and new gateway prompts queue behind it.
+        const completedAt = new Date().toISOString();
+        await retryOnTransientDbError(() =>
+          patchUnlessRemoved(
+            app,
+            'tasks',
+            taskId,
+            {
+              status: TaskStatus.FAILED,
+              completed_at: completedAt,
+              error_message: errorMessage,
+            },
+            'Task',
+            failureParams
+          )
         );
 
         // Synthesize a system message so the chat surfaces *why* the agent
@@ -2174,18 +2270,24 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
           // count, so it lands the system error at the true tail whether
           // the user-message row exists or not (no gap, no collision).
           const errorContent = `⚠️ The agent failed to start.\n\n${errorMessage}`;
+          // One stable ID: a retry after a lost commit acknowledgement fails
+          // on the duplicate key instead of writing the notice twice.
+          const failureMessageId = generateId() as MessageID;
           // Deferred work carries tenant identity only; open the DB unit here.
-          await inCurrentTenantDatabaseScope(() =>
-            appendSystemMessage({
-              app,
-              db,
-              sessionId,
-              taskId,
-              content: errorContent,
-              role: MessageRole.ASSISTANT,
-              metadata: { is_meta: true },
-              params: failureParams,
-            })
+          await retryOnTransientDbError(() =>
+            inCurrentTenantDatabaseScope(() =>
+              appendSystemMessage({
+                app,
+                db,
+                sessionId,
+                taskId,
+                content: errorContent,
+                role: MessageRole.ASSISTANT,
+                metadata: { is_meta: true },
+                messageId: failureMessageId,
+                params: failureParams,
+              })
+            )
           );
         } catch (sysErr) {
           console.warn(
@@ -2203,6 +2305,8 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
         } catch (emitErr) {
           console.warn('[Daemon] Failed to emit tasks:failed event:', emitErr);
         }
+
+        await recoverFailedTaskStart(taskId, error);
       }
     });
 
