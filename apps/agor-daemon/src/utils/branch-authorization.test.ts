@@ -6,6 +6,7 @@
  */
 
 import type { BranchRepository } from '@agor/core/db';
+import { NotFound } from '@agor/core/feathers';
 import type { Branch, BranchPermissionLevel, HookContext, Session } from '@agor/core/types';
 import { ROLES } from '@agor/core/types';
 import { describe, expect, it, vi } from 'vitest';
@@ -623,8 +624,8 @@ describe('request-scoped RBAC loading', () => {
   });
 
   // Every id-addressed verb must resolve here. A verb missing from the branch
-  // falls through to the `session_id not found` throw, which surfaces as a 500
-  // and denies the request for the wrong reason.
+  // falls through to the `session_id not found` throw, which denies the request
+  // for the wrong reason.
   it.each(['get', 'update', 'patch', 'remove'])(
     'resolves id-addressed message %s context from the stored record, not spoofed query',
     async (method) => {
@@ -658,6 +659,59 @@ describe('request-scoped RBAC loading', () => {
       });
     }
   );
+});
+
+describe('session context lookup errors', () => {
+  const user = { user_id: USER_ID, role: ROLES.MEMBER };
+  const unusedSessionRepo = { findById: vi.fn() };
+  const unusedBranchRepo = { findById: vi.fn() };
+
+  function idContext(method: string, get: () => Promise<unknown>) {
+    return {
+      path: 'tasks',
+      method,
+      id: 'task-missing',
+      params: { provider: 'mcp', user },
+      service: { get: vi.fn(get) },
+    } as unknown as HookContext;
+  }
+
+  const hooks = [
+    ['resolveSessionContext', () => resolveSessionContext()],
+    ['loadSessionBranch', () => loadSessionBranch(unusedSessionRepo, unusedBranchRepo as never)],
+  ] as const;
+
+  describe.each(hooks)('%s', (_name, makeHook) => {
+    it.each(['get', 'patch', 'remove'])(
+      'returns NotFound when the %s target is missing',
+      async (method) => {
+        const ctx = idContext(method, async () => {
+          throw new NotFound('Task not found: task-missing');
+        });
+
+        await expect(makeHook()(ctx)).rejects.toMatchObject({ code: 404, className: 'not-found' });
+      }
+    );
+
+    it('propagates non-NotFound lookup failures unchanged', async () => {
+      const failure = new Error('database unavailable');
+      const ctx = idContext('get', async () => {
+        throw failure;
+      });
+
+      await expect(makeHook()(ctx)).rejects.toBe(failure);
+    });
+
+    it('rejects a request without a session_id as BadRequest', async () => {
+      const ctx = {
+        path: 'tasks',
+        method: 'find',
+        params: { provider: 'mcp', user, query: {} },
+      } as unknown as HookContext;
+
+      await expect(makeHook()(ctx)).rejects.toMatchObject({ code: 400, className: 'bad-request' });
+    });
+  });
 });
 
 describe('paginateClientSide', () => {

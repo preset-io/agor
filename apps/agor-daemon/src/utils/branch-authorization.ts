@@ -663,21 +663,15 @@ export function loadSessionBranch(
         // against a session they can access while fetching/patching/removing a
         // task/message that actually belongs to a different session.
         if (context.method === 'get' || context.method === 'patch' || context.method === 'remove') {
-          try {
-            // biome-ignore lint/suspicious/noExplicitAny: FeathersJS service type not fully typed
-            const existingRecord = await (context.service as any).get(context.id, {
-              provider: undefined, // Bypass provider to avoid recursion
-            });
-            sessionId = existingRecord?.session_id;
-            const idField = inferIdFieldForPath(context.path);
-            if (existingRecord && idField) {
-              rememberPrefetchedRecord(context, existingRecord, idField, String(context.id));
-            }
-          } catch (error) {
-            console.error(
-              `[loadSessionBranch] Failed to load existing ${context.path} record for session_id:`,
-              error
-            );
+          // Let a missing record surface as the service's own NotFound (404).
+          // biome-ignore lint/suspicious/noExplicitAny: FeathersJS service type not fully typed
+          const existingRecord = await (context.service as any).get(context.id, {
+            provider: undefined, // Bypass provider to avoid recursion
+          });
+          sessionId = existingRecord?.session_id;
+          const idField = inferIdFieldForPath(context.path);
+          if (existingRecord && idField) {
+            rememberPrefetchedRecord(context, existingRecord, idField, String(context.id));
           }
         } else {
           // For create/find on nested resources, session_id should be in data/query.
@@ -689,7 +683,7 @@ export function loadSessionBranch(
     }
 
     if (!sessionId) {
-      throw new Error('Cannot load session branch: session_id not found');
+      throw new BadRequest('Cannot load session branch: session_id not found');
     }
 
     const session = await loadCachedSession(context.params, sessionRepo, sessionId);
@@ -764,18 +758,15 @@ export function resolveSessionContext() {
         // prefetched record is reused by DrizzleService.get/update/patch/remove,
         // so this safety read does not add a second primary-key read later.
         if (context.id) {
-          try {
-            // biome-ignore lint/suspicious/noExplicitAny: FeathersJS service type
-            const existing = await (context.service as any).get(context.id, {
-              provider: undefined,
-            });
-            sessionId = existing?.session_id;
-            const idField = inferIdFieldForPath(context.path);
-            if (existing && idField) {
-              rememberPrefetchedRecord(context, existing, idField, String(context.id));
-            }
-          } catch (error) {
-            console.error(`[resolveSessionContext] Failed to load existing record:`, error);
+          // Let a missing record surface as the service's own NotFound (404).
+          // biome-ignore lint/suspicious/noExplicitAny: FeathersJS service type
+          const existing = await (context.service as any).get(context.id, {
+            provider: undefined,
+          });
+          sessionId = existing?.session_id;
+          const idField = inferIdFieldForPath(context.path);
+          if (existing && idField) {
+            rememberPrefetchedRecord(context, existing, idField, String(context.id));
           }
         }
       } else if (context.method === 'find') {
@@ -784,7 +775,7 @@ export function resolveSessionContext() {
     }
 
     if (!sessionId) {
-      throw new Error(
+      throw new BadRequest(
         `Cannot resolve session context: session_id not found for ${context.path}.${context.method}`
       );
     }
