@@ -71,7 +71,7 @@ function matchesDatabaseEndpoint(message: string, endpoint: URL | undefined): bo
   const tokens = socketMessage
     .toLowerCase()
     .split(/\s+/)
-    .map((token) => token.replace(/[.,;!?]+$/, ''));
+    .map((token) => token.replace(/[.,;!?)'"}]+$/, ''));
   if (tokens.includes(`${host}:${port}`)) return true;
   // Node reports a resolved address rather than the configured DNS name. A
   // numeric socket peer on the configured DB port is evidence only when the

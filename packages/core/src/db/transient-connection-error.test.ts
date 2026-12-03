@@ -143,6 +143,11 @@ describe('isTransientDbConnectionError', () => {
     expect(isTransientDbConnectionError(error)).toBe(true);
   });
 
+  it('retries numeric peers with normalized endpoint tokens', () => {
+    vi.stubEnv('DATABASE_URL', 'postgresql://DB.Internal:6432/agor');
+    expect(isTransientDbConnectionError('write EPIPE [2001:db8::8]:6432.)')).toBe(true);
+  });
+
   it.each([
     'connect ECONNREFUSED 10.0.0.5:5432',
     'write EPIPE [::1]:6432',
