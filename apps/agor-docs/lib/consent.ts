@@ -33,8 +33,6 @@ export const GTM_ID = 'GTM-WL3Q29NW';
  */
 export const ADS_ID = 'AW-18371499745';
 export const ADS_CONVERSIONS = {
-  /** Agor Cloud sign-up form submitted (GTM: hubspot_interest_form_success). */
-  signup: `${ADS_ID}/40o_CK6kiuEcEOGtm7hE`,
   /** Demo booked (GTM: hubspot_meeting_booked). */
   demo: `${ADS_ID}/8oqsCPHbl-EcEOGtm7hE`,
 } as const;

@@ -75,6 +75,9 @@ jobs:
       - name: Build core package
         run: pnpm --filter @agor/core build
 
+      - name: Unit tests
+        run: pnpm --filter @agor/docs test:unit
+
       - name: Build docs
         run: pnpm --filter @agor/docs build
         env:
