@@ -69,6 +69,10 @@ export interface PromptResult {
   outputTokens: number;
 }
 
+/** Shown to the user and the model when a resume or fork falls back to a clean start. */
+export const SAVED_CONVERSATION_NOT_FOUND_NOTICE =
+  'The saved Claude Code conversation for this session could not be found, so this prompt started a new conversation without the earlier history.';
+
 export class ClaudePromptService {
   /** Enable token-level streaming from Claude Agent SDK */
   private static readonly ENABLE_TOKEN_STREAMING = true;
@@ -201,15 +205,46 @@ If you continue to see authentication errors, please contact your Agor administr
     onActivity?: SdkActivityCallback,
     promptOrigin?: PromptOrigin
   ): AsyncGenerator<ProcessedEvent> {
-    yield* this.promptSessionEvents(sessionId, prompt, {
+    const options = {
       taskId,
       permissionMode,
       abortController,
       onActivity,
       promptOrigin,
-      resume: true,
       enableTokenStreaming: ClaudePromptService.ENABLE_TOKEN_STREAMING,
-    });
+    };
+    let transcriptMissing = false;
+    for await (const event of this.promptSessionEvents(sessionId, prompt, {
+      ...options,
+      resume: true,
+    })) {
+      // The CLI refused to resume (or fork from) a conversation whose transcript
+      // is gone. Retrying the same resume can never succeed, so start clean once.
+      if (event.type === 'result' && event.failure?.category === 'session_not_found') {
+        transcriptMissing = true;
+        continue;
+      }
+      yield event;
+    }
+    if (!transcriptMissing || abortController?.signal.aborted) return;
+
+    console.warn(
+      `[claude-code] saved conversation not found for session ${shortId(sessionId)}; starting a new conversation`
+    );
+    // Drop the dead id so this and later prompts start from the new conversation.
+    await this.sessionsRepo?.update(sessionId, { sdk_session_id: null });
+    yield {
+      type: 'complete',
+      role: MessageRole.SYSTEM,
+      content: [{ type: 'text', text: SAVED_CONVERSATION_NOT_FOUND_NOTICE }],
+      toolUses: undefined,
+      parent_tool_use_id: null,
+    };
+    yield* this.promptSessionEvents(
+      sessionId,
+      `[Agor notice: ${SAVED_CONVERSATION_NOT_FOUND_NOTICE}]\n\n${prompt}`,
+      { ...options, resume: false }
+    );
   }
 
   private async *promptSessionEvents(
