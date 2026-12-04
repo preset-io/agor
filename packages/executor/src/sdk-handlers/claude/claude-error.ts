@@ -20,6 +20,7 @@ export type ClaudeExecutionErrorCategory =
   | 'structured_output_limit'
   | 'process_failure'
   | 'network'
+  | 'session_not_found'
   | 'unknown';
 
 interface DiagnosticOptions {
@@ -236,6 +237,8 @@ export const MESSAGES = {
   structuredOutputLimit: 'Claude Code reached the retry limit for structured output.',
   network: 'Claude Code could not reach the network service. Check your connection and retry.',
   initializeTimeout: 'Claude Code did not start in time. Retry your request.',
+  sessionNotFound:
+    'Claude Code could not find the saved conversation to resume: its transcript is missing from the Claude Code home, so no turn started.',
   executableNotFound:
     'Claude Code executable was not found. Please verify your Claude Code installation.',
   executableLaunchFailed:
@@ -331,6 +334,10 @@ function textFailure(text: unknown, diag?: DiagnosticOptions): ClaudeExecutionEr
     )
   )
     return failure('network', MESSAGES.network, diag);
+  // Emitted by `--resume` (and `--resume --fork-session`) when the transcript
+  // is absent or unreadable; the CLI exits before creating a session.
+  if (/^No conversation found with session ID\b/i.test(message))
+    return failure('session_not_found', MESSAGES.sessionNotFound, diag);
   return limitFailure(message.split(':', 1)[0], diag);
 }
 
