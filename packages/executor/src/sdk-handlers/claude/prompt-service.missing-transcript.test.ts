@@ -156,17 +156,71 @@ describe('Claude resume/fork of a missing transcript', () => {
       return query([missingTranscriptResult()]);
     });
 
-    for await (const _event of promptService.promptSessionStreaming(
-      sessionId,
-      'continue',
-      undefined,
-      undefined,
-      undefined,
-      abortController
-    )) {
-      // drain
-    }
+    const events = await drain(promptService, abortController);
     expect(setupQuery).toHaveBeenCalledTimes(1);
     expect(sessions.update).not.toHaveBeenCalled();
+    expect(events).toContainEqual({ type: 'stopped' });
+  });
+
+  it('does not restart after a stop while the dead session id is cleared', async () => {
+    const abortController = new AbortController();
+    const sessions = {
+      findById: vi.fn().mockResolvedValue({ sdk_session_id: PARENT_SDK_ID }),
+      update: vi.fn().mockImplementation(async () => {
+        abortController.abort();
+        return {};
+      }),
+    };
+    const promptService = new ClaudePromptService({} as never, sessions as never);
+    promptService.logger = { error: vi.fn() };
+    vi.mocked(setupQuery)
+      .mockResolvedValueOnce(query([missingTranscriptResult()]))
+      .mockResolvedValueOnce(query(freshTurn()));
+
+    const events = await drain(promptService, abortController);
+    expect(setupQuery).toHaveBeenCalledTimes(1);
+    expect(sessions.update).toHaveBeenCalledWith(sessionId, { sdk_session_id: null });
+    expect(events).toContainEqual({ type: 'stopped' });
+    expect(events.some((event) => event.type === 'complete')).toBe(false);
+  });
+
+  it('does not restart after a stop while the notice is persisted', async () => {
+    const abortController = new AbortController();
+    const sessions = {
+      findById: vi.fn().mockResolvedValue({ sdk_session_id: PARENT_SDK_ID }),
+      update: vi.fn().mockResolvedValue({}),
+    };
+    const promptService = new ClaudePromptService({} as never, sessions as never);
+    promptService.logger = { error: vi.fn() };
+    vi.mocked(setupQuery)
+      .mockResolvedValueOnce(query([missingTranscriptResult()]))
+      .mockResolvedValueOnce(query(freshTurn()));
+
+    // The consumer persists each event before pulling the next; Stop lands then.
+    const events = await drain(promptService, abortController, (event) => {
+      if (event.type === 'complete' && event.role === MessageRole.SYSTEM) abortController.abort();
+    });
+    expect(setupQuery).toHaveBeenCalledTimes(1);
+    expect(events).toContainEqual({ type: 'stopped' });
   });
 });
+
+async function drain(
+  promptService: ClaudePromptService,
+  abortController: AbortController,
+  onEvent?: (event: ProcessedEvent) => void
+): Promise<ProcessedEvent[]> {
+  const events: ProcessedEvent[] = [];
+  for await (const event of promptService.promptSessionStreaming(
+    sessionId,
+    'continue',
+    undefined,
+    undefined,
+    undefined,
+    abortController
+  )) {
+    events.push(event);
+    onEvent?.(event);
+  }
+  return events;
+}

@@ -226,13 +226,24 @@ If you continue to see authentication errors, please contact your Agor administr
       }
       yield event;
     }
-    if (!transcriptMissing || abortController?.signal.aborted) return;
+    if (!transcriptMissing) return;
+    // Stop can land during any await before the restart (including while the
+    // consumer persists the notice), so check right before each step.
+    const stopped = () => abortController?.signal.aborted === true;
+    if (stopped()) {
+      yield { type: 'stopped' };
+      return;
+    }
 
     console.warn(
       `[claude-code] saved conversation not found for session ${shortId(sessionId)}; starting a new conversation`
     );
     // Drop the dead id so this and later prompts start from the new conversation.
     await this.sessionsRepo?.update(sessionId, { sdk_session_id: null });
+    if (stopped()) {
+      yield { type: 'stopped' };
+      return;
+    }
     yield {
       type: 'complete',
       role: MessageRole.SYSTEM,
@@ -240,6 +251,10 @@ If you continue to see authentication errors, please contact your Agor administr
       toolUses: undefined,
       parent_tool_use_id: null,
     };
+    if (stopped()) {
+      yield { type: 'stopped' };
+      return;
+    }
     yield* this.promptSessionEvents(
       sessionId,
       `[Agor notice: ${SAVED_CONVERSATION_NOT_FOUND_NOTICE}]\n\n${prompt}`,
