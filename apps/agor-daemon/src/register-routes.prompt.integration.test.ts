@@ -225,6 +225,32 @@ describe('registered prompt route launch handoff', () => {
     expect(await f.scoped(() => f.sessionsRepository.countMessages(f.session.session_id))).toBe(1);
   });
 
+  it('does not overwrite Stop when deferred launch publication runs after dispatch', async () => {
+    const f = await fixture();
+    const task = await f.prompt({ prompt: 'Stop before deferred launch' });
+    await f.scoped(async () => {
+      await f.taskRepo.claimTermination({
+        taskId: task.task_id,
+        cause: 'user_stop',
+        errorMessage: 'Stop requested',
+        expectedStatus: TaskStatus.DISPATCHING,
+      });
+      await f.sessionsRepository.update(task.session_id, {
+        status: SessionStatus.STOPPING,
+        ready_for_prompt: false,
+      });
+    });
+    await f.settle();
+    await f.settle();
+    expect((await f.scoped(() => f.sessionsRepository.findById(task.session_id)))?.status).toBe(
+      SessionStatus.STOPPING
+    );
+    expect((await f.scoped(() => f.taskRepo.findById(task.task_id)))?.status).toBe(
+      TaskStatus.STOPPING
+    );
+    expect(f.executeTask).not.toHaveBeenCalled();
+  });
+
   it('keeps a new prompt queued behind unfinished work and never launches it', async () => {
     const f = await fixture();
     // The durable queue head blocks a newer prompt even if the Session appears idle.
@@ -965,16 +991,15 @@ describe('launch after a dropped database connection', () => {
 
   it('settles a Session projection failure after dispatch instead of stranding the Task', async () => {
     const f = await recoveryFixture();
-    const patch = vi
-      .spyOn(f.app.service('sessions'), 'patch')
-      .mockRejectedValueOnce(new Error('projection unavailable'));
+    const projection = vi.spyOn(f.sessionsRepository, 'findById');
     const task = await f.prompt({ prompt: 'launch preparation' });
+    projection.mockRejectedValueOnce(new Error('projection unavailable'));
     await vi.waitFor(async () =>
       expect((await f.scoped(() => f.taskRepo.findById(task.task_id)))?.status).toBe(
         TaskStatus.FAILED
       )
     );
-    expect(patch).toHaveBeenCalled();
+    expect(projection).toHaveBeenCalled();
     expect(f.executeTask).not.toHaveBeenCalled();
   });
 

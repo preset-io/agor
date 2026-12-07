@@ -2178,19 +2178,24 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
 
     deferInFreshTenantLogScope(params, dispatchLogContext, async () => {
       try {
-        // Both admission paths have committed the Session projection. Re-apply
-        // status through Feathers for existing hooks/realtime, but never overwrite
-        // its authoritative task list from a preflight snapshot.
-        await runWithTenantDatabaseScope(db, tenantId, () =>
-          app.service('sessions').patch(
-            task.session_id,
-            {
-              status: SessionStatus.RUNNING,
-              ready_for_prompt: false,
-            },
-            params
-          )
-        );
+        // Admission already committed the projection. Publish the current row,
+        // never re-apply RUNNING after Stop acquired the turn lock.
+        const projection = await runWithTenantDatabaseScope(db, tenantId, async () => {
+          const current = await bindRepositoryToTenantUnitOfWork(
+            db,
+            new TaskRepository(db)
+          ).findById(taskId);
+          if (current?.status !== TaskStatus.DISPATCHING) return null;
+          return sessionsRepository.findById(sessionId);
+        });
+        if (!projection) return;
+        emitServiceEvent(app, {
+          path: 'sessions',
+          event: 'patched',
+          data: projection,
+          params,
+          id: sessionId,
+        });
 
         // Tag the bytes shipped to the executor with `[Prompted by: ...]` when a
         // non-owner is prompting. The prompter identity comes from `task.created_by`
