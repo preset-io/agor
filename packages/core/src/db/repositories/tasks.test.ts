@@ -4388,6 +4388,60 @@ describe('TaskRepository sentinel invariants', () => {
   });
 });
 
+describe('Task failure notice leases', () => {
+  dbTest(
+    'claims across repositories, expires interrupted senders and fences stale acknowledgements',
+    async ({ db }) => {
+      const first = new TaskRepository(db);
+      const second = new TaskRepository(db);
+      const sessionId = await createSessionWithDeps(db);
+      const at = new Date('2026-12-07T12:00:00Z');
+      const task = await first.create(
+        createTaskData({
+          session_id: sessionId,
+          status: TaskStatus.FAILED,
+          executor_connected_at: at.toISOString(),
+          metadata: {
+            gateway_task_source: {
+              gateway_channel_id: 'channel',
+              channel_type: 'slack',
+              thread_id: 'thread',
+              provider_user_id: 'provider-user',
+            },
+          },
+        })
+      );
+      expect(await first.claimGatewayFailureNotice(task.task_id, 'first', at)).toBe(true);
+      expect(await second.claimGatewayFailureNotice(task.task_id, 'second', at)).toBe(false);
+      expect((await first.findTaskStartNoticePage({ now: at })).tasks).toHaveLength(0);
+      const expired = new Date(at.getTime() + 300_001);
+      expect(
+        (await second.findTaskStartNoticePage({ now: expired })).tasks.map((t) => t.task_id)
+      ).toEqual([task.task_id]);
+      expect(await second.claimGatewayFailureNotice(task.task_id, 'second', expired)).toBe(true);
+      expect(await first.settleGatewayFailureNotice(task.task_id, 'first', true, expired)).toBe(
+        false
+      );
+      expect(await first.settleGatewayFailureNotice(task.task_id, 'first', false, expired)).toBe(
+        false
+      );
+      expect(await second.settleGatewayFailureNotice(task.task_id, 'second', false, expired)).toBe(
+        true
+      );
+      expect((await first.findTaskStartNoticePage({ now: expired })).tasks).toHaveLength(1);
+      expect(await first.claimGatewayFailureNotice(task.task_id, 'third', expired)).toBe(true);
+      expect(
+        (await first.findById(task.task_id))?.metadata?.gateway_failure_notice
+      ).toBeUndefined();
+      expect(await first.settleGatewayFailureNotice(task.task_id, 'third', true, expired)).toBe(
+        true
+      );
+      expect((await first.findTaskStartNoticePage({ now: expired })).tasks).toHaveLength(0);
+      expect(await second.claimGatewayFailureNotice(task.task_id, 'fourth', expired)).toBe(false);
+    }
+  );
+});
+
 describe('Task start notice discovery', () => {
   dbTest(
     'pages expired pending and abandoned launches without hiding later tasks behind undeliverable ones',

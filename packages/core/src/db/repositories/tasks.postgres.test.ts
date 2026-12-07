@@ -103,6 +103,31 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)('TaskRepository PostgreSQL'
     expect((await discover(tenantB)).tasks).toEqual([]);
     await expect(
       runWithTenantDatabaseScope(guarded, tenantB, (scoped) =>
+        new TaskRepository(scoped).claimGatewayFailureNotice(taskId, 'foreign')
+      )
+    ).rejects.toThrow();
+    await expect(
+      runWithTenantDatabaseScope(guarded, tenantB, (scoped) =>
+        new TaskRepository(scoped).settleGatewayFailureNotice(taskId, 'foreign', true)
+      )
+    ).rejects.toThrow();
+    const peers = [guarded, createTenantScopedDatabaseProxy(dbB, { requireScope: true })];
+    const claims = await Promise.all(
+      peers.map((peer, index) =>
+        runWithTenantDatabaseScope(peer, tenantA, (scoped) =>
+          new TaskRepository(scoped).claimGatewayFailureNotice(taskId, `owner-${index}`)
+        )
+      )
+    );
+    expect(claims.filter(Boolean)).toHaveLength(1);
+    const ownerToken = `owner-${claims.indexOf(true)}`;
+    expect(
+      await runWithTenantDatabaseScope(guarded, tenantA, (scoped) =>
+        new TaskRepository(scoped).settleGatewayFailureNotice(taskId, ownerToken, false)
+      )
+    ).toBe(true);
+    await expect(
+      runWithTenantDatabaseScope(guarded, tenantB, (scoped) =>
         new TaskRepository(scoped).recordGatewayFailureNotice(taskId)
       )
     ).rejects.toThrow();

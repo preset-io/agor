@@ -41,6 +41,32 @@ function flushFor(task: Task, channelType = 'slack', rowsEmpty = false) {
     threadMapRepo: { findById: async () => mapping },
     taskRepo: {
       findById: async (id: string) => (id === task.task_id ? task : null),
+      claimGatewayFailureNotice: async (_id: string, token: string) => {
+        const metadata = task.metadata ?? {};
+        if (
+          metadata.gateway_failure_notice ||
+          (metadata.gateway_failure_notice_claim &&
+            Date.parse(metadata.gateway_failure_notice_claim.expires_at) > Date.now())
+        )
+          return false;
+        const expires_at = new Date(Date.now() + 300_000).toISOString();
+        task.metadata = {
+          ...metadata,
+          gateway_failure_notice_claim: { token, expires_at },
+          gateway_failure_notice_due_at: expires_at,
+        };
+        return true;
+      },
+      settleGatewayFailureNotice: async (_id: string, token: string, delivered: boolean) => {
+        if (task.metadata?.gateway_failure_notice_claim?.token !== token) return false;
+        task.metadata = {
+          ...task.metadata,
+          gateway_failure_notice_claim: undefined,
+          gateway_failure_notice: delivered ? new Date().toISOString() : undefined,
+          gateway_failure_notice_due_at: delivered ? undefined : new Date().toISOString(),
+        };
+        return true;
+      },
       recordGatewayFailureNotice: async () => {
         task.metadata = { ...task.metadata, gateway_failure_notice: new Date().toISOString() };
       },
@@ -80,6 +106,60 @@ const failedTask = (overrides: Partial<Task>) =>
   }) as unknown as Task;
 
 describe('gateway failure notice in a Slack thread', () => {
+  it('migrates an older transcript acknowledgement to the Task without sending again', async () => {
+    const task = failedTask({});
+    const { rows, flush, sendMessage } = flushFor(task);
+    rows[0]!.metadata = { gateway_failure_notice: new Date().toISOString() };
+    await flush();
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(task.metadata?.gateway_failure_notice).toBeDefined();
+  });
+
+  it('claims the Task across daemons even when a transcript row appears during delivery', async () => {
+    const task = failedTask({});
+    const first = flushFor(task, 'slack', true);
+    const second = flushFor(task, 'slack');
+    const sendMessage = vi.fn(async () => 'provider-message-id');
+    vi.mocked(getConnector).mockReturnValue({ sendMessage } as never);
+    await Promise.all([first.flush(), second.flush()]);
+    expect(sendMessage).toHaveBeenCalledOnce();
+    expect(task.metadata?.gateway_failure_notice).toBeDefined();
+  });
+
+  it('retries an unacknowledged notice from the due sweep without another task event', async () => {
+    vi.useFakeTimers();
+    const task = failedTask({ executor_connected_at: new Date().toISOString() });
+    const { service, flush, sendMessage } = flushFor(task);
+    sendMessage.mockRejectedValueOnce(new Error('provider temporarily unavailable'));
+    const internals = service as unknown as {
+      channelRepo: { findDisplayAll: () => Promise<unknown[]> };
+      taskRepo: { findTaskStartNoticePage: ReturnType<typeof vi.fn> };
+    };
+    internals.channelRepo.findDisplayAll = async () => [{ enabled: true, channel_type: 'discord' }];
+    internals.taskRepo.findTaskStartNoticePage = vi.fn(async () => ({
+      tasks:
+        task.metadata?.gateway_failure_notice_due_at &&
+        Date.parse(task.metadata.gateway_failure_notice_due_at) <= Date.now() &&
+        !task.metadata.gateway_failure_notice
+          ? [task]
+          : [],
+    }));
+    try {
+      await flush();
+      expect(sendMessage).toHaveBeenCalledOnce();
+      expect(task.metadata?.gateway_failure_notice).toBeUndefined();
+      await runWithTenantContext('tenant-slack', () => service.refreshChannelState());
+      await vi.advanceTimersByTimeAsync(30_001);
+      expect(sendMessage).toHaveBeenCalledTimes(2);
+      expect(task.metadata?.gateway_failure_notice).toBeDefined();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(sendMessage).toHaveBeenCalledTimes(2);
+    } finally {
+      await service.stopListeners();
+      vi.useRealTimers();
+    }
+  });
+
   it('tells the thread once that the turn failed, even from concurrent turn-end hooks', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const { sendMessage, flush } = flushFor(
@@ -244,15 +324,20 @@ describe('terminal delivery ownership', () => {
     }
   );
 
-  it('remembers an acknowledged notice across a service restart without a transcript', async () => {
-    const task = failedTask({});
-    const first = flushFor(task, 'slack', true);
-    await first.flush();
-    expect(first.sendMessage).toHaveBeenCalledOnce();
-    const restarted = flushFor(task, 'slack', true);
-    await restarted.flush();
-    expect(restarted.sendMessage).not.toHaveBeenCalled();
-  });
+  it.each(['slack', 'github', 'shortcut'])(
+    'remembers an acknowledged %s notice across a service restart without a transcript',
+    async (channelType) => {
+      const task = failedTask({});
+      task.metadata!.gateway_task_source!.channel_type = channelType as never;
+      task.metadata!.gateway_reply_metadata = { processing_comment_id: 7 };
+      const first = flushFor(task, channelType, true);
+      await first.flush();
+      expect(first.sendMessage).toHaveBeenCalledOnce();
+      const restarted = flushFor(task, channelType, true);
+      await restarted.flush();
+      expect(restarted.sendMessage).not.toHaveBeenCalled();
+    }
+  );
 
   it('does not mark a Teams notice delivered when its address lookup fails', async () => {
     const task = failedTask({});

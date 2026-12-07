@@ -465,6 +465,65 @@ export class TaskRepository implements BaseRepository<Task, Partial<Task>> {
     );
   }
 
+  /** Claim every failed-turn notice on its Task, including launches with no transcript. */
+  async claimGatewayFailureNotice(id: TaskID, token: string, now?: Date): Promise<boolean> {
+    return this.mutateLockedTask(id, async (txDb, row, fullId) => {
+      const at = await this.mutationNow(txDb, fullId, now);
+      const metadata = row.data.metadata ?? {};
+      if (
+        (row.status !== TaskStatus.FAILED && row.status !== TaskStatus.TIMED_OUT) ||
+        metadata.gateway_failure_notice ||
+        (metadata.gateway_failure_notice_claim &&
+          Date.parse(metadata.gateway_failure_notice_claim.expires_at) > at.getTime())
+      )
+        return false;
+      const expires_at = new Date(at.getTime() + 5 * 60_000).toISOString();
+      await update(txDb, tasks)
+        .set({
+          data: {
+            ...row.data,
+            metadata: {
+              ...metadata,
+              gateway_failure_notice_claim: { token, expires_at },
+              gateway_failure_notice_due_at: expires_at,
+            },
+          },
+        })
+        .where(eq(tasks.task_id, fullId))
+        .run();
+      return true;
+    });
+  }
+
+  /** A stale sender cannot acknowledge or release a replacement sender's lease. */
+  async settleGatewayFailureNotice(
+    id: TaskID,
+    token: string,
+    delivered: boolean,
+    now?: Date
+  ): Promise<boolean> {
+    return this.mutateLockedTask(id, async (txDb, row, fullId) => {
+      const metadata = row.data.metadata ?? {};
+      if (metadata.gateway_failure_notice_claim?.token !== token) return false;
+      const at = (await this.mutationNow(txDb, fullId, now)).toISOString();
+      await update(txDb, tasks)
+        .set({
+          data: {
+            ...row.data,
+            metadata: {
+              ...metadata,
+              gateway_failure_notice_claim: undefined,
+              gateway_failure_notice: delivered ? at : undefined,
+              gateway_failure_notice_due_at: delivered ? undefined : at,
+            },
+          },
+        })
+        .where(eq(tasks.task_id, fullId))
+        .run();
+      return true;
+    });
+  }
+
   /** Preserve a chat notice acknowledgement even when the Task has no transcript row. */
   async recordGatewayFailureNotice(id: TaskID): Promise<void> {
     await this.mutateLockedTask(id, async (txDb, row, fullId) => {
@@ -1074,7 +1133,7 @@ export class TaskRepository implements BaseRepository<Task, Partial<Task>> {
     }
   }
 
-  /** Tenant-scoped, cursor-bounded repair of launch failures whose owner disappeared. */
+  /** Tenant-scoped, cursor-bounded repair of interrupted launches and due failure notices. */
   async findTaskStartNoticePage(
     options: { now?: Date; after?: TaskID; limit?: number } = {}
   ): Promise<{ tasks: Task[]; nextTaskId?: TaskID }> {
@@ -1086,15 +1145,27 @@ export class TaskRepository implements BaseRepository<Task, Partial<Task>> {
       .from(tasks)
       .where(
         and(
-          eq(tasks.status, TaskStatus.FAILED),
-          isNull(tasks.executor_connected_at),
+          inArray(tasks.status, [TaskStatus.FAILED, TaskStatus.TIMED_OUT]),
           isNotNull(field('gateway_task_source')),
           isNull(field('gateway_failure_notice')),
           or(
-            eq(field('startup_recovery.status'), 'abandoned'),
+            isNull(field('startup_recovery.status')),
+            ne(field('startup_recovery.status'), 'readmitted')
+          ),
+          or(
+            lte(field('gateway_failure_notice_due_at'), (options.now ?? new Date()).toISOString()),
             and(
-              eq(field('startup_recovery.status'), 'pending'),
-              lte(field('startup_recovery.expires_at'), (options.now ?? new Date()).toISOString())
+              isNull(tasks.executor_connected_at),
+              or(
+                eq(field('startup_recovery.status'), 'abandoned'),
+                and(
+                  eq(field('startup_recovery.status'), 'pending'),
+                  lte(
+                    field('startup_recovery.expires_at'),
+                    (options.now ?? new Date()).toISOString()
+                  )
+                )
+              )
             )
           ),
           options.after ? gt(tasks.task_id, options.after) : undefined

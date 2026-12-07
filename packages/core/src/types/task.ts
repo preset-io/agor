@@ -313,8 +313,12 @@ export interface TaskMetadata {
   /** Per-turn options retained across queue draining. Absence means a legacy/default launch. */
   launch_options?: { permissionMode?: PermissionMode; stream: boolean };
 
-  /** Provider acknowledgement for a failed turn with no transcript row. */
+  /** Provider acknowledgement for this failed turn, independent of transcript rows. */
   gateway_failure_notice?: string;
+  /** Tenant-owned, expiring sender lease shared by all daemon instances. */
+  gateway_failure_notice_claim?: { token: string; expires_at: string };
+  /** Failed sends and interrupted claims are rediscovered by the gateway sweep. */
+  gateway_failure_notice_due_at?: string;
 
   /** Latest secret-free MCP recovery projection. Hints may be missed; this row is authoritative. */
   mcp_recovery?: import('./mcp').MCPRuntimeRecovery;
