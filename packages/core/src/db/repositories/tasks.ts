@@ -74,6 +74,7 @@ import {
   type TaskInsert,
   type TaskRow,
   tasks,
+  threadSessionMap,
   users,
 } from '../schema';
 import { taskUsageTable } from '../task-usage';
@@ -1146,7 +1147,17 @@ export class TaskRepository implements BaseRepository<Task, Partial<Task>> {
       .where(
         and(
           inArray(tasks.status, [TaskStatus.FAILED, TaskStatus.TIMED_OUT]),
-          isNotNull(field('gateway_task_source')),
+          // Turn-end delivery falls back to the Session mapping for UI/API
+          // prompts. Discovery must include that audience too; the gateway
+          // still resolves/revalidates the destination before sending, using
+          // Task provenance first when present (never falling back if stale).
+          or(
+            isNotNull(field('gateway_task_source')),
+            sql`EXISTS (
+              SELECT 1 FROM ${threadSessionMap}
+              WHERE ${threadSessionMap.session_id} = ${tasks.session_id}
+            )`
+          ),
           isNull(field('gateway_failure_notice')),
           or(
             isNull(field('startup_recovery.status')),

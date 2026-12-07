@@ -23,12 +23,14 @@ import { sessions, tasks as tasksTable } from '../schema';
 import { ownedDbTest as dbTest, setTestBranchUserRole } from '../test-helpers';
 import { AmbiguousIdError, EntityNotFoundError, RepositoryError } from './base';
 import { BranchRepository } from './branches';
+import { GatewayChannelRepository } from './gateway-channels';
 import { MCPServerRepository } from './mcp-servers';
 import { MessagesRepository } from './messages';
 import { RepoRepository } from './repos';
 import { SessionMCPServerRepository } from './session-mcp-servers';
 import { SessionRepository } from './sessions';
 import { MISSING_TASK_ACTOR_ERROR, TaskRepository } from './tasks';
+import { ThreadSessionMapRepository } from './thread-session-map';
 import { UsersRepository } from './users';
 
 /**
@@ -4443,6 +4445,72 @@ describe('Task failure notice leases', () => {
 });
 
 describe('Task start notice discovery', () => {
+  dbTest(
+    'discovers UI launch failures only in mapped Sessions and retries failed or interrupted notices',
+    async ({ db }) => {
+      const repo = new TaskRepository(db);
+      const sessionId = await createSessionWithDeps(db);
+      const session = await new SessionRepository(db).findById(sessionId);
+      const channel = await new GatewayChannelRepository(db).create({
+        name: 'Notice destination',
+        channel_type: 'slack',
+        enabled: false,
+        created_by: 'test-user' as UserID,
+        target_branch_id: session!.branch_id,
+        config: {},
+      });
+      await new ThreadSessionMapRepository(db).create({
+        channel_id: channel.id,
+        session_id: sessionId,
+        branch_id: session!.branch_id,
+        thread_id: 'C000-1.1',
+      });
+      const now = new Date();
+      const expires = new Date(now.getTime() + 60_000);
+      const metadata: Task['metadata'] = {
+        source: 'agor',
+        startup_recovery: {
+          status: 'pending',
+          expires_at: expires.toISOString(),
+          launch_options: { permissionMode: 'default', stream: true },
+        },
+      };
+      const task = await repo.create(
+        createTaskData({ session_id: sessionId, status: TaskStatus.FAILED, metadata })
+      );
+      const unmapped = await repo.create(
+        createTaskData({
+          session_id: await createSessionWithDeps(db),
+          status: TaskStatus.FAILED,
+          metadata,
+        })
+      );
+      // Even a failed turn-end send must not make an unmapped Session sweepable.
+      await repo.claimGatewayFailureNotice(unmapped.task_id, 'unmapped', now);
+      await repo.settleGatewayFailureNotice(unmapped.task_id, 'unmapped', false, now);
+      expect((await repo.findTaskStartNoticePage({ now })).tasks).toEqual([]);
+      expect(
+        (await repo.findTaskStartNoticePage({ now: expires })).tasks.map((t) => t.task_id)
+      ).toEqual([task.task_id]);
+      expect(await repo.claimGatewayFailureNotice(task.task_id, 'interrupted', expires)).toBe(true);
+      const afterLease = new Date(expires.getTime() + 300_001);
+      expect(
+        (await repo.findTaskStartNoticePage({ now: afterLease })).tasks.map((t) => t.task_id)
+      ).toEqual([task.task_id]);
+      expect(await repo.claimGatewayFailureNotice(task.task_id, 'retry', afterLease)).toBe(true);
+      expect(
+        await repo.settleGatewayFailureNotice(task.task_id, 'interrupted', true, afterLease)
+      ).toBe(false);
+      await repo.settleGatewayFailureNotice(task.task_id, 'retry', false, afterLease);
+      expect(
+        (await repo.findTaskStartNoticePage({ now: afterLease })).tasks.map((t) => t.task_id)
+      ).toEqual([task.task_id]);
+      await repo.claimGatewayFailureNotice(task.task_id, 'delivered', afterLease);
+      await repo.settleGatewayFailureNotice(task.task_id, 'delivered', true, afterLease);
+      expect((await repo.findTaskStartNoticePage({ now: afterLease })).tasks).toEqual([]);
+    }
+  );
+
   dbTest(
     'pages expired pending and abandoned launches without hiding later tasks behind undeliverable ones',
     async ({ db }) => {
