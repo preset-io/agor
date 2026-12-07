@@ -1074,6 +1074,42 @@ export class TaskRepository implements BaseRepository<Task, Partial<Task>> {
     }
   }
 
+  /** Tenant-scoped, cursor-bounded repair of launch failures whose owner disappeared. */
+  async findTaskStartNoticePage(
+    options: { now?: Date; after?: TaskID; limit?: number } = {}
+  ): Promise<{ tasks: Task[]; nextTaskId?: TaskID }> {
+    const limit = options.limit ?? 50;
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100)
+      throw new RepositoryError('Task start notice limit must be between 1 and 100');
+    const field = (path: string) => jsonExtract(this.db, tasks.data, `metadata.${path}`);
+    const rows = await select(this.db)
+      .from(tasks)
+      .where(
+        and(
+          eq(tasks.status, TaskStatus.FAILED),
+          isNull(tasks.executor_connected_at),
+          isNotNull(field('gateway_task_source')),
+          isNull(field('gateway_failure_notice')),
+          or(
+            eq(field('startup_recovery.status'), 'abandoned'),
+            and(
+              eq(field('startup_recovery.status'), 'pending'),
+              lte(field('startup_recovery.expires_at'), (options.now ?? new Date()).toISOString())
+            )
+          ),
+          options.after ? gt(tasks.task_id, options.after) : undefined
+        )
+      )
+      .orderBy(asc(tasks.task_id))
+      .limit(limit + 1)
+      .all();
+    const page = rows.slice(0, limit);
+    return {
+      tasks: page.map((row: TaskRow) => this.rowToTask(row)),
+      ...(rows.length > limit ? { nextTaskId: page.at(-1)!.task_id as TaskID } : {}),
+    };
+  }
+
   /** One hard-bounded due-work batch backed by a tenant-aware partial index. */
   async findMcpSlackRecoveryNoticePage(
     options: { now?: Date; horizon?: Date; limit?: number } = {}

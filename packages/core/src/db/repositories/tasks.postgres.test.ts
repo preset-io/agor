@@ -6,6 +6,7 @@ import { TaskStatus } from '../../types/task';
 import { createDatabase, type Database } from '../client';
 import { isPostgresDatabase } from '../database-wrapper';
 import { initializeDatabase } from '../migrate';
+import { createTenantScopedDatabaseProxy, runWithTenantDatabaseScope } from '../tenant-scope';
 import { BranchRepository } from './branches';
 import { RepoRepository } from './repos';
 import { SessionRepository } from './sessions';
@@ -36,6 +37,80 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)('TaskRepository PostgreSQL'
       (db as Database & { $client: { end: () => Promise<void> } }).$client.end(),
       (dbB as Database & { $client: { end: () => Promise<void> } }).$client.end(),
     ]);
+  });
+
+  it('isolates startup notice discovery and acknowledgement across tenants', async () => {
+    const tenantA = `start-notice-a-${generateId()}`;
+    const tenantB = `start-notice-b-${generateId()}`;
+    const guarded = createTenantScopedDatabaseProxy(db, { requireScope: true });
+    const taskId = await runWithTenantDatabaseScope(guarded, tenantA, async (scoped) => {
+      const owner = await new UsersRepository(scoped).create({
+        email: `${generateId()}@example.invalid`,
+        role: 'member',
+      });
+      const repo = await new RepoRepository(scoped).create({
+        slug: generateId(),
+        name: 'Notice fixture',
+        repo_type: 'local',
+        local_path: '/disposable/notice',
+        default_branch: 'main',
+      });
+      const branch = await new BranchRepository(scoped).create({
+        branch_id: generateId(),
+        repo_id: repo.repo_id,
+        name: 'notice-fixture',
+        ref: 'main',
+        branch_unique_id: 1889,
+        path: '/disposable/notice/branch',
+        created_by: owner.user_id,
+      });
+      const session = await new SessionRepository(scoped).create({
+        session_id: generateId(),
+        branch_id: branch.branch_id,
+        agentic_tool: 'codex',
+        created_by: owner.user_id,
+      });
+      const now = new Date().toISOString();
+      const task = await new TaskRepository(scoped).create({
+        task_id: generateId(),
+        session_id: session.session_id,
+        created_by: owner.user_id,
+        full_prompt: 'Notice fixture',
+        status: TaskStatus.FAILED,
+        message_range: { start_index: 0, end_index: 0, start_timestamp: now },
+        git_state: { ref_at_start: 'main', sha_at_start: 'unknown' },
+        metadata: {
+          gateway_task_source: {
+            gateway_channel_id: generateId(),
+            channel_type: 'slack',
+            thread_id: 'thread',
+            provider_user_id: 'provider-user',
+          },
+          startup_recovery: {
+            status: 'pending',
+            expires_at: new Date(Date.now() - 1000).toISOString(),
+            launch_options: { permissionMode: 'default', stream: true },
+          },
+        },
+      });
+      return task.task_id;
+    });
+    const discover = (tenant: string) =>
+      runWithTenantDatabaseScope(guarded, tenant, (scoped) =>
+        new TaskRepository(scoped).findTaskStartNoticePage()
+      );
+    expect((await discover(tenantA)).tasks.map((t) => t.task_id)).toEqual([taskId]);
+    expect((await discover(tenantB)).tasks).toEqual([]);
+    await expect(
+      runWithTenantDatabaseScope(guarded, tenantB, (scoped) =>
+        new TaskRepository(scoped).recordGatewayFailureNotice(taskId)
+      )
+    ).rejects.toThrow();
+    expect((await discover(tenantA)).tasks.map((t) => t.task_id)).toEqual([taskId]);
+    await runWithTenantDatabaseScope(guarded, tenantA, (scoped) =>
+      new TaskRepository(scoped).recordGatewayFailureNotice(taskId)
+    );
+    expect((await discover(tenantA)).tasks).toEqual([]);
   });
 
   it('preserves the claimed UTC instant across an idempotent reread in a non-UTC timezone', async () => {

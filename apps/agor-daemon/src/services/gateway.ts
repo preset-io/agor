@@ -183,7 +183,11 @@ import { gatewayAgenticConfigToInlineConfiguration } from '../utils/agentic-conf
 import { requireActiveAgenticTool } from '../utils/agentic-tool-runtime.js';
 import { hasBranchPermission, sessionPromptDeniedMessage } from '../utils/branch-authorization.js';
 import { isBrowserReachableUrl } from '../utils/browser-reachable-url.js';
-import { gatewayInboundSessionId, gatewayInboundTaskId } from '../utils/durable-task-id.js';
+import {
+  gatewayInboundSessionId,
+  gatewayInboundTaskId,
+  taskStartRetryTaskId,
+} from '../utils/durable-task-id.js';
 import { emitServiceEvent } from '../utils/emit-service-event.js';
 import {
   buildPromptWithAttachments,
@@ -455,6 +459,7 @@ interface FlushOutboundBufferOptions {
   ignoreStartRetry?: boolean;
 }
 
+const TASK_START_NOTICE_REPAIR_INTERVAL_MS = 30_000;
 const GATEWAY_FINAL_REPLY_CLAIM_TIMEOUT_MS = 5 * 60 * 1000;
 const GATEWAY_FAILED_TURN_REPLY =
   "I couldn't complete this request because the Agor session stopped with an error. Mention me again to retry.";
@@ -1564,6 +1569,8 @@ export class GatewayService {
    */
   private activeChannelTenants = new Set<string>();
 
+  private taskStartNoticeRepairs = new Map<string, { timer?: NodeJS.Timeout; after?: TaskID }>();
+
   /**
    * Slack status updates are serialized and lightly throttled so concurrent
    * tool/message hooks do not race while deleting/reposting the transient row.
@@ -1706,8 +1713,12 @@ export class GatewayService {
     const channels = await this.channelRepo.findDisplayAll();
     if (channels.some((ch) => ch.enabled)) {
       this.activeChannelTenants.add(tenantId);
+      this.scheduleTaskStartNoticeRepair(tenantId);
     } else {
       this.activeChannelTenants.delete(tenantId);
+      const repair = this.taskStartNoticeRepairs.get(tenantId);
+      if (repair?.timer) clearTimeout(repair.timer);
+      this.taskStartNoticeRepairs.delete(tenantId);
     }
     console.log(
       `[gateway] refreshChannelState: tenant=${tenantId} found ${channels.length} channels, ${channels.filter((ch) => ch.enabled).length} enabled`
@@ -1747,6 +1758,62 @@ export class GatewayService {
     );
     timer.unref?.();
     return timer;
+  }
+
+  /**
+   * A FAILED launch's update may have been suppressed while recovery was pending.
+   * Startup/channel discovery arms this durable repair for every provider, not
+   * only Slack. Each page runs as its discovered tenant, outside DB transactions.
+   */
+  private scheduleTaskStartNoticeRepair(tenantId: string): void {
+    if (this.listenerStopped || this.taskStartNoticeRepairs.has(tenantId)) return;
+    const state: { timer?: NodeJS.Timeout; after?: TaskID } = {};
+    this.taskStartNoticeRepairs.set(tenantId, state);
+    const run = async () => {
+      if (this.listenerStopped) return;
+      try {
+        await runWithTenantContext(tenantId, async () => {
+          const page = await this.taskRepo.findTaskStartNoticePage({ after: state.after });
+          for (const task of page.tasks) {
+            try {
+              // Admission can commit before the old daemon records 'readmitted'.
+              // Do not announce failure for a prompt already handed to a new Task.
+              const retry = await this.taskRepo.findById(taskStartRetryTaskId(task.task_id));
+              if (retry) {
+                await this.taskRepo.update(task.task_id, {
+                  metadata: {
+                    ...task.metadata,
+                    startup_recovery: { ...task.metadata!.startup_recovery!, status: 'readmitted' },
+                  },
+                });
+              } else {
+                await this.flushOutboundBuffer(task.session_id, { taskId: task.task_id });
+              }
+            } catch {
+              console.warn(
+                `[gateway.task_start_notice] event=repair_failed task_id=${task.task_id}`
+              );
+            }
+          }
+          state.after = page.nextTaskId;
+        });
+      } catch {
+        console.warn(
+          `[gateway.task_start_notice] event=scan_failed tenant_id=${JSON.stringify(tenantId)}`
+        );
+      } finally {
+        if (!this.listenerStopped && this.taskStartNoticeRepairs.get(tenantId) === state)
+          state.timer = this.scheduleTenantNeutralTimer(
+            TASK_START_NOTICE_REPAIR_INTERVAL_MS,
+            () => {
+              void run();
+            }
+          );
+      }
+    };
+    state.timer = this.scheduleTenantNeutralTimer(0, () => {
+      void run();
+    });
   }
 
   private scheduleMcpSlackRecoveryRepair(tenantId: string): void {
@@ -7979,7 +8046,15 @@ export class GatewayService {
         };
       }
     );
-    if (!claim.changed) return;
+    if (!claim.changed) {
+      if (
+        failed &&
+        terminalTask.metadata?.startup_recovery &&
+        gatewayFinalReplyState(claimMessage.metadata)?.status === 'delivered'
+      )
+        await this.taskRepo.recordGatewayFailureNotice(taskId);
+      return;
+    }
 
     try {
       const connector = getConnector(channel.channel_type as ChannelType, channel.config);
@@ -8008,6 +8083,8 @@ export class GatewayService {
         }
       );
       if (!completed.changed) throw new Error('Gateway final reply claim was lost');
+      if (failed && terminalTask.metadata?.startup_recovery)
+        await this.taskRepo.recordGatewayFailureNotice(taskId);
 
       try {
         await this.threadMapRepo.mergeMetadata(mapping.id, {
@@ -8067,7 +8144,11 @@ export class GatewayService {
           gateway_failure_notice_claim: { token: claimToken, at: new Date().toISOString() },
         };
       });
-      if (!claim.changed) return;
+      if (!claim.changed) {
+        if (task.metadata?.startup_recovery && first.metadata?.gateway_failure_notice)
+          await this.taskRepo.recordGatewayFailureNotice(task.task_id);
+        return;
+      }
     }
     this.chatFailureNoticeTaskIds.add(task.task_id);
     try {
@@ -8085,9 +8166,9 @@ export class GatewayService {
           gateway_failure_notice_claim: undefined,
           gateway_failure_notice: new Date().toISOString(),
         }));
-      } else {
-        await this.taskRepo.recordGatewayFailureNotice(task.task_id);
       }
+      if (!first || task.metadata?.startup_recovery)
+        await this.taskRepo.recordGatewayFailureNotice(task.task_id);
     } catch {
       if (first)
         await this.messagesRepo.mutateMetadataLocked(first.message_id, (metadata) => {
@@ -8220,6 +8301,7 @@ export class GatewayService {
           );
         }
         this.activeChannelTenants.add(ref.tenant_id);
+        this.scheduleTaskStartNoticeRepair(ref.tenant_id);
         if (channel.channel_type === 'slack') {
           this.mcpSlackRecoveryTenants.add(ref.tenant_id);
           this.scheduleMcpSlackRecoveryRepair(ref.tenant_id);
@@ -8260,7 +8342,10 @@ export class GatewayService {
       async (scopedDb) => isPostgresDatabase(scopedDb)
     );
     const channels = await this.channelRepo.findAll();
-    if (channels.some((channel) => channel.enabled)) this.activeChannelTenants.add(tenantId);
+    if (channels.some((channel) => channel.enabled)) {
+      this.activeChannelTenants.add(tenantId);
+      this.scheduleTaskStartNoticeRepair(tenantId);
+    }
     if (channels.some((channel) => channel.enabled && channel.channel_type === 'slack')) {
       this.mcpSlackRecoveryTenants.add(tenantId);
       this.scheduleMcpSlackRecoveryRepair(tenantId);
@@ -8345,6 +8430,7 @@ export class GatewayService {
           }
 
           this.activeChannelTenants.add(tenantId);
+          this.scheduleTaskStartNoticeRepair(tenantId);
           if (channel.channel_type === 'slack') {
             this.mcpSlackRecoveryTenants.add(tenantId);
             this.scheduleMcpSlackRecoveryRepair(tenantId);
@@ -8383,6 +8469,7 @@ export class GatewayService {
       console.warn(`[gateway] Cannot manage listener: channel ${channelId} not found`);
       return;
     }
+    if (channel.enabled) this.scheduleTaskStartNoticeRepair(tenantId);
     if (channel.enabled && channel.channel_type === 'slack') {
       this.mcpSlackRecoveryTenants.add(tenantId);
       this.scheduleMcpSlackRecoveryRepair(tenantId);
@@ -8975,6 +9062,10 @@ export class GatewayService {
   async stopListeners(): Promise<void> {
     this.listenerStopped = true;
     this.listenerDraining = true;
+    for (const repair of this.taskStartNoticeRepairs.values()) {
+      if (repair.timer) clearTimeout(repair.timer);
+    }
+    this.taskStartNoticeRepairs.clear();
     this.teamsTyping.stopAll();
     if (this.listenerTimer) clearTimeout(this.listenerTimer);
     this.listenerTimer = null;

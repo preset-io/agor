@@ -4388,6 +4388,71 @@ describe('TaskRepository sentinel invariants', () => {
   });
 });
 
+describe('Task start notice discovery', () => {
+  dbTest(
+    'pages expired pending and abandoned launches without hiding later tasks behind undeliverable ones',
+    async ({ db }) => {
+      const repo = new TaskRepository(db);
+      const sessionId = await createSessionWithDeps(db);
+      const now = new Date();
+      const baseMetadata: NonNullable<Task['metadata']> = {
+        gateway_task_source: {
+          gateway_channel_id: 'channel',
+          channel_type: 'slack',
+          thread_id: 'thread',
+          provider_user_id: 'provider-user',
+        },
+        startup_recovery: {
+          status: 'pending',
+          expires_at: new Date(now.getTime() - 1000).toISOString(),
+          launch_options: { permissionMode: 'default', stream: true },
+        },
+      };
+      const create = (metadata: Task['metadata'], extra: Partial<Task> = {}) =>
+        repo.create(
+          createTaskData({
+            session_id: sessionId,
+            status: TaskStatus.FAILED,
+            metadata,
+            ...extra,
+          })
+        );
+      const expired = await create(baseMetadata);
+      const abandoned = await create({
+        ...baseMetadata,
+        startup_recovery: { ...baseMetadata.startup_recovery!, status: 'abandoned' },
+      });
+      await create({
+        ...baseMetadata,
+        startup_recovery: {
+          ...baseMetadata.startup_recovery!,
+          expires_at: new Date(now.getTime() + 60_000).toISOString(),
+        },
+      });
+      await create({
+        ...baseMetadata,
+        startup_recovery: { ...baseMetadata.startup_recovery!, status: 'readmitted' },
+      });
+      await create({ ...baseMetadata, gateway_failure_notice: now.toISOString() });
+      await create({ ...baseMetadata, gateway_task_source: undefined });
+      await create(baseMetadata, { executor_connected_at: now.toISOString() });
+      await create(baseMetadata, { status: TaskStatus.COMPLETED });
+      const first = await repo.findTaskStartNoticePage({ now, limit: 1 });
+      expect(first.tasks.map((t) => t.task_id)).toEqual([expired.task_id]);
+      const second = await repo.findTaskStartNoticePage({ now, limit: 1, after: first.nextTaskId });
+      expect(second.tasks.map((t) => t.task_id)).toEqual([abandoned.task_id]);
+      expect(second.nextTaskId).toBeUndefined();
+      await repo.recordGatewayFailureNotice(expired.task_id);
+      expect((await repo.findTaskStartNoticePage({ now })).tasks.map((t) => t.task_id)).toEqual([
+        abandoned.task_id,
+      ]);
+      await expect(repo.findTaskStartNoticePage({ limit: 101 })).rejects.toThrow(
+        /between 1 and 100/
+      );
+    }
+  );
+});
+
 describe('TaskRepository MCP Slack recovery notice CAS', () => {
   dbTest('allows only one exact single-use claim and rejects stale identities', async ({ db }) => {
     const tasks = new TaskRepository(db);

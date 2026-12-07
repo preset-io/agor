@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import type { TenantScopeAwareDatabase } from '@agor/core/db';
-import { runWithTenantContext } from '@agor/core/db';
+import { getCurrentTenantId, runWithTenantContext } from '@agor/core/db';
 import { getConnector } from '@agor/core/gateway';
 import type { Message, Task } from '@agor/core/types';
 import { TaskStatus } from '@agor/core/types';
@@ -40,7 +40,7 @@ function flushFor(task: Task, channelType = 'slack', rowsEmpty = false) {
     },
     threadMapRepo: { findById: async () => mapping },
     taskRepo: {
-      findById: async () => task,
+      findById: async (id: string) => (id === task.task_id ? task : null),
       recordGatewayFailureNotice: async () => {
         task.metadata = { ...task.metadata, gateway_failure_notice: new Date().toISOString() };
       },
@@ -96,6 +96,108 @@ describe('gateway failure notice in a Slack thread', () => {
         text: expect.stringContaining('the Agor session stopped with an error'),
       })
     );
+  });
+
+  it.each(['slack', 'discord', 'github', 'shortcut'])(
+    'delivers an expired pending launch after restart without a new task event on %s',
+    async (channelType) => {
+      vi.useFakeTimers();
+      const task = failedTask({
+        metadata: {
+          ...failedTask({}).metadata,
+          startup_recovery: {
+            status: 'pending',
+            expires_at: new Date(Date.now() + 60_000).toISOString(),
+            launch_options: { permissionMode: 'default', stream: true },
+          },
+        },
+      });
+      task.metadata!.gateway_task_source!.channel_type = channelType as never;
+      task.metadata!.gateway_reply_metadata = { processing_comment_id: 7 };
+      const { service, sendMessage, flush } = flushFor(task, channelType);
+      const internals = service as unknown as {
+        channelRepo: { findDisplayAll: () => Promise<unknown[]> };
+        taskRepo: { findTaskStartNoticePage: ReturnType<typeof vi.fn> };
+      };
+      internals.channelRepo.findDisplayAll = async () => [
+        { enabled: true, channel_type: 'discord' },
+      ];
+      // Model the tenant-scoped durable query; a foreign tenant cannot discover this task.
+      const scannedTenants: Array<string | undefined> = [];
+      internals.taskRepo.findTaskStartNoticePage = vi.fn(async () => {
+        scannedTenants.push(getCurrentTenantId());
+        return {
+          tasks:
+            getCurrentTenantId() === 'tenant-slack' &&
+            Date.parse(task.metadata!.startup_recovery!.expires_at) <= Date.now() &&
+            !task.metadata?.gateway_failure_notice
+              ? [task]
+              : [],
+        };
+      });
+      try {
+        await flush();
+        expect(sendMessage).not.toHaveBeenCalled();
+        // A replacement service discovers enabled channels at startup. No failed event is replayed.
+        await runWithTenantContext('tenant-other', () => service.refreshChannelState());
+        await vi.advanceTimersByTimeAsync(61_000);
+        expect(sendMessage).not.toHaveBeenCalled();
+        task.metadata!.startup_recovery!.expires_at = new Date(Date.now() + 60_000).toISOString();
+        await runWithTenantContext('tenant-slack', () => service.refreshChannelState());
+        await vi.advanceTimersByTimeAsync(1);
+        expect(sendMessage).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(61_000);
+        expect(sendMessage).toHaveBeenCalledOnce();
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(sendMessage).toHaveBeenCalledOnce();
+        internals.channelRepo.findDisplayAll = async () => [];
+        await runWithTenantContext('tenant-slack', () => service.refreshChannelState());
+        const ownScans = scannedTenants.filter((tenant) => tenant === 'tenant-slack').length;
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(scannedTenants.filter((tenant) => tenant === 'tenant-slack')).toHaveLength(ownScans);
+      } finally {
+        await service.stopListeners();
+        vi.useRealTimers();
+      }
+    }
+  );
+
+  it('repairs an expired recovery whose retry committed before the daemon exited', async () => {
+    vi.useFakeTimers();
+    const task = failedTask({
+      metadata: {
+        ...failedTask({}).metadata,
+        startup_recovery: {
+          status: 'pending',
+          expires_at: new Date(Date.now() - 1).toISOString(),
+          launch_options: { permissionMode: 'default', stream: true },
+        },
+      },
+    });
+    const { service, sendMessage } = flushFor(task);
+    const update = vi.fn(async () => undefined);
+    Object.assign(service as unknown as Record<string, unknown>, {
+      channelRepo: { findDisplayAll: async () => [{ enabled: true, channel_type: 'discord' }] },
+      taskRepo: {
+        findTaskStartNoticePage: async () => ({ tasks: [task] }),
+        findById: async () => ({ task_id: 'admitted-retry' }),
+        update,
+      },
+    });
+    try {
+      await runWithTenantContext('tenant-slack', () => service.refreshChannelState());
+      await vi.advanceTimersByTimeAsync(1);
+      expect(update).toHaveBeenCalledWith(task.task_id, {
+        metadata: {
+          ...task.metadata,
+          startup_recovery: { ...task.metadata!.startup_recovery!, status: 'readmitted' },
+        },
+      });
+      expect(sendMessage).not.toHaveBeenCalled();
+    } finally {
+      await service.stopListeners();
+      vi.useRealTimers();
+    }
   });
 
   it('stays silent while the launch path re-admits a start that lost its connection', async () => {
