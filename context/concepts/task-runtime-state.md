@@ -127,8 +127,30 @@ expires after one minute; a successful re-admission records that outcome.
 Retries preserve the per-turn permission/stream options; an unpinned native
 permission mode or automated prompt metadata makes the Task ineligible. Retries
 are refused under
-the Session admission fence if a newer Task exists. Scheduled Sessions are not
-re-admitted; their initial-task Manager check must not be bypassed.
+the Session admission fence if a Task with an equal or later `created_at` exists.
+This is not an exact admission sequence: cross-daemon clock skew and a previously
+created dormant Task becoming active during backoff can evade the check. A
+Session-scoped sequence covering every admission path remains follow-up work.
+Scheduled Sessions are not re-admitted; their initial-task Manager check must not
+be bypassed.
+
+The deferred launch publishes the current Session projection without rewriting
+`RUNNING`; it skips launch when the Task is no longer `DISPATCHING`, preserving
+Stop's persisted projection. Task service hooks classify live database errors
+before Feathers serialization and relay a sanitized `Unavailable` verdict with
+`reason: transient_database_connection`. Executor claim and terminal-patch retry
+loops recognize that verdict; raw serialized SQL diagnostics are not evidence.
+Credential lookup retry stays on the daemon before authentication makes a refusal.
+
+Every attempted failed-turn gateway notice first takes a tenant-scoped Task
+lease, independent of transcript rows. Provider acknowledgement is recorded on
+that same Task only after a successful send. Failed sends become due immediately;
+interrupted claims become due at lease expiry. The tenant-discovery/startup sweep
+checks due notices and abandoned or expired pending launch recovery every thirty
+seconds, with bounded cursor pages. Disabled channels do not deliver. This is
+at-least-once delivery: a provider acknowledgement followed by a daemon crash before
+the Task acknowledgement commits can produce a duplicate; it is not an exactly-once
+provider protocol.
 
 ## The runtime facts stored on a task
 
