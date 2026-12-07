@@ -1592,7 +1592,7 @@ export class GatewayService {
   private slackStreamStatusRefreshLast = new Map<string, number>();
   private slackStreamedMessageIds = new Set<string>();
   private slackStreamedTaskIds = new Set<string>();
-  /** Tasks whose chat failure notice this process already sent. */
+  /** Tasks whose chat failure notice this process is currently sending. */
   private chatFailureNoticeTaskIds = new Set<string>();
   private slackStreamTaskByMessage = new Map<string, string>();
   private mcpSlackRecoveryExpiryTimers = new SlackDeliveryTimers();
@@ -1850,7 +1850,12 @@ export class GatewayService {
     channel: GatewayChannel,
     threadId: string,
     text: string,
-    opts?: { suppressSlack?: boolean; suppressDiscord?: boolean; followUpHint?: boolean }
+    opts?: {
+      suppressSlack?: boolean;
+      suppressDiscord?: boolean;
+      followUpHint?: boolean;
+      requireAcknowledgement?: boolean;
+    }
   ): Promise<void> {
     // GitHub and Shortcut have their own editable ack comment (the connector's
     // "Processing" / "👀 on it" comment that becomes the final reply), so they
@@ -1863,16 +1868,21 @@ export class GatewayService {
     // Teams follows Discord's noise rules and sends best-effort through its fenced address.
     if (channel.channel_type === 'teams') {
       if (!opts?.suppressDiscord) {
-        await this.sendTeamsSystemMessage(
+        const outcome = await this.sendTeamsSystemMessage(
           channel,
           threadId,
           formatGatewaySystemMessage('teams', text, opts)
         );
+        if (opts?.requireAcknowledgement && outcome !== 'sent')
+          throw new Error('Teams notice was not acknowledged');
       }
       return;
     }
 
-    if (!hasConnector(channel.channel_type as ChannelType)) return;
+    if (!hasConnector(channel.channel_type as ChannelType)) {
+      if (opts?.requireAcknowledgement) throw new Error('Gateway notice connector unavailable');
+      return;
+    }
     try {
       // Prefer the active listener instance for connectors that still own a live
       // transport. Teams addresses are durable and are handled by its worker.
@@ -1884,18 +1894,15 @@ export class GatewayService {
         ...formatGatewaySystemPayload(channel.channel_type as ChannelType, text, opts),
       });
     } catch (error) {
+      if (opts?.requireAcknowledgement) throw error;
       // Ignore — debug messages are best-effort
       console.warn('[gateway] Debug message failed:', error);
     }
   }
 
   /** Best-effort Teams notice; never queued, retried, or allowed to fail the caller. */
-  private async sendTeamsSystemMessage(
-    channel: GatewayChannel,
-    threadId: string,
-    text: string
-  ): Promise<void> {
-    await sendTeamsNotice({
+  private async sendTeamsSystemMessage(channel: GatewayChannel, threadId: string, text: string) {
+    return sendTeamsNotice({
       channel,
       threadId,
       text,
@@ -7892,7 +7899,12 @@ export class GatewayService {
       return;
     }
     // The launch path is re-admitting this prompt; it announces only if it cannot.
-    if (!options.ignoreStartRetry && planTaskStartRetry(terminalTask)) return;
+    if (
+      !options.ignoreStartRetry &&
+      (terminalTask.metadata?.startup_recovery?.status === 'readmitted' ||
+        planTaskStartRetry(terminalTask))
+    )
+      return;
     const failed =
       terminalTask.status === TaskStatus.FAILED || terminalTask.status === TaskStatus.TIMED_OUT;
     if (chat) {
@@ -8029,32 +8041,65 @@ export class GatewayService {
   /**
    * Post a failed turn's notice into its chat thread once. Turn end is flushed
    * from more than one hook, so a row-locked marker on the Task's first
-   * transcript row elects one sender; without a row, this process remembers.
+   * transcript row elects one sender. Delivery is recorded only after provider
+   * acknowledgement, on the Task itself when there is no transcript row.
    */
   private async deliverChatFailureNotice(
     channel: GatewayChannel,
     mapping: ThreadSessionMap,
     task: Task
   ): Promise<void> {
-    if (this.chatFailureNoticeTaskIds.has(task.task_id)) return;
+    if (this.chatFailureNoticeTaskIds.has(task.task_id) || task.metadata?.gateway_failure_notice)
+      return;
     const [first] = await this.messagesRepo.findByTaskId(task.task_id);
+    if (this.chatFailureNoticeTaskIds.has(task.task_id)) return;
+    const claimToken = generateId();
     if (first) {
-      const claim = await this.messagesRepo.mutateMetadataLocked(first.message_id, (metadata) =>
-        metadata?.gateway_failure_notice
-          ? null
-          : { ...(metadata ?? {}), gateway_failure_notice: new Date().toISOString() }
-      );
+      const claim = await this.messagesRepo.mutateMetadataLocked(first.message_id, (metadata) => {
+        if (metadata?.gateway_failure_notice) return null;
+        const active = metadata?.gateway_failure_notice_claim as
+          | { token: string; at: string }
+          | undefined;
+        if (active && Date.now() - Date.parse(active.at) < GATEWAY_FINAL_REPLY_CLAIM_TIMEOUT_MS)
+          return null;
+        return {
+          ...metadata,
+          gateway_failure_notice_claim: { token: claimToken, at: new Date().toISOString() },
+        };
+      });
       if (!claim.changed) return;
     }
-    if (this.chatFailureNoticeTaskIds.size >= 1000) this.chatFailureNoticeTaskIds.clear();
     this.chatFailureNoticeTaskIds.add(task.task_id);
-    const threadId =
-      channel.channel_type === 'slack' ? this.getActiveSlackThreadId(mapping) : mapping.thread_id;
-    await this.sendSystemMessage(
-      channel,
-      threadId,
-      await this.formatTerminalGatewayReply(GATEWAY_FAILED_TURN_REPLY, task.session_id)
-    );
+    try {
+      const threadId =
+        channel.channel_type === 'slack' ? this.getActiveSlackThreadId(mapping) : mapping.thread_id;
+      await this.sendSystemMessage(
+        channel,
+        threadId,
+        await this.formatTerminalGatewayReply(GATEWAY_FAILED_TURN_REPLY, task.session_id),
+        { requireAcknowledgement: true }
+      );
+      if (first) {
+        await this.messagesRepo.mutateMetadataLocked(first.message_id, (metadata) => ({
+          ...metadata,
+          gateway_failure_notice_claim: undefined,
+          gateway_failure_notice: new Date().toISOString(),
+        }));
+      } else {
+        await this.taskRepo.recordGatewayFailureNotice(task.task_id);
+      }
+    } catch {
+      if (first)
+        await this.messagesRepo.mutateMetadataLocked(first.message_id, (metadata) => {
+          const active = metadata?.gateway_failure_notice_claim as { token: string } | undefined;
+          return active?.token === claimToken
+            ? { ...metadata, gateway_failure_notice_claim: undefined }
+            : null;
+        });
+      console.warn('[gateway] Failed turn notice was not acknowledged');
+    } finally {
+      this.chatFailureNoticeTaskIds.delete(task.task_id);
+    }
   }
 
   private scheduleListenerScan(delayMs: number): void {

@@ -6,18 +6,19 @@
  * `write CONNECTION_CLOSED host:5432`. postgres.js drops the dead connection
  * from its pool and opens a fresh one for the next query, so only the
  * operation that hit the dead socket is lost. Errors also cross process
- * boundaries as plain messages (Feathers errors, `Task.error_message`), so a
- * string is classified by its message.
+ * boundaries as plain messages (Feathers errors). Only native database
+ * messages are recognized; persisted diagnostic strings are not retry verdicts.
  */
+
+import { DrizzleQueryError } from 'drizzle-orm';
+
+const SOCKET_CODES = new Set(['ECONNRESET', 'ECONNREFUSED', 'EPIPE']);
 
 const TRANSIENT_CODES = new Set([
   'CONNECTION_CLOSED',
   'CONNECTION_ENDED',
   'CONNECTION_DESTROYED',
   'CONNECT_TIMEOUT',
-  'ECONNRESET',
-  'ECONNREFUSED',
-  'EPIPE',
   // PostgreSQL admin_shutdown, crash_shutdown, cannot_connect_now.
   '57P01',
   '57P02',
@@ -25,24 +26,43 @@ const TRANSIENT_CODES = new Set([
 ]);
 
 const TRANSIENT_MESSAGE =
-  /\b(?:CONNECTION_CLOSED|CONNECTION_ENDED|CONNECTION_DESTROYED|CONNECT_TIMEOUT|ECONNRESET|ECONNREFUSED|EPIPE)\b|connection terminated unexpectedly/i;
+  /^(?:(?:write|read|connect) )?(?:CONNECTION_CLOSED|CONNECTION_ENDED|CONNECTION_DESTROYED|CONNECT_TIMEOUT)\b|^connection terminated unexpectedly$/i;
 
 /** True for a dropped or refused database connection anywhere in the bounded `cause` chain. */
 export function isTransientDbConnectionError(error: unknown): boolean {
   if (typeof error === 'string') return TRANSIENT_MESSAGE.test(error);
   const seen = new Set<object>();
   let current = error;
+  let databaseQuery = false;
   for (let depth = 0; depth < 8; depth++) {
     if (typeof current !== 'object' || current === null || seen.has(current)) return false;
     seen.add(current);
-    const record = current as { code?: unknown; message?: unknown; cause?: unknown };
+    const record = current as {
+      code?: unknown;
+      message?: unknown;
+      cause?: unknown;
+      query?: unknown;
+      parameters?: unknown;
+    };
+    databaseQuery ||=
+      current instanceof DrizzleQueryError ||
+      (typeof record.query === 'string' && Array.isArray(record.parameters));
     if (
       typeof record.code === 'string' &&
-      (TRANSIENT_CODES.has(record.code) || /^08/.test(record.code))
+      (TRANSIENT_CODES.has(record.code) ||
+        /^08[A-Z0-9]{3}$/.test(record.code) ||
+        (databaseQuery && SOCKET_CODES.has(record.code)))
     ) {
       return true;
     }
-    if (typeof record.message === 'string' && TRANSIENT_MESSAGE.test(record.message)) return true;
+    // Query wrappers include SQL parameters in their message. Only their cause
+    // is evidence of a connection error, never arbitrary prompt/query text.
+    if (
+      !record.cause &&
+      typeof record.message === 'string' &&
+      TRANSIENT_MESSAGE.test(record.message)
+    )
+      return true;
     current = record.cause;
   }
   return false;

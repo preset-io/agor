@@ -120,7 +120,15 @@ A launch that hits a transient database connection error
 executor spawn. If it still fails, the failed Task stays terminal and
 `utils/task-start-recovery.ts` re-admits the same prompt as a new Task with a
 deterministic ID, at most `MAX_TASK_START_RETRIES` times. The backoff before
-re-admission is process-local: a daemon exit during it loses the retry.
+re-admission is process-local: a daemon exit during it loses the retry. Only the
+launch catch can atomically mark a failed Task as eligible, using the error's
+cause chain rather than its persisted diagnostic. Pending notice suppression
+expires after one minute; a successful re-admission records that outcome.
+Retries preserve the per-turn permission/stream options; an unpinned native
+permission mode or automated prompt metadata makes the Task ineligible. Retries
+are refused under
+the Session admission fence if a newer Task exists. Scheduled Sessions are not
+re-admitted; their initial-task Manager check must not be bypassed.
 
 ## The runtime facts stored on a task
 

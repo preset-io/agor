@@ -7,8 +7,7 @@
  * plan reads only the persisted Task, so the launch path and gateway turn-end
  * delivery reach the same decision.
  */
-import { isTransientDbConnectionError } from '@agor/core/db';
-import type { MessageSource, Task, TaskID, User } from '@agor/core/types';
+import type { MessageSource, PermissionMode, Task, TaskID, User } from '@agor/core/types';
 import { TaskStatus } from '@agor/core/types';
 import { requiresGatewayAdmissionFence } from '../services/gateway-authority.js';
 import { taskStartRetryTaskId } from './durable-task-id.js';
@@ -34,8 +33,14 @@ export function planTaskStartRetry(
   if (
     task.status !== TaskStatus.FAILED ||
     task.executor_connected_at ||
-    !isTransientDbConnectionError(task.error_message) ||
+    metadata.startup_recovery?.status !== 'pending' ||
+    !metadata.startup_recovery.launch_options ||
+    !(Date.parse(metadata.startup_recovery.expires_at) > Date.now()) ||
     metadata.prompt_provenance ||
+    metadata.completion_callback ||
+    metadata.is_agor_callback ||
+    metadata.system_authored ||
+    metadata.widget_id ||
     requiresGatewayAdmissionFence(metadata.gateway_task_source?.channel_type) ||
     attempt > MAX_TASK_START_RETRIES
   ) {
@@ -51,6 +56,8 @@ export function planTaskStartRetry(
 export type SubmitPrompt = (
   data: {
     prompt: string;
+    permissionMode?: PermissionMode;
+    stream?: boolean;
     messageSource?: MessageSource;
     metadata: Record<string, unknown>;
     idempotencyTaskId: TaskID;
@@ -74,11 +81,16 @@ export async function submitTaskStartRetry(
   return submitPrompt(
     {
       prompt: failed.full_prompt,
+      ...failed.metadata?.startup_recovery?.launch_options,
       ...(source === 'gateway' || source === 'agor' ? { messageSource: source } : {}),
       metadata: {
         ...(gateway_task_source ? { gateway_task_source } : {}),
         ...(gateway_reply_metadata ? { gateway_reply_metadata } : {}),
-        startup_retry: { root_task_id: plan.rootTaskId, attempt: plan.attempt },
+        startup_retry: {
+          root_task_id: plan.rootTaskId,
+          attempt: plan.attempt,
+          previous_task_id: failed.task_id,
+        },
       },
       idempotencyTaskId: plan.retryTaskId,
     },

@@ -4,6 +4,7 @@ import type { GatewayInboundEventID } from './gateway';
 import type { BranchID, MessageID, SessionID, TaskID, UserID } from './id';
 import type { PersistedMessageSource } from './message';
 import type { ReportPath, ReportTemplate } from './report';
+import type { PermissionMode } from './session';
 
 export const TaskStatus = {
   QUEUED: 'queued', // Task created but not yet running (waiting for executor to drain queue)
@@ -299,7 +300,21 @@ export interface TaskMetadata {
   initial_message_id?: MessageID;
 
   /** Set on a re-admission of a prompt whose launch lost its database connection. */
-  startup_retry?: { root_task_id: TaskID; attempt: number };
+  startup_retry?: { root_task_id: TaskID; attempt: number; previous_task_id?: TaskID };
+
+  /** Launch-catch verdict, written atomically with FAILED; never inferred from diagnostic text. */
+  startup_recovery?: {
+    status: 'pending' | 'readmitted' | 'abandoned';
+    /** Bounds suppression if this daemon exits during its process-local backoff. */
+    expires_at: string;
+    launch_options: { permissionMode?: PermissionMode; stream: boolean };
+  };
+
+  /** Per-turn options retained across queue draining. Absence means a legacy/default launch. */
+  launch_options?: { permissionMode?: PermissionMode; stream: boolean };
+
+  /** Provider acknowledgement for a failed turn with no transcript row. */
+  gateway_failure_notice?: string;
 
   /** Latest secret-free MCP recovery projection. Hints may be missed; this row is authoritative. */
   mcp_recovery?: import('./mcp').MCPRuntimeRecovery;

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import type { TenantScopeAwareDatabase } from '@agor/core/db';
 import { runWithTenantContext } from '@agor/core/db';
 import { getConnector } from '@agor/core/gateway';
@@ -20,24 +21,30 @@ const mapping = {
   metadata: {},
 };
 
-function flushFor(task: Task) {
+function flushFor(task: Task, channelType = 'slack', rowsEmpty = false) {
   const sendMessage = vi.fn(async () => 'provider-message-id');
   vi.mocked(getConnector).mockReturnValue({ sendMessage } as never);
   const service = new GatewayService({} as TenantScopeAwareDatabase, {} as never);
   const rows: Message[] = [
     { message_id: 'm-1', session_id: sessionId, task_id: task.task_id, role: 'user' } as Message,
   ];
+  if (rowsEmpty) rows.length = 0;
   Object.assign(service as unknown as Record<string, unknown>, {
     channelRepo: {
       findById: async () => ({
         id: mapping.channel_id,
-        channel_type: 'slack',
+        channel_type: channelType,
         enabled: true,
         config: {},
       }),
     },
     threadMapRepo: { findById: async () => mapping },
-    taskRepo: { findById: async () => task },
+    taskRepo: {
+      findById: async () => task,
+      recordGatewayFailureNotice: async () => {
+        task.metadata = { ...task.metadata, gateway_failure_notice: new Date().toISOString() };
+      },
+    },
     messagesRepo: {
       findByTaskId: async () => rows,
       mutateMetadataLocked: async (_id: string, mutate: (m: Message['metadata']) => unknown) => {
@@ -52,7 +59,7 @@ function flushFor(task: Task) {
     runWithTenantContext('tenant-slack', () =>
       service.flushOutboundBuffer(sessionId, { taskId: task.task_id as never })
     );
-  return { sendMessage, flush };
+  return { sendMessage, flush, rows, service };
 }
 
 const failedTask = (overrides: Partial<Task>) =>
@@ -93,9 +100,80 @@ describe('gateway failure notice in a Slack thread', () => {
 
   it('stays silent while the launch path re-admits a start that lost its connection', async () => {
     const { sendMessage, flush } = flushFor(
-      failedTask({ error_message: 'write CONNECTION_CLOSED agor-db.example.invalid:5432' })
+      failedTask({
+        metadata: {
+          ...failedTask({}).metadata,
+          startup_recovery: {
+            status: 'pending',
+            expires_at: '2099-01-01T00:00:00Z',
+            launch_options: { stream: true },
+          },
+        },
+      })
     );
     await flush();
     expect(sendMessage).not.toHaveBeenCalled();
+  });
+});
+
+describe('terminal delivery ownership', () => {
+  it.each(['slack', 'github'])(
+    'delivers a transient FAILED Task outside the launch catch on %s',
+    async (channelType) => {
+      const task = failedTask({ error_message: 'write CONNECTION_CLOSED db.example.invalid:5432' });
+      task.metadata!.gateway_task_source!.channel_type = channelType as never;
+      task.metadata!.gateway_reply_metadata = { processing_comment_id: 7 };
+      const { sendMessage, flush } = flushFor(task, channelType);
+      await flush();
+      expect(sendMessage).toHaveBeenCalledOnce();
+    }
+  );
+
+  it.each([false, true])(
+    'retries a failed provider notice without a false delivery marker (empty transcript: %s)',
+    async (empty) => {
+      const { sendMessage, flush, rows } = flushFor(failedTask({}), 'slack', empty);
+      sendMessage.mockRejectedValueOnce(new Error('provider unavailable'));
+      await flush();
+      expect(rows[0]?.metadata?.gateway_failure_notice).toBeUndefined();
+      await flush();
+      await flush();
+      expect(sendMessage).toHaveBeenCalledTimes(2);
+    }
+  );
+
+  it('remembers an acknowledged notice across a service restart without a transcript', async () => {
+    const task = failedTask({});
+    const first = flushFor(task, 'slack', true);
+    await first.flush();
+    expect(first.sendMessage).toHaveBeenCalledOnce();
+    const restarted = flushFor(task, 'slack', true);
+    await restarted.flush();
+    expect(restarted.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it('does not mark a Teams notice delivered when its address lookup fails', async () => {
+    const task = failedTask({});
+    task.metadata!.gateway_task_source!.channel_type = 'teams';
+    const { flush, rows, service } = flushFor(task, 'teams');
+    Object.assign(service as unknown as Record<string, unknown>, {
+      teamsAddressRepo: {
+        loadFenced: async () => {
+          throw new Error('database unavailable');
+        },
+      },
+    });
+    await flush();
+    expect(rows[0]?.metadata?.gateway_failure_notice).toBeUndefined();
+  });
+
+  it('documents that repository-level failures do not produce gateway notices', () => {
+    const guide = readFileSync(
+      new URL('../../../agor-docs/content/guide/message-gateway.mdx', import.meta.url),
+      'utf8'
+    );
+    expect(guide).toContain(
+      'Failures recorded directly by repository cleanup do not trigger this notice'
+    );
   });
 });

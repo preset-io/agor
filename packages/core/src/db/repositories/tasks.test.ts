@@ -3500,6 +3500,53 @@ function dispatchFields(): TaskLaunchFields {
 }
 
 describe('TaskRepository.createPending', () => {
+  dbTest('rejects retry admission behind a newer Task under the Session fence', async ({ db }) => {
+    const repo = new TaskRepository(db);
+    const sessionId = await createSessionWithDeps(db);
+    const input = createPendingInput({ session_id: sessionId, status: TaskStatus.QUEUED });
+    const original = await repo.createPending(input);
+    await repo.update(original.task_id, { status: TaskStatus.FAILED });
+    await repo.createPending(input);
+    await expect(repo.createPending({ ...input, retryOfTaskId: original.task_id })).rejects.toThrow(
+      'newer Task'
+    );
+  });
+
+  dbTest(
+    'rejects retry admission after a newer dormant Task outside the Session projection',
+    async ({ db }) => {
+      const repo = new TaskRepository(db);
+      const sessionId = await createSessionWithDeps(db);
+      const input = createPendingInput({ session_id: sessionId, status: TaskStatus.QUEUED });
+      const original = await repo.createPending({ ...input, dispatchIfIdle: dispatchFields() });
+      expect(original.status).toBe(TaskStatus.DISPATCHING);
+      await repo.update(original.task_id, { status: TaskStatus.FAILED });
+      await repo.create({
+        session_id: sessionId,
+        created_by: original.created_by,
+        full_prompt: 'newer dormant prompt',
+        status: TaskStatus.CREATED,
+      });
+      await expect(
+        repo.createPending({ ...input, retryOfTaskId: original.task_id })
+      ).rejects.toThrow('newer Task');
+    }
+  );
+
+  dbTest('rejects retry admission with another Session as its parent', async ({ db }) => {
+    const repo = new TaskRepository(db);
+    const sessionId = await createSessionWithDeps(db);
+    const foreign = await repo.createPending(
+      createPendingInput({ session_id: await createSessionWithDeps(db), status: TaskStatus.QUEUED })
+    );
+    await expect(
+      repo.createPending({
+        ...createPendingInput({ session_id: sessionId, status: TaskStatus.QUEUED }),
+        retryOfTaskId: foreign.task_id,
+      })
+    ).rejects.toThrow('newer Task');
+  });
+
   dbTest('directly admits an idle prompt and atomically projects its Session', async ({ db }) => {
     const repo = new TaskRepository(db);
     const sessionId = await createSessionWithDeps(db);

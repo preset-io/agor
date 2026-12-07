@@ -465,6 +465,21 @@ export class TaskRepository implements BaseRepository<Task, Partial<Task>> {
     );
   }
 
+  /** Preserve a chat notice acknowledgement even when the Task has no transcript row. */
+  async recordGatewayFailureNotice(id: TaskID): Promise<void> {
+    await this.mutateLockedTask(id, async (txDb, row, fullId) => {
+      await update(txDb, tasks)
+        .set({
+          data: {
+            ...row.data,
+            metadata: { ...row.data.metadata, gateway_failure_notice: new Date().toISOString() },
+          },
+        })
+        .where(eq(tasks.task_id, fullId))
+        .run();
+    });
+  }
+
   /**
    * Resolve a mutation timestamp from PostgreSQL's clock. SQLite retains its
    * historical process-clock behavior, and callers may inject a clock for
@@ -2866,6 +2881,8 @@ export class TaskRepository implements BaseRepository<Task, Partial<Task>> {
      * Stable-ID producers retain their existing queue/reconciliation protocol.
      */
     dispatchIfIdle?: TaskLaunchFields;
+    /** Retry admission must still follow its failed parent at the Session fence. */
+    retryOfTaskId?: TaskID;
   }): Promise<Task> {
     if (
       input.dispatchIfIdle &&
@@ -2969,6 +2986,34 @@ export class TaskRepository implements BaseRepository<Task, Partial<Task>> {
               // that same Task into the durable queue rather than letting it
               // jump an already-admitted prompt or remain undiscoverable.
               existingCreated = existing;
+            }
+          }
+
+          if (input.retryOfTaskId) {
+            const parent = await select(txDb)
+              .from(tasks)
+              .where(
+                and(eq(tasks.task_id, input.retryOfTaskId), eq(tasks.session_id, input.session_id))
+              )
+              .one();
+            // Query Tasks rather than the Session projection: queued and dormant
+            // Tasks need not have reached that projection yet. Equal timestamps
+            // are conservatively treated as newer; a retry must never reorder a turn.
+            const newer =
+              parent &&
+              (await select(txDb, { task_id: tasks.task_id })
+                .from(tasks)
+                .where(
+                  and(
+                    eq(tasks.session_id, input.session_id),
+                    ne(tasks.task_id, input.retryOfTaskId),
+                    gte(tasks.created_at, parent.created_at)
+                  )
+                )
+                .limit(1)
+                .one());
+            if (!parent || parent.status !== TaskStatus.FAILED || newer) {
+              throw new RepositoryError('Cannot retry a prompt after a newer Task was admitted');
             }
           }
 

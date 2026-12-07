@@ -152,6 +152,48 @@ describe.skipIf(!url || process.env.AGOR_DB_DIALECT !== 'postgresql')(
       throw new Error('fixture did not reach the intended lock wait');
     }
 
+    it('keeps retry admission and notice acknowledgement inside the originating tenant', async () => {
+      const owner = await seed();
+      const foreign = await seed();
+      const original = await runWithTenantDatabaseScope(db, owner.tenant, async (tx) => {
+        const repo = new TaskRepository(tx);
+        const task = await repo.createPending(owner.input);
+        await repo.update(task.task_id, { status: TaskStatus.FAILED });
+        return task;
+      });
+      await expect(
+        runWithTenantDatabaseTransaction(b, foreign.tenant, (tx) =>
+          new TaskRepository(tx).createPending({ ...owner.input, retryOfTaskId: original.task_id })
+        )
+      ).rejects.toThrow();
+      await expect(
+        runWithTenantDatabaseTransaction(b, foreign.tenant, (tx) =>
+          new TaskRepository(tx).createPending({
+            ...foreign.input,
+            retryOfTaskId: original.task_id,
+          })
+        )
+      ).rejects.toThrow('newer Task');
+      await expect(
+        runWithTenantDatabaseScope(db, foreign.tenant, (tx) =>
+          new TaskRepository(tx).recordGatewayFailureNotice(original.task_id)
+        )
+      ).rejects.toThrow();
+      await runWithTenantDatabaseScope(db, owner.tenant, async (tx) => {
+        const repo = new TaskRepository(tx);
+        expect(
+          (await repo.findById(original.task_id))?.metadata?.gateway_failure_notice
+        ).toBeUndefined();
+        await repo.recordGatewayFailureNotice(original.task_id);
+        expect((await repo.findById(original.task_id))?.metadata?.gateway_failure_notice).toEqual(
+          expect.any(String)
+        );
+        expect(
+          await repo.createPending({ ...owner.input, retryOfTaskId: original.task_id })
+        ).toMatchObject({ created_by: owner.actor.user_id });
+      });
+    });
+
     it('direct admission has one winner across concurrent PostgreSQL transactions', async () => {
       const f = await seed();
       const prepare = dispatchFields();

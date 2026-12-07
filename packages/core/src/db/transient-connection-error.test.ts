@@ -1,3 +1,4 @@
+import { DrizzleQueryError } from 'drizzle-orm';
 import { describe, expect, it, vi } from 'vitest';
 import {
   isTransientDbConnectionError,
@@ -28,6 +29,46 @@ describe('transient database connection errors', () => {
     expect(isTransientDbConnectionError(new Error('Missing required environment variables'))).toBe(
       false
     );
+  });
+
+  it('classifies an actual DrizzleQueryError by its cause, not query parameters', () => {
+    expect(
+      isTransientDbConnectionError(
+        new DrizzleQueryError(
+          'select 1',
+          [],
+          Object.assign(new Error('socket reset'), { code: 'ECONNRESET' })
+        )
+      )
+    ).toBe(true);
+    expect(
+      isTransientDbConnectionError(
+        new DrizzleQueryError('update tasks set data = ?', ['prompt'], connectionClosed())
+      )
+    ).toBe(true);
+    expect(
+      isTransientDbConnectionError(
+        new DrizzleQueryError(
+          'insert into tasks values (?)',
+          ['EPIPE ECONNRESET CONNECTION_CLOSED'],
+          Object.assign(new Error('constraint'), { code: '23505' })
+        )
+      )
+    ).toBe(false);
+  });
+
+  it('does not classify SQL params or non-database socket errors as a database outage', () => {
+    for (const error of [
+      new Error(
+        'Failed query: insert into prompts values (?) params: EPIPE ECONNRESET CONNECTION_CLOSED',
+        {
+          cause: Object.assign(new Error('constraint'), { code: '23505' }),
+        }
+      ),
+      Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:443'), { code: 'ECONNREFUSED' }),
+      new Error('download EPIPE'),
+    ])
+      expect(isTransientDbConnectionError(error)).toBe(false);
   });
 
   it('repeats only transient failures, a bounded number of times', async () => {

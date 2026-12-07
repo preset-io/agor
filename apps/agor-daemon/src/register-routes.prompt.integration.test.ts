@@ -29,6 +29,7 @@ import type {
   AuthenticatedParams,
   HookContext,
   MessageCreate,
+  PermissionMode,
   Session,
   SessionUpdate,
   Task,
@@ -50,6 +51,7 @@ import {
 } from './services/gateway-authority.js';
 import { TasksService } from './services/tasks.js';
 import { taskStartRetryTaskId } from './utils/durable-task-id.js';
+import { MAX_TASK_START_RETRIES, planTaskStartRetry } from './utils/task-start-recovery.js';
 
 const JWT_SECRET = 'disposable-test-not-a-credential';
 const cleanup: Array<() => void> = [];
@@ -174,6 +176,8 @@ async function fixture(
   const prompt = (
     data: {
       prompt: string;
+      permissionMode?: PermissionMode;
+      stream?: boolean;
       idempotencyTaskId?: TaskID;
       metadata?: Record<string, unknown>;
     },
@@ -775,6 +779,9 @@ describe('launch after a dropped database connection', () => {
 
   async function recoveryFixture() {
     const f = await fixture();
+    await f.scoped(() =>
+      f.sessionsRepository.update(f.session.session_id, { permission_config: { mode: 'default' } })
+    );
     // Production's tenant hooks scope `tasks`; the fixture registers the bare service.
     f.app.service('tasks').hooks({ around: { all: [(_context, next) => f.scoped(next)] } });
     const gateway = { get: vi.fn(), flushOutboundBuffer: vi.fn(async () => undefined) };
@@ -831,4 +838,168 @@ describe('launch after a dropped database connection', () => {
       expect.objectContaining({ ignoreStartRetry: true })
     );
   }, 30_000);
+  it('re-admits a drizzle-wrapped outage with the same per-turn launch options', async () => {
+    const f = await recoveryFixture();
+    let firstId: TaskID | undefined;
+    f.executeTask.mockImplementation(async (_sessionId, input) => {
+      firstId ??= input.taskId;
+      if (input.taskId === firstId) {
+        throw new Error('Failed query: update tasks set data = ? params: prompt', {
+          cause: connectionClosed(),
+        });
+      }
+    });
+    await f.scoped(() =>
+      f.sessionsRepository.update(f.session.session_id, {
+        permission_config: { mode: 'bypassPermissions' },
+      })
+    );
+    const task = await f.prompt({ prompt: 'bounded turn', permissionMode: 'plan', stream: false });
+    await vi.waitFor(() => expect(f.executeTask).toHaveBeenCalledTimes(5), { timeout: 15_000 });
+    expect(f.executeTask.mock.calls.at(-1)?.[1]).toMatchObject({
+      permissionMode: 'plan',
+      stream: false,
+    });
+    await vi.waitFor(async () =>
+      expect((await f.scoped(() => f.taskRepo.findById(task.task_id)))?.metadata).toMatchObject({
+        startup_recovery: {
+          status: 'readmitted',
+          launch_options: { permissionMode: 'plan', stream: false },
+        },
+      })
+    );
+  }, 20_000);
+
+  it('does not re-admit scheduled work after Manager access is revoked', async () => {
+    const f = await recoveryFixture();
+    await f.scoped(() =>
+      f.sessionsRepository.update(f.session.session_id, { scheduled_from_branch: true })
+    );
+    f.executeTask.mockRejectedValue(connectionClosed());
+    const task = await f.prompt({ prompt: 'scheduled work' });
+    await vi.waitFor(
+      async () =>
+        expect((await f.scoped(() => f.taskRepo.findById(task.task_id)))?.status).toBe(
+          TaskStatus.FAILED
+        ),
+      { timeout: 10_000 }
+    );
+    await f.scoped(() =>
+      setTestBranchUserRole(
+        f.db,
+        f.session.branch_id,
+        f.actor.user_id as UserID,
+        'collaborator',
+        'read',
+        f.actor.user_id as UserID
+      )
+    );
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    expect(
+      await f.scoped(() => f.taskRepo.findById(taskStartRetryTaskId(task.task_id as TaskID)))
+    ).toBeNull();
+  }, 15_000);
+
+  it('does not replay an older prompt after a newer turn was admitted during backoff', async () => {
+    const f = await recoveryFixture();
+    let firstId: TaskID | undefined;
+    f.executeTask.mockImplementation(async (_sessionId, input) => {
+      firstId ??= input.taskId;
+      if (input.taskId === firstId) throw connectionClosed();
+    });
+    const task = await f.prompt({ prompt: 'older prompt' });
+    await vi.waitFor(
+      async () =>
+        expect((await f.scoped(() => f.taskRepo.findById(task.task_id)))?.status).toBe(
+          TaskStatus.FAILED
+        ),
+      { timeout: 10_000 }
+    );
+    await f.prompt({ prompt: 'newer prompt' });
+    await vi.waitFor(
+      () =>
+        expect(f.gateway.flushOutboundBuffer).toHaveBeenCalledWith(task.session_id, {
+          taskId: task.task_id,
+          ignoreStartRetry: true,
+        }),
+      { timeout: 10_000 }
+    );
+    expect(
+      await f.scoped(() => f.taskRepo.findById(taskStartRetryTaskId(task.task_id as TaskID)))
+    ).toBeNull();
+  }, 20_000);
+
+  it('settles a Session projection failure after dispatch instead of stranding the Task', async () => {
+    const f = await recoveryFixture();
+    const patch = vi
+      .spyOn(f.app.service('sessions'), 'patch')
+      .mockRejectedValueOnce(new Error('projection unavailable'));
+    const task = await f.prompt({ prompt: 'launch preparation' });
+    await vi.waitFor(async () =>
+      expect((await f.scoped(() => f.taskRepo.findById(task.task_id)))?.status).toBe(
+        TaskStatus.FAILED
+      )
+    );
+    expect(patch).toHaveBeenCalled();
+    expect(f.executeTask).not.toHaveBeenCalled();
+  });
+
+  it('settles a stable initial-message failure after the dispatch claim', async () => {
+    const f = await recoveryFixture();
+    vi.spyOn(f.app.service('messages'), 'create').mockRejectedValueOnce(
+      new Error('initial transcript write unavailable')
+    );
+    const task = await f.prompt({
+      prompt: 'stable launch preparation',
+      idempotencyTaskId: generateId() as TaskID,
+    });
+    await vi.waitFor(async () =>
+      expect((await f.scoped(() => f.taskRepo.findById(task.task_id)))?.status).toBe(
+        TaskStatus.FAILED
+      )
+    );
+    expect(f.executeTask).not.toHaveBeenCalled();
+  });
+  it('exhausts the re-admission cap without creating a fifth Task or suppressing its failure', async () => {
+    const f = await recoveryFixture();
+    f.executeTask.mockRejectedValue(connectionClosed());
+    const first = await f.prompt({ prompt: 'bounded retry chain' });
+    const ids = [first.task_id as TaskID];
+    for (let attempt = 0; attempt < MAX_TASK_START_RETRIES; attempt++)
+      ids.push(taskStartRetryTaskId(ids.at(-1)!));
+    await vi.waitFor(
+      async () => {
+        const last = await f.scoped(() => f.taskRepo.findById(ids.at(-1)!));
+        expect(last?.status).toBe(TaskStatus.FAILED);
+        expect(last?.metadata?.startup_retry?.attempt).toBe(MAX_TASK_START_RETRIES);
+        expect(planTaskStartRetry(last!)).toBeNull();
+      },
+      { timeout: 30_000, interval: 200 }
+    );
+    expect(f.executeTask).toHaveBeenCalledTimes(4 * (MAX_TASK_START_RETRIES + 1));
+    expect(await f.scoped(() => f.taskRepo.findById(taskStartRetryTaskId(ids.at(-1)!)))).toBeNull();
+  }, 40_000);
+  it('does not re-admit a launch whose implicit permission mode cannot be preserved', async () => {
+    const f = await recoveryFixture();
+    await f.scoped(() =>
+      f.sessionsRepository.update(
+        f.session.session_id,
+        { permission_config: {} },
+        { replaceAgenticConfig: true }
+      )
+    );
+    f.executeTask.mockRejectedValue(connectionClosed());
+    const task = await f.prompt({ prompt: 'implicit native permission mode' });
+    await vi.waitFor(
+      async () => {
+        const failed = await f.scoped(() => f.taskRepo.findById(task.task_id));
+        expect(failed?.status).toBe(TaskStatus.FAILED);
+        expect(failed?.metadata?.startup_recovery).toBeUndefined();
+      },
+      { timeout: 10_000 }
+    );
+    expect(
+      await f.scoped(() => f.taskRepo.findById(taskStartRetryTaskId(task.task_id as TaskID)))
+    ).toBeNull();
+  }, 15_000);
 });
