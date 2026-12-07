@@ -16,6 +16,7 @@ import {
   resolveApiKey,
 } from '@agor/core/config';
 import {
+  retryOnTransientDbError,
   runWithTenantDatabaseScope,
   TaskRepository,
   type TenantScopeAwareDatabase,
@@ -172,7 +173,7 @@ export class ConfigService {
     try {
       const tasksService = this.app?.service('tasks');
       if (tasksService) {
-        const task = await tasksService.get(taskId, internalParams);
+        const task = await retryOnTransientDbError(() => tasksService.get(taskId, internalParams));
         userId = task?.created_by;
         sessionId = task?.session_id;
       }

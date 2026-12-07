@@ -439,10 +439,10 @@ export async function resolveApiKeyForTask(
   // This keeps executors independent of direct database access in every substrate.
   // `tool` scopes the per-user lookup to the calling SDK's bucket so a Codex spawn
   // never resolves a key stored under `agentic_tools['claude-code']`, and vice versa.
-  // A read, so it is repeated when the daemon's database connection dropped.
-  const result = (await retryOnTransientDbError(() =>
-    client.service('config/resolve-api-key').create({ taskId, keyName, tool })
-  )) as import('@agor/core/config').KeyResolutionResult;
+  // May refresh managed OAuth; only the daemon's Task read is retry-safe.
+  const result = (await client
+    .service('config/resolve-api-key')
+    .create({ taskId, keyName, tool })) as import('@agor/core/config').KeyResolutionResult;
   if (!result || typeof result !== 'object') {
     throw new InvalidCredentialResolutionResponseError(
       'The daemon returned an invalid credential resolution response.'
