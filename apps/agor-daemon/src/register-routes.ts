@@ -1972,15 +1972,15 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
    * task-start-recovery.ts). When it cannot be re-admitted, announce the
    * failure; gateway turn-end delivery skips Tasks planned for a retry.
    */
-  async function recoverFailedTaskStart(taskId: TaskID): Promise<void> {
+  async function recoverFailedTaskStart(taskId: TaskID, sessionId: SessionID): Promise<void> {
     const tenantId = getCurrentTenantId();
     if (!tenantId) return;
-    const failed = await retryOnTransientDbError(() =>
-      inCurrentTenantDatabaseScope(() => new TaskRepository(db).findById(taskId))
-    ).catch(() => null);
-    const plan = failed && planTaskStartRetry(failed);
-    if (!failed || !plan) return;
     try {
+      const failed = await retryOnTransientDbError(() =>
+        inCurrentTenantDatabaseScope(() => new TaskRepository(db).findById(taskId))
+      );
+      const plan = failed && planTaskStartRetry(failed);
+      if (!failed || !plan) throw new Error('Task start is no longer retryable');
       await new Promise((resolve) => setTimeout(resolve, 2_000 * plan.attempt));
       const user = await inCurrentTenantDatabaseScope(() =>
         new UsersRepository(db).findById(failed.created_by)
@@ -2025,7 +2025,7 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
       }).catch(() => undefined);
       const gateway = app.service('gateway') as unknown as GatewayService;
       await retryOnTransientDbError(() =>
-        gateway.flushOutboundBuffer(failed.session_id, { taskId, ignoreStartRetry: true })
+        gateway.flushOutboundBuffer(sessionId, { taskId, ignoreStartRetry: true })
       ).catch(() => console.warn(`[task.start_recovery] task=${shortId(taskId)} notice failed`));
     }
   }
@@ -2329,7 +2329,7 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
         console.warn('[Daemon] Failed to emit tasks:failed event:', emitErr);
       }
 
-      await recoverFailedTaskStart(taskId);
+      await recoverFailedTaskStart(taskId, sessionId);
     }
 
     return updatedTask;

@@ -838,6 +838,40 @@ describe('launch after a dropped database connection', () => {
       expect.objectContaining({ ignoreStartRetry: true })
     );
   }, 30_000);
+  it('delivers a final notice when the recovery lookup fails after FAILED is persisted', async () => {
+    const f = await recoveryFixture();
+    f.executeTask.mockRejectedValue(connectionClosed());
+    const findById = TaskRepository.prototype.findById;
+    let failedLookup = false;
+    vi.spyOn(TaskRepository.prototype, 'findById').mockImplementation(async function (
+      this: TaskRepository,
+      id
+    ) {
+      const task = await findById.call(this, id);
+      if (!failedLookup && task?.metadata?.startup_recovery?.status === 'pending') {
+        failedLookup = true;
+        throw new Error('recovery lookup unavailable');
+      }
+      return task;
+    });
+    const task = await f.prompt({ prompt: 'lookup outage' });
+    await vi.waitFor(
+      () =>
+        expect(f.gateway.flushOutboundBuffer).toHaveBeenCalledWith(task.session_id, {
+          taskId: task.task_id,
+          ignoreStartRetry: true,
+        }),
+      { timeout: 10_000 }
+    );
+    expect(failedLookup).toBe(true);
+    expect(
+      (await f.scoped(() => f.taskRepo.findById(task.task_id)))?.metadata?.startup_recovery?.status
+    ).toBe('abandoned');
+    expect(
+      await f.scoped(() => f.taskRepo.findById(taskStartRetryTaskId(task.task_id as TaskID)))
+    ).toBeNull();
+  }, 15_000);
+
   it('re-admits a drizzle-wrapped outage with the same per-turn launch options', async () => {
     const f = await recoveryFixture();
     let firstId: TaskID | undefined;
@@ -998,6 +1032,9 @@ describe('launch after a dropped database connection', () => {
       },
       { timeout: 10_000 }
     );
+    // Observe beyond the first re-admission backoff, not only the FAILED write.
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    expect(f.executeTask).toHaveBeenCalledTimes(4);
     expect(
       await f.scoped(() => f.taskRepo.findById(taskStartRetryTaskId(task.task_id as TaskID)))
     ).toBeNull();
