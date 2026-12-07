@@ -2,6 +2,7 @@ import {
   CODEX_SUBSCRIPTION_CREDENTIALS_UNAVAILABLE_MESSAGE,
   KNOWLEDGE_TRANSFER,
 } from '@agor/core/types';
+import { relayTransientDbError } from './hooks/relay-transient-db-error.js';
 import { BranchCleanupStepsService } from './services/branch-cleanup-steps.js';
 /**
  * Service Registration
@@ -625,6 +626,7 @@ export async function registerServices(ctx: RegisterServicesContext): Promise<Re
     //      the executor for live tool/thinking visualization.
     events: [...TASKS_SERVICE_CUSTOM_EVENTS],
   });
+  app.service('tasks').hooks({ around: { all: [relayTransientDbError] } });
   app.use('/leaderboard', createLeaderboardService(db));
   app.use('/branch-counts', createBranchCountsService(db), { methods: ['find'] });
   // Per-board active branch counts: the same branch + board visibility as
@@ -1654,8 +1656,7 @@ export function createExecuteHandler(
     const executorHomeDir = homedir();
     const effectivePermissionMode =
       data.permissionMode || session.permission_config?.mode || undefined;
-    const permissionModeForPayload =
-      effectivePermissionMode === 'default' ? undefined : effectivePermissionMode;
+    // Explicit SDK defaults are pinned per turn, not a request to reload the Session default.
 
     // Resolve user environment variables
     const { createUserProcessEnvironment } = await import('@agor/core/config');
@@ -1829,7 +1830,7 @@ export function createExecuteHandler(
         // Informational only (an external launcher may record it); the
         // executor reads the model from the session.
         ...(session.model_config?.model ? { model: session.model_config.model } : {}),
-        permissionMode: permissionModeForPayload as 'ask' | 'auto' | 'allow-all' | undefined,
+        permissionMode: effectivePermissionMode,
         cwd,
         messageSource: data.messageSource,
         promptOrigin: data.promptOrigin,

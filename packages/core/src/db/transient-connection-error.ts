@@ -12,6 +12,8 @@
 
 import { DrizzleQueryError } from 'drizzle-orm';
 
+export const TRANSIENT_DB_CONNECTION_ERROR_REASON = 'transient_database_connection';
+
 const SOCKET_CODES = new Set(['ECONNRESET', 'ECONNREFUSED', 'EPIPE']);
 
 const TRANSIENT_CODES = new Set([
@@ -39,11 +41,19 @@ export function isTransientDbConnectionError(error: unknown): boolean {
     seen.add(current);
     const record = current as {
       code?: unknown;
+      className?: unknown;
+      data?: { reason?: unknown };
       message?: unknown;
       cause?: unknown;
       query?: unknown;
       parameters?: unknown;
     };
+    if (
+      record.code === 503 &&
+      record.className === 'unavailable' &&
+      record.data?.reason === TRANSIENT_DB_CONNECTION_ERROR_REASON
+    )
+      return true;
     databaseQuery ||=
       current instanceof DrizzleQueryError ||
       (typeof record.query === 'string' && Array.isArray(record.parameters));

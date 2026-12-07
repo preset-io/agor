@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   isTransientDbConnectionError,
   retryOnTransientDbError,
+  TRANSIENT_DB_CONNECTION_ERROR_REASON,
 } from './transient-connection-error';
 
 /** The shape postgres.js throws when a write hits a socket the server closed. */
@@ -12,6 +13,28 @@ const connectionClosed = () =>
   });
 
 describe('transient database connection errors', () => {
+  it.each(['ECONNRESET', 'EPIPE'])(
+    'recognizes the daemon retry verdict after %s is serialized',
+    (code) => {
+      const relayed = JSON.parse(
+        JSON.stringify({
+          name: 'Unavailable',
+          code: 503,
+          className: 'unavailable',
+          data: { reason: TRANSIENT_DB_CONNECTION_ERROR_REASON },
+        })
+      );
+      expect(isTransientDbConnectionError(relayed)).toBe(true);
+      expect(isTransientDbConnectionError({ ...relayed, code: 403 })).toBe(false);
+      expect(
+        isTransientDbConnectionError({ ...relayed, data: { reason: 'provider_unavailable' } })
+      ).toBe(false);
+      expect(isTransientDbConnectionError({ query: 'select 1', params: [], cause: { code } })).toBe(
+        false
+      );
+    }
+  );
+
   it('classifies dropped connections, including wrapped and relayed ones', () => {
     expect(isTransientDbConnectionError(connectionClosed())).toBe(true);
     expect(
