@@ -211,8 +211,7 @@ const PILLAR_ICONS: Record<LandingPageId, LucideIcon> = {
 
 export function AgorCloudLanding() {
   const shellRef = useRef<HTMLElement>(null);
-  // Placement of the open scheduler (cloud-page-hero / cloud-page-final), or null.
-  const [demoPlacement, setDemoPlacement] = useState<string | null>(null);
+  const [isDemoOpen, setIsDemoOpen] = useState(false);
   // Lightfall runs its own requestAnimationFrame/WebGL loop regardless of
   // CSS visibility, so respecting reduced-motion has to happen via its
   // `paused` prop (stops the loop) rather than just hiding it with CSS.
@@ -323,7 +322,7 @@ export function AgorCloudLanding() {
             <button
               type="button"
               className={styles.secondaryButton}
-              onClick={() => setDemoPlacement('cloud-page-hero')}
+              onClick={() => setIsDemoOpen(true)}
             >
               Talk to us
             </button>
@@ -700,7 +699,7 @@ export function AgorCloudLanding() {
             <button
               type="button"
               className={styles.secondaryButton}
-              onClick={() => setDemoPlacement('cloud-page-final')}
+              onClick={() => setIsDemoOpen(true)}
             >
               Talk to us
             </button>
@@ -763,14 +762,11 @@ export function AgorCloudLanding() {
         </p>
       </footer>
 
-      {demoPlacement && (
-        <HubSpotMeetingModal
-          isOpen
-          placement={demoPlacement}
-          title="Talk to us"
-          onClose={() => setDemoPlacement(null)}
-        />
-      )}
+      <HubSpotMeetingModal
+        isOpen={isDemoOpen}
+        onClose={() => setIsDemoOpen(false)}
+        title="Talk to us"
+      />
     </main>
   );
 }

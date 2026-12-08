@@ -70,11 +70,7 @@ export function CloudInviteCTA({
           >
             {demoLabel}
           </button>
-          <HubSpotMeetingModal
-            isOpen={isDemoOpen}
-            placement={placement ?? 'cloud-invite'}
-            onClose={() => setIsDemoOpen(false)}
-          />
+          <HubSpotMeetingModal isOpen={isDemoOpen} onClose={() => setIsDemoOpen(false)} />
         </>
       )}
     </div>

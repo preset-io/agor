@@ -2,14 +2,11 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { AGOR_CLOUD_DEMO_URL } from '../lib/links';
-import { trackMeetingOpen } from '../lib/meetingTracking';
 import styles from './HubSpotMeetingModal.module.css';
 
 interface HubSpotMeetingModalProps {
   isOpen: boolean;
   onClose: () => void;
-  /** Where the scheduler was opened from, e.g. `navbar` or `landing-hero`. */
-  placement: string;
   /** Defaults to "Get setup help"; /cloud passes "Talk to us". */
   title?: string;
 }
@@ -34,10 +31,8 @@ declare global {
 /** Spinner-gated scheduler iframe, shared by the meeting modal and the
  * /get-started-with-agor page. */
 export function MeetingEmbed({
-  placement,
   label = 'Get setup help',
 }: {
-  placement: string;
   /** Names the calendar for assistive tech: "<label>: scheduling calendar". */
   label?: string;
 }) {
@@ -50,11 +45,10 @@ export function MeetingEmbed({
   // script). There's no "in progress" signal to latch onto either. So the
   // "opened the scheduler" moment is something we already know ourselves —
   // this component mounting IS that moment, in every context it's used.
-  // The placement is remembered so the booking events in app/layout.tsx can
-  // carry it (lib/meetingTracking.ts).
   useEffect(() => {
-    trackMeetingOpen(placement);
-  }, [placement]);
+    window.dataLayer = window.dataLayer || [];
+    window.dataLayer.push({ event: 'hubspot_meeting_open' });
+  }, []);
 
   return (
     <>
@@ -78,7 +72,6 @@ export function MeetingEmbed({
 export function HubSpotMeetingModal({
   isOpen,
   onClose,
-  placement,
   title = 'Get setup help',
 }: HubSpotMeetingModalProps) {
   const closeButtonRef = useRef<HTMLButtonElement>(null);
@@ -133,7 +126,7 @@ export function HubSpotMeetingModal({
         </button>
         <h2 className={styles.title}>{title}</h2>
         <p className={styles.intro}>{SETUP_HELP_INTRO}</p>
-        <MeetingEmbed placement={placement} label={title} />
+        <MeetingEmbed label={title} />
       </div>
     </div>
   );

@@ -3,9 +3,6 @@ import styles from './GetStartedLanding.module.css';
 import { MeetingEmbed } from './HubSpotMeetingModal';
 import { ROSTER } from './landing/roster';
 
-/** Analytics placement for the inline scheduler (lib/meetingTracking.ts). */
-const PLACEMENT = 'get-started-page';
-
 const STEPS = [
   {
     title: 'Bring a workflow',
@@ -78,7 +75,7 @@ export function GetStartedLanding() {
         </div>
 
         <div id="schedule" className={styles.schedulerCard}>
-          <MeetingEmbed placement={PLACEMENT} />
+          <MeetingEmbed />
         </div>
 
         <section className={styles.section} aria-labelledby="on-the-call">

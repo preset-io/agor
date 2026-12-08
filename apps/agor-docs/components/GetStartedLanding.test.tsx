@@ -13,7 +13,7 @@ afterEach(() => {
 });
 
 describe('GetStartedLanding', () => {
-  it('renders the offer with the scheduler inline, tracked as the get-started page', () => {
+  it('renders the offer with the scheduler inline', () => {
     render(<GetStartedLanding />);
     expect(
       screen.getByRole('heading', {
@@ -22,9 +22,7 @@ describe('GetStartedLanding', () => {
       })
     ).toBeTruthy();
     expect(screen.getByTitle('Get setup help: scheduling calendar')).toBeTruthy();
-    expect(window.dataLayer).toEqual([
-      { event: 'hubspot_meeting_open', placement: 'get-started-page' },
-    ]);
+    expect(window.dataLayer).toEqual([{ event: 'hubspot_meeting_open' }]);
   });
 
   it('lists the starter teammates in order, linked to the roster', () => {

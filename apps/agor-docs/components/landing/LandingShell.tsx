@@ -94,9 +94,7 @@ export function LandingShell({ ctaPrefix, finalCta, children }: LandingShellProp
             </p>
             <div className={styles.heroActions}>
               <CloudCtaLink placement={`${ctaPrefix}-final-cta`} className={styles.primaryButton} />
-              <DemoButton className={styles.secondaryButton} placement={`${ctaPrefix}-final-cta`}>
-                Get setup help
-              </DemoButton>
+              <DemoButton className={styles.secondaryButton}>Get setup help</DemoButton>
               <Link href="/guide/getting-started" className={styles.secondaryButton}>
                 Install Community Edition
               </Link>

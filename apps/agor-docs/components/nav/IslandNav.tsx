@@ -127,8 +127,7 @@ export function IslandNav() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [expanded, setExpanded] = useState<MenuId | null>('product');
-  // Placement of the open scheduler (navbar or palette), or null when closed.
-  const [demoPlacement, setDemoPlacement] = useState<string | null>(null);
+  const [demoOpen, setDemoOpen] = useState(false);
   const [narrow, setNarrow] = useState(false);
   const openTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const closeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -308,7 +307,7 @@ export function IslandNav() {
         label: 'Get setup help',
         desc: 'Free help setting up your first AI teammate',
         icon: CalendarDays,
-        action: () => setDemoPlacement('palette'),
+        action: () => setDemoOpen(true),
       },
       {
         section: 'Actions',
@@ -414,7 +413,7 @@ export function IslandNav() {
               <button
                 type="button"
                 className={styles.ctaSecondary}
-                onClick={() => setDemoPlacement('navbar')}
+                onClick={() => setDemoOpen(true)}
               >
                 Get setup help
               </button>
@@ -603,13 +602,9 @@ export function IslandNav() {
         onClose={() => setPaletteOpen(false)}
         actions={paletteActions}
       />
-      {demoPlacement &&
+      {demoOpen &&
         createPortal(
-          <HubSpotMeetingModal
-            isOpen
-            placement={demoPlacement}
-            onClose={() => setDemoPlacement(null)}
-          />,
+          <HubSpotMeetingModal isOpen onClose={() => setDemoOpen(false)} />,
           document.body
         )}
     </>

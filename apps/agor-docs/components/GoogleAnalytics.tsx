@@ -51,11 +51,8 @@ export function GoogleAnalytics({ measurementId }: GoogleAnalyticsProps) {
         strategy="afterInteractive"
         onLoad={() => setReady(true)}
       />
-      {/* Google Ads is always configured so code-reported conversions
-          (lib/consent.ts ADS_CONVERSIONS) have a destination. Its page hit
-          is sent only while Tag Manager is absent; Tag Manager sends its own. */}
       <Script id="google-analytics-config" strategy="afterInteractive">
-        {`window.dataLayer=window.dataLayer||[];window.gtag=function(){window.dataLayer.push(arguments)};window.gtag('js',new Date());window.gtag('config','${measurementId}',{send_page_view:false});window.gtag('config','${ADS_ID}',window.__agorGtmLoaded?{send_page_view:false}:{});`}
+        {`window.dataLayer=window.dataLayer||[];window.gtag=function(){window.dataLayer.push(arguments)};window.gtag('js',new Date());window.gtag('config','${measurementId}',{send_page_view:false});if(!window.__agorGtmLoaded)window.gtag('config','${ADS_ID}');`}
       </Script>
     </>
   );

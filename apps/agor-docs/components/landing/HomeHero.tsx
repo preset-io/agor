@@ -131,9 +131,7 @@ export function HomeHero() {
                   labels={TIER_CTA_LABELS}
                   className={styles.homePrimary}
                 />
-                <DemoButton className={styles.homeSecondary} placement="landing-hero">
-                  Get setup help
-                </DemoButton>
+                <DemoButton className={styles.homeSecondary}>Get setup help</DemoButton>
               </div>
               <p className={styles.homeSetupNote}>
                 Free, no obligation. We’ll set up your first AI teammate with you on a real task.
