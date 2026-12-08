@@ -36,7 +36,7 @@ const STARTERS: { id: string; job: string; summary: string }[] = [
   },
   {
     id: 'saul',
-    job: 'Legal request routing and redlines',
+    job: 'Legal, contracts, redlines',
     summary: 'Works on contracts and redlines in Slack. It doesn’t give legal advice.',
   },
   {
