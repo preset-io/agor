@@ -28,6 +28,8 @@ overrides:
   brace-expansion@>=4.0.0 <5.0.8: '>=5.0.8 <6'
   # serve 14.2.6 pins compression 1.8.1 (GHSA-vc2v-76pw-4v95); drop once serve accepts >=1.8.2.
   compression@<1.8.2: '>=1.8.2 <2'
+  # GHSA-ghv9-86vm-4v8m (critical): transitive via MCP SDK, agent SDKs, gemini-cli-core and nextra.
+  cross-spawn@>=7.0.0 <7.1.0: '>=7.1.0 <8'
   diff: '>=8.0.3 <9'
   dompurify: '>=3.4.17 <4'
   esbuild: '>=0.25.0 <0.26'
