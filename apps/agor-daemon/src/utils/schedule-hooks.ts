@@ -30,7 +30,42 @@
 import type { ScheduleRepository } from '@agor/core/db';
 import { BadRequest, Forbidden, NotAuthenticated } from '@agor/core/feathers';
 import type { HookContext, Schedule } from '@agor/core/types';
-import { hasMinimumRole, isTimezoneMode, ROLES } from '@agor/core/types';
+import {
+  hasMinimumRole,
+  isTimezoneMode,
+  ROLES,
+  SERIAL_DEADLINE_PROMPT_MARKER,
+} from '@agor/core/types';
+
+/** Validate the policy on the effective configuration, including partial patches. */
+export function validateScheduleExecutionPolicy(schedule: Partial<Schedule>): void {
+  const policy = schedule.agentic_tool_config?.execution_policy;
+  if (policy === undefined || policy === 'legacy') return;
+  if (policy !== 'serial_deadline_v1') {
+    throw new BadRequest(`Unsupported schedule execution_policy: ${String(policy)}`);
+  }
+  // Omission on create uses the repository's serial default.
+  if (schedule.allow_concurrent_runs !== undefined && schedule.allow_concurrent_runs !== false) {
+    throw new BadRequest('serial_deadline_v1 requires allow_concurrent_runs=false.');
+  }
+  if (
+    typeof schedule.prompt !== 'string' ||
+    !schedule.prompt.includes(SERIAL_DEADLINE_PROMPT_MARKER)
+  ) {
+    throw new BadRequest('serial_deadline_v1 requires the compatible prompt marker.');
+  }
+}
+
+/** Compare actual cadence, ignoring omitted fields and an unused UTC timezone. */
+export function scheduleCadenceChanged(current: Schedule, patch: Partial<Schedule>): boolean {
+  const mode = patch.timezone_mode ?? current.timezone_mode;
+  const timezone = patch.timezone ?? current.timezone;
+  return (
+    (patch.cron_expression !== undefined && patch.cron_expression !== current.cron_expression) ||
+    mode !== current.timezone_mode ||
+    (mode === 'local' && timezone !== current.timezone)
+  );
+}
 
 /**
  * Lazy-load the current schedule into `context.params.schedule` on
@@ -82,6 +117,7 @@ export function validateScheduleConfig() {
     const current =
       context.method === 'patch' ? (context.params.schedule as Schedule | undefined) : undefined;
     const merged = { ...(current ?? {}), ...data } as Partial<Schedule>;
+    validateScheduleExecutionPolicy(merged);
 
     // Use the dialect-agnostic cron helper. We pass the schedule's
     // effective tz so DST-sensitive crons get validated against the
@@ -203,12 +239,20 @@ export function recomputeNextRunAt() {
     const current = context.params.schedule as Schedule | undefined;
     if (!current) return context; // No current row (shouldn't happen post-ensureCurrentScheduleLoaded).
 
-    const touchesTiming =
-      data.cron_expression !== undefined ||
-      data.timezone_mode !== undefined ||
-      data.timezone !== undefined;
+    const serial =
+      (data.agentic_tool_config ?? current.agentic_tool_config).execution_policy ===
+        'serial_deadline_v1' ||
+      current.agentic_tool_config.execution_policy === 'serial_deadline_v1';
+    const touchesTiming = serial
+      ? scheduleCadenceChanged(current, data)
+      : data.cron_expression !== undefined ||
+        data.timezone_mode !== undefined ||
+        data.timezone !== undefined;
     const reEnabling = data.enabled === true && current.enabled === false;
-    if (!touchesTiming && !reEnabling) return context;
+    // A serial cursor is an unapplied occurrence, including while disabled.
+    // Re-enabling and unchanged config must never discard that occurrence.
+    if (!touchesTiming && (!reEnabling || (serial && current.next_run_at !== undefined)))
+      return context;
 
     const merged = { ...current, ...data };
     const tz = merged.timezone_mode === 'local' && merged.timezone ? merged.timezone : 'UTC';

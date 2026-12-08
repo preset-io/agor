@@ -893,11 +893,24 @@ export function getSessionType(
 }
 
 /**
- * Metadata for sessions created by the scheduler
- *
- * Stored in session.custom_context.scheduled_run
+ * Immutable server-admitted deadline; all timestamps are Unix epoch milliseconds.
+ * closeout_at <= stop_at < next_tick_at.
+ */
+export interface ScheduledRunDeadline {
+  version: 1;
+  next_tick_at: number;
+  stop_at: number;
+  closeout_at: number;
+}
+
+/**
+ * Metadata for sessions created by the scheduler.
+ * Stored in session.custom_context.scheduled_run.
  */
 export interface ScheduledRunMetadata {
+  /** Absolute budget shared by the daemon and compatible scheduled workers. */
+  execution_deadline?: ScheduledRunDeadline;
+
   /**
    * Rendered prompt after Handlebars template substitution
    *

@@ -23,10 +23,12 @@ import {
 } from '@agor/core/config';
 import {
   MCPServerRepository,
+  runWithTenantDatabaseTransaction,
   ScheduleRepository,
+  SessionRepository,
   type TenantScopeAwareDatabase,
 } from '@agor/core/db';
-import { BadRequest, Forbidden } from '@agor/core/feathers';
+import { BadRequest, Forbidden, NotFound } from '@agor/core/feathers';
 import { isMCPServerUsableBy } from '@agor/core/mcp';
 import { isInvalidModelConfigError } from '@agor/core/models';
 import type {
@@ -41,12 +43,22 @@ import type {
   UserID,
   UUID,
 } from '@agor/core/types';
-import { SCHEDULE_CREATE_WRITE_FIELDS, SCHEDULE_PATCH_WRITE_FIELDS } from '@agor/core/types';
+import {
+  EXECUTING_SESSION_STATUSES,
+  NONTERMINAL_TASK_STATUSES,
+  SCHEDULE_CREATE_WRITE_FIELDS,
+  SCHEDULE_PATCH_WRITE_FIELDS,
+} from '@agor/core/types';
+import { getNextRuns } from '@agor/core/utils/cron';
 import { DrizzleService } from '../adapters/drizzle';
 import {
   materializedAgenticToolConfigurationToScheduleConfig,
   scheduleAgenticToolConfigToSource,
 } from '../utils/agentic-configuration-sources.js';
+import {
+  scheduleCadenceChanged,
+  validateScheduleExecutionPolicy,
+} from '../utils/schedule-hooks.js';
 import { assertServiceWriteFields, pickWriteFields } from '../utils/write-data-boundary.js';
 
 /**
@@ -67,6 +79,22 @@ export type ScheduleParams = QueryParams<{
   created_by?: UUID;
 }> &
   AuthenticatedParams & { schedule?: Schedule };
+
+function validateSerialCadence(schedule: ScheduleCreateData | Schedule): void {
+  if (schedule.agentic_tool_config?.execution_policy !== 'serial_deadline_v1') return;
+  const timezone = schedule.timezone_mode === 'local' ? schedule.timezone : 'UTC';
+  let upcoming: number[];
+  try {
+    upcoming = getNextRuns(schedule.cron_expression, 16, new Date(), timezone);
+  } catch {
+    throw new BadRequest('Invalid cron expression or timezone for serial execution.');
+  }
+  // Below five minutes the catch-up cap cannot leave both a useful window
+  // and the checkpoint reserve. Very short recurring intervals cannot drain.
+  if (upcoming.slice(1).some((tick, i) => tick - upcoming[i] < 5 * 60_000)) {
+    throw new BadRequest('Serial deadline schedules need at least five minutes between runs.');
+  }
+}
 
 type PersistedScheduleCreateData = Omit<ScheduleCreateData, 'agentic_tool_config'> & {
   agentic_tool_config?: PersistedScheduleAgenticToolConfig;
@@ -156,6 +184,8 @@ export class SchedulesService extends DrizzleService<
     );
     data = pickWriteFields<ScheduleCreateData>(rawData, SCHEDULE_CREATE_WRITE_FIELDS);
 
+    validateScheduleExecutionPolicy(data);
+    validateSerialCadence(data);
     const creatorId = params?.user?.user_id as UserID | undefined;
     const agenticToolConfig = data.agentic_tool_config
       ? await this.validateConfig(this.normalizeConfig(data.agentic_tool_config), creatorId)
@@ -187,10 +217,11 @@ export class SchedulesService extends DrizzleService<
     );
     data = pickWriteFields<SchedulePatchData>(rawData, SCHEDULE_PATCH_WRITE_FIELDS);
 
+    if (id === null) throw new BadRequest('Schedule configuration cannot be multi-patched');
+    const current = await this.get(id, params);
+
     let agenticToolConfig: PersistedScheduleAgenticToolConfig | undefined;
     if (data.agentic_tool_config || data.mcp_server_ids?.length) {
-      if (id === null) throw new BadRequest('Schedule configuration cannot be multi-patched');
-      const current = params?.schedule ?? (await this.get(id, params));
       if (data.agentic_tool_config) {
         agenticToolConfig = await this.validateConfig(
           this.normalizeConfig(data.agentic_tool_config),
@@ -208,7 +239,52 @@ export class SchedulesService extends DrizzleService<
         ? { next_run_at: rawData.next_run_at }
         : {}),
     };
-    return super.patch(id, trustedData, params);
+    return runWithTenantDatabaseTransaction(this.db, undefined, async (db) => {
+      const schedules = new ScheduleRepository(db);
+      await schedules.lockForRunAdmission(current.schedule_id);
+      const locked = await schedules.findById(current.schedule_id);
+      if (!locked) throw new NotFound('Schedule not found');
+      if (
+        trustedData.agentic_tool_config &&
+        trustedData.agentic_tool_config.execution_policy === undefined &&
+        locked.agentic_tool_config.execution_policy !== undefined
+      ) {
+        trustedData.agentic_tool_config.execution_policy =
+          locked.agentic_tool_config.execution_policy;
+      }
+      const merged = {
+        ...locked,
+        ...Object.fromEntries(
+          Object.entries(trustedData).filter(([, value]) => value !== undefined)
+        ),
+      };
+      validateScheduleExecutionPolicy(merged);
+      const oldPolicy = locked.agentic_tool_config.execution_policy;
+      const newPolicy = merged.agentic_tool_config.execution_policy;
+      if (oldPolicy === 'serial_deadline_v1' || newPolicy === 'serial_deadline_v1') {
+        const cadenceChanged = scheduleCadenceChanged(locked, data);
+        if (oldPolicy !== newPolicy || cadenceChanged) {
+          validateSerialCadence(merged);
+          if (
+            (locked.next_run_at !== undefined && locked.next_run_at <= Date.now()) ||
+            (await new SessionRepository(db).existsActiveOrInitializingInSchedule(
+              locked.schedule_id,
+              EXECUTING_SESSION_STATUSES,
+              NONTERMINAL_TASK_STATUSES
+            )) ||
+            (await schedules.findSerialAdmissionHold(locked.schedule_id)) !== null
+          ) {
+            throw new BadRequest(
+              'Schedule must be quiescent before changing serial deadline policy or cadence. Drain active and unapplied work first.'
+            );
+          }
+        }
+        // A before-hook may have inspected a stale legacy row while another
+        // request enabled serial execution. Preserve the locked cursor on no-op edits.
+        if (!cadenceChanged && locked.next_run_at !== undefined) delete trustedData.next_run_at;
+      }
+      return schedules.update(locked.schedule_id, trustedData);
+    });
   }
 }
 

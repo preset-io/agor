@@ -20,11 +20,10 @@
  * dispatch are reconciled after commit using stable identities and atomic
  * expected-state transitions; no transaction spans rendering or launching.
  *
- * **Smart Recovery:**
- * - If scheduler is down for an extended period, only schedules LATEST
- *   missed run (no backfill)
- * - Grace period: 2 minutes (schedules within 2min of current time are
- *   considered "on time")
+ * **Recovery:**
+ * - Legacy schedules use a 2-minute grace window without backfill.
+ * - Opted-in serial schedules retain the oldest pending cursor and acknowledge
+ *   each occurrence separately, with immutable deadlines for admitted work.
  *
  * **Deduplication:**
  * - Uses scheduled_run_at (minute-rounded) as unique run identifier
@@ -53,8 +52,9 @@ import {
   type DistributedWorkIdentity,
   initialWorkOffset,
 } from '@agor/core/coordination';
-import type { TenantScopeAwareDatabase } from '@agor/core/db';
+import type { TenantScopeAwareDatabase, TenantScopedDatabase } from '@agor/core/db';
 import {
+  assertTenantWritable,
   BranchRepository,
   bindRepositoryToTenantUnitOfWork,
   EntityNotFoundError,
@@ -65,6 +65,7 @@ import {
   runWithSystemDatabaseScope,
   runWithTenantContext,
   runWithTenantDatabaseScope,
+  runWithTenantDatabaseTransaction,
   ScheduleRepository,
   SessionMCPServerRepository,
   SessionRepository,
@@ -78,6 +79,7 @@ import type {
   MCPServerID,
   PersistedScheduleAgenticToolConfig,
   Schedule,
+  ScheduledRunDeadline,
   ScheduleID,
   SchedulerInitializationFailureCode,
   SchedulerInitializationStage,
@@ -99,6 +101,7 @@ import {
   isTerminalTaskStatus,
   NONTERMINAL_TASK_STATUSES,
   ROLES,
+  SERIAL_DEADLINE_PROMPT_MARKER,
   SessionStatus,
 } from '@agor/core/types';
 import type { UnixUserMode } from '@agor/core/unix';
@@ -133,6 +136,62 @@ function isSQLiteBusyError(err: unknown): boolean {
   const e = err as { code?: string; cause?: unknown; message?: string };
   if (e.code === 'SQLITE_BUSY' || (e.message ?? '').includes('database is locked')) return true;
   return e.cause !== err && isSQLiteBusyError(e.cause);
+}
+
+function isSerialSchedule(schedule: Schedule): boolean {
+  return schedule.agentic_tool_config.execution_policy === 'serial_deadline_v1';
+}
+
+function serialConfigurationMatches(current: Schedule, expected: Schedule): boolean {
+  return (
+    current.enabled &&
+    !current.allow_concurrent_runs &&
+    current.updated_at === expected.updated_at &&
+    current.next_run_at === expected.next_run_at &&
+    current.cron_expression === expected.cron_expression &&
+    current.timezone_mode === expected.timezone_mode &&
+    current.timezone === expected.timezone &&
+    current.prompt === expected.prompt &&
+    isSerialSchedule(current) &&
+    isSerialSchedule(expected)
+  );
+}
+
+function hasUnverifiedTermination(task: Task): boolean {
+  return (
+    task.sdk_failure?.termination === 'unverified' ||
+    !!(
+      task.termination_request &&
+      !task.termination_request.executor_quiesced_at &&
+      task.sdk_failure?.termination !== 'verified'
+    )
+  );
+}
+
+/** Budget a fresh admission against the actual upcoming boundary, never the old cursor. */
+function serialDeadline(
+  schedule: Schedule,
+  scheduledRunAt: number,
+  now: number
+): ScheduledRunDeadline | null {
+  const tz = resolveScheduleTz(schedule.timezone_mode, schedule.timezone);
+  const nextTickAt = getNextRunTime(schedule.cron_expression, new Date(now), tz);
+  const followingOccurrence = getNextRunTime(
+    schedule.cron_expression,
+    new Date(scheduledRunAt),
+    tz
+  );
+  const previousTick = getPrevRunTime(schedule.cron_expression, new Date(nextTickAt), tz);
+  // Under half the shorter adjacent cadence, including irregular/DST schedules.
+  const cadence = Math.min(followingOccurrence - scheduledRunAt, nextTickAt - previousTick);
+  const backlogged = followingOccurrence <= now;
+  const stopAt = Math.min(
+    nextTickAt - 60_000,
+    backlogged ? now + Math.min(8 * 60_000, Math.floor(cadence / 2) - 1) : Infinity
+  );
+  const closeoutAt = stopAt - 60_000;
+  if (closeoutAt - now < 60_000) return null;
+  return { version: 1, next_tick_at: nextTickAt, stop_at: stopAt, closeout_at: closeoutAt };
 }
 
 /**
@@ -370,6 +429,7 @@ export class SchedulerService {
   private timerHandle?: NodeJS.Timeout;
   private isRunning = false;
   private idleRounds = 0;
+  private dueCursor?: ScheduleID;
   private recoveryCursor?: { created_at: number; session_id: SessionID };
   private branchRepo: BranchRepository;
   private scheduleRepo: ScheduleRepository;
@@ -663,10 +723,21 @@ export class SchedulerService {
     now: number
   ): Promise<Array<{ scheduleId: ScheduleID; tenantId?: TenantID | string }>> {
     const findDue = async (tenantId?: TenantID | string) => {
-      const dueSchedules = await this.scheduleRepo.findDueRefs(
+      let dueSchedules = await this.scheduleRepo.findDueRefs(
         now + this.config.gracePeriod,
-        this.config.scanBatchSize
+        this.config.scanBatchSize,
+        this.dueCursor
       );
+      if (this.dueCursor && dueSchedules.length === 0) {
+        dueSchedules = await this.scheduleRepo.findDueRefs(
+          now + this.config.gracePeriod,
+          this.config.scanBatchSize
+        );
+      }
+      this.dueCursor =
+        dueSchedules.length === this.config.scanBatchSize
+          ? dueSchedules.at(-1)?.schedule_id
+          : undefined;
       return dueSchedules.map((schedule) => ({
         scheduleId: schedule.schedule_id,
         tenantId: tenantId ?? schedule.tenant_id,
@@ -698,10 +769,41 @@ export class SchedulerService {
    * 2. If prev is within grace period and no session exists, spawn it.
    * 3. Otherwise, check if we're close to the next scheduled time.
    *
-   * Admission later uses a short PostgreSQL schedule-row lock. Cron parsing,
-   * rendering, and executor launch never run while that lock is held.
+   * Admission later uses a short PostgreSQL schedule-row lock. Prompt
+   * rendering and executor launch run outside that lock.
    */
   private async processSchedule(schedule: Schedule, now: number): Promise<void> {
+    if (isSerialSchedule(schedule)) {
+      if (
+        schedule.allow_concurrent_runs ||
+        !schedule.prompt.includes(SERIAL_DEADLINE_PROMPT_MARKER)
+      ) {
+        this.holdSerialOccurrence(schedule, schedule.next_run_at ?? now, 'unsupported_policy');
+        return;
+      }
+      if (schedule.next_run_at == null) {
+        await runWithTenantDatabaseTransaction(this.db, getCurrentTenantId(), async (db) => {
+          const tenantId = getCurrentTenantId();
+          if (tenantId) await assertTenantWritable(db, tenantId);
+          const repo = new ScheduleRepository(db);
+          await repo.lockForRunAdmission(schedule.schedule_id);
+          const current = await repo.findById(schedule.schedule_id);
+          if (!current || !serialConfigurationMatches(current, schedule)) return;
+          const tz = resolveScheduleTz(current.timezone_mode, current.timezone);
+          await repo.update(current.schedule_id, {
+            next_run_at: getNextRunTime(current.cron_expression, new Date(now), tz),
+          });
+        });
+      } else if (schedule.next_run_at <= now) {
+        try {
+          await this.spawnScheduledSession(schedule, schedule.next_run_at, now, { source: 'cron' });
+        } catch (error) {
+          this.holdSerialOccurrence(schedule, schedule.next_run_at, 'startup_failure');
+          throw error;
+        }
+      }
+      return;
+    }
     const tz = resolveScheduleTz(schedule.timezone_mode, schedule.timezone);
     const nowDate = new Date(now);
 
@@ -730,7 +832,7 @@ export class SchedulerService {
       // turning the hot-path index back into a scan of stale rows.
       if (schedule.next_run_at == null || schedule.next_run_at <= now) {
         await this.withTenantDatabase(() =>
-          this.scheduleRepo.update(schedule.schedule_id, { next_run_at: nextRunAt })
+          this.scheduleRepo.updateLegacyCursor(schedule.schedule_id, { next_run_at: nextRunAt })
         ).catch((error) => {
           this.logWorkEvent('error', 'cursor_advance_failed', {
             schedule_id: schedule.schedule_id,
@@ -777,9 +879,11 @@ export class SchedulerService {
     }
 
     const now = Date.now();
-    // Minute-rounded so back-to-back manual clicks (and manual+cron
-    // collisions within the same minute) dedupe via scheduled_run_at.
-    const scheduledRunAt = roundToMinute(new Date(now)).getTime();
+    // Legacy clicks share a minute with cron. Serial clicks must not claim a
+    // cron occurrence: reserve a nonzero millisecond (cron uses whole seconds).
+    const scheduledRunAt = isSerialSchedule(schedule)
+      ? now + (now % 1000 === 0 ? 1 : 0)
+      : roundToMinute(new Date(now)).getTime();
 
     const session = await this.spawnScheduledSession(schedule, scheduledRunAt, now, {
       source: 'manual',
@@ -883,6 +987,19 @@ export class SchedulerService {
   ): Promise<Session | null> {
     const { source, triggeredBy } = options;
     const manual = source === 'manual';
+    const serial = isSerialSchedule(schedule);
+    if (
+      serial &&
+      (schedule.allow_concurrent_runs || !schedule.prompt.includes(SERIAL_DEADLINE_PROMPT_MARKER))
+    ) {
+      this.holdSerialOccurrence(schedule, scheduledRunAt, 'unsupported_policy');
+      if (manual)
+        throw new ScheduleNotReadyError(
+          'schedule_invalid_config',
+          'Serial execution requires a compatible prompt and non-concurrent runs.'
+        );
+      return null;
+    }
     const branch = await this.withTenantDatabase(() =>
       this.branchRepo.findById(schedule.branch_id)
     );
@@ -983,24 +1100,48 @@ export class SchedulerService {
 
     type Admission =
       | { outcome: 'created' | 'existing'; session: Session }
-      | { outcome: 'busy'; session: null };
+      | {
+          outcome:
+            | 'busy'
+            | 'stale'
+            | 'insufficient_window'
+            | 'unverified_termination'
+            | 'initialization_unverified';
+          session: null;
+        };
 
     let admission: Admission;
     try {
-      admission = await this.withTenantDatabase(async () => {
+      const admit = async (db?: TenantScopedDatabase): Promise<Admission> => {
+        const tenantId = getCurrentTenantId();
+        if (db && tenantId) await assertTenantWritable(db, tenantId);
+        const scheduleRepo = db ? new ScheduleRepository(db) : this.scheduleRepo;
+        const sessionRepo = db ? new SessionRepository(db) : this.sessionRepo;
+        const branchRepo = db ? new BranchRepository(db) : this.branchRepo;
         // PostgreSQL FOR UPDATE serializes the schedule-scoped concurrency
-        // decision. On SQLite occurrence uniqueness remains the race guard.
-        await this.scheduleRepo.lockForRunAdmission(schedule.schedule_id);
+        // decision. Serial SQLite admissions use an immediate transaction too.
+        await scheduleRepo.lockForRunAdmission(schedule.schedule_id);
 
-        const existing = await this.sessionRepo.findScheduleRun(
-          schedule.schedule_id,
-          scheduledRunAt
-        );
+        const current = await scheduleRepo.findById(schedule.schedule_id);
+        if (serial || (current && isSerialSchedule(current))) {
+          if (
+            !current ||
+            !serialConfigurationMatches(current, schedule) ||
+            (!manual && current.next_run_at !== scheduledRunAt)
+          ) {
+            return { outcome: 'stale', session: null };
+          }
+        }
+        const existing = await sessionRepo.findScheduleRun(schedule.schedule_id, scheduledRunAt);
         if (existing) return { outcome: 'existing', session: existing } as const;
 
+        if (serial) {
+          const heldReason = await scheduleRepo.findSerialAdmissionHold(schedule.schedule_id);
+          if (heldReason) return { outcome: heldReason, session: null };
+        }
         if (
           !schedule.allow_concurrent_runs &&
-          (await this.sessionRepo.existsActiveOrInitializingInSchedule(
+          (await sessionRepo.existsActiveOrInitializingInSchedule(
             schedule.schedule_id,
             EXECUTING_SESSION_STATUSES,
             NONTERMINAL_TASK_STATUSES
@@ -1009,8 +1150,17 @@ export class SchedulerService {
           return { outcome: 'busy', session: null } as const;
         }
 
-        const runIndex = (await this.sessionRepo.countByScheduleId(schedule.schedule_id)) + 1;
-        const currentBranch = await this.branchRepo.findById(branch.branch_id);
+        // Only a new Session receives a budget. Recovery uses its stored deadline.
+        const executionDeadline = serial
+          ? serialDeadline(
+              schedule,
+              manual ? (schedule.next_run_at ?? now) : scheduledRunAt,
+              Date.now()
+            )
+          : undefined;
+        if (serial && !executionDeadline) return { outcome: 'insufficient_window', session: null };
+        const runIndex = (await sessionRepo.countByScheduleId(schedule.schedule_id)) + 1;
+        const currentBranch = await branchRepo.findById(branch.branch_id);
         if (!currentBranch) {
           throw new EntityNotFoundError('Branch', branch.branch_id);
         }
@@ -1027,7 +1177,7 @@ export class SchedulerService {
           }
         }
         if (sdkHomeAdmission.adoptBranch) {
-          await this.branchRepo.adoptSdkHome(currentBranch.branch_id);
+          await branchRepo.adoptSdkHome(currentBranch.branch_id);
         }
         const session: Partial<Session> = {
           session_id: candidateSessionId,
@@ -1049,6 +1199,7 @@ export class SchedulerService {
           model_config: resolvedConfig.sessionConfig.model_config,
           custom_context: {
             scheduled_run: {
+              ...(executionDeadline ? { execution_deadline: executionDeadline } : {}),
               rendered_prompt: renderedPrompt,
               run_index: runIndex,
               initial_task_id: candidateTaskId,
@@ -1069,9 +1220,12 @@ export class SchedulerService {
         // public Session create. Keep the schedule lock around only the row
         // checks and repository insert; Feathers validation/hooks (including
         // Unix process launch side effects) belong outside this critical path.
-        const created = await this.sessionRepo.create(session);
+        const created = await sessionRepo.create(session);
         return { outcome: 'created', session: created } as const;
-      });
+      };
+      admission = serial
+        ? await runWithTenantDatabaseTransaction(this.db, getCurrentTenantId(), admit)
+        : await this.withTenantDatabase(() => admit());
     } catch (error) {
       // SQLite has no row-level lock and may race between the lookup and insert.
       // PostgreSQL's corrected tenant-aware unique index is defense in depth.
@@ -1097,7 +1251,19 @@ export class SchedulerService {
       );
     }
 
-    if (admission.outcome === 'busy') {
+    if (admission.session === null) {
+      if (serial || admission.outcome === 'stale') {
+        this.holdSerialOccurrence(schedule, scheduledRunAt, admission.outcome);
+        if (manual) {
+          if (admission.outcome === 'busy' || admission.outcome === 'unverified_termination')
+            throw new ScheduleBusyError(schedule.name);
+          throw new ScheduleNotReadyError(
+            'schedule_incomplete',
+            `Serial admission held: ${admission.outcome}`
+          );
+        }
+        return null;
+      }
       this.logWorkEvent('info', 'occurrence_skipped_busy', {
         schedule_id: schedule.schedule_id,
         scheduled_run_at: scheduledRunAt,
@@ -1125,6 +1291,8 @@ export class SchedulerService {
         this.sessionRepo.isScheduledInitializationComplete(admission.session.session_id)
       ))
     ) {
+      if (serial && !manual)
+        await this.updateSerialMetadata(schedule, admission.session, scheduledRunAt);
       return admission.session;
     }
     if (
@@ -1157,7 +1325,7 @@ export class SchedulerService {
     }
     await this.config.testHooks?.afterSessionAdmission?.(admission.session);
     try {
-      await this.initializeScheduledSession({
+      const initialized = await this.initializeScheduledSession({
         scheduleId: schedule.schedule_id,
         session: admission.session,
         creator,
@@ -1165,6 +1333,7 @@ export class SchedulerService {
         fallbackMcpIds: effectiveMcpIds,
         recovering,
       });
+      if (!initialized) return manual ? admission.session : null;
 
       await this.atInitializationStage('finalization', () =>
         this.finalizeScheduledSession({
@@ -1265,13 +1434,14 @@ export class SchedulerService {
       return;
     }
     try {
-      await this.initializeScheduledSession({
+      const initialized = await this.initializeScheduledSession({
         scheduleId,
         session,
         fallbackPrompt,
         fallbackMcpIds: fallbackMcpIds ?? [],
         recovering: true,
       });
+      if (!initialized) return;
       await this.atInitializationStage('finalization', () =>
         this.finalizeScheduledSession({
           schedule,
@@ -1364,7 +1534,15 @@ export class SchedulerService {
       try {
         await this.enforceRetentionPolicy(schedule);
         if (runTestHooks) await this.config.testHooks?.afterRetention?.(session);
-        await this.updateScheduleMetadata(schedule, scheduledRunAt, session.session_id, now);
+        if (session.custom_context?.scheduled_run?.execution_deadline) {
+          if (!session.custom_context.scheduled_run.triggered_manually) {
+            await this.updateSerialMetadata(schedule, session, scheduledRunAt);
+          }
+        } else if (!isSerialSchedule(schedule)) {
+          await this.updateScheduleMetadata(schedule, scheduledRunAt, session.session_id, now);
+        } else {
+          this.holdSerialOccurrence(schedule, scheduledRunAt, 'missing_deadline');
+        }
         if (runTestHooks) await this.config.testHooks?.afterMetadata?.(session);
       } catch (error) {
         const stillExists = await this.withTenantDatabase(() =>
@@ -1395,7 +1573,7 @@ export class SchedulerService {
     fallbackPrompt: string;
     fallbackMcpIds: readonly string[];
     recovering: boolean;
-  }): Promise<Task> {
+  }): Promise<Task | null> {
     const { scheduleId, session } = input;
     const stored = session.custom_context?.scheduled_run;
     const existingTasks = await this.withTenantDatabase(() =>
@@ -1408,6 +1586,33 @@ export class SchedulerService {
       // Session ID and is safe across every recovering daemon.
       (session.session_id as TaskID);
     const existingInitialTask = existingTasks.find((task) => task.task_id === initialTaskId);
+    const deadline = stored?.execution_deadline;
+    if (
+      deadline &&
+      Date.now() >= deadline.closeout_at &&
+      (!existingInitialTask || isTaskPendingDispatch(existingInitialTask))
+    ) {
+      const retired = await runWithTenantDatabaseTransaction(
+        this.db,
+        getCurrentTenantId(),
+        async (db) => {
+          const tenantId = getCurrentTenantId();
+          if (tenantId) await assertTenantWritable(db, tenantId);
+          const repo = new ScheduleRepository(db);
+          await repo.lockForRunAdmission(scheduleId);
+          return repo.retireExpiredSerialInitialization(session.session_id, new Date(Date.now()));
+        }
+      );
+      this.logWorkEvent(
+        'info',
+        retired ? 'expired_initialization_retired' : 'expired_initialization_held',
+        {
+          schedule_id: scheduleId,
+          session_id: session.session_id,
+        }
+      );
+      return null;
+    }
     let creator = input.creator;
     if (!creator && (!existingInitialTask || isTaskPendingDispatch(existingInitialTask))) {
       const recoveredCreator = await this.atInitializationStage('creator_load', () =>
@@ -1529,6 +1734,7 @@ export class SchedulerService {
       )) as Task;
     });
     await this.config.testHooks?.afterPromptDispatch?.(task);
+    if (deadline && isTaskPendingDispatch(task)) return null;
 
     this.logWorkEvent(
       'info',
@@ -1541,6 +1747,48 @@ export class SchedulerService {
       }
     );
     return task;
+  }
+
+  private holdSerialOccurrence(schedule: Schedule, scheduledRunAt: number, reason: string): void {
+    this.logWorkEvent('info', 'occurrence_held', {
+      schedule_id: schedule.schedule_id,
+      scheduled_run_at: scheduledRunAt,
+      next_run_at: schedule.next_run_at,
+      held_reason: reason,
+    });
+  }
+
+  private async updateSerialMetadata(
+    schedule: Schedule,
+    session: Session,
+    scheduledRunAt: number
+  ): Promise<void> {
+    const stored = session.custom_context?.scheduled_run;
+    const snapshot = stored?.schedule_config_snapshot;
+    if (
+      stored?.triggered_manually ||
+      !stored?.execution_deadline ||
+      !snapshot ||
+      snapshot.cron !== schedule.cron_expression ||
+      snapshot.timezone !== resolveScheduleTz(schedule.timezone_mode, schedule.timezone) ||
+      schedule.next_run_at !== scheduledRunAt ||
+      !isSerialSchedule(schedule)
+    )
+      return;
+    const nextRunAt = getNextRunTime(snapshot.cron, new Date(scheduledRunAt), snapshot.timezone);
+    await runWithTenantDatabaseTransaction(this.db, getCurrentTenantId(), async (db) => {
+      const tenantId = getCurrentTenantId();
+      if (tenantId) await assertTenantWritable(db, tenantId);
+      const repo = new ScheduleRepository(db);
+      await repo.lockForRunAdmission(schedule.schedule_id);
+      const advanced = await repo.advanceSerialCursor(schedule, nextRunAt, session.session_id);
+      this.logWorkEvent('info', advanced ? 'cursor_advanced' : 'cursor_unchanged', {
+        schedule_id: schedule.schedule_id,
+        session_id: session.session_id,
+        scheduled_run_at: scheduledRunAt,
+        next_run_at: nextRunAt,
+      });
+    });
   }
 
   /**
@@ -1564,7 +1812,9 @@ export class SchedulerService {
       };
       if (lastRunSessionId) updates.last_run_session_id = lastRunSessionId;
 
-      await this.withTenantDatabase(() => this.scheduleRepo.update(schedule.schedule_id, updates));
+      await this.withTenantDatabase(() =>
+        this.scheduleRepo.updateLegacyCursor(schedule.schedule_id, updates)
+      );
     } catch (error) {
       if (isSQLiteBusyError(error) && attempt < 5) {
         await new Promise((resolve) => setTimeout(resolve, 10 * (attempt + 1)));
@@ -1586,10 +1836,14 @@ export class SchedulerService {
    * being retried on every scheduler tick while preserving it for migration.
    */
   private async advanceScheduleCursor(schedule: Schedule, now: number): Promise<void> {
+    if (isSerialSchedule(schedule)) {
+      this.holdSerialOccurrence(schedule, schedule.next_run_at ?? now, 'startup_failure');
+      return;
+    }
     const tz = resolveScheduleTz(schedule.timezone_mode, schedule.timezone);
     const nextRunAt = getNextRunTime(schedule.cron_expression, new Date(now), tz);
     await this.withTenantDatabase(() =>
-      this.scheduleRepo.update(schedule.schedule_id, { next_run_at: nextRunAt })
+      this.scheduleRepo.updateLegacyCursor(schedule.schedule_id, { next_run_at: nextRunAt })
     );
   }
 
@@ -1624,7 +1878,11 @@ export class SchedulerService {
       const active =
         isSessionExecuting(session) ||
         !initializationComplete ||
-        sessionTasks.some((task) => !isTerminalTaskStatus(task.status));
+        sessionTasks.some(
+          (task) =>
+            !isTerminalTaskStatus(task.status) ||
+            (isSerialSchedule(schedule) && hasUnverifiedTermination(task))
+        );
       if (active) {
         activeSkipped += 1;
         continue;

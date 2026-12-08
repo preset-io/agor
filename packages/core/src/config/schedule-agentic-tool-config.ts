@@ -13,6 +13,7 @@ const SOURCE_FIELDS = new Set([
   'preset_id',
   'configuration_reference',
   'context_files',
+  'execution_policy',
 ]);
 
 export class InvalidScheduleAgenticToolConfigError extends Error {
@@ -31,6 +32,18 @@ export function normalizeScheduleAgenticToolDefaultReference(reference: string) 
   );
 }
 
+function validateExecutionPolicy(config: PersistedScheduleAgenticToolConfig): void {
+  if (
+    config.execution_policy !== undefined &&
+    config.execution_policy !== 'serial_deadline_v1' &&
+    config.execution_policy !== 'legacy'
+  ) {
+    throw new InvalidScheduleAgenticToolConfigError(
+      `Unsupported schedule execution_policy: ${String(config.execution_policy)}`
+    );
+  }
+}
+
 function hasDefinedInlineFields(config: PersistedScheduleAgenticToolConfig): boolean {
   return Object.entries(config).some(
     ([key, value]) => !SOURCE_FIELDS.has(key) && value !== undefined
@@ -43,6 +56,7 @@ export function normalizePersistedScheduleAgenticToolConfig(
 ): PersistedScheduleAgenticToolConfig & {
   agentic_tool: ScheduleAgenticToolConfig['agentic_tool'];
 } {
+  validateExecutionPolicy(config);
   if (!isAgenticToolName(config.agentic_tool)) {
     throw new InvalidScheduleAgenticToolConfigError(
       `Removed or unsupported schedule agentic tool: ${String(config.agentic_tool)}`
@@ -72,6 +86,7 @@ export function normalizePersistedScheduleAgenticToolConfig(
 export function normalizeScheduleAgenticToolConfig(
   config: PersistedScheduleAgenticToolConfig
 ): ScheduleAgenticToolConfig {
+  validateExecutionPolicy(config);
   if (!isAgenticToolName(config.agentic_tool)) {
     throw new InvalidScheduleAgenticToolConfigError(
       `Removed or unsupported schedule agentic tool: ${String(config.agentic_tool)}`
@@ -97,6 +112,9 @@ export function normalizeScheduleAgenticToolConfig(
     }
     return {
       agentic_tool: config.agentic_tool,
+      ...(config.execution_policy !== undefined
+        ? { execution_policy: config.execution_policy }
+        : {}),
       configuration_reference: reference,
       ...(config.context_files !== undefined ? { context_files: config.context_files } : {}),
     };
@@ -105,6 +123,9 @@ export function normalizeScheduleAgenticToolConfig(
   if (!hasPreset) {
     return {
       agentic_tool: config.agentic_tool,
+      ...(config.execution_policy !== undefined
+        ? { execution_policy: config.execution_policy }
+        : {}),
       ...(config.context_files !== undefined ? { context_files: config.context_files } : {}),
       ...(config.permission_mode !== undefined ? { permission_mode: config.permission_mode } : {}),
       ...(config.model_config !== undefined ? { model_config: config.model_config } : {}),
@@ -131,12 +152,16 @@ export function normalizeScheduleAgenticToolConfig(
   if (!reference) {
     return {
       agentic_tool: config.agentic_tool,
+      ...(config.execution_policy !== undefined
+        ? { execution_policy: config.execution_policy }
+        : {}),
       preset_id: config.preset_id as AgenticToolPresetID,
       ...(config.context_files !== undefined ? { context_files: config.context_files } : {}),
     };
   }
   return {
     agentic_tool: config.agentic_tool,
+    ...(config.execution_policy !== undefined ? { execution_policy: config.execution_policy } : {}),
     configuration_reference: reference,
     ...(config.context_files !== undefined ? { context_files: config.context_files } : {}),
   };

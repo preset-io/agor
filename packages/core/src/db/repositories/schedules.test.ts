@@ -29,6 +29,7 @@ import { AgenticToolPresetRepository } from './agentic-tool-presets';
 import { BranchRepository } from './branches';
 import { RepoRepository } from './repos';
 import { ScheduleRepository } from './schedules';
+import { SessionRepository } from './sessions';
 import { UsersRepository } from './users';
 
 async function setupContext(db: Database) {
@@ -462,4 +463,65 @@ describe('ScheduleRepository.delete', () => {
     const after = await ctx.scheduleRepo.findById(created.schedule_id);
     expect(after).toBeNull();
   });
+});
+
+describe('serial scheduler cursor and discovery', () => {
+  dbTest(
+    'advances one exact cursor only while the cadence and policy still match',
+    async ({ db }) => {
+      const { scheduleRepo, branchId, userId } = await setupContext(db);
+      const schedule = await scheduleRepo.create({
+        ...scheduleData({ next_run_at: 1000 }),
+        branch_id: branchId,
+        created_by: userId,
+        agentic_tool_config: {
+          agentic_tool: 'claude-code',
+          execution_policy: 'serial_deadline_v1',
+        },
+      });
+      const session = await new SessionRepository(db).create({
+        branch_id: branchId,
+        created_by: userId,
+        agentic_tool: 'claude-code',
+      });
+      await expect(
+        scheduleRepo.advanceSerialCursor(schedule, 2000, session.session_id)
+      ).resolves.toBe(true);
+      await expect(
+        scheduleRepo.advanceSerialCursor(schedule, 2000, session.session_id)
+      ).resolves.toBe(false);
+      const current = (await scheduleRepo.findById(schedule.schedule_id))!;
+      await scheduleRepo.update(schedule.schedule_id, {
+        timezone_mode: 'local',
+        timezone: 'Europe/Paris',
+      });
+      await expect(
+        scheduleRepo.advanceSerialCursor(current, 3000, session.session_id)
+      ).resolves.toBe(false);
+      expect((await scheduleRepo.findById(schedule.schedule_id))?.next_run_at).toBe(2000);
+    }
+  );
+
+  dbTest(
+    'due discovery rotates by stable ID so unchanged overdue cursors cannot starve newer rows',
+    async ({ db }) => {
+      const { scheduleRepo, branchId, userId } = await setupContext(db);
+      const a = await scheduleRepo.create({
+        ...scheduleData({ next_run_at: 1000 }),
+        branch_id: branchId,
+        created_by: userId,
+      });
+      const b = await scheduleRepo.create({
+        ...scheduleData({ next_run_at: 1000 }),
+        branch_id: branchId,
+        created_by: userId,
+      });
+      const [first] = await scheduleRepo.findDueRefs(2000, 1);
+      const [second] = await scheduleRepo.findDueRefs(2000, 1, first.schedule_id);
+      expect(new Set([first.schedule_id, second.schedule_id])).toEqual(
+        new Set([a.schedule_id, b.schedule_id])
+      );
+      expect(await scheduleRepo.findDueRefs(2000, 1, second.schedule_id)).toEqual([]);
+    }
+  );
 });

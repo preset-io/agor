@@ -9,6 +9,7 @@ export type InternalPromptTaskMetadataInput = Omit<
   | 'prompt_provenance'
   | 'startup_recovery'
   | 'launch_options'
+  | 'scheduled_run_deadline'
 >;
 
 /**
@@ -38,6 +39,7 @@ export function buildPromptTaskMetadata(
     prompt_provenance: _discardedProvenance,
     startup_recovery: _discardedRecovery,
     launch_options: _discardedLaunchOptions,
+    scheduled_run_deadline: _discardedScheduledRunDeadline,
     ...safeInput
   } = (input ?? {}) as Partial<TaskMetadata>;
   return {

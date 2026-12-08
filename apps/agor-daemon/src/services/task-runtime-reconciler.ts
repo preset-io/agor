@@ -15,17 +15,24 @@ import {
   type TaskRuntimeDiscoveryRef,
   type TenantScopeAwareDatabase,
 } from '@agor/core/db';
-import type { AuthenticatedParams, Task, TenantID } from '@agor/core/types';
+import type { AuthenticatedParams, Session, Task, TenantID } from '@agor/core/types';
 import { isAwaitingRemoteExecutor, TaskStatus } from '@agor/core/types';
 import type { Application, TasksServiceImpl } from '../declarations.js';
 import { getTrackedExecutor } from '../executor-tracking.js';
-import { requestExecutorTermination } from '../termination-coordinator.js';
+import {
+  beginExecutorTermination,
+  requestExecutorTermination,
+} from '../termination-coordinator.js';
 import { withFreshTenantWrite } from '../utils/tenant-db-scope.js';
 
 export const EXECUTOR_HEARTBEAT_LOST_MESSAGE =
   'Executor heartbeat lost; the executor may have crashed or disconnected. This can happen when the agent hits its memory limit.';
 
-type RuntimeCandidateKind = 'dispatch_timeout' | 'heartbeat_stale' | 'termination_stranded';
+type RuntimeCandidateKind =
+  | 'scheduled_deadline'
+  | 'dispatch_timeout'
+  | 'heartbeat_stale'
+  | 'termination_stranded';
 
 interface RuntimeCandidate extends TaskRuntimeDiscoveryRef {
   kind: RuntimeCandidateKind;
@@ -53,6 +60,7 @@ export interface TaskRuntimeReconcilerOptions {
 
 export interface TaskRuntimeReconcileStats {
   candidates: number;
+  scheduledDeadlineCandidates: number;
   dispatchCandidates: number;
   heartbeatCandidates: number;
   terminationCandidates: number;
@@ -177,6 +185,10 @@ export class TaskRuntimeReconciler {
       // Keep the routing transaction short and issue queries sequentially.
       // postgres.js does not permit concurrent queries on one transaction
       // connection, and these scans deliberately do not lock candidate rows.
+      const deadlines = await repo.findExpiredScheduledRunRefs(
+        discoveryOptions('scheduled_deadline')
+      );
+      advanceCursor('scheduled_deadline', deadlines);
       const dispatch = await repo.findExpiredDispatchRefs(
         this.dispatchConnectTimeoutMs(),
         discoveryOptions('dispatch_timeout')
@@ -204,6 +216,7 @@ export class TaskRuntimeReconciler {
         ...(tenantId ? { tenant_id: tenantId } : {}),
       });
       return [
+        ...deadlines.map((ref) => ({ ...withTenant(ref), kind: 'scheduled_deadline' as const })),
         ...dispatch.map((ref) => ({ ...withTenant(ref), kind: 'dispatch_timeout' as const })),
         ...heartbeat.map((ref) => ({ ...withTenant(ref), kind: 'heartbeat_stale' as const })),
         ...termination.map((ref) => ({
@@ -236,6 +249,8 @@ export class TaskRuntimeReconciler {
         tasks.get(candidate.task_id, params)
       );
       switch (candidate.kind) {
+        case 'scheduled_deadline':
+          return this.reconcileScheduledDeadline(task, params);
         case 'dispatch_timeout':
           return this.reconcileDispatchTimeout(task, params);
         case 'heartbeat_stale':
@@ -255,6 +270,58 @@ export class TaskRuntimeReconciler {
 
   private dispatchConnectTimeoutMs(): number {
     return this.options.dispatchConnectTimeoutMs ?? DEFAULT_DISPATCH_CONNECT_TIMEOUT_MS;
+  }
+
+  private async reconcileScheduledDeadline(
+    task: Task,
+    params: AuthenticatedParams
+  ): Promise<boolean> {
+    const deadline = task.metadata?.scheduled_run_deadline;
+    if (
+      deadline?.version !== 1 ||
+      !Number.isSafeInteger(deadline.closeout_at) ||
+      !Number.isSafeInteger(deadline.stop_at) ||
+      !Number.isSafeInteger(deadline.next_tick_at) ||
+      deadline.closeout_at >= deadline.stop_at ||
+      deadline.stop_at >= deadline.next_tick_at ||
+      (task.status !== TaskStatus.DISPATCHING &&
+        task.status !== TaskStatus.RUNNING &&
+        task.status !== TaskStatus.AWAITING_PERMISSION &&
+        task.status !== TaskStatus.AWAITING_INPUT)
+    )
+      return false;
+
+    const tenantId = params.tenant!.tenant_id;
+    const session = await this.runInFreshTenantWriteDatabase(
+      tenantId,
+      async () =>
+        (await this.options.app.service('sessions').get(task.session_id, params)) as Session
+    );
+    const run = session.custom_context?.scheduled_run;
+    const scheduleId = session.schedule_id ?? run?.schedule_config_snapshot?.schedule_id;
+    const expected = run?.execution_deadline;
+    if (
+      !session.scheduled_from_branch ||
+      scheduleId !== deadline.schedule_id ||
+      run?.initial_task_id !== task.task_id ||
+      expected?.version !== deadline.version ||
+      expected.closeout_at !== deadline.closeout_at ||
+      expected.stop_at !== deadline.stop_at ||
+      expected.next_tick_at !== deadline.next_tick_at
+    )
+      return false;
+
+    const current = await beginExecutorTermination({
+      app: this.options.app,
+      taskId: task.task_id,
+      cause: 'user_stop',
+      errorMessage: 'Scheduled run reached its execution deadline.',
+      requestedBy: { requested_via: 'agor' },
+      expectedStatus: task.status,
+      params,
+      runInFreshTenantWriteDatabase: (work) => this.runInFreshTenantWriteDatabase(tenantId, work),
+    });
+    return current.status === TaskStatus.STOPPING || current.status === TaskStatus.STOPPED;
   }
 
   private async reconcileDispatchTimeout(
@@ -396,6 +463,7 @@ export class TaskRuntimeReconciler {
     if (this.running) {
       return {
         candidates: 0,
+        scheduledDeadlineCandidates: 0,
         dispatchCandidates: 0,
         heartbeatCandidates: 0,
         terminationCandidates: 0,
@@ -407,6 +475,7 @@ export class TaskRuntimeReconciler {
     this.running = true;
     const stats: TaskRuntimeReconcileStats = {
       candidates: 0,
+      scheduledDeadlineCandidates: 0,
       dispatchCandidates: 0,
       heartbeatCandidates: 0,
       terminationCandidates: 0,
@@ -417,12 +486,16 @@ export class TaskRuntimeReconciler {
     try {
       const candidates = await this.discoverCandidates();
       stats.candidates = candidates.length;
+      stats.scheduledDeadlineCandidates = candidates.filter(
+        (c) => c.kind === 'scheduled_deadline'
+      ).length;
       stats.dispatchCandidates = candidates.filter((c) => c.kind === 'dispatch_timeout').length;
       stats.heartbeatCandidates = candidates.filter((c) => c.kind === 'heartbeat_stale').length;
       stats.terminationCandidates = candidates.filter(
         (c) => c.kind === 'termination_stranded'
       ).length;
       stats.saturated =
+        stats.scheduledDeadlineCandidates >= this.scanBatchSize ||
         stats.dispatchCandidates >= this.scanBatchSize ||
         stats.heartbeatCandidates >= this.scanBatchSize ||
         stats.terminationCandidates >= this.scanBatchSize;

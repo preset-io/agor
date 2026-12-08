@@ -3,6 +3,8 @@ import {
   AGENTIC_TOOL_NAMES,
   type ScheduleCreateData,
   type SchedulePatchData,
+  SERIAL_DEADLINE_PROMPT_MARKER,
+  USER_DEFAULT_AGENTIC_CONFIGURATION,
 } from '@agor/core/types';
 import type { McpServer } from '@modelcontextprotocol/server';
 import { describe, expect, it, vi } from 'vitest';
@@ -34,6 +36,43 @@ describe('schedule MCP input schemas', () => {
 
     const createSchema = configs.get('agor_schedules_create')!.inputSchema;
     const patchSchema = configs.get('agor_schedules_patch')!.inputSchema;
+    for (const source of [
+      {},
+      { preset_id: 'preset-1' },
+      { configuration_reference: USER_DEFAULT_AGENTIC_CONFIGURATION },
+    ]) {
+      const parsed = patchSchema.safeParse({
+        scheduleId: 'schedule-1',
+        agentic_tool_config: {
+          agentic_tool: 'codex',
+          ...source,
+          execution_policy: 'serial_deadline_v1',
+        },
+      });
+      expect(parsed.success).toBe(true);
+      expect(parsed.data.agentic_tool_config.execution_policy).toBe('serial_deadline_v1');
+    }
+    for (const execution_policy of ['serial_deadline_v2', null, true]) {
+      expect(
+        patchSchema.safeParse({
+          scheduleId: 'schedule-1',
+          agentic_tool_config: { agentic_tool: 'codex', execution_policy },
+        }).success
+      ).toBe(false);
+    }
+    const serialCreate = {
+      branchId: 'branch-1',
+      name: 'Serial',
+      cron_expression: '0 * * * *',
+      timezone_mode: 'utc',
+      prompt: SERIAL_DEADLINE_PROMPT_MARKER,
+      agentic_tool_config: { agentic_tool: 'codex', execution_policy: 'serial_deadline_v1' },
+    };
+    expect(createSchema.safeParse(serialCreate).success).toBe(true);
+    expect(createSchema.safeParse({ ...serialCreate, prompt: 'Old prompt' }).success).toBe(false);
+    expect(createSchema.safeParse({ ...serialCreate, allow_concurrent_runs: true }).success).toBe(
+      false
+    );
     for (const codex_include_plugins of [false, true]) {
       const parsed = patchSchema.safeParse({
         scheduleId: 'schedule-1',

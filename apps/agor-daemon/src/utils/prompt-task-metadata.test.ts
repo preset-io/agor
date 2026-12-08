@@ -3,10 +3,11 @@ import { buildPromptTaskMetadata } from './prompt-task-metadata.js';
 import { normalizeMessageSource } from './task-runner.js';
 
 describe('buildPromptTaskMetadata', () => {
-  it('does not let a producer forge a launch recovery verdict or launch options', () => {
+  it('discards caller-supplied runtime authority', () => {
     const input = {
       startup_recovery: { status: 'pending' },
       launch_options: { permissionMode: 'bypassPermissions' },
+      scheduled_run_deadline: { version: 1, stop_at: 0 },
     } as unknown as Parameters<typeof buildPromptTaskMetadata>[0];
     for (const trustedInternalMetadata of [true, false]) {
       expect(buildPromptTaskMetadata(input, 'agor', 'actor', { trustedInternalMetadata })).toEqual({

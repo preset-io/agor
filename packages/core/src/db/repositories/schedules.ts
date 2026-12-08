@@ -10,10 +10,12 @@ import type {
   Schedule,
   ScheduleID,
   SessionID,
+  Task,
   TimezoneMode,
   UUID,
 } from '@agor/core/types';
-import { and, asc, desc, eq, isNull, like, lte, or, sql } from 'drizzle-orm';
+import { TaskStatus } from '@agor/core/types';
+import { and, asc, desc, eq, gt, isNull, like, lte, ne, or, sql } from 'drizzle-orm';
 import { normalizeScheduleAgenticToolDefaultReference } from '../../config/schedule-agentic-tool-config';
 import { generateId } from '../../lib/ids';
 import { lockBranchForAdmission } from '../branch-admission';
@@ -22,13 +24,22 @@ import {
   deleteFrom,
   insert,
   isPostgresDatabase,
+  jsonExtract,
   lockRowForUpdate,
   runDatabaseTransaction,
   select,
   txAsDb,
   update,
 } from '../database-wrapper';
-import { branches, type ScheduleInsert, type ScheduleRow, schedules } from '../schema';
+import {
+  branches,
+  type ScheduleInsert,
+  type ScheduleRow,
+  schedules,
+  sessions,
+  type TaskRow,
+  tasks,
+} from '../schema';
 import {
   attachHiddenTenant,
   type BaseRepository,
@@ -259,9 +270,14 @@ export class ScheduleRepository implements BaseRepository<Schedule, Partial<Sche
   /**
    * Scheduler discovery query. Returns only routing metadata so background
    * workers can enter the correct tenant DB scope before loading schedule
-   * contents or spawning sessions.
+   * contents or spawning sessions. Stable-ID keyset rotation ensures a held
+   * overdue batch cannot monopolize discovery; callers wrap after an empty page.
    */
-  async findDueRefs(now: number = Date.now(), limit = 25): Promise<DueScheduleRef[]> {
+  async findDueRefs(
+    now: number = Date.now(),
+    limit = 25,
+    afterScheduleId?: ScheduleID
+  ): Promise<DueScheduleRef[]> {
     if (!Number.isInteger(limit) || limit <= 0 || limit > 1_000) {
       throw new RepositoryError('Due schedule discovery limit must be between 1 and 1000');
     }
@@ -273,8 +289,13 @@ export class ScheduleRepository implements BaseRepository<Schedule, Partial<Sche
 
     const rows = await select(this.db, columns)
       .from(schedules)
-      .where(this.dueCondition(now))
-      .orderBy(asc(schedules.next_run_at))
+      .where(
+        and(
+          this.dueCondition(now),
+          afterScheduleId ? gt(schedules.schedule_id, afterScheduleId) : undefined
+        )
+      )
+      .orderBy(asc(schedules.schedule_id))
       .limit(limit)
       .all();
 
@@ -293,6 +314,184 @@ export class ScheduleRepository implements BaseRepository<Schedule, Partial<Sche
    */
   async lockForRunAdmission(scheduleId: ScheduleID): Promise<void> {
     await lockRowForUpdate(this.db, this.db, schedules, eq(schedules.schedule_id, scheduleId));
+  }
+
+  /** A stale legacy scanner must never overwrite a newly opted-in cursor. */
+  async updateLegacyCursor(
+    scheduleId: ScheduleID,
+    updates: Pick<Partial<Schedule>, 'next_run_at' | 'last_run_at' | 'last_run_session_id'>
+  ): Promise<boolean> {
+    const policy = jsonExtract(this.db, schedules.agentic_tool_config, 'execution_policy');
+    const result = await update(this.db, schedules)
+      .set({ ...updates, updated_at: new Date() })
+      .where(
+        and(
+          eq(schedules.schedule_id, scheduleId),
+          or(isNull(policy), ne(policy, 'serial_deadline_v1'))
+        )
+      )
+      .run();
+    return result.rowsAffected === 1;
+  }
+
+  /**
+   * CAS for an acknowledged serial cron occurrence. Caller owns the schedule
+   * admission transaction/lock. In particular, never derive this from wall time.
+   */
+  async advanceSerialCursor(
+    expected: Schedule,
+    nextRunAt: number,
+    sessionId: SessionID
+  ): Promise<boolean> {
+    if (
+      expected.next_run_at == null ||
+      expected.agentic_tool_config.execution_policy !== 'serial_deadline_v1'
+    )
+      return false;
+    const result = await update(this.db, schedules)
+      .set({
+        next_run_at: nextRunAt,
+        last_run_at: expected.next_run_at,
+        last_run_session_id: sessionId,
+        updated_at: new Date(),
+      })
+      .where(
+        and(
+          eq(schedules.schedule_id, expected.schedule_id),
+          eq(schedules.enabled, true),
+          eq(schedules.allow_concurrent_runs, false),
+          eq(schedules.next_run_at, expected.next_run_at),
+          eq(schedules.cron_expression, expected.cron_expression),
+          eq(schedules.timezone_mode, expected.timezone_mode),
+          expected.timezone == null
+            ? isNull(schedules.timezone)
+            : eq(schedules.timezone, expected.timezone),
+          eq(
+            jsonExtract(this.db, schedules.agentic_tool_config, 'execution_policy'),
+            'serial_deadline_v1'
+          )
+        )
+      )
+      .run();
+    return result.rowsAffected === 1;
+  }
+
+  /**
+   * A terminal status alone cannot release a serial slot. Use tenant-scoped
+   * rows and Session -> Task lock order shared by runtime settlement; keep
+   * these locks until the new occurrence insert commits. An admitted Session
+   * without a durable initialization acknowledgement also retains ownership,
+   * including permanent startup failures requiring operator reconciliation.
+   */
+  async findSerialAdmissionHold(
+    scheduleId: ScheduleID
+  ): Promise<'unverified_termination' | 'initialization_unverified' | null> {
+    const owners = await select(this.db, { session_id: sessions.session_id })
+      .from(sessions)
+      .where(eq(sessions.schedule_id, scheduleId))
+      .orderBy(asc(sessions.session_id))
+      .all();
+    for (const owner of owners) {
+      await lockRowForUpdate(this.db, this.db, sessions, eq(sessions.session_id, owner.session_id));
+      const currentOwner = await select(this.db)
+        .from(sessions)
+        .where(and(eq(sessions.session_id, owner.session_id), eq(sessions.schedule_id, scheduleId)))
+        .one();
+      if (!currentOwner) continue;
+      if (currentOwner.scheduled_from_branch && !currentOwner.scheduler_init_completed_at) {
+        return 'initialization_unverified';
+      }
+      const refs = await select(this.db, { task_id: tasks.task_id })
+        .from(tasks)
+        .where(eq(tasks.session_id, owner.session_id))
+        .orderBy(asc(tasks.task_id))
+        .all();
+      for (const ref of refs) {
+        await lockRowForUpdate(this.db, this.db, tasks, eq(tasks.task_id, ref.task_id));
+        const row = await select(this.db)
+          .from(tasks)
+          .where(and(eq(tasks.task_id, ref.task_id), eq(tasks.session_id, owner.session_id)))
+          .one();
+        if (!row) continue;
+        const data = (
+          typeof row.data === 'string' ? JSON.parse(row.data) : row.data
+        ) as Partial<Task>;
+        if (
+          data.sdk_failure?.termination === 'unverified' ||
+          (data.termination_request &&
+            !data.termination_request.executor_quiesced_at &&
+            data.sdk_failure?.termination !== 'verified')
+        )
+          return 'unverified_termination';
+      }
+    }
+    return null;
+  }
+
+  /** Release an expired, unlaunched reservation without advancing its schedule. */
+  async retireExpiredSerialInitialization(sessionId: SessionID, now: Date): Promise<boolean> {
+    await lockRowForUpdate(this.db, this.db, sessions, eq(sessions.session_id, sessionId));
+    const session = await select(this.db)
+      .from(sessions)
+      .where(eq(sessions.session_id, sessionId))
+      .one();
+    const run = session?.data?.custom_context?.scheduled_run;
+    const deadline = run?.execution_deadline;
+    if (
+      !session?.scheduled_from_branch ||
+      session.scheduled_run_at == null ||
+      session.scheduler_init_completed_at ||
+      deadline?.version !== 1
+    )
+      return false;
+    const retiredAt = isPostgresDatabase(this.db)
+      ? new Date(
+          Number(
+            (
+              await select(this.db, {
+                ms: sql`EXTRACT(EPOCH FROM CURRENT_TIMESTAMP) * 1000`,
+              })
+                .from(sessions)
+                .where(eq(sessions.session_id, sessionId))
+                .one()
+            )?.ms
+          )
+        )
+      : now;
+    if (!(retiredAt.getTime() >= deadline.closeout_at)) return false;
+
+    await lockRowForUpdate(this.db, this.db, tasks, eq(tasks.session_id, sessionId));
+    const rows = (await select(this.db)
+      .from(tasks)
+      .where(eq(tasks.session_id, sessionId))
+      .all()) as TaskRow[];
+    if (
+      rows.some(
+        (task) =>
+          task.task_id !== run.initial_task_id ||
+          (task.status !== TaskStatus.QUEUED && task.status !== TaskStatus.CREATED) ||
+          task.started_at ||
+          task.executor_connected_at
+      )
+    ) {
+      return false;
+    }
+    for (const task of rows) {
+      await update(this.db, tasks)
+        .set({ status: TaskStatus.STOPPED, queue_position: null, completed_at: retiredAt })
+        .where(eq(tasks.task_id, task.task_id))
+        .run();
+    }
+    await update(this.db, sessions)
+      .set({
+        archived: true,
+        scheduled_run_at: null,
+        scheduler_init_completed_at: retiredAt,
+        updated_at: retiredAt,
+      })
+      .where(eq(sessions.session_id, sessionId))
+      .run();
+    return true;
   }
 
   /**

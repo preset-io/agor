@@ -136,3 +136,33 @@ describe('normalizeScheduleAgenticToolConfig', () => {
     });
   });
 });
+
+describe('serial deadline schedule policy', () => {
+  it.each([
+    {},
+    { preset_id: '00000000-0000-7000-8000-000000000001' },
+    { configuration_reference: USER_DEFAULT_AGENTIC_CONFIGURATION },
+    { preset_id: LEGACY_WORKSPACE_DEFAULT },
+  ])('preserves policy independently of configuration source %j', (source) => {
+    const config = {
+      agentic_tool: 'codex',
+      ...source,
+      execution_policy: 'serial_deadline_v1',
+    } as PersistedScheduleAgenticToolConfig;
+    expect(normalizeScheduleAgenticToolConfig(config)).toMatchObject({
+      execution_policy: 'serial_deadline_v1',
+    });
+    expect(normalizePersistedScheduleAgenticToolConfig(config)).toMatchObject({
+      execution_policy: 'serial_deadline_v1',
+    });
+  });
+
+  it.each(['serial_deadline_v2', '', null, true])('rejects unsupported policy %j', (policy) => {
+    const config = {
+      agentic_tool: 'codex',
+      execution_policy: policy,
+    } as unknown as PersistedScheduleAgenticToolConfig;
+    expect(() => normalizeScheduleAgenticToolConfig(config)).toThrow(/execution.policy/i);
+    expect(() => normalizePersistedScheduleAgenticToolConfig(config)).toThrow(/execution.policy/i);
+  });
+});

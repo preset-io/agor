@@ -35,6 +35,7 @@ export function materializedAgenticToolConfigurationToScheduleConfig(
 ): PersistedScheduleAgenticToolConfig {
   return {
     agentic_tool: config.agentic_tool,
+    ...(config.execution_policy !== undefined ? { execution_policy: config.execution_policy } : {}),
     ...(config.configuration_reference !== undefined
       ? { configuration_reference: config.configuration_reference }
       : config.preset_id !== undefined

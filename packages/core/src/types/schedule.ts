@@ -24,6 +24,9 @@ import type { DefaultModelConfig } from './user';
  */
 export type ScheduleID = UUID;
 
+/** Compatible prompt required before enabling the serial deadline contract. */
+export const SERIAL_DEADLINE_PROMPT_MARKER = '<!-- agor:serial-deadline-v1 -->';
+
 /**
  * How a schedule's cron expression is evaluated.
  *
@@ -59,6 +62,8 @@ interface ScheduleAgenticToolConfigBase {
   agentic_tool: AgenticToolName;
   /** Additional context files to load into the spawned session. */
   context_files?: string[];
+  /** Opt in to ordered, non-overlapping runs with immutable execution deadlines. */
+  execution_policy?: 'serial_deadline_v1' | 'legacy';
 }
 
 type ReferencedScheduleAgenticToolConfig = (
@@ -119,6 +124,8 @@ export type PersistedScheduleAgenticToolConfig = {
   preset_id?: AgenticToolPresetID;
   configuration_reference?: AgenticToolDefaultConfigurationReference;
   context_files?: string[];
+  /** Opt in to ordered, non-overlapping runs with immutable execution deadlines. */
+  execution_policy?: 'serial_deadline_v1' | 'legacy';
   permission_mode?: PermissionMode;
   /** Normalized materialized snapshot; references are still resolved live at execution. */
   model_config?: DefaultModelConfig | NonNullable<Session['model_config']>;

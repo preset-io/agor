@@ -3,6 +3,7 @@ import {
   normalizeScheduleAgenticToolConfig,
 } from '@agor/core/config';
 import { resolveSessionDefaults } from '@agor/core/sessions';
+import { USER_DEFAULT_AGENTIC_CONFIGURATION } from '@agor/core/types';
 import { describe, expect, it } from 'vitest';
 import {
   gatewayAgenticConfigToInlineConfiguration,
@@ -41,4 +42,24 @@ describe('plugin preference in schedule/gateway configuration', () => {
       );
     }
   );
+});
+
+it('preserves schedule policy through materialization without forwarding it to the agent', () => {
+  const config = {
+    agentic_tool: 'codex',
+    configuration_reference: USER_DEFAULT_AGENTIC_CONFIGURATION,
+    execution_policy: 'serial_deadline_v1',
+  } as const;
+  const materialized = {
+    agentic_tool_preset_id: null,
+    permission_config: resolveSessionDefaults({ agenticTool: 'codex' }).permission_config,
+    model_config: undefined,
+  };
+  expect(materializedAgenticToolConfigurationToScheduleConfig(config, materialized)).toMatchObject({
+    execution_policy: 'serial_deadline_v1',
+    configuration_reference: config.configuration_reference,
+  });
+  expect(scheduleAgenticToolConfigToSource(config)).toEqual({
+    reference: config.configuration_reference,
+  });
 });

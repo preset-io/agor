@@ -1335,6 +1335,36 @@ export class TaskRepository implements BaseRepository<Task, Partial<Task>> {
     return sql`CURRENT_TIMESTAMP`;
   }
 
+  /** Server-stamped scheduled Tasks whose execution window has closed. */
+  async findExpiredScheduledRunRefs(
+    options: TaskRuntimeDiscoveryOptions = {}
+  ): Promise<TaskRuntimeDiscoveryRef[]> {
+    const limit = this.validateRuntimeDiscovery(options.limit);
+    const sqlite = isSQLiteDatabase(this.db);
+    const stopAt = sqlite
+      ? sql`CASE WHEN json_type(${tasks.data}, '$.metadata.scheduled_run_deadline.stop_at') = 'integer'
+          THEN json_extract(${tasks.data}, '$.metadata.scheduled_run_deadline.stop_at') END`
+      : sql`CASE WHEN jsonb_typeof(${tasks.data}->'metadata'->'scheduled_run_deadline'->'stop_at') = 'number'
+          THEN (${tasks.data}->'metadata'->'scheduled_run_deadline'->>'stop_at')::numeric END`;
+    const now =
+      options.now || sqlite
+        ? (options.now?.getTime() ?? Date.now())
+        : sql`EXTRACT(EPOCH FROM CURRENT_TIMESTAMP) * 1000`;
+    const rows = await select(this.db, this.runtimeDiscoveryColumns())
+      .from(tasks)
+      .where(
+        and(
+          sql`${tasks.status} IN ('dispatching', 'running', 'awaiting_permission', 'awaiting_input')`,
+          sql`${stopAt} <= ${now}`,
+          options.after ? gt(tasks.task_id, options.after.task_id) : undefined
+        )
+      )
+      .orderBy(asc(tasks.task_id))
+      .limit(limit)
+      .all();
+    return this.runtimeDiscoveryRefs(rows as Array<Record<string, unknown>>);
+  }
+
   /** Bounded routing-only discovery for dispatches whose executor never connected. */
   async findExpiredDispatchRefs(
     timeoutMs: number,
@@ -3042,6 +3072,16 @@ export class TaskRepository implements BaseRepository<Task, Partial<Task>> {
         this.db,
         async (tx) => {
           await lockSessionBranchForAdmission(tx, insertData.session_id);
+          const session = await select(tx)
+            .from(sessions)
+            .where(eq(sessions.session_id, insertData.session_id))
+            .one();
+          if (
+            session?.scheduled_run_at == null &&
+            session?.data?.custom_context?.scheduled_run?.execution_deadline?.version === 1
+          ) {
+            throw new RepositoryError('Scheduled run has already retired');
+          }
           await insert(tx, tasks).values(insertData).onConflictDoNothing().run();
         },
         { sqliteImmediate: true, sqliteBusyRetries: 9 }
@@ -3073,6 +3113,12 @@ export class TaskRepository implements BaseRepository<Task, Partial<Task>> {
             .where(eq(sessions.session_id, input.session_id))
             .one();
           if (!sessionRow) throw new EntityNotFoundError('Session', input.session_id);
+          if (
+            sessionRow.scheduled_run_at == null &&
+            sessionRow.data?.custom_context?.scheduled_run?.execution_deadline?.version === 1
+          ) {
+            throw new RepositoryError('Scheduled run has already retired');
+          }
           if (
             input.task_id &&
             sessionRow.scheduler_init_failure_code &&
@@ -3310,6 +3356,15 @@ export class TaskRepository implements BaseRepository<Task, Partial<Task>> {
           // compatibility. PostgreSQL launch deadlines use the database clock.
           isSQLiteDatabase(this.db) ? requestedStartedAt : undefined
         );
+        const deadline = current.metadata?.scheduled_run_deadline;
+        if (
+          deadline?.version === 1 &&
+          (sessionRow.scheduled_run_at == null ||
+            dispatchAt.getTime() >= deadline.closeout_at ||
+            (isSQLiteDatabase(this.db) && Date.now() >= deadline.closeout_at))
+        ) {
+          return { outcome: 'condition_changed', task: current };
+        }
 
         const merged: Task = {
           ...deepMerge(current, { ...updates, started_at: dispatchAt.toISOString() }),

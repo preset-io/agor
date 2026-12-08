@@ -13,6 +13,7 @@ import {
   type ScheduleAgenticToolConfig,
   type ScheduleCreateData,
   type SchedulePatchData,
+  SERIAL_DEADLINE_PROMPT_MARKER,
   TIMEZONE_MODES,
   USER_DEFAULT_AGENTIC_CONFIGURATION,
   WORKSPACE_DEFAULT_AGENTIC_CONFIGURATION,
@@ -42,6 +43,7 @@ import { textResult } from '../server.js';
 const agenticToolConfigSchema = z
   .object({
     agentic_tool: z.enum(AGENTIC_TOOL_NAMES).describe('Agent to spawn for runs of this schedule.'),
+    execution_policy: z.enum(['serial_deadline_v1', 'legacy']).optional(),
     preset_id: mcpOptionalNonEmptyString(
       'agentic_tool_config.preset_id',
       'Concrete preset UUID. Reserved default references sent by older clients are also accepted.'
@@ -228,6 +230,22 @@ export function registerScheduleTools(server: McpServer, ctx: McpContext): void 
           ),
         })
         .superRefine((value, refinementContext) => {
+          if (value.agentic_tool_config.execution_policy === 'serial_deadline_v1') {
+            if (value.allow_concurrent_runs === true) {
+              refinementContext.addIssue({
+                code: 'custom',
+                path: ['allow_concurrent_runs'],
+                message: 'serial_deadline_v1 requires allow_concurrent_runs=false',
+              });
+            }
+            if (!value.prompt.includes(SERIAL_DEADLINE_PROMPT_MARKER)) {
+              refinementContext.addIssue({
+                code: 'custom',
+                path: ['prompt'],
+                message: 'serial_deadline_v1 requires the compatible prompt marker',
+              });
+            }
+          }
           if (value.timezone_mode === 'local' && !value.timezone) {
             refinementContext.addIssue({
               code: 'custom',

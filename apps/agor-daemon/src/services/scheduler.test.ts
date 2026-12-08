@@ -18,12 +18,13 @@ import { resolveSessionDefaults } from '@agor/core/sessions';
 import type { Branch, Schedule, Session, Task, UserID } from '@agor/core/types';
 import {
   capabilityPolicyPresetCapabilities,
+  SERIAL_DEADLINE_PROMPT_MARKER,
   SessionStatus,
   TaskStatus,
   USER_DEFAULT_AGENTIC_CONFIGURATION,
   WORKSPACE_DEFAULT_AGENTIC_CONFIGURATION,
 } from '@agor/core/types';
-import { describe, expect, it, type MockInstance, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest';
 import { dbTest } from '../../../../packages/core/src/db/test-helpers';
 import { createDeploymentToolUnsupportedGate } from '../integrations/opencode/deployment-capabilities.js';
 import {
@@ -75,6 +76,406 @@ function makeSchedule(overrides: Partial<Schedule> = {}): Schedule {
 }
 
 const NOW = Date.parse('2026-05-24T15:00:00Z');
+
+describe('serial deadline schedule admission', () => {
+  const oldest = NOW - 2 * 60 * 60_000;
+  const admissionNow = NOW + 5 * 60_000;
+  const marker = SERIAL_DEADLINE_PROMPT_MARKER;
+  beforeEach(() => {
+    vi.spyOn(Date, 'now').mockReturnValue(admissionNow);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+  const fire = (scheduler: SchedulerService, schedule: Schedule, now = admissionNow) => {
+    vi.spyOn(Date, 'now').mockReturnValue(now);
+    return (
+      scheduler as unknown as {
+        processSchedule(schedule: Schedule, now: number): Promise<void>;
+      }
+    ).processSchedule(schedule, now);
+  };
+  const tick = (scheduler: SchedulerService) =>
+    (scheduler as unknown as { tick(): Promise<unknown> }).tick();
+  async function seed(db: SchedulerDb) {
+    const seeded = await seedRunnableSchedule(
+      db,
+      { email: `serial-${generateId()}@example.com`, name: 'Serial owner' },
+      { agentic_tool: 'claude-code', execution_policy: 'serial_deadline_v1' }
+    );
+    const schedule = await new ScheduleRepository(db).update(seeded.schedule.schedule_id, {
+      prompt: `${marker} Run {{schedule.scheduled_time}}`,
+      next_run_at: oldest,
+    });
+    return { ...seeded, schedule };
+  }
+
+  dbTest(
+    'retains past-grace oldest tick through busy and unverified settlement, then drains in order',
+    async ({ db }) => {
+      const { schedule, creator } = await seed(db);
+      const repo = new ScheduleRepository(db);
+      const sessions = new SessionRepository(db);
+      const tasks = new TaskRepository(db);
+      const predecessor = await sessions.create({
+        branch_id: schedule.branch_id,
+        schedule_id: schedule.schedule_id,
+        created_by: creator.user_id,
+        agentic_tool: 'claude-code',
+        status: SessionStatus.RUNNING,
+        scheduled_from_branch: true,
+      });
+      await sessions.markScheduledInitializationComplete(predecessor.session_id);
+      const { app, prompt } = createSchedulerApp(db);
+      await fire(new SchedulerService(db, app), schedule);
+      expect((await repo.findById(schedule.schedule_id))?.next_run_at).toBe(oldest);
+      expect(prompt).not.toHaveBeenCalled();
+      await sessions.update(predecessor.session_id, { status: SessionStatus.IDLE });
+      const task = await tasks.create({
+        session_id: predecessor.session_id,
+        created_by: creator.user_id,
+        status: TaskStatus.FAILED,
+        full_prompt: 'prior',
+        sdk_failure: {
+          reason: 'termination_unverified',
+          termination: 'unverified',
+          detected_at: new Date().toISOString(),
+          tool: 'claude-code',
+        },
+      });
+      const replacement = new SchedulerService(db, app);
+      await fire(replacement, (await repo.findById(schedule.schedule_id))!);
+      expect(prompt).not.toHaveBeenCalled();
+      expect((await repo.findById(schedule.schedule_id))?.next_run_at).toBe(oldest);
+      await tasks.update(task.task_id, {
+        sdk_failure: { ...task.sdk_failure!, termination: 'verified' },
+      });
+      await fire(replacement, (await repo.findById(schedule.schedule_id))!);
+      expect((await repo.findById(schedule.schedule_id))?.next_run_at).toBe(oldest + 60 * 60_000);
+      const first = (await sessions.findByScheduleId(schedule.schedule_id)).find(
+        (s) => s.scheduled_run_at === oldest
+      )!;
+      expect(first.custom_context?.scheduled_run?.execution_deadline).toEqual({
+        version: 1,
+        next_tick_at: NOW + 60 * 60_000,
+        stop_at: admissionNow + 8 * 60_000,
+        closeout_at: admissionNow + 7 * 60_000,
+      });
+      // This prompt fixture acknowledges dispatch without persisting an active Task.
+      await fire(new SchedulerService(db, app), (await repo.findById(schedule.schedule_id))!);
+      const runs = (await sessions.findByScheduleId(schedule.schedule_id))
+        .filter((s) => s.scheduled_run_at != null)
+        .map((s) => s.scheduled_run_at)
+        .sort();
+      expect(runs).toEqual([oldest, oldest + 60 * 60_000]);
+      expect((await repo.findById(schedule.schedule_id))?.next_run_at).toBe(NOW);
+      expect(prompt).toHaveBeenCalledTimes(2);
+      await fire(replacement, schedule);
+      expect(prompt).toHaveBeenCalledTimes(2);
+      expect((await repo.findById(schedule.schedule_id))?.next_run_at).toBe(NOW);
+    }
+  );
+
+  dbTest('manual identity and pinned metadata preserve the cron cursor', async ({ db }) => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(NOW);
+    try {
+      const { schedule, creator } = await seed(db);
+      const { app, prompt } = createSchedulerApp(db);
+      const scheduler = new SchedulerService(db, app);
+      const manual = await scheduler.executeScheduleNow({
+        scheduleId: schedule.schedule_id,
+        triggeredBy: creator.user_id,
+      });
+      expect(manual.scheduled_run_at).not.toBe(NOW);
+      expect(manual.custom_context?.scheduled_run).toMatchObject({
+        triggered_manually: true,
+        triggered_by: creator.user_id,
+        execution_deadline: { version: 1, next_tick_at: NOW + 60 * 60_000 },
+      });
+      expect((await new ScheduleRepository(db).findById(schedule.schedule_id))?.next_run_at).toBe(
+        oldest
+      );
+      await fire(scheduler, schedule, NOW);
+      expect(prompt).toHaveBeenCalledTimes(2);
+      expect((await new SessionRepository(db).findById(manual.session_id))?.custom_context).toEqual(
+        manual.custom_context
+      );
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  dbTest(
+    'holds insufficient reserve and admits the same slot in a later window',
+    async ({ db }) => {
+      const { schedule } = await seed(db);
+      const { app, prompt } = createSchedulerApp(db);
+      const scheduler = new SchedulerService(db, app);
+      const log = vi.spyOn(console, 'info').mockImplementation(() => {});
+      try {
+        await fire(scheduler, schedule, NOW + 59 * 60_000);
+        expect(prompt).not.toHaveBeenCalled();
+        expect((await new ScheduleRepository(db).findById(schedule.schedule_id))?.next_run_at).toBe(
+          oldest
+        );
+        expect(log.mock.calls.flat().join(' ')).toContain('insufficient_window');
+        await fire(scheduler, schedule, NOW + 61 * 60_000);
+        expect(prompt).toHaveBeenCalledOnce();
+        expect((await new ScheduleRepository(db).findById(schedule.schedule_id))?.next_run_at).toBe(
+          oldest + 60 * 60_000
+        );
+      } finally {
+        log.mockRestore();
+      }
+    }
+  );
+
+  dbTest(
+    'startup failures retain cursor and immutable deadline across recovery',
+    async ({ db }) => {
+      vi.spyOn(Date, 'now').mockRestore();
+      const runtimeNow = Date.now();
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(runtimeNow);
+      try {
+        const { schedule } = await seed(db);
+        const { app, prompt } = createSchedulerApp(db);
+        prompt.mockRejectedValueOnce(new Error('executor unavailable'));
+        await expect(fire(new SchedulerService(db, app), schedule, runtimeNow)).rejects.toThrow();
+        const repo = new ScheduleRepository(db);
+        expect((await repo.findById(schedule.schedule_id))?.next_run_at).toBe(oldest);
+        const [admitted] = await new SessionRepository(db).findByScheduleId(schedule.schedule_id);
+        const pinned = admitted.custom_context?.scheduled_run?.execution_deadline;
+        const retryAt = Date.parse(admitted.scheduler_init_retry_at!);
+        clock.mockReturnValue(retryAt);
+        await fire(new SchedulerService(db, app), schedule, retryAt);
+        expect(
+          (await new SessionRepository(db).findById(admitted.session_id))?.custom_context
+            ?.scheduled_run?.execution_deadline
+        ).toEqual(pinned);
+        expect((await repo.findById(schedule.schedule_id))?.next_run_at).toBe(oldest + 60 * 60_000);
+      } finally {
+        clock.mockRestore();
+      }
+    }
+  );
+
+  dbTest('retires an expired queued startup and re-admits the same cron tick', async ({ db }) => {
+    const { schedule, creator } = await seed(db);
+    const { app, prompt } = createSchedulerApp(db);
+    const tasks = new TaskRepository(db);
+    prompt.mockImplementationOnce(async (_data, params) => {
+      const session = (await new SessionRepository(db).findById(params.route.id))!;
+      return tasks.create({
+        task_id: session.custom_context!.scheduled_run!.initial_task_id,
+        session_id: session.session_id,
+        created_by: creator.user_id,
+        status: TaskStatus.QUEUED,
+        full_prompt: 'scheduled review',
+      });
+    });
+    const repo = new ScheduleRepository(db);
+    const sessions = new SessionRepository(db);
+    await fire(new SchedulerService(db, app), schedule);
+    const [pending] = await sessions.findByScheduleId(schedule.schedule_id);
+    const pinned = pending.custom_context!.scheduled_run!.execution_deadline!;
+    const expired = pinned.stop_at + 1;
+    expect((await repo.findById(schedule.schedule_id))?.next_run_at).toBe(oldest);
+    await fire(new SchedulerService(db, app), schedule, expired);
+    expect(prompt).toHaveBeenCalledOnce();
+    const retired = await sessions.findById(pending.session_id);
+    expect(retired?.archived).toBe(true);
+    expect(retired?.scheduled_run_at).toBeUndefined();
+    expect(retired?.custom_context?.scheduled_run?.execution_deadline).toEqual(pinned);
+    expect((await repo.findById(schedule.schedule_id))?.next_run_at).toBe(oldest);
+    expect((await tasks.findBySession(pending.session_id))[0].status).toBe(TaskStatus.STOPPED);
+    await expect(
+      tasks.createPending({
+        task_id: pending.custom_context!.scheduled_run!.initial_task_id,
+        session_id: pending.session_id,
+        status: TaskStatus.QUEUED,
+        created_by: creator.user_id,
+        full_prompt: 'scheduled review',
+      })
+    ).rejects.toThrow('Scheduled run has already retired');
+
+    await fire(new SchedulerService(db, app), schedule, expired);
+    expect(prompt).toHaveBeenCalledTimes(2);
+    const admitted = await sessions.findScheduleRun(schedule.schedule_id, oldest);
+    expect(admitted?.session_id).not.toBe(pending.session_id);
+    expect(admitted?.custom_context?.scheduled_run?.execution_deadline?.stop_at).toBeGreaterThan(
+      expired
+    );
+    expect((await repo.findById(schedule.schedule_id))?.next_run_at).toBe(oldest + 60 * 60_000);
+  });
+
+  for (const invalid of ['marker', 'concurrency'] as const) {
+    dbTest(`holds unsupported ${invalid} without consuming due work`, async ({ db }) => {
+      const { schedule } = await seed(db);
+      const invalidSchedule = await new ScheduleRepository(db).update(
+        schedule.schedule_id,
+        invalid === 'marker' ? { prompt: 'old worker' } : { allow_concurrent_runs: true }
+      );
+      const { app, prompt } = createSchedulerApp(db);
+      await fire(new SchedulerService(db, app), invalidSchedule);
+      expect(prompt).not.toHaveBeenCalled();
+      expect((await new ScheduleRepository(db).findById(schedule.schedule_id))?.next_run_at).toBe(
+        oldest
+      );
+    });
+  }
+
+  dbTest('a stale legacy snapshot cannot bypass a newly enabled serial cursor', async ({ db }) => {
+    const { schedule } = await seed(db);
+    const { app, prompt } = createSchedulerApp(db);
+    await fire(
+      new SchedulerService(db, app),
+      {
+        ...schedule,
+        agentic_tool_config: { agentic_tool: 'claude-code' },
+      },
+      NOW + 30_000
+    );
+    await fire(
+      new SchedulerService(db, app),
+      {
+        ...schedule,
+        agentic_tool_config: { agentic_tool: 'claude-code' },
+      },
+      admissionNow
+    );
+    expect(prompt).not.toHaveBeenCalled();
+    expect((await new ScheduleRepository(db).findById(schedule.schedule_id))?.next_run_at).toBe(
+      oldest
+    );
+  });
+
+  dbTest('rechecks cadence under admission lock', async ({ db }) => {
+    const { schedule } = await seed(db);
+    const { app, prompt } = createSchedulerApp(db);
+    const lock = vi.spyOn(ScheduleRepository.prototype, 'lockForRunAdmission');
+    lock.mockImplementationOnce(async function (this: ScheduleRepository, id) {
+      await this.update(id, { cron_expression: '*/30 * * * *' });
+    });
+    try {
+      await fire(new SchedulerService(db, app), schedule);
+      expect(prompt).not.toHaveBeenCalled();
+      expect((await new ScheduleRepository(db).findById(schedule.schedule_id))?.next_run_at).toBe(
+        oldest
+      );
+    } finally {
+      lock.mockRestore();
+    }
+  });
+
+  dbTest('reserves closeout and caps catch-up below half a short cadence', async ({ db }) => {
+    const { schedule } = await seed(db);
+    const current = await new ScheduleRepository(db).update(schedule.schedule_id, {
+      cron_expression: '*/5 * * * *',
+    });
+    const { app } = createSchedulerApp(db);
+    const now = NOW + 30_000;
+    await fire(new SchedulerService(db, app), current, now);
+    const [session] = await new SessionRepository(db).findByScheduleId(schedule.schedule_id);
+    expect(session.custom_context?.scheduled_run?.execution_deadline).toEqual({
+      version: 1,
+      next_tick_at: NOW + 5 * 60_000,
+      stop_at: now + 150_000 - 1,
+      closeout_at: now + 90_000 - 1,
+    });
+  });
+
+  dbTest('rejects a retained foreign tenant scope before serial admission', async ({ db }) => {
+    const { schedule } = await seed(db);
+    const { app, prompt } = createSchedulerApp(db);
+    const guardedDb = createTenantScopedDatabaseProxy(db, { requireScope: true });
+    await runWithTenantDatabaseScope(guardedDb, 'tenant-a', async (tenantADb) => {
+      await expect(
+        runWithTenantContext('tenant-b', () => fire(new SchedulerService(tenantADb, app), schedule))
+      ).rejects.toThrow(/tenant.*scope|scope.*tenant/i);
+    });
+    expect(prompt).not.toHaveBeenCalled();
+    expect((await new ScheduleRepository(db).findById(schedule.schedule_id))?.next_run_at).toBe(
+      oldest
+    );
+  });
+
+  dbTest(
+    'missing initialization acknowledgement keeps ownership after a permanent failure',
+    async ({ db }) => {
+      const { schedule, creator } = await seed(db);
+      const sessions = new SessionRepository(db);
+      const prior = await sessions.create({
+        branch_id: schedule.branch_id,
+        schedule_id: schedule.schedule_id,
+        created_by: creator.user_id,
+        agentic_tool: 'claude-code',
+        scheduled_from_branch: true,
+        scheduled_run_at: oldest - 60 * 60_000,
+      });
+      await sessions.markScheduledInitializationPermanentFailure({
+        sessionId: prior.session_id,
+        code: 'mcp_server_not_usable',
+        stage: 'mcp_attachment',
+      });
+      const { app, prompt } = createSchedulerApp(db);
+      await fire(new SchedulerService(db, app), schedule);
+      expect(prompt).not.toHaveBeenCalled();
+      expect((await new ScheduleRepository(db).findById(schedule.schedule_id))?.next_run_at).toBe(
+        oldest
+      );
+    }
+  );
+
+  dbTest('terminal task with pending termination still owns the serial slot', async ({ db }) => {
+    const { schedule, creator } = await seed(db);
+    const sessions = new SessionRepository(db);
+    const prior = await sessions.create({
+      branch_id: schedule.branch_id,
+      schedule_id: schedule.schedule_id,
+      created_by: creator.user_id,
+      agentic_tool: 'claude-code',
+      scheduled_from_branch: true,
+    });
+    await sessions.markScheduledInitializationComplete(prior.session_id);
+    await new TaskRepository(db).create({
+      session_id: prior.session_id,
+      created_by: creator.user_id,
+      full_prompt: 'prior',
+      status: TaskStatus.FAILED,
+      termination_request: { cause: 'user_stop', requested_at: new Date().toISOString() },
+    });
+    const { app, prompt } = createSchedulerApp(db);
+    await fire(new SchedulerService(db, app), schedule);
+    expect(prompt).not.toHaveBeenCalled();
+    expect((await new ScheduleRepository(db).findById(schedule.schedule_id))?.next_run_at).toBe(
+      oldest
+    );
+  });
+
+  dbTest('bounded scans rotate past held schedules', async ({ db }) => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(admissionNow);
+    try {
+      const first = await seed(db);
+      const second = await seed(db);
+      await new ScheduleRepository(db).update(first.schedule.schedule_id, {
+        prompt: 'missing marker',
+      });
+      const { app, prompt } = createSchedulerApp(db);
+      const scheduler = new SchedulerService(db, app, { tenantId: 'default', scanBatchSize: 1 });
+      await tick(scheduler);
+      await tick(scheduler);
+      expect(prompt).toHaveBeenCalledOnce();
+      expect(
+        (await new ScheduleRepository(db).findById(first.schedule.schedule_id))?.next_run_at
+      ).toBe(oldest);
+      expect(
+        (await new ScheduleRepository(db).findById(second.schedule.schedule_id))?.next_run_at
+      ).toBe(oldest + 60 * 60_000);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+});
 
 type SchedulerDb = ConstructorParameters<typeof SchedulerService>[0];
 type CreateUserData = Parameters<UsersRepository['create']>[0];

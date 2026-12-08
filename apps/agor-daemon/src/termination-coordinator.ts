@@ -619,6 +619,9 @@ export async function forceFailUnverifiedTask(input: {
   if (input.confirmation !== 'STOP') {
     throw new BadRequest('Type STOP to confirm force-fail.');
   }
+  if (current.metadata?.scheduled_run_deadline?.version === 1) {
+    throw new Conflict('This scheduled Task requires verified termination.');
+  }
   if (
     current.status !== TaskStatus.STOPPING ||
     !current.termination_request ||

@@ -294,6 +294,51 @@ describe('TaskRepository.create', () => {
 // ============================================================================
 
 describe('TaskRepository runtime reconciliation', () => {
+  dbTest('discovers overdue scheduled tasks from durable metadata', async ({ db }) => {
+    const tasks = new TaskRepository(db);
+    const sessionId = await createSessionWithDeps(db);
+    const now = new Date('2026-08-06T12:00:00.000Z');
+    const create = (status: TaskStatus, stopAt?: number) =>
+      tasks.create(
+        createTaskData({
+          session_id: sessionId,
+          status,
+          ...(stopAt !== undefined
+            ? {
+                metadata: {
+                  scheduled_run_deadline: {
+                    schedule_id: 'schedule-a',
+                    version: 1,
+                    closeout_at: stopAt - 60_000,
+                    stop_at: stopAt,
+                    next_tick_at: stopAt + 60_000,
+                  },
+                },
+              }
+            : {}),
+        })
+      );
+    const expected = [
+      await create(TaskStatus.RUNNING, now.getTime() - 1),
+      await create(TaskStatus.AWAITING_PERMISSION, now.getTime()),
+    ]
+      .map((task) => task.task_id)
+      .sort();
+    await create(TaskStatus.DISPATCHING, now.getTime() + 1);
+    await create(TaskStatus.RUNNING);
+    await create(TaskStatus.STOPPING, now.getTime() - 1);
+    await create(TaskStatus.STOPPED, now.getTime() - 1);
+    const restarted = new TaskRepository(db);
+    const first = await restarted.findExpiredScheduledRunRefs({ now, limit: 1 });
+    expect(first.map((ref) => ref.task_id)).toEqual(expected.slice(0, 1));
+    const second = await restarted.findExpiredScheduledRunRefs({
+      now,
+      limit: 1,
+      after: first[0]!.cursor,
+    });
+    expect(second.map((ref) => ref.task_id)).toEqual(expected.slice(1));
+  });
+
   dbTest(
     'discovers expired runtime facts in bounded order without treating fresh work as stale',
     async ({ db }) => {

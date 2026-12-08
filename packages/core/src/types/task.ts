@@ -4,7 +4,7 @@ import type { GatewayInboundEventID } from './gateway';
 import type { BranchID, MessageID, SessionID, TaskID, UserID } from './id';
 import type { PersistedMessageSource } from './message';
 import type { ReportPath, ReportTemplate } from './report';
-import type { PermissionMode } from './session';
+import type { PermissionMode, ScheduledRunDeadline } from './session';
 
 export const TaskStatus = {
   QUEUED: 'queued', // Task created but not yet running (waiting for executor to drain queue)
@@ -215,6 +215,8 @@ export interface ExecutorTerminationCompleteInput {
  *   tasks — the child session/task whose completion produced this prompt.
  */
 export interface TaskMetadata {
+  /** Server-stamped on the exact initial Task of an opted-in schedule run. */
+  scheduled_run_deadline?: ScheduledRunDeadline & { schedule_id: string };
   is_agor_callback?: boolean;
   source?: PersistedMessageSource;
   queued_by_user_id?: string;

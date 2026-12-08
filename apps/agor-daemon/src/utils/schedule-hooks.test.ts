@@ -16,6 +16,7 @@
  */
 
 import type { HookContext, Schedule, ScheduleID } from '@agor/core/types';
+import { SERIAL_DEADLINE_PROMPT_MARKER } from '@agor/core/types';
 import { describe, expect, it, vi } from 'vitest';
 import {
   ensureCurrentScheduleLoaded,
@@ -436,6 +437,78 @@ describe('recomputeNextRunAt', () => {
       data: { cron_expression: '*/5 * * * *' },
     });
     await expect(recomputeNextRunAt()(ctx)).resolves.not.toThrow();
+    expect((ctx.data as Partial<Schedule>).next_run_at).toBeUndefined();
+  });
+});
+
+describe('serial deadline validation and cursor preservation', () => {
+  const serial = () =>
+    makeSchedule({
+      prompt: `${SERIAL_DEADLINE_PROMPT_MARKER} Run`,
+      agentic_tool_config: { agentic_tool: 'codex', execution_policy: 'serial_deadline_v1' },
+    });
+
+  it('requires a compatible prompt on opt-in', async () => {
+    const current = serial();
+    const ctx = makeContext({ method: 'create', data: { ...current, prompt: 'Old prompt' } });
+    await expect(validateScheduleConfig()(ctx)).rejects.toThrow(/marker/i);
+  });
+
+  it.each(['serial_deadline_v2', null, true])(
+    'rejects unsupported policy %j at the server boundary',
+    async (execution_policy) => {
+      const current = serial();
+      const ctx = makeContext({
+        method: 'patch',
+        cachedSchedule: current,
+        data: {
+          agentic_tool_config: { agentic_tool: 'codex', execution_policy },
+        } as unknown as Partial<Schedule>,
+      });
+      await expect(validateScheduleConfig()(ctx)).rejects.toThrow(/execution_policy/i);
+    }
+  );
+
+  it('rejects overlap on a merged serial patch', async () => {
+    const ctx = makeContext({
+      method: 'patch',
+      data: { allow_concurrent_runs: true },
+      cachedSchedule: serial(),
+    });
+    await expect(validateScheduleConfig()(ctx)).rejects.toThrow(/allow_concurrent_runs/i);
+  });
+
+  it('rejects removing the marker on a merged serial patch', async () => {
+    const ctx = makeContext({
+      method: 'patch',
+      data: { prompt: 'Old prompt' },
+      cachedSchedule: serial(),
+    });
+    await expect(validateScheduleConfig()(ctx)).rejects.toThrow(/marker/i);
+  });
+
+  it('accepts opt-in with the default serial setting on create', async () => {
+    const { allow_concurrent_runs: _ignored, ...data } = serial();
+    await expect(
+      validateScheduleConfig()(makeContext({ method: 'create', data }))
+    ).resolves.toBeDefined();
+  });
+
+  it.each([
+    { cron_expression: '0 * * * *' },
+    { timezone_mode: 'local', timezone: 'America/Los_Angeles' },
+    { agentic_tool_config: { agentic_tool: 'codex', execution_policy: 'serial_deadline_v1' } },
+    { enabled: true },
+  ] as const)('preserves the serial due cursor on unchanged config or enable %j', async (data) => {
+    const current = serial();
+    current.enabled = false;
+    const ctx = makeContext({
+      method: 'patch',
+      data,
+      cachedSchedule: current,
+      user: { user_id: 'manual-actor' },
+    });
+    await recomputeNextRunAt()(ctx);
     expect((ctx.data as Partial<Schedule>).next_run_at).toBeUndefined();
   });
 });

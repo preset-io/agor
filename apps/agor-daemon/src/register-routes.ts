@@ -2220,8 +2220,12 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
         // with the dead socket and the pool reconnects, so the launch is
         // repeated in place, never after the executor spawn was reached.
         await retryOnTransientDbError(
-          () =>
-            sessionsService.executeTask(
+          () => {
+            const deadline = updatedTask.metadata?.scheduled_run_deadline;
+            if (deadline?.version === 1 && Date.now() >= deadline.stop_at) {
+              throw new Error('Scheduled task reached its deadline before executor launch.');
+            }
+            return sessionsService.executeTask(
               sessionId,
               {
                 taskId,
@@ -2232,7 +2236,8 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
                 promptOrigin: resolvePromptOrigin(updatedTask, session),
               },
               params
-            ),
+            );
+          },
           { shouldRetry: (error) => !wasExecutorSpawnAttempted(error) }
         );
 
@@ -2639,6 +2644,24 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
                 }
                 const admissionSession = (await sessionsService.get(id, params)) as Session;
                 await assertCurrentPromptAuthority(operationDb, admissionSession);
+                const scheduledRun = admissionSession.custom_context?.scheduled_run;
+                const deadline = scheduledRun?.execution_deadline;
+                const scheduleId =
+                  admissionSession.schedule_id ??
+                  scheduledRun?.schedule_config_snapshot?.schedule_id;
+                if (
+                  !params.provider &&
+                  admissionSession.scheduled_from_branch &&
+                  scheduleId &&
+                  data.idempotencyTaskId &&
+                  data.idempotencyTaskId === scheduledRun?.initial_task_id &&
+                  deadline?.version === 1
+                ) {
+                  if (!prior && Date.now() >= deadline.closeout_at) {
+                    throw new Conflict('Scheduled task initialization ran out of time.');
+                  }
+                  taskMetadata.scheduled_run_deadline = { ...deadline, schedule_id: scheduleId };
+                }
                 // An already-admitted initial Task is re-checked at its launch fence instead.
                 if (
                   !prior &&
