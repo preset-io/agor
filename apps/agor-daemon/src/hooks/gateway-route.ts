@@ -81,6 +81,8 @@ function extractLatestToolUseFromMessage(message: Message): GatewayToolUse | nul
  */
 export const gatewayRouteHook = async (context: HookContext) => {
   const message = context.result as Message;
+  // Launch diagnostics are transcript-only; terminal delivery owns the safe provider notice.
+  if (message.metadata?.is_task_start_failure) return context;
   const gatewayService = context.app.service('gateway') as unknown as GatewayService;
 
   // Determine if message should be routed to gateway

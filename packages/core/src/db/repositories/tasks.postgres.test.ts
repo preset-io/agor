@@ -6,10 +6,13 @@ import { TaskStatus } from '../../types/task';
 import { createDatabase, type Database } from '../client';
 import { isPostgresDatabase } from '../database-wrapper';
 import { initializeDatabase } from '../migrate';
+import { createTenantScopedDatabaseProxy, runWithTenantDatabaseScope } from '../tenant-scope';
 import { BranchRepository } from './branches';
+import { GatewayChannelRepository } from './gateway-channels';
 import { RepoRepository } from './repos';
 import { SessionRepository } from './sessions';
 import { TaskRepository } from './tasks';
+import { ThreadSessionMapRepository } from './thread-session-map';
 import { UsersRepository } from './users';
 
 const postgresUrl = process.env.AGOR_TEST_POSTGRES_URL;
@@ -37,6 +40,127 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)('TaskRepository PostgreSQL'
       (dbB as Database & { $client: { end: () => Promise<void> } }).$client.end(),
     ]);
   });
+
+  it.each(['gateway', 'ui'])(
+    'isolates %s startup notice discovery and acknowledgement across tenants',
+    async (source) => {
+      const tenantA = `start-notice-a-${generateId()}`;
+      const tenantB = `start-notice-b-${generateId()}`;
+      const guarded = createTenantScopedDatabaseProxy(db, { requireScope: true });
+      const taskId = await runWithTenantDatabaseScope(guarded, tenantA, async (scoped) => {
+        const owner = await new UsersRepository(scoped).create({
+          email: `${generateId()}@example.invalid`,
+          role: 'member',
+        });
+        const repo = await new RepoRepository(scoped).create({
+          slug: generateId(),
+          name: 'Notice fixture',
+          repo_type: 'local',
+          local_path: '/disposable/notice',
+          default_branch: 'main',
+        });
+        const branch = await new BranchRepository(scoped).create({
+          branch_id: generateId(),
+          repo_id: repo.repo_id,
+          name: 'notice-fixture',
+          ref: 'main',
+          branch_unique_id: 1889,
+          path: '/disposable/notice/branch',
+          created_by: owner.user_id,
+        });
+        const session = await new SessionRepository(scoped).create({
+          session_id: generateId(),
+          branch_id: branch.branch_id,
+          agentic_tool: 'codex',
+          created_by: owner.user_id,
+        });
+        if (source === 'ui') {
+          const channel = await new GatewayChannelRepository(scoped).create({
+            name: 'Notice destination',
+            channel_type: 'slack',
+            enabled: false,
+            target_branch_id: branch.branch_id,
+            created_by: owner.user_id,
+            config: {},
+          });
+          await new ThreadSessionMapRepository(scoped).create({
+            channel_id: channel.id,
+            session_id: session.session_id,
+            branch_id: branch.branch_id,
+            thread_id: 'C000-1.1',
+          });
+        }
+        const now = new Date().toISOString();
+        const task = await new TaskRepository(scoped).create({
+          task_id: generateId(),
+          session_id: session.session_id,
+          created_by: owner.user_id,
+          full_prompt: 'Notice fixture',
+          status: TaskStatus.FAILED,
+          message_range: { start_index: 0, end_index: 0, start_timestamp: now },
+          git_state: { ref_at_start: 'main', sha_at_start: 'unknown' },
+          metadata: {
+            gateway_task_source:
+              source === 'ui'
+                ? undefined
+                : {
+                    gateway_channel_id: generateId(),
+                    channel_type: 'slack',
+                    thread_id: 'thread',
+                    provider_user_id: 'provider-user',
+                  },
+            startup_recovery: {
+              status: 'pending',
+              expires_at: new Date(Date.now() - 1000).toISOString(),
+              launch_options: { permissionMode: 'default', stream: true },
+            },
+          },
+        });
+        return task.task_id;
+      });
+      const discover = (tenant: string) =>
+        runWithTenantDatabaseScope(guarded, tenant, (scoped) =>
+          new TaskRepository(scoped).findTaskStartNoticePage()
+        );
+      expect((await discover(tenantA)).tasks.map((t) => t.task_id)).toEqual([taskId]);
+      expect((await discover(tenantB)).tasks).toEqual([]);
+      await expect(
+        runWithTenantDatabaseScope(guarded, tenantB, (scoped) =>
+          new TaskRepository(scoped).claimGatewayFailureNotice(taskId, 'foreign')
+        )
+      ).rejects.toThrow();
+      await expect(
+        runWithTenantDatabaseScope(guarded, tenantB, (scoped) =>
+          new TaskRepository(scoped).settleGatewayFailureNotice(taskId, 'foreign', true)
+        )
+      ).rejects.toThrow();
+      const peers = [guarded, createTenantScopedDatabaseProxy(dbB, { requireScope: true })];
+      const claims = await Promise.all(
+        peers.map((peer, index) =>
+          runWithTenantDatabaseScope(peer, tenantA, (scoped) =>
+            new TaskRepository(scoped).claimGatewayFailureNotice(taskId, `owner-${index}`)
+          )
+        )
+      );
+      expect(claims.filter(Boolean)).toHaveLength(1);
+      const ownerToken = `owner-${claims.indexOf(true)}`;
+      expect(
+        await runWithTenantDatabaseScope(guarded, tenantA, (scoped) =>
+          new TaskRepository(scoped).settleGatewayFailureNotice(taskId, ownerToken, false)
+        )
+      ).toBe(true);
+      await expect(
+        runWithTenantDatabaseScope(guarded, tenantB, (scoped) =>
+          new TaskRepository(scoped).recordGatewayFailureNotice(taskId)
+        )
+      ).rejects.toThrow();
+      expect((await discover(tenantA)).tasks.map((t) => t.task_id)).toEqual([taskId]);
+      await runWithTenantDatabaseScope(guarded, tenantA, (scoped) =>
+        new TaskRepository(scoped).recordGatewayFailureNotice(taskId)
+      );
+      expect((await discover(tenantA)).tasks).toEqual([]);
+    }
+  );
 
   it('preserves the claimed UTC instant across an idempotent reread in a non-UTC timezone', async () => {
     expect(new Date('2026-07-11T00:00:00').getTimezoneOffset()).toBe(180);

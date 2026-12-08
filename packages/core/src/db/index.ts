@@ -72,6 +72,7 @@ export * from './tenant-scope';
 export * from './tenant-unit-of-work';
 // Tenant write gate (generation-bound per-tenant write freeze)
 export * from './tenant-write-gate';
+export * from './transient-connection-error';
 export * from './user-execution-home';
 // User utilities
 export * from './user-utils';

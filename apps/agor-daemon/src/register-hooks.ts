@@ -37,6 +37,7 @@ import {
   CardRepository,
   getMCPEgressGatewayMode,
   requireCurrentTenantId,
+  retryOnTransientDbError,
   runWithTenantDatabaseScope,
   ScheduleRepository,
   SessionMCPServerRepository,
@@ -3520,9 +3521,11 @@ export function registerHooks(ctx: RegisterHooksContext): void {
               try {
                 const gatewayService = context.app.service('gateway') as unknown as GatewayService;
                 if (terminalTaskId) {
-                  await gatewayService.flushOutboundBuffer(session.session_id, {
-                    taskId: terminalTaskId,
-                  });
+                  await retryOnTransientDbError(() =>
+                    gatewayService.flushOutboundBuffer(session.session_id, {
+                      taskId: terminalTaskId,
+                    })
+                  );
                 }
                 await gatewayService.updateProgress({
                   session_id: session.session_id,
