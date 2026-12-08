@@ -15,6 +15,9 @@ import {
   assertValidRawConfig,
   ConfigAlreadyExistsError,
   createInitialConfig,
+  DEFAULT_REFRESH_TOKEN_TTL_SECONDS,
+  DEFAULT_SESSION_MAX_LIFETIME_SECONDS,
+  enforcesPublicHealthEgress,
   ensureBranchCloneDepthAllowed,
   ensureBranchStorageModeAllowed,
   expandHomePath,
@@ -31,6 +34,7 @@ import {
   getReposDir,
   getTenantDataRoot,
   initConfig,
+  isManagedBranchPath,
   loadConfig,
   loadConfigSync,
   PublicBaseUrlNotConfiguredError,
@@ -39,6 +43,8 @@ import {
   resolveBranchStorageConfig,
   resolveEffectiveConfig,
   resolveExecutionSecurityMode,
+  resolveRefreshTokenTtlSeconds,
+  resolveSessionMaxLifetimeSeconds,
   resolveTeammateFrameworkRepoUrl,
   rewriteConfigForTests,
   saveConfigForTests,
@@ -137,6 +143,136 @@ describe('resolveEffectiveConfig', () => {
       /AGOR_WEBSOCKET_COMPRESSION must be one of/
     );
   });
+
+  it('resolves daemon.refresh_token_ttl_seconds with env over YAML and no default injected', () => {
+    const ttl = (config: AgorConfig, env: NodeJS.ProcessEnv) =>
+      resolveRefreshTokenTtlSeconds(resolveEffectiveConfig(config, env));
+    expect(resolveEffectiveConfig({}, {}).daemon?.refresh_token_ttl_seconds).toBeUndefined();
+    expect(DEFAULT_REFRESH_TOKEN_TTL_SECONDS).toBe(2_592_000);
+    expect(ttl({}, {})).toBe(2_592_000);
+    expect(ttl({ daemon: { refresh_token_ttl_seconds: 604_800 } }, {})).toBe(604_800);
+    expect(ttl({}, { AGOR_REFRESH_TOKEN_TTL_SECONDS: '604800' })).toBe(604_800);
+    expect(
+      ttl(
+        { daemon: { refresh_token_ttl_seconds: 604_800 } },
+        { AGOR_REFRESH_TOKEN_TTL_SECONDS: '86400' }
+      )
+    ).toBe(86_400);
+    expect(
+      ttl(
+        { daemon: { refresh_token_ttl_seconds: 604_800 } },
+        { AGOR_REFRESH_TOKEN_TTL_SECONDS: '' }
+      )
+    ).toBe(604_800);
+  });
+
+  it.each([
+    '7d',
+    '0',
+    '3599',
+    '7776001',
+    '1.5',
+    '-3600',
+    '+3600',
+    ' 3600',
+    '1e4',
+    '0x1000',
+    '99999999999999999999',
+  ])('rejects AGOR_REFRESH_TOKEN_TTL_SECONDS=%j', (value) => {
+    expect(() => resolveEffectiveConfig({}, { AGOR_REFRESH_TOKEN_TTL_SECONDS: value })).toThrow(
+      'Config error: AGOR_REFRESH_TOKEN_TTL_SECONDS must be an integer between 3600 and 7776000'
+    );
+  });
+
+  it('fails closed when an unvalidated config reaches the refresh-token resolver', () => {
+    for (const value of ['7d', 0, 1.5, 7_776_001]) {
+      expect(() =>
+        resolveRefreshTokenTtlSeconds({
+          daemon: { refresh_token_ttl_seconds: value as unknown as number },
+        })
+      ).toThrow('Config error: daemon.refresh_token_ttl_seconds must be an integer');
+    }
+  });
+
+  it('accepts the refresh-token lifetime bounds', () => {
+    for (const value of [3_600, 7_776_000]) {
+      expect(() =>
+        assertValidRawConfig({ daemon: { refresh_token_ttl_seconds: value } })
+      ).not.toThrow();
+      expect(
+        resolveEffectiveConfig({}, { AGOR_REFRESH_TOKEN_TTL_SECONDS: String(value) }).daemon
+          ?.refresh_token_ttl_seconds
+      ).toBe(value);
+    }
+  });
+
+  it.each([
+    '7d',
+    '604800',
+    0,
+    -3600,
+    3_599,
+    7_776_001,
+    1.5,
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    true,
+    null,
+  ])('rejects daemon.refresh_token_ttl_seconds: %j', (value) => {
+    expect(() =>
+      assertValidRawConfig({
+        daemon: { refresh_token_ttl_seconds: value as unknown as number },
+      })
+    ).toThrow(
+      'Config error: daemon.refresh_token_ttl_seconds must be an integer between 3600 and 7776000'
+    );
+  });
+
+  it('resolves daemon.session_max_lifetime_seconds with env over YAML and a 30-day default', () => {
+    const lifetime = (config: AgorConfig, env: NodeJS.ProcessEnv) =>
+      resolveSessionMaxLifetimeSeconds(resolveEffectiveConfig(config, env));
+    expect(resolveEffectiveConfig({}, {}).daemon?.session_max_lifetime_seconds).toBeUndefined();
+    expect(DEFAULT_SESSION_MAX_LIFETIME_SECONDS).toBe(2_592_000);
+    expect(lifetime({}, {})).toBe(2_592_000);
+    expect(lifetime({ daemon: { session_max_lifetime_seconds: 604_800 } }, {})).toBe(604_800);
+    expect(lifetime({}, { AGOR_SESSION_MAX_LIFETIME_SECONDS: '86400' })).toBe(86_400);
+    expect(
+      lifetime(
+        { daemon: { session_max_lifetime_seconds: 604_800 } },
+        { AGOR_SESSION_MAX_LIFETIME_SECONDS: '43200' }
+      )
+    ).toBe(43_200);
+    // Unset, it never silently cuts a longer configured refresh lifetime.
+    expect(lifetime({ daemon: { refresh_token_ttl_seconds: 7_776_000 } }, {})).toBe(7_776_000);
+    expect(lifetime({ daemon: { refresh_token_ttl_seconds: 604_800 } }, {})).toBe(2_592_000);
+    for (const value of [3_600, 7_776_000]) {
+      expect(() =>
+        assertValidRawConfig({ daemon: { session_max_lifetime_seconds: value } })
+      ).not.toThrow();
+    }
+  });
+
+  it.each(['7d', '604800', 0, 3_599, 7_776_001, 1.5, Number.NaN, true, null])(
+    'rejects daemon.session_max_lifetime_seconds: %j',
+    (value) => {
+      const message =
+        'Config error: daemon.session_max_lifetime_seconds must be an integer between 3600 and 7776000';
+      const config = { daemon: { session_max_lifetime_seconds: value as unknown as number } };
+      expect(() => assertValidRawConfig(config)).toThrow(message);
+      expect(() => resolveSessionMaxLifetimeSeconds(config)).toThrow(message);
+    }
+  );
+
+  it.each(['7d', '0', '3599', '7776001', '1.5', '-3600', ' 3600'])(
+    'rejects AGOR_SESSION_MAX_LIFETIME_SECONDS=%j',
+    (value) => {
+      expect(() =>
+        resolveEffectiveConfig({}, { AGOR_SESSION_MAX_LIFETIME_SECONDS: value })
+      ).toThrow(
+        'Config error: AGOR_SESSION_MAX_LIFETIME_SECONDS must be an integer between 3600 and 7776000'
+      );
+    }
+  );
 
   it('keeps the fail-safe password profile out of environment-variable override space', () => {
     const resolved = resolveEffectiveConfig(
@@ -621,6 +757,22 @@ describe('loadConfig', () => {
     await fs.writeFile(configPath, 'execution:\n  branch_rbac: "true"\n', 'utf-8');
 
     await expect(loadConfig()).rejects.toThrow(/execution\.branch_rbac must be a boolean/);
+  });
+
+  it('loads an integer refresh-token lifetime and rejects a duration string from YAML', async () => {
+    const agorDir = path.join(tempDir, '.agor');
+    const configPath = path.join(agorDir, 'config.yaml');
+    await fs.mkdir(agorDir, { recursive: true });
+    await fs.writeFile(configPath, 'daemon:\n  refresh_token_ttl_seconds: 604800\n', 'utf-8');
+    await expect(loadConfig()).resolves.toMatchObject({
+      daemon: { refresh_token_ttl_seconds: 604_800 },
+    });
+
+    await fs.writeFile(configPath, 'daemon:\n  refresh_token_ttl_seconds: 7d\n', 'utf-8');
+    __resetConfigCacheForTests();
+    await expect(loadConfig()).rejects.toThrow(
+      'Config error: daemon.refresh_token_ttl_seconds must be an integer between 3600 and 7776000'
+    );
   });
 
   it('accepts branch_storage.borrow_base_objects and rejects a non-boolean value', async () => {
@@ -1682,6 +1834,70 @@ describe('unixUserModeRequiresExecutionHomeKey', () => {
   });
 });
 
+describe('enforcesPublicHealthEgress', () => {
+  // Pass an explicit empty env so an ambient AGOR_DEPLOYMENT_MODE cannot flip
+  // the trusted-local cases.
+  const noEnv: NodeJS.ProcessEnv = {};
+
+  it('allows private health egress only on a trusted-local single-tenant non-HA install', () => {
+    expect(enforcesPublicHealthEgress({} as AgorConfig, noEnv)).toBe(false);
+    expect(
+      enforcesPublicHealthEgress({ execution: { unix_user_mode: 'simple' } } as AgorConfig, noEnv)
+    ).toBe(false);
+  });
+
+  it('enforces public-only health egress on isolated execution modes', () => {
+    expect(
+      enforcesPublicHealthEgress({ execution: { unix_user_mode: 'sandbox' } } as AgorConfig, noEnv)
+    ).toBe(true);
+    expect(
+      enforcesPublicHealthEgress(
+        { execution: { unix_user_mode: 'delegated' } } as AgorConfig,
+        noEnv
+      )
+    ).toBe(true);
+  });
+
+  it('enforces public-only health egress on a multi-tenant deployment even in simple mode', () => {
+    expect(
+      enforcesPublicHealthEgress(
+        {
+          execution: { unix_user_mode: 'simple' },
+          multi_tenancy: { mode: 'required_from_auth' },
+        } as AgorConfig,
+        noEnv
+      )
+    ).toBe(true);
+  });
+
+  it('enforces public-only health egress on an HA deployment even with simple + static tenancy', () => {
+    // HA is shared infrastructure, so the authenticated /branches/:id/health
+    // probe must be public-only like the automatic distributed monitor.
+    expect(
+      enforcesPublicHealthEgress(
+        { execution: { unix_user_mode: 'simple' }, deployment: { mode: 'ha' } } as AgorConfig,
+        noEnv
+      )
+    ).toBe(true);
+    // Also via the AGOR_DEPLOYMENT_MODE env override, matching resolveDeploymentConfig.
+    expect(
+      enforcesPublicHealthEgress({ execution: { unix_user_mode: 'simple' } } as AgorConfig, {
+        AGOR_DEPLOYMENT_MODE: 'ha',
+      })
+    ).toBe(true);
+    // A standalone deployment in trusted-local mode stays permissive.
+    expect(
+      enforcesPublicHealthEgress(
+        {
+          execution: { unix_user_mode: 'simple' },
+          deployment: { mode: 'standalone' },
+        } as AgorConfig,
+        noEnv
+      )
+    ).toBe(false);
+  });
+});
+
 /**
  * The handle every static/local `getBaseUrl` assertion below passes.
  *
@@ -1723,7 +1939,7 @@ describe('base URL resolution', () => {
   it('returns AGOR_BASE_URL env when set', async () => {
     process.env.AGOR_BASE_URL = 'https://agor.example.com';
     await expect(getBaseUrl(UNTOUCHED_DB)).resolves.toBe('https://agor.example.com');
-    await expect(getDaemonBaseUrl()).resolves.toBe('https://agor.example.com');
+    await expect(getDaemonBaseUrl(UNTOUCHED_DB)).resolves.toBe('https://agor.example.com');
     await expect(requirePublicBaseUrl()).resolves.toBe('https://agor.example.com');
   });
 
@@ -1737,7 +1953,7 @@ describe('base URL resolution', () => {
     );
 
     await expect(getBaseUrl(UNTOUCHED_DB)).resolves.toBe('https://agor.sandbox.example.com');
-    await expect(getDaemonBaseUrl()).resolves.toBe('https://agor.sandbox.example.com');
+    await expect(getDaemonBaseUrl(UNTOUCHED_DB)).resolves.toBe('https://agor.sandbox.example.com');
     await expect(requirePublicBaseUrl()).resolves.toBe('https://agor.sandbox.example.com');
   });
 
@@ -1772,7 +1988,9 @@ describe('base URL resolution', () => {
     );
 
     await expect(getBaseUrl(UNTOUCHED_DB)).resolves.toBe('https://agor-ui.sandbox.example.com');
-    await expect(getDaemonBaseUrl()).resolves.toBe('https://agor-ui.sandbox.example.com');
+    await expect(getDaemonBaseUrl(UNTOUCHED_DB)).resolves.toBe(
+      'https://agor-ui.sandbox.example.com'
+    );
     await expect(requirePublicBaseUrl()).resolves.toBe('https://agor-ui.sandbox.example.com');
   });
 
@@ -1789,13 +2007,13 @@ describe('base URL resolution', () => {
     );
 
     await expect(getBaseUrl(UNTOUCHED_DB)).resolves.toBe('http://localhost:5173');
-    await expect(getDaemonBaseUrl()).resolves.toBe('http://[::1]:3030');
+    await expect(getDaemonBaseUrl(UNTOUCHED_DB)).resolves.toBe('http://[::1]:3030');
     await expect(requirePublicBaseUrl()).resolves.toBe('http://[::1]:3030');
   });
 
   it('throws PublicBaseUrlNotConfiguredError when neither env nor config is set', async () => {
     await expect(getBaseUrl(UNTOUCHED_DB)).resolves.toBe('http://localhost:3030');
-    await expect(getDaemonBaseUrl()).resolves.toBe('http://localhost:3030');
+    await expect(getDaemonBaseUrl(UNTOUCHED_DB)).resolves.toBe('http://localhost:3030');
     await expect(requirePublicBaseUrl()).rejects.toBeInstanceOf(PublicBaseUrlNotConfiguredError);
   });
 
@@ -2471,6 +2689,54 @@ describe('getBranchPath', () => {
 
     const branchPath = getBranchPath('org/repo', 'feature-branch');
     expect(branchPath).toBe('/env/data/worktrees/org/repo/feature-branch');
+  });
+
+  it.each([
+    ['org/repo', '../escape'],
+    ['org/repo', '/abs'],
+    ['org/repo', 'a//b'],
+    ['org/repo', 'a/./b'],
+    ['org/repo', 'a\\b'],
+    ['org/repo', 'a\0b'],
+    ['org/repo', ''],
+    ['../org', 'feature'],
+    ['/org/repo', 'feature'],
+  ])('rejects unsafe workspace segments %j / %j', (slug, name) => {
+    expect(() => getBranchPath(slug, name)).toThrow(/not a valid workspace path segment/);
+  });
+
+  it('allows slash-separated branch names', () => {
+    expect(getBranchPath('org/repo', 'feature/x')).toBe(
+      path.join(tempDir, '.agor', 'worktrees', 'org/repo', 'feature/x')
+    );
+  });
+});
+
+describe('managed branch path containment', () => {
+  const root = '/data/tenants/acme/worktrees';
+
+  it.each([
+    '/data/tenants/acme/worktrees/org/repo/feature',
+    '/data/tenants/acme/worktrees/org/repo/feature/x',
+  ])('accepts %s', (branchPath) => {
+    expect(isManagedBranchPath(branchPath, root)).toBe(true);
+  });
+
+  it.each([
+    ['another tenant', '/data/tenants/globex/worktrees/victim-private'],
+    ['the filesystem root', '/'],
+    ['the branches root', root],
+    ['an org directory', `${root}/org`],
+    ['a repository directory', `${root}/org/repo`],
+    ['a relative path', 'org/repo/feature'],
+    ['a traversal', `${root}/org/../../../globex/worktrees/x/y`],
+    ['a non-normalized path', `${root}/org//repo/feature`],
+    ['a trailing separator', `${root}/org/repo/feature/`],
+    ['a NUL byte', `${root}/org/repo/feat\0ure`],
+    ['a sibling prefix', '/data/tenants/acme/worktrees-evil/org/repo'],
+    ['a non-string', 42],
+  ])('rejects %s', (_label, branchPath) => {
+    expect(isManagedBranchPath(branchPath, root)).toBe(false);
   });
 });
 

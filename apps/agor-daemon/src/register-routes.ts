@@ -31,7 +31,9 @@ import {
   resolveIdentityAuthority,
   resolveMultiTenancyConfig,
   resolvePasswordPolicyRequirements,
+  resolveRefreshTokenTtlSeconds,
   resolveSdkWatchdogConfig,
+  resolveSessionMaxLifetimeSeconds,
   resolveTeammateFrameworkRepoUrl,
   resolveTenantContext,
 } from '@agor/core/config';
@@ -44,6 +46,7 @@ import {
   generateId,
   getCurrentTenantId,
   getMCPEgressGatewayMode,
+  isScheduledInitialTaskRevoked,
   MCPCatalogCandidateRepository,
   MCPServerRepository,
   MessagesRepository,
@@ -141,6 +144,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import jwt from 'jsonwebtoken';
 import { z } from 'zod';
+import { createApiKeyMembershipCheck } from './auth/api-key-membership-check.js';
 import {
   gatewaySlackUploadExecutorCommandId,
   uploadMaterializeExecutorCommandId,
@@ -152,7 +156,14 @@ import {
   matchesTaskExecutorRuntimeScope,
 } from './auth/executor-runtime-scope.js';
 import { createIssueBrowserTokensHook } from './auth/issue-browser-tokens-hook.js';
-import { createLaunchAuthService, resolvePublicLaunchAuthSettings } from './auth/launch-auth.js';
+import {
+  createLaunchAuthService,
+  createLaunchProjectionSerializer,
+  createLaunchSessionRevalidator,
+  launchSessionsAreRevalidated,
+  resolveLaunchConnectionBounds,
+  resolvePublicLaunchAuthSettings,
+} from './auth/launch-auth.js';
 import { createRefreshTokenService } from './auth/refresh-token-service.js';
 import {
   issueRuntimeToken,
@@ -207,6 +218,7 @@ import {
   deliverPermissionDecision,
   type PermissionDecisionSubmission,
 } from './permissions/deliver-permission-decision.js';
+import { userScopedAuthorizationInvalidation } from './realtime/routing.js';
 import { registerTeamsGatewayIngressRoute } from './routes/teams-gateway-ingress.js';
 import { publicBoardCommentRepositionInput } from './services/board-comments.js';
 import type { GatewayService } from './services/gateway.js';
@@ -251,6 +263,7 @@ import { buildAuthRateLimitKey } from './utils/auth-rate-limit-key.js';
 import {
   ensureMinimumRole,
   registerAuthenticatedRoute as registerAuthenticatedRouteUnscoped,
+  rejectNonScalarExternalId,
   requireMinimumRole,
 } from './utils/authorization.js';
 import { authorizeBranchArchiveDelete } from './utils/branch-archive-delete-authorization.js';
@@ -1142,13 +1155,19 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
   const tenantTokenClaim = multiTenancy.auth_claim ?? 'tenant_id';
 
   // Access token TTL — short by design. The /authentication/refresh route
-  // (and the after-hook below) issues a 30-day refresh token so users stay
-  // logged in across browser restarts; the access token itself stays
+  // (and the after-hook and /auth/launch below) issues a refresh token so users
+  // stay logged in across browser restarts; the access token itself stays
   // short-lived so that a leaked one expires quickly. Both the auth-service
   // config AND the refresh endpoint MUST use this constant — if they drift,
   // the refresh path silently downgrades the security of the auth path.
   const ACCESS_TOKEN_TTL = '15m';
-  const REFRESH_TOKEN_TTL = '30d';
+  // Refresh token TTL in seconds (jsonwebtoken reads a numeric expiresIn as
+  // seconds). Comes from `daemon.refresh_token_ttl_seconds` or
+  // AGOR_REFRESH_TOKEN_TTL_SECONDS, validated at config load. All three issuers
+  // below MUST use this one value so login, launch and refresh never disagree.
+  const REFRESH_TOKEN_TTL_SECONDS = resolveRefreshTokenTtlSeconds(config);
+  // Absolute lifetime of a launched browser session, counted from the launch.
+  const SESSION_MAX_LIFETIME_SECONDS = resolveSessionMaxLifetimeSeconds(config);
 
   app.set('authentication', {
     secret: jwtSecret,
@@ -1182,6 +1201,7 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
       sessionTokenService,
       executorRevocationFence: getOrCreateExecutorConnectionRevocationFence(app),
       multiTenancy,
+      ...resolveLaunchConnectionBounds(externalLaunchProvider, SESSION_MAX_LIFETIME_SECONDS),
     })
   );
   authentication.register('local', new AgorLocalStrategy());
@@ -1194,7 +1214,7 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
   // Initialize API key strategy with dependencies
   const { UserApiKeysRepository } = await import('@agor/core/db');
   const userApiKeysRepo = new UserApiKeysRepository(db);
-  apiKeyStrategy.setDependencies(userApiKeysRepo, usersService);
+  apiKeyStrategy.setDependencies(userApiKeysRepo, usersService, db);
 
   // SECURITY: Rate-limit the authentication + refresh endpoints.
   //
@@ -1265,7 +1285,9 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
         createIssueBrowserTokensHook({
           jwtSecret,
           accessTokenTtl: ACCESS_TOKEN_TTL,
-          refreshTokenTtl: REFRESH_TOKEN_TTL,
+          refreshTokenTtl: REFRESH_TOKEN_TTL_SECONDS,
+          sessionMaxLifetimeSeconds: SESSION_MAX_LIFETIME_SECONDS,
+          pinReauthenticatedAccessExpiry: launchSessionsAreRevalidated(externalLaunchProvider),
           tenantClaim: tenantTokenClaim,
           staticTenantId:
             multiTenancy.mode === 'static' ? multiTenancy.static_tenant_id : undefined,
@@ -1279,6 +1301,16 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
   // One-time launch-code authentication endpoint
   // ============================================================================
 
+  const onLaunchAuthorizationInvalidated = (tenantId: string, userId: UserID) => {
+    app.emit('realtime:authorization-invalidated', {
+      tenantId,
+      disconnectSockets: true,
+      userId,
+    });
+  };
+  // Launch and refresh-time revalidation project the same identities through one queue.
+  const serializeLaunchProjection = createLaunchProjectionSerializer();
+
   // biome-ignore lint/suspicious/noExplicitAny: Feathers Application vs Express middleware overload
   app.use('/auth/launch', authRateLimiter as any);
   app.use(
@@ -1289,14 +1321,11 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
       provider: externalLaunchProvider,
       jwtSecret,
       accessTokenTtl: ACCESS_TOKEN_TTL,
-      refreshTokenTtl: REFRESH_TOKEN_TTL,
+      refreshTokenTtl: REFRESH_TOKEN_TTL_SECONDS,
+      sessionMaxLifetimeSeconds: SESSION_MAX_LIFETIME_SECONDS,
       usersService,
-      onAuthorizationInvalidated: (tenantId) => {
-        app.emit('realtime:authorization-invalidated', {
-          tenantId,
-          disconnectSockets: true,
-        });
-      },
+      onAuthorizationInvalidated: onLaunchAuthorizationInvalidated,
+      serializeProjection: serializeLaunchProjection,
     })
   );
 
@@ -1311,14 +1340,37 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
   // Refresh token endpoint
   // ============================================================================
 
+  const revalidateLaunchSession = createLaunchSessionRevalidator({
+    db,
+    config,
+    provider: externalLaunchProvider,
+    serializeProjection: serializeLaunchProjection,
+    // A refusal or a role change found at revalidation only concerns that user's sockets.
+    onAuthorizationInvalidated: (tenantId, userId) => {
+      app.emit(
+        'realtime:authorization-invalidated',
+        userScopedAuthorizationInvalidation(tenantId, userId)
+      );
+    },
+  });
+  const apiKeyMembershipCheck = revalidateLaunchSession
+    ? createApiKeyMembershipCheck({
+        revalidate: revalidateLaunchSession,
+        tenantClaim: tenantTokenClaim,
+      })
+    : undefined;
+  apiKeyStrategy.setMembershipCheck(apiKeyMembershipCheck);
+
   app.use(
     '/authentication/refresh',
     createRefreshTokenService({
       jwtSecret,
       accessTokenTtl: ACCESS_TOKEN_TTL,
-      refreshTokenTtl: REFRESH_TOKEN_TTL,
+      refreshTokenTtl: REFRESH_TOKEN_TTL_SECONDS,
+      sessionMaxLifetimeSeconds: SESSION_MAX_LIFETIME_SECONDS,
       tenantClaim: tenantTokenClaim,
       usersService,
+      revalidateLaunchSession,
     })
   );
 
@@ -1731,6 +1783,9 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
     const isCallback = task.metadata?.is_agor_callback === true;
     const messageMetadata: Message['metadata'] = {};
     if (isCallback) messageMetadata.is_agor_callback = true;
+    if (task.metadata?.prompt_provenance) {
+      messageMetadata.prompt_provenance = task.metadata.prompt_provenance;
+    }
     if (input.messageSource === 'gateway' || input.messageSource === 'agor') {
       messageMetadata.source = input.messageSource;
     }
@@ -1890,9 +1945,9 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
    *     during executor startup loses the prompt from the chat transcript
    *     even though `tasks.full_prompt` still has the text. Gated by
    *     `config.execution.daemon_writes_user_message` (kill switch).
-   *   - `task.metadata.is_agor_callback` / `task.metadata.source` are
-   *     re-stamped onto the new message so the UI's callback styling
-   *     (`MessageBlock.tsx`) survives the queue → run transition.
+   *   - `task.metadata.is_agor_callback` / `task.metadata.source` /
+   *     `task.metadata.prompt_provenance` are copied onto the new message so
+   *     callback styling and prompt origin (`MessageBlock.tsx`) survive the queue → run transition.
    *   - Spawn failures synthesise a `type:'system'` error message so the
    *     chat surfaces *why* the assistant didn't respond, instead of silently
    *     leaving a ghost task in FAILED with no transcript trace.
@@ -2119,16 +2174,19 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
           // count, so it lands the system error at the true tail whether
           // the user-message row exists or not (no gap, no collision).
           const errorContent = `⚠️ The agent failed to start.\n\n${errorMessage}`;
-          await appendSystemMessage({
-            app,
-            db,
-            sessionId,
-            taskId,
-            content: errorContent,
-            role: MessageRole.ASSISTANT,
-            metadata: { is_meta: true },
-            params: failureParams,
-          });
+          // Deferred work carries tenant identity only; open the DB unit here.
+          await inCurrentTenantDatabaseScope(() =>
+            appendSystemMessage({
+              app,
+              db,
+              sessionId,
+              taskId,
+              content: errorContent,
+              role: MessageRole.ASSISTANT,
+              metadata: { is_meta: true },
+              params: failureParams,
+            })
+          );
         } catch (sysErr) {
           console.warn(
             '[Daemon] Failed to write system error message after spawn failure:',
@@ -2446,6 +2504,20 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
                 }
                 const admissionSession = (await sessionsService.get(id, params)) as Session;
                 await assertCurrentPromptAuthority(operationDb, admissionSession);
+                // An already-admitted initial Task is re-checked at its launch fence instead.
+                if (
+                  !prior &&
+                  data.idempotencyTaskId &&
+                  (await isScheduledInitialTaskRevoked(operationDb, {
+                    sessionId: id,
+                    taskId: data.idempotencyTaskId,
+                    principalUserId: createdBy,
+                  }))
+                ) {
+                  throw new Forbidden(
+                    "This schedule's creator no longer has Manager access to its branch"
+                  );
+                }
                 if (admissionFence) await admissionFence(operationDb);
                 return new TaskRepository(operationDb).createPending({
                   task_id: data.idempotencyTaskId,
@@ -3538,9 +3610,12 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
       async find(params: RouteParams) {
         const sessionId = params.route?.id;
         if (!sessionId) throw new Error('Session ID required');
+        // Queued Tasks carry full prompts: require Session view through the hooked service.
+        const { query: _query, ...readParams } = params;
+        const session = await app.service('sessions').get(sessionId, readParams);
 
         const taskQueueRepo = new TaskRepository(db);
-        const queued = await taskQueueRepo.findQueued(sessionId as SessionID);
+        const queued = await taskQueueRepo.findQueued(session.session_id);
 
         return {
           total: queued.length,
@@ -7089,7 +7164,10 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
   if (config.daemon?.mcpEnabled !== false) {
     const { setupMCPRoutes } = await import('./mcp/server.js');
     const toolSearchEnabled = config.daemon?.mcpToolSearch !== false;
-    setupMCPRoutes(app, db, toolSearchEnabled, config, { serverVersion: AGOR_VERSION });
+    setupMCPRoutes(app, db, toolSearchEnabled, config, {
+      serverVersion: AGOR_VERSION,
+      apiKeyMembershipCheck,
+    });
     console.log(
       `✅ MCP server enabled at POST /mcp${toolSearchEnabled ? ' (tool search mode)' : ''}`
     );
@@ -7127,7 +7205,8 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
       all: aroundAll,
     },
     before: {
-      all: [enforcePasswordChange],
+      // Every service's record hooks only ever see scalar IDs from transports.
+      all: [rejectNonScalarExternalId, enforcePasswordChange],
     },
   });
 

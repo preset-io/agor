@@ -76,6 +76,7 @@ import {
   tasks,
   users,
 } from '../schema';
+import { taskUsageTable } from '../task-usage';
 import { getCurrentTenantId } from '../tenant-context';
 import {
   AmbiguousIdError,
@@ -86,6 +87,7 @@ import {
   resolveByShortIdPrefix,
 } from './base';
 import {
+  isScheduledInitialTaskRevoked,
   resolveSessionRuntimeBranchAccess,
   visibleSessionReferenceAccessExists,
 } from './branch-access';
@@ -94,13 +96,14 @@ import { deepMerge } from './merge-utils';
 import { acceptOpenCodeCheckpoint, assertNoOpenOpenCodeCheckpoint } from './opencode-checkpoints';
 import { countRecordedTools } from './recorded-tool-count';
 
+const EXECUTOR_OWNED_TASK_STATUSES: readonly TaskStatus[] = [
+  TaskStatus.RUNNING,
+  TaskStatus.AWAITING_PERMISSION,
+  TaskStatus.AWAITING_INPUT,
+];
+
 function executorOwnsTask(row: Pick<TaskRow, 'status' | 'executor_connected_at'>): boolean {
-  return (
-    !!row.executor_connected_at &&
-    (row.status === TaskStatus.RUNNING ||
-      row.status === TaskStatus.AWAITING_PERMISSION ||
-      row.status === TaskStatus.AWAITING_INPUT)
-  );
+  return !!row.executor_connected_at && EXECUTOR_OWNED_TASK_STATUSES.includes(row.status);
 }
 
 function mcpReprojectionAuthorityDigest(authorityFingerprints: readonly string[]): string {
@@ -784,20 +787,23 @@ export class TaskRepository implements BaseRepository<Task, Partial<Task>> {
     };
   }
 
-  /** Aggregate in SQL: no prompt, response or tool payload leaves the database. */
+  /**
+   * Aggregate in SQL: no prompt, response or tool payload leaves the database.
+   * Per-task usage comes from `taskUsageTable`, which undoes the session
+   * running totals some agentic tools record on each Task.
+   */
   async getSessionUsage(sessionId: SessionID): Promise<SessionUsageSummary> {
-    const sum = (path: string) =>
-      sql<number>`COALESCE(SUM(CAST(${jsonExtract(this.db, tasks.data, `normalized_sdk_response.${path}`)} AS DOUBLE PRECISION)), 0)`;
+    const usage = taskUsageTable(this.db, { sessionId });
+    const sum = (column: unknown) => sql<number>`COALESCE(SUM(${column}), 0)`;
     const row = await select(this.db, {
-      total: sum('tokenUsage.totalTokens'),
-      input: sum('tokenUsage.inputTokens'),
-      output: sum('tokenUsage.outputTokens'),
-      cacheRead: sum('tokenUsage.cacheReadTokens'),
-      cacheCreation: sum('tokenUsage.cacheCreationTokens'),
-      cost: sum('costUsd'),
+      total: sum(usage.usage_total_tokens),
+      input: sum(usage.usage_input_tokens),
+      output: sum(usage.usage_output_tokens),
+      cacheRead: sum(usage.usage_cache_read_tokens),
+      cacheCreation: sum(usage.usage_cache_creation_tokens),
+      cost: sum(usage.usage_cost_usd),
     })
-      .from(tasks)
-      .where(eq(tasks.session_id, sessionId))
+      .from(usage)
       .one();
     return {
       total: Number(row?.total ?? 0),
@@ -807,6 +813,16 @@ export class TaskRepository implements BaseRepository<Task, Partial<Task>> {
       cacheCreation: Number(row?.cacheCreation ?? 0),
       cost: Number(row?.cost ?? 0),
     };
+  }
+
+  /** Read one Task's delta without removing its earlier/fork baselines. */
+  async getTaskCost(taskId: TaskID, sessionId: SessionID): Promise<number> {
+    const usage = taskUsageTable(this.db, { sessionId });
+    const row = await select(this.db, { cost: usage.usage_cost_usd })
+      .from(usage)
+      .where(eq(usage.task_id, taskId))
+      .one();
+    return Number(row?.cost ?? 0);
   }
 
   /**
@@ -1428,6 +1444,15 @@ export class TaskRepository implements BaseRepository<Task, Partial<Task>> {
       if (!access?.can_prompt_session) {
         throw new RepositoryError('Authorization to launch this task is unavailable');
       }
+      if (
+        await isScheduledInitialTaskRevoked(
+          txDb,
+          { sessionId: row.session_id, taskId: fullId, principalUserId: row.created_by },
+          access
+        )
+      ) {
+        throw new RepositoryError('Authorization to launch this task is unavailable');
+      }
 
       const existingFloor = row.data.executor_launch_fs_access_floor;
       const requestedFloor = access.fs_access;
@@ -1520,6 +1545,24 @@ export class TaskRepository implements BaseRepository<Task, Partial<Task>> {
     }
 
     return { outcome: 'authorized' as const, observedAt: access.observed_at };
+  }
+
+  /** Whether a connected executor still owns this Session's Task and no Stop has been requested. */
+  async isOwnedByLiveExecutor(id: TaskID, sessionId: SessionID): Promise<boolean> {
+    const row = await select(this.db, { task_id: tasks.task_id })
+      .from(tasks)
+      .where(
+        and(
+          eq(tasks.task_id, id),
+          eq(tasks.session_id, sessionId),
+          isNotNull(tasks.executor_connected_at),
+          inArray(tasks.status, [...EXECUTOR_OWNED_TASK_STATUSES]),
+          isNull(jsonExtract(this.db, tasks.data, 'termination_request'))
+        )
+      )
+      .limit(1)
+      .one();
+    return !!row;
   }
 
   /** No heartbeat/lease write can be used to authorize retrieval of a provider bearer. */

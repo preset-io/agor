@@ -224,6 +224,69 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)(
       await expect(waitingCommit).resolves.toEqual({ outcome: 'stale' });
     });
 
+    it('never waits on the branch row lock to claim', async () => {
+      const tenantId = `env-lock-free-refusal-${generateId()}` as TenantID;
+      const held = await seedBranch(dbA, tenantId);
+      const cooling = await seedBranch(dbA, tenantId);
+      const due = await seedBranch(dbA, tenantId);
+      const claimOn = (branchId: BranchID, claimToken: string) =>
+        runWithTenantDatabaseScope(dbA, tenantId, (scoped) =>
+          new EnvironmentHealthRepository(scoped).claim({
+            branchId,
+            claimToken,
+            leaseDurationMs: 30_000,
+            identity: { instanceId: 'daemon-a', bootId: 'boot-a' },
+          })
+        );
+      expect((await claimOn(held.branch_id, 'owner')).outcome).toBe('claimed');
+      expect((await claimOn(cooling.branch_id, 'finished')).outcome).toBe('claimed');
+      await runWithTenantDatabaseScope(dbA, tenantId, (scoped) =>
+        new EnvironmentHealthRepository(scoped).release(cooling.branch_id, 'finished', 60_000)
+      );
+
+      let lockedResolve: (() => void) | undefined;
+      let unlockResolve: (() => void) | undefined;
+      const locked = new Promise<void>((resolve) => {
+        lockedResolve = resolve;
+      });
+      const unlock = new Promise<void>((resolve) => {
+        unlockResolve = resolve;
+      });
+      const client = (dbB as unknown as { $client: TestPostgresClient }).$client;
+      const lockWork = client.begin(async (sqlClient) => {
+        await sqlClient`SELECT set_config('agor.tenant_id', ${tenantId}, true)`;
+        await sqlClient`SELECT branch_id FROM branches WHERE branch_id IN (${held.branch_id}, ${cooling.branch_id}, ${due.branch_id}) FOR UPDATE`;
+        lockedResolve?.();
+        await unlock;
+      });
+      await locked;
+
+      try {
+        const notBlocked = Symbol('blocked on row lock');
+        const settle = <T>(work: Promise<T>) =>
+          Promise.race([
+            work,
+            new Promise<typeof notBlocked>((resolve) =>
+              setTimeout(() => resolve(notBlocked), 2_000)
+            ),
+          ]);
+        expect(await settle(claimOn(held.branch_id, 'contender'))).toMatchObject({
+          outcome: 'held',
+        });
+        expect(await settle(claimOn(cooling.branch_id, 'contender'))).toMatchObject({
+          outcome: 'not_due',
+        });
+        expect(await settle(claimOn(due.branch_id, 'race-loser'))).toEqual({
+          outcome: 'held',
+          lease_expires_at: null,
+        });
+      } finally {
+        unlockResolve?.();
+        await lockWork;
+      }
+      expect((await claimOn(due.branch_id, 'after-unlock')).outcome).toBe('claimed');
+    });
+
     it('fences lifecycle changes and preserves starting/running health semantics', async () => {
       const tenantId = `env-lifecycle-${generateId()}` as TenantID;
       const branch = await seedBranch(dbA, tenantId, 'starting');

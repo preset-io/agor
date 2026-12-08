@@ -8,13 +8,8 @@ import { DocsAuroraBackground } from '../components/DocsAuroraBackground';
 import { GoogleAnalytics } from '../components/GoogleAnalytics';
 import { consentBootScript } from '../lib/consent';
 import { crtIntroBootScript } from '../lib/crtIntro';
-import { hubspotFormTrackingScript, hubspotMeetingTrackingScript } from '../lib/hubspotTracking';
-import {
-  AGOR_CLOUD_DEMO_URL,
-  DISCORD_INVITE_URL,
-  GITHUB_REPO_URL,
-  HUBSPOT_FORM_ID,
-} from '../lib/links';
+import { hubspotMeetingTrackingScript } from '../lib/hubspotTracking';
+import { AGOR_CLOUD_DEMO_URL, DISCORD_INVITE_URL, GITHUB_REPO_URL } from '../lib/links';
 import {
   BRAND_NAME,
   DEFAULT_DESCRIPTION,
@@ -166,11 +161,6 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         {/* The cookie banner. It also loads HubSpot's tracking code (portal
             246818610) and Microsoft Clarity, only once consent allows. */}
         <CookieConsent />
-        {/* GA4 + GTM events on sign-up form submission, for every "Sign up
-            for Agor Cloud" entry point (see lib/hubspotTracking.ts). */}
-        <Script id="hs-form-submit-tracking" strategy="afterInteractive">
-          {hubspotFormTrackingScript(HUBSPOT_FORM_ID)}
-        </Script>
         {/* GA4 + GTM events when a demo is booked in the HubSpot scheduler
             (lib/hubspotTracking.ts). MeetingEmbed reports the open. */}
         <Script id="hs-meeting-book-tracking" strategy="afterInteractive">

@@ -16,7 +16,7 @@ import type {
   ScheduleRepository,
   SessionRepository,
 } from '@agor/core/db';
-import { shortId } from '@agor/core/db';
+import { AmbiguousIdError, shortId } from '@agor/core/db';
 import { BadRequest, Forbidden, NotAuthenticated, NotFound } from '@agor/core/feathers';
 import type {
   AuthenticatedParams,
@@ -764,18 +764,24 @@ export function resolveSessionContext() {
         // prefetched record is reused by DrizzleService.get/update/patch/remove,
         // so this safety read does not add a second primary-key read later.
         if (context.id) {
+          let existing: { session_id?: string } | undefined;
           try {
             // biome-ignore lint/suspicious/noExplicitAny: FeathersJS service type
-            const existing = await (context.service as any).get(context.id, {
+            existing = await (context.service as any).get(context.id, {
               provider: undefined,
             });
-            sessionId = existing?.session_id;
-            const idField = inferIdFieldForPath(context.path);
-            if (existing && idField) {
-              rememberPrefetchedRecord(context, existing, idField, String(context.id));
-            }
           } catch (error) {
+            // Missing and ambiguous IDs get one identical 404, so prefixes can't enumerate records; other failures stay an opaque 500.
+            if (error instanceof NotFound || error instanceof AmbiguousIdError) {
+              throw new NotFound(`Record not found: ${String(context.id)}`);
+            }
             console.error(`[resolveSessionContext] Failed to load existing record:`, error);
+            throw new Error('Failed to resolve session context');
+          }
+          sessionId = existing?.session_id;
+          const idField = inferIdFieldForPath(context.path);
+          if (existing && idField) {
+            rememberPrefetchedRecord(context, existing, idField, String(context.id));
           }
         }
       } else if (context.method === 'find') {
@@ -783,8 +789,8 @@ export function resolveSessionContext() {
       }
     }
 
-    if (!sessionId) {
-      throw new Error(
+    if (typeof sessionId !== 'string' || !sessionId) {
+      throw new BadRequest(
         `Cannot resolve session context: session_id not found for ${context.path}.${context.method}`
       );
     }
@@ -928,6 +934,36 @@ export function protectGatewaySourceMetadata(context: HookContext): HookContext 
     }
     if (Object.hasOwn(customContext, 'gateway_source')) {
       throw new Forbidden('session.custom_context.gateway_source is server-managed');
+    }
+  }
+
+  return context;
+}
+
+/**
+ * Keep schedule-occurrence identity under scheduler ownership.
+ *
+ * The scheduler dedupes, recovers, retains and records runs by these fields,
+ * so an external write could suppress or rewrite another user's schedule.
+ */
+export function protectScheduledRunMetadata(context: HookContext): HookContext {
+  if (!context.params.provider) return context;
+
+  const writes = Array.isArray(context.data) ? context.data : [context.data];
+  for (const write of writes) {
+    if (!write || typeof write !== 'object') continue;
+    for (const field of ['schedule_id', 'scheduled_run_at', 'scheduled_from_branch'] as const) {
+      if (Object.hasOwn(write, field)) {
+        throw new Forbidden(`session.${field} is server-managed`);
+      }
+    }
+    const customContext = (write as { custom_context?: unknown }).custom_context;
+    if (
+      customContext &&
+      typeof customContext === 'object' &&
+      Object.hasOwn(customContext, 'scheduled_run')
+    ) {
+      throw new Forbidden('session.custom_context.scheduled_run is server-managed');
     }
   }
 
@@ -1783,8 +1819,8 @@ export function determineSpawnIdentity(
 // ============================================================================
 // Schedule-tier RBAC helpers
 // ============================================================================
-// Schedules inherit their RBAC from the parent branch (same model as
-// sessions).
+// Schedules inherit their RBAC from the parent branch: reads need view,
+// writes and run-now need Manager ('all').
 
 /**
  * Scope schedules.find() to schedules whose parent branch the user can view.
@@ -1878,54 +1914,6 @@ export function loadScheduleAndBranch(
 
     context.params.schedule = schedule;
     await cacheBranchAccess(context.params, branchRepo, branch);
-    return context;
-  };
-}
-
-/**
- * Enforce the modify-schedule tier: `session` for the schedule's
- * creator, `all` for everyone else. Mirrors the
- * sessions.patch rule (see register-hooks.ts:1765-1791).
- *
- * Must run AFTER `loadScheduleAndBranch`.
- */
-export function ensureCanModifySchedule(options?: { allowSuperadmin?: boolean }) {
-  return (context: HookContext) => {
-    if (!context.params.provider) return context;
-    if (context.params.user?._isServiceAccount) return context;
-    if (!context.params.user) throw new NotAuthenticated('Authentication required');
-
-    const branch = context.params.branch;
-    const schedule = context.params.schedule;
-    const isOwner = context.params.isBranchOwner ?? false;
-    if (!branch || !schedule) {
-      throw new Error('loadScheduleAndBranch hook must run before ensureCanModifySchedule');
-    }
-
-    const userId = context.params.user.user_id as UUID;
-    const userRole = context.params.user.role as string | undefined;
-    const allowSuperadmin = options?.allowSuperadmin ?? true;
-
-    // "Own" = the schedule's creator gets the Collaborator/session-tier bar;
-    // everyone else needs Manager/all.
-    const requiredTier: BranchPermissionLevel = schedule.created_by === userId ? 'session' : 'all';
-
-    if (
-      !hasBranchPermission(
-        branch,
-        userId,
-        isOwner,
-        requiredTier,
-        userRole,
-        allowSuperadmin,
-        context.params.branchPermission
-      )
-    ) {
-      throw new Forbidden(
-        `You need '${requiredTier}' permission on branch ${shortId(branch.branch_id)} to modify schedule ${shortId(schedule.schedule_id)}.`
-      );
-    }
-
     return context;
   };
 }

@@ -108,6 +108,7 @@ import {
 import { ensureRepoOriginAlignedById } from '../utils/realign-repo-origin';
 import { taskFailureAnalytics } from '../utils/task-failure-analytics.js';
 import { deferWithTenantContext, withFreshTenantWrite } from '../utils/tenant-db-scope.js';
+import type { GatewayService } from './gateway';
 import type { SessionParams, SessionsService } from './sessions';
 
 /** Internal settlement input; cleanup evidence is not persisted or accepted in Task patches. */
@@ -575,9 +576,19 @@ export class TasksService extends DrizzleService<Task, Partial<Task>, TaskParams
     );
   }
 
-  private trackTaskCompleted(task: Task, cleanupResult?: ExecutorCleanupCommandResult): void {
+  private async trackTaskCompleted(
+    task: Task,
+    cleanupResult?: ExecutorCleanupCommandResult
+  ): Promise<void> {
     recordTaskSettlement(getDaemonMetrics(this.app), task);
+    if (!analyticsLogger.isEnabled()) return;
     const normalized = task.normalized_sdk_response;
+    // Stored SDK cost can be session-cumulative. Reuse aggregate accounting,
+    // including resets and frozen fork inheritance, inside the caller's scope.
+    const cost =
+      normalized?.costUsd == null
+        ? null
+        : await this.taskRepo.getTaskCost(task.task_id, task.session_id);
     analyticsLogger.track(
       'task.completed',
       {
@@ -587,7 +598,7 @@ export class TasksService extends DrizzleService<Task, Partial<Task>, TaskParams
         input_tokens: normalized?.tokenUsage?.inputTokens ?? null,
         output_tokens: normalized?.tokenUsage?.outputTokens ?? null,
         total_tokens: normalized?.tokenUsage?.totalTokens ?? null,
-        cost_usd: normalized?.costUsd ?? null,
+        cost_usd: cost,
         context_window_limit: normalized?.contextWindowLimit ?? null,
         context_window_percentage: normalized?.contextUsageSnapshot?.percentage ?? null,
         has_error: Boolean(task.error_message),
@@ -764,7 +775,7 @@ export class TasksService extends DrizzleService<Task, Partial<Task>, TaskParams
         return;
       }
 
-      this.trackTaskCompleted(
+      await this.trackTaskCompleted(
         result.task,
         input.outcome === 'verified_absent' ? cleanupResult : undefined
       );
@@ -880,6 +891,22 @@ export class TasksService extends DrizzleService<Task, Partial<Task>, TaskParams
     );
   }
 
+  private deliverGatewayTurnEnd(task: Task, params: TaskParams | undefined): void {
+    deferWithTenantContext(
+      params,
+      async () => {
+        const gateway = this.app.service('gateway') as unknown as GatewayService;
+        await gateway.flushOutboundBuffer(task.session_id, { taskId: task.task_id });
+        await gateway.updateProgress({
+          session_id: task.session_id,
+          task_id: task.task_id,
+          state: 'done',
+        });
+      },
+      (error) => console.warn('Gateway turn-end delivery failed:', error)
+    );
+  }
+
   private async processTerminalTaskTransition(
     task: Task,
     status: Task['status'],
@@ -920,6 +947,8 @@ export class TasksService extends DrizzleService<Task, Partial<Task>, TaskParams
         console.log(
           `⏭️ [TasksService] Skipping session terminal-state update - task ${shortId(task.task_id)} is not the latest (latest: ${shortId(latestTaskId)})`
         );
+        // Reply and status are addressed to this task; the gateway leaves a newer task's status alone.
+        this.deliverGatewayTurnEnd(task, params);
         if (runCompletionSideEffects && !isStop) {
           await this.dispatchCompletionCallbacksAfterCommit(task, session, params);
         }
@@ -936,6 +965,9 @@ export class TasksService extends DrizzleService<Task, Partial<Task>, TaskParams
         id: session.session_id,
         params,
       });
+
+      // A published Session runs no patch hooks, so the gateway's turn-end reply and status go out here.
+      this.deliverGatewayTurnEnd(task, params);
 
       // Timeouts are terminal lifecycle results, but they are not successful,
       // failed, or stopped provider completions. Publish the projection and
@@ -1090,7 +1122,7 @@ export class TasksService extends DrizzleService<Task, Partial<Task>, TaskParams
     // run the broader task-completion side effects below.
     if (isTerminalTransition) {
       const task = result as Task;
-      this.trackTaskCompleted(task);
+      await this.trackTaskCompleted(task);
     }
 
     // Task terminality is the authoritative lifecycle boundary. Project every

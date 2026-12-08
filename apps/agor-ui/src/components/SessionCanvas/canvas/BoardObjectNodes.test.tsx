@@ -7,11 +7,23 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConnectionProvider } from '../../../contexts/ConnectionContext';
 import { CommentNode, ZoneNode } from './BoardObjectNodes';
 
+const nodeToolbarRenderSpy = vi.hoisted(() => vi.fn());
 const zoneConfigModalRenderSpy = vi.hoisted(() => vi.fn());
 const { copySpy } = vi.hoisted(() => ({ copySpy: vi.fn(async (_text: string) => true) }));
 vi.mock('../../../utils/clipboard', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../utils/clipboard')>()),
   copyToClipboard: copySpy,
+}));
+
+// The real NodeToolbar portals into a mounted React Flow renderer, which these
+// isolated node renders lack; render it inline. Stacking is covered by
+// ZoneToolbar.stacking.browser.test.tsx.
+vi.mock('reactflow', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('reactflow')>()),
+  NodeToolbar: ({ isVisible, children }: { isVisible?: boolean; children?: ReactNode }) => {
+    nodeToolbarRenderSpy();
+    return isVisible ? children : null;
+  },
 }));
 
 vi.mock('./ZoneConfigModal', () => ({
@@ -84,6 +96,44 @@ async function openArrangeMenu() {
 }
 
 describe('ZoneNode compact toolbar', () => {
+  it.each(['free', 'row', 'column', 'grid'] as const)(
+    'keeps two-axis resize handles and the toolbar for a selected %s zone',
+    (layout) => {
+      const { container } = renderZone(vi.fn(), CONNECTED, { layout });
+
+      // Arranged zones used to expose only a right-edge width control.
+      expect(container.querySelectorAll('.react-flow__resize-control.handle')).toHaveLength(4);
+      expect(container.querySelectorAll('.react-flow__resize-control.line')).toHaveLength(4);
+      expect(screen.getByRole('toolbar', { name: 'Zone actions' })).toBeInTheDocument();
+    }
+  );
+
+  it.each(['free', 'row', 'column', 'grid'] as const)(
+    'hides resize handles for a read-only %s zone',
+    (layout) => {
+      const { container } = renderZone(vi.fn(), CONNECTED, { layout, canEdit: false });
+
+      expect(container.querySelectorAll('.react-flow__resize-control')).toHaveLength(0);
+      expect(screen.queryByRole('toolbar', { name: 'Zone actions' })).not.toBeInTheDocument();
+    }
+  );
+
+  it('does not mount NodeToolbar for an unselected zone', () => {
+    nodeToolbarRenderSpy.mockClear();
+    renderZone(vi.fn(), CONNECTED, { selected: false });
+
+    expect(nodeToolbarRenderSpy).not.toHaveBeenCalled();
+    expect(screen.queryByRole('toolbar', { name: 'Zone actions' })).not.toBeInTheDocument();
+  });
+
+  it('does not mount NodeToolbar for a read-only zone', () => {
+    nodeToolbarRenderSpy.mockClear();
+    renderZone(vi.fn(), CONNECTED, { canEdit: false });
+
+    expect(nodeToolbarRenderSpy).not.toHaveBeenCalled();
+    expect(screen.queryByRole('toolbar', { name: 'Zone actions' })).not.toBeInTheDocument();
+  });
+
   it('keeps common actions top-level and buries layer controls in More', () => {
     renderZone(vi.fn(), CONNECTED);
 
@@ -130,34 +180,37 @@ describe('ZoneNode compact toolbar', () => {
     expect(onLayoutChange).not.toHaveBeenCalled();
   });
 
-  it('labels a grid zone on the zone itself and changes its layout from there', async () => {
-    const ticket = { boardId: 'board-1' };
-    const onLayoutChange = vi.fn(async () => {});
+  it('shows the same layout icon in the toolbar whatever the layout', () => {
+    for (const layout of ['free', 'row', 'column', 'grid'] as const) {
+      const { unmount } = renderZone(vi.fn(), CONNECTED, {
+        layout,
+        onLayoutChange: vi.fn(async () => {}),
+      });
+      const button = screen.getByRole('button', { name: /^Zone layout: / });
+      expect(button.querySelector('[aria-label="layout"]')).not.toBeNull();
+      unmount();
+    }
+  });
+
+  it('keeps the layout control in the toolbar only, off the zone itself', () => {
     renderZone(vi.fn(), CONNECTED, {
       selected: false,
       layout: 'grid',
-      beginBoardWrite: vi.fn(() => ticket),
-      onLayoutChange,
-    });
-
-    fireEvent.click(screen.getByRole('button', { name: 'Grid layout. Change layout' }));
-    fireEvent.click(await screen.findByText('Arrange cards in one column'));
-
-    await waitFor(() => expect(onLayoutChange).toHaveBeenCalledWith('zone-1', 'column', ticket));
-  });
-
-  it('shows viewers the layout without a control, and free zones without a label', () => {
-    const { unmount } = renderZone(vi.fn(), CONNECTED, {
-      canEdit: false,
-      layout: 'row',
       onLayoutChange: vi.fn(async () => {}),
     });
-    expect(screen.getByText('Row')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Change layout/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /layout/i })).not.toBeInTheDocument();
+    expect(screen.queryByText('Grid')).not.toBeInTheDocument();
+  });
+
+  it('tells viewers an arranged zone layout without a visible badge, and says nothing for free zones', () => {
+    const { unmount } = renderZone(vi.fn(), CONNECTED, { canEdit: false, layout: 'row' });
+    expect(screen.queryByRole('toolbar', { name: 'Zone actions' })).not.toBeInTheDocument();
+    const label = screen.getByText('Row layout');
+    expect(label).toHaveStyle({ position: 'absolute', width: '1px', height: '1px' });
     unmount();
 
-    renderZone(vi.fn(), CONNECTED, { selected: false, onLayoutChange: vi.fn(async () => {}) });
-    expect(screen.queryByRole('button', { name: /Change layout/ })).not.toBeInTheDocument();
+    renderZone(vi.fn(), CONNECTED, { canEdit: false });
+    expect(screen.queryByText(/ layout$/)).not.toBeInTheDocument();
   });
 
   it('uses native keyboard-focusable buttons for common actions', () => {
