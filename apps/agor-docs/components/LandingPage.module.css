@@ -2968,6 +2968,17 @@ a.radarBlip .blipName {
   gap: 16px;
 }
 
+/* One line under the Cloud tier's CTA row about the free setup help. Muted
+ * and small so the Cloud CTA stays the primary action. */
+.homeSetupNote {
+  max-width: 44ch;
+  margin: -4px 0 0;
+  color: rgba(234, 255, 249, 0.66);
+  font-size: 14px;
+  line-height: 1.45;
+  text-align: center;
+}
+
 .homeTierCe {
   gap: 12px;
 }

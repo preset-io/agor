@@ -533,7 +533,7 @@ const BEATS: Record<SectionId, Beat> = {
   // Out from behind the Multiplayer AI pill. Ari sweeps the landing-page row
   // along the bottom, lighting each link; all three gather around "team"
   // pointing in, and its letters do a wave. Then three friends pop out of
-  // Sign up, Book a demo, and Try Agor Cloud to join the huddle.
+  // Sign up, Get setup help, and Try Agor Cloud to join the huddle.
   // They wait for the logo's dots to land, then emerge from behind them
   // (after the CRT intro: out of the dot its screen collapsed to).
   hero: {

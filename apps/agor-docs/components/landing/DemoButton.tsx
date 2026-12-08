@@ -5,7 +5,16 @@ import { createPortal } from 'react-dom';
 import { HubSpotMeetingModal } from '../HubSpotMeetingModal';
 
 /** Opens the HubSpot meeting scheduler; the modal is portaled out of its section's styles. */
-export function DemoButton({ className, children }: { className?: string; children: ReactNode }) {
+export function DemoButton({
+  className,
+  placement,
+  children,
+}: {
+  className?: string;
+  /** Reported with the scheduler events, e.g. `landing-hero` (lib/meetingTracking.ts). */
+  placement: string;
+  children: ReactNode;
+}) {
   const [isOpen, setIsOpen] = useState(false);
   return (
     <>
@@ -14,7 +23,7 @@ export function DemoButton({ className, children }: { className?: string; childr
       </button>
       {isOpen &&
         createPortal(
-          <HubSpotMeetingModal isOpen onClose={() => setIsOpen(false)} />,
+          <HubSpotMeetingModal isOpen placement={placement} onClose={() => setIsOpen(false)} />,
           document.body
         )}
     </>

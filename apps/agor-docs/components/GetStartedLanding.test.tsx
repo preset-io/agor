@@ -1,0 +1,48 @@
+// @vitest-environment jsdom
+import { cleanup, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { GetStartedLanding } from './GetStartedLanding';
+
+beforeEach(() => {
+  window.dataLayer = [];
+  window.gtag = undefined;
+});
+
+afterEach(() => {
+  cleanup();
+});
+
+describe('GetStartedLanding', () => {
+  it('renders the offer with the scheduler inline, tracked as the get-started page', () => {
+    render(<GetStartedLanding />);
+    expect(
+      screen.getByRole('heading', {
+        level: 1,
+        name: 'Set up your team’s first AI teammate with us',
+      })
+    ).toBeTruthy();
+    expect(screen.getByTitle('Get setup help: scheduling calendar')).toBeTruthy();
+    expect(window.dataLayer).toEqual([
+      { event: 'hubspot_meeting_open', placement: 'get-started-page' },
+    ]);
+  });
+
+  it('lists the starter teammates in order, linked to the roster', () => {
+    render(<GetStartedLanding />);
+    const list = screen.getByRole('heading', { name: 'Teammates to start with' }).parentElement;
+    const links = Array.from(list?.querySelectorAll('li a') ?? []) as HTMLAnchorElement[];
+    expect(links.map((a) => a.textContent)).toEqual([
+      expect.stringContaining('Milchick'),
+      expect.stringContaining('Blake'),
+      expect.stringContaining('Saul'),
+      expect.stringContaining('Wendy'),
+      expect.stringContaining('Hodor'),
+    ]);
+    for (const a of links) expect(a.getAttribute('href')).toMatch(/^\/agent-roster(#[a-z-]+)?$/);
+  });
+
+  it('uses no em dashes in its copy', () => {
+    const { container } = render(<GetStartedLanding />);
+    expect(container.textContent).not.toContain('—');
+  });
+});

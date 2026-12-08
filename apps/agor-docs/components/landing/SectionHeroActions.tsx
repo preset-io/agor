@@ -22,7 +22,9 @@ export function SectionHeroActions({
       }
     >
       <CloudCtaLink placement={`${page}-page-hero`} className={styles.primaryButton} />
-      <DemoButton className={styles.secondaryButton}>Book a demo</DemoButton>
+      <DemoButton className={styles.secondaryButton} placement={`${page}-page-hero`}>
+        Get setup help
+      </DemoButton>
     </div>
   );
 }

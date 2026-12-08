@@ -431,8 +431,13 @@ export function AboutPage() {
               placement={`${CTA_PREFIX}-cloud-section`}
               className={landing.primaryButton}
             />
-            {/* Same HubSpot meeting scheduler as "Book a demo" elsewhere on the site. */}
-            <DemoButton className={landing.secondaryButton}>Book a demo</DemoButton>
+            {/* Same HubSpot meeting scheduler as "Get setup help" elsewhere on the site. */}
+            <DemoButton
+              className={landing.secondaryButton}
+              placement={`${CTA_PREFIX}-cloud-section`}
+            >
+              Get setup help
+            </DemoButton>
           </div>
         </section>
 

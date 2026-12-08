@@ -52,20 +52,44 @@ Rules of thumb:
 ### Google Ads conversions (read this before changing them)
 
 Visitors without marketing consent never load Tag Manager, so its Google Ads tags can't
-fire for them. For those visitors, the site's own Google tag sends the Ads page hit and
-each conversion cookielessly instead, so Google can still count and model them. It only
-does this while Tag Manager is absent, so consenting visitors aren't counted twice.
+fire for them. For those visitors, the site's own Google tag sends the Ads page hit
+cookielessly instead, so Google can still count and model it. It only sends the page hit
+while Tag Manager is absent, so consenting visitors aren't counted twice.
 
-That means **Google Ads changes need a matching code change** in `lib/consent.ts`:
+**Conversions are reported from code, for every visitor**, through the site's own Google
+tag, whether or not Tag Manager loaded; Consent Mode decides what they may store. The setup
+help booking conversion (`ADS_CONVERSIONS.demo`) fires from the HubSpot meeting listener
+(`lib/meetingTracking.ts`, loaded in `app/layout.tsx`) when `hubspot_meeting_booked` happens.
 
-- **Add or change a conversion action:** set up its tag in Tag Manager as usual, then add or
-  update its entry in `ADS_CONVERSIONS` (`send_to` is `AW-<account>/<label>`; the label is
-  in the conversion action's Tag setup, or the Tag Manager tag). If it's triggered by a new
-  event, call `adsConversionSnippet(...)` (inline scripts) or `gtag('event', 'conversion',
-{ send_to })` wherever that event is pushed to `dataLayer`. The existing one fires
-  from the HubSpot meeting listener in `app/layout.tsx`.
+**The Tag Manager Google Ads conversion tag for `hubspot_meeting_booked` must stay paused
+or be removed.** If it's re-enabled, every booking from a consenting visitor counts twice.
+The same goes for any other conversion moved into code.
+
+Google Ads changes need a matching code change in `lib/consent.ts`:
+
+- **Add or change a conversion action:** add or update its entry in `ADS_CONVERSIONS`
+  (`send_to` is `AW-<account>/<label>`; the label is in the conversion action's Tag setup),
+  then call `gtag('event', 'conversion', { send_to })` where the event happens. Don't also
+  add a Tag Manager conversion tag for it.
 - **Remove a conversion action:** delete its entry and call.
 - **Switch Google Ads accounts:** update `ADS_ID`.
+
+### Setup-help scheduler events
+
+Every button that opens the HubSpot scheduler passes a `placement`, named like the Cloud
+CTA's (`navbar`, `palette`, `landing-hero`, `<page>-page-hero`, `<prefix>-final-cta`,
+`about-page-cloud-section`, `cloud-page-hero`, `cloud-page-final`, the blog CTA's
+`placement`, `get-started-page`). These go to GA4 (gtag) and the dataLayer:
+
+| Event                         | When                             | Params                   |
+| ----------------------------- | -------------------------------- | ------------------------ |
+| `hubspot_meeting_open`        | The scheduler opens              | `placement`              |
+| `hubspot_meeting_booked`      | HubSpot reports a booking        | `placement`, `form_name` |
+| `hubspot_meeting_book_failed` | HubSpot reports a failed booking | `placement`              |
+
+The booking events carry the placement of the last scheduler opened on the page. Register
+`placement` as a GA4 event-scoped custom dimension to report on it, and don't forward these
+events from Tag Manager to GA4, or they count twice.
 
 The Tag Manager container is public, so you can confirm the IDs and labels it carries:
 `curl -s 'https://www.googletagmanager.com/gtm.js?id=GTM-WL3Q29NW' | grep -o 'AW-[0-9][0-9]*\|vtp_conversionLabel":"[^"]*'`.

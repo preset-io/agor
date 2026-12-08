@@ -63,7 +63,7 @@ const NAV_PALETTE_ITEMS: PaletteItem[] = NAV_MENUS.flatMap((menu) =>
 interface CommandPaletteProps {
   open: boolean;
   onClose: () => void;
-  /** Extra rows (e.g. actions that need nav state, like "Book a demo"). */
+  /** Extra rows (e.g. actions that need nav state, like "Get setup help"). */
   actions: PaletteItem[];
 }
 

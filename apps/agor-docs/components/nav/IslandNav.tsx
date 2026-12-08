@@ -47,6 +47,7 @@ const MARKETING_PATHS = new Set([
   '/',
   '/cloud',
   '/contact',
+  '/get-started-with-agor',
   '/about',
   ...LANDING_PAGES.map((p) => p.href),
 ]);
@@ -126,7 +127,8 @@ export function IslandNav() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [expanded, setExpanded] = useState<MenuId | null>('product');
-  const [demoOpen, setDemoOpen] = useState(false);
+  // Placement of the open scheduler (navbar or palette), or null when closed.
+  const [demoPlacement, setDemoPlacement] = useState<string | null>(null);
   const [narrow, setNarrow] = useState(false);
   const openTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const closeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -303,10 +305,10 @@ export function IslandNav() {
       },
       {
         section: 'Actions',
-        label: 'Book a demo',
-        desc: 'Grab time with the team',
+        label: 'Get setup help',
+        desc: 'Free help setting up your first AI teammate',
         icon: CalendarDays,
-        action: () => setDemoOpen(true),
+        action: () => setDemoPlacement('palette'),
       },
       {
         section: 'Actions',
@@ -408,14 +410,13 @@ export function IslandNav() {
               <Search size={17} aria-hidden />
             </button>
             <span className={styles.ctaSlot}>
-              {/* Same HubSpot meeting scheduler as the hero's "Book a demo" and
-                  the sign-up modal's "book a demo instead" view. */}
+              {/* Same HubSpot meeting scheduler as the hero's "Get setup help". */}
               <button
                 type="button"
                 className={styles.ctaSecondary}
-                onClick={() => setDemoOpen(true)}
+                onClick={() => setDemoPlacement('navbar')}
               >
-                Talk to Us
+                Get setup help
               </button>
               <a
                 href={AGOR_CLOUD_LOGIN_URL}
@@ -602,9 +603,13 @@ export function IslandNav() {
         onClose={() => setPaletteOpen(false)}
         actions={paletteActions}
       />
-      {demoOpen &&
+      {demoPlacement &&
         createPortal(
-          <HubSpotMeetingModal isOpen onClose={() => setDemoOpen(false)} />,
+          <HubSpotMeetingModal
+            isOpen
+            placement={demoPlacement}
+            onClose={() => setDemoPlacement(null)}
+          />,
           document.body
         )}
     </>

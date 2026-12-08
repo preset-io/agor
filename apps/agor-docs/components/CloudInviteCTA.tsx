@@ -22,7 +22,7 @@ interface CloudInviteCTAProps {
   primaryHref?: string;
   /** Render the primary pill. Set false for a demo-only secondary CTA. */
   showPrimary?: boolean;
-  /** Render the "Book a Demo" button. Set false for a primary-only CTA. */
+  /** Render the "Get setup help" button. Set false for a primary-only CTA. */
   showDemo?: boolean;
   /** Ignored: buttons never carry arrows on this site. Kept for existing posts. */
   arrow?: boolean;
@@ -30,7 +30,7 @@ interface CloudInviteCTAProps {
 
 export function CloudInviteCTA({
   placement,
-  demoLabel = 'Book a Demo',
+  demoLabel = 'Get setup help',
   primaryLabel,
   primaryHref,
   showPrimary = true,
@@ -70,7 +70,11 @@ export function CloudInviteCTA({
           >
             {demoLabel}
           </button>
-          <HubSpotMeetingModal isOpen={isDemoOpen} onClose={() => setIsDemoOpen(false)} />
+          <HubSpotMeetingModal
+            isOpen={isDemoOpen}
+            placement={placement ?? 'cloud-invite'}
+            onClose={() => setIsDemoOpen(false)}
+          />
         </>
       )}
     </div>

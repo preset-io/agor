@@ -33,9 +33,18 @@ export default {
       footer: false,
     },
   },
-  // Contact / "Talk to us" landing page. A standalone destination that renders
-  // the same HubSpot scheduler as "Book a demo" inline; hidden from the sidebar
-  // and rendered full-bleed like the homepage via `theme.layout: 'full'`.
+  // Free setup-help offer: the nav's and footer's "Get setup help" destination,
+  // with the HubSpot scheduler inline. Hidden from the sidebar and rendered
+  // full-bleed like the homepage via `theme.layout: 'full'`.
+  'get-started-with-agor': {
+    title: 'Get setup help',
+    type: 'page',
+    display: 'hidden',
+    theme: {
+      layout: 'full',
+    },
+  },
+  // Retired: redirects to /get-started-with-agor (content/contact.mdx).
   contact: {
     title: 'Contact',
     type: 'page',

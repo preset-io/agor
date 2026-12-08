@@ -89,12 +89,14 @@ export function LandingShell({ ctaPrefix, finalCta, children }: LandingShellProp
             </h2>
             <p>
               Start on your own with Agor Community Edition and bring colleagues in as you go, or
-              talk to us about rolling Agor out across your team. Agor Cloud is here when you’d
-              rather we run it.
+              get setup help and we’ll get your first AI teammate running with you. Agor Cloud is
+              here when you’d rather we run it.
             </p>
             <div className={styles.heroActions}>
               <CloudCtaLink placement={`${ctaPrefix}-final-cta`} className={styles.primaryButton} />
-              <DemoButton className={styles.secondaryButton}>Book a demo</DemoButton>
+              <DemoButton className={styles.secondaryButton} placement={`${ctaPrefix}-final-cta`}>
+                Get setup help
+              </DemoButton>
               <Link href="/guide/getting-started" className={styles.secondaryButton}>
                 Install Community Edition
               </Link>
@@ -135,7 +137,7 @@ export function LandingShell({ ctaPrefix, finalCta, children }: LandingShellProp
             <Link href="/blog">Blog</Link>
             <Link href="/agent-roster">Agent roster</Link>
             <Link href="/faq">FAQ</Link>
-            <Link href="/contact">Talk to us</Link>
+            <Link href="/get-started-with-agor">Get setup help</Link>
           </div>
           <div>
             <h3>Community</h3>

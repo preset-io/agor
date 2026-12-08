@@ -22,25 +22,21 @@ export const CONSENT_KEY = 'agor-cookie-consent';
  * LinkedIn's, that don't. */
 export const GTM_ID = 'GTM-WL3Q29NW';
 /**
- * Google Ads, mirrored from the Tag Manager container. Without consent Tag
- * Manager doesn't load, so the direct Google tag (GoogleAnalytics.tsx) sends
- * the Ads page hit and these conversions instead: cookieless under Consent
- * Mode, so Google can still count and model them. Only while Tag Manager is
- * absent, so a consenting visitor is never counted twice.
+ * Google Ads. Without consent Tag Manager doesn't load, so the direct Google
+ * tag (GoogleAnalytics.tsx) sends the Ads page hit while Tag Manager is
+ * absent: cookieless under Consent Mode, so Google can still count and model
+ * it. Conversions in ADS_CONVERSIONS are reported from code through that same
+ * Google tag for every visitor, whether or not Tag Manager loaded, so their
+ * Tag Manager tags must stay paused or removed (or they count twice).
  *
- * Keep these in step with the Google Ads conversion actions and their Tag
- * Manager tags: see "Google Ads conversions" in apps/agor-docs/README.md.
+ * Keep these in step with the Google Ads conversion actions: see "Google Ads
+ * conversions" in apps/agor-docs/README.md.
  */
 export const ADS_ID = 'AW-18371499745';
 export const ADS_CONVERSIONS = {
-  /** Demo booked (GTM: hubspot_meeting_booked). */
+  /** Setup-help meeting booked (hubspot_meeting_booked; lib/meetingTracking.ts). */
   demo: `${ADS_ID}/8oqsCPHbl-EcEOGtm7hE`,
 } as const;
-
-/** Inline-script snippet: report a conversion when Tag Manager won't. */
-export function adsConversionSnippet(sendTo: string): string {
-  return `if(!window.__agorGtmLoaded&&window.gtag){window.gtag('event','conversion',{send_to:${JSON.stringify(sendTo)}})}`;
-}
 
 /** Fired on window to reopen the banner (the footer's Cookie settings). */
 export const CONSENT_SETTINGS_EVENT = 'agor:cookie-settings';

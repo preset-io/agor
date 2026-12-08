@@ -135,9 +135,9 @@ export const NAV_MENUS: NavMenu[] = [
             icon: Newspaper,
           },
           {
-            label: 'Talk to us',
-            desc: 'Book time with the team.',
-            href: '/contact',
+            label: 'Get setup help',
+            desc: 'Free help setting up your first AI teammate.',
+            href: '/get-started-with-agor',
             icon: MessagesSquare,
           },
         ],
