@@ -66,13 +66,13 @@
     "@feathersjs/typebox": "^5.0.50",
     "@libsql/client": "^0.17.4",
     "@microsoft/agents-activity": "1.10.1",
-    "@microsoft/agents-hosting": "1.10.1",
+    "@microsoft/agents-hosting": "1.10.2",
     "@modelcontextprotocol/core": "2.0.0",
     "@modelcontextprotocol/node": "2.0.0",
     "@modelcontextprotocol/sdk": "^1.30.0",
     "@modelcontextprotocol/server": "2.0.0",
-    "@oclif/core": "^4.13.3",
-    "@oclif/plugin-help": "^6.2.56",
+    "@oclif/core": "^5.1.17",
+    "@oclif/plugin-help": "^7.0.0",
     "@slack/socket-mode": "^2.0.7",
     "@slack/types": "^2.22.0",
     "@slack/web-api": "^7.19.0",
@@ -102,12 +102,12 @@
     "multer": "^2.5.0",
     "postgres": "^3.4.9",
     "proper-lockfile": "4.1.2",
-    "simple-git": "^4.0.2",
+    "simple-git": "^4.1.0",
     "slackify-markdown": "^5.0.0",
     "socket.io": "^4.8.3",
     "socket.io-client": "^4.8.3",
     "uuid": "^14.0.3",
-    "zod": "^4.6.5"
+    "zod": "^4.6.7"
   },
   "optionalDependencies": {
     "@lydell/node-pty": "1.2.0-beta.15"

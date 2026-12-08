@@ -20,7 +20,7 @@
     "@agor/core": "workspace:*",
     "@agor/git": "workspace:*",
     "@agor/daemon": "workspace:*",
-    "@oclif/core": "^5.1.12",
+    "@oclif/core": "^5.1.17",
     "@oclif/plugin-help": "^7.0.0",
     "chalk": "^6.0.1",
     "cli-table3": "^0.6.5",
