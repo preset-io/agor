@@ -59,7 +59,7 @@
     "@types/react": "^19.3.3",
     "@types/react-dom": "~19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
-    "antd": "^6.7.3",
+    "antd": "^6.6.8",
     "concurrently": "^9.2.1",
     "jsdom": "^27.1.0",
     "react": "^19.3.1",
