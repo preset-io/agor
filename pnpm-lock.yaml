@@ -10,7 +10,7 @@ overrides:
   '@esbuild-kit/core-utils>esbuild': 0.25.4
   '@google/genai': ^1.52.0
   '@google/gemini-cli-core>zod': ^3.25.76
-  '@google/gemini-cli-core>simple-git': 4.0.2
+  '@google/gemini-cli-core>simple-git': 4.2.1
   '@github/copilot': '>=1.0.43 <2'
   '@grpc/grpc-js': '>=1.14.4 <2'
   '@modelcontextprotocol/sdk': '>=1.32.2 <2'
@@ -4979,9 +4979,6 @@ packages:
 
   '@simple-git/args-pathspec@1.0.4':
     resolution: {integrity: sha512-EtMX6XjRWSastG2SdkmSQByPtJ9dx/NIjnHbpQPCYt62j4RmSx5rgLTGpw0YCjF5h191gZOmBfheOT23cRSFdw==}
-
-  '@simple-git/argv-parser@2.0.1':
-    resolution: {integrity: sha512-M++IaVWrN+vYalilOHfwvT2IL3wYZtVEBQpmX6DLSOJLtxbZ+SUeIDE3IiPogzhPACLajwtxfa5rp+ZX1FczzQ==}
 
   '@simple-git/argv-parser@3.1.1':
     resolution: {integrity: sha512-BWmFv6Bl71JTImR8//UzHT+9LMZhP106K+OXjZO34oa6OT4BIHI5tHFw+4peYGhEikcYFIYVVQ7pI/eqVooyUg==}
@@ -10173,9 +10170,6 @@ packages:
   simple-get@4.0.1:
     resolution: {integrity: sha512-brv7p5WgH0jmQJr1ZDDfKDOSeWWg+OVypG99A/5vYGPqJ6pxiaHLy8nxtFjBA7oMa01ebA9gfh1uMCFqOuXxvA==}
 
-  simple-git@4.0.2:
-    resolution: {integrity: sha512-l0sIsv9VrPwovKELFDBOj/lhmIcbMvxBk2B+hRhsMM4/VL3gKtuZvYnBNixVo+N/0HnqQx2cBdLvxnAbygHpqA==}
-
   simple-git@4.2.1:
     resolution: {integrity: sha512-umB87Qpd1nZV81rj5ElISBmhknntFMFEskdCaBdNo8uwNWHNXb/AriYwxv58b57tDAzTjwLml6vZ62ElOu7Ddg==}
 
@@ -12938,7 +12932,7 @@ snapshots:
       puppeteer-core: 24.0.0(supports-color@8.1.1)
       read-package-up: 11.0.0
       shell-quote: 1.12.0
-      simple-git: 4.0.2(supports-color@8.1.1)
+      simple-git: 4.2.1(supports-color@8.1.1)
       strip-ansi: 7.1.0
       strip-json-comments: 3.1.1
       systeminformation: 5.33.1
@@ -15623,10 +15617,6 @@ snapshots:
   '@shikijs/vscode-textmate@10.0.2': {}
 
   '@simple-git/args-pathspec@1.0.4': {}
-
-  '@simple-git/argv-parser@2.0.1':
-    dependencies:
-      '@simple-git/args-pathspec': 1.0.4
 
   '@simple-git/argv-parser@3.1.1':
     dependencies:
@@ -22199,16 +22189,6 @@ snapshots:
       once: 1.4.0
       simple-concat: 1.0.1
     optional: true
-
-  simple-git@4.0.2(supports-color@8.1.1):
-    dependencies:
-      '@kwsites/file-exists': 1.1.1(supports-color@8.1.1)
-      '@kwsites/promise-deferred': 1.1.1
-      '@simple-git/args-pathspec': 1.0.4
-      '@simple-git/argv-parser': 2.0.1
-      debug: 4.4.3(supports-color@8.1.1)
-    transitivePeerDependencies:
-      - supports-color
 
   simple-git@4.2.1(supports-color@8.1.1):
     dependencies:

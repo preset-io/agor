@@ -143,8 +143,9 @@ export function createManagedAgenticToolInstallManifest(
     // Put this on the managed install ROOT as well as in pnpm-workspace.yaml:
     // Gemini 0.61 pins simple-git 3.28.0, reintroducing GHSA-jcxm-m3jx-f287,
     // GHSA-r275-fr43-pm7q, GHSA-hffm-xvc3-vprc, and GHSA-x6jw-m9v5-85vh otherwise.
+    // 4.0.x still allows argument injection (CVE-2026-134815, fixed in 4.1.0).
     ...(tool === 'gemini'
-      ? { overrides: { '@google/gemini-cli-core': { 'simple-git': '4.0.2' } } }
+      ? { overrides: { '@google/gemini-cli-core': { 'simple-git': '4.2.1' } } }
       : {}),
   };
 }

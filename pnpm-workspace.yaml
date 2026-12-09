@@ -10,8 +10,9 @@ overrides:
   '@google/gemini-cli-core>zod': ^3.25.76
   # Gemini 0.61 pins vulnerable 3.28.0 (no fixed 3.x exists); mirror the managed
   # npm install override. v4 only affects Gemini's checkpointing GitService,
-  # which Agor never enables.
-  '@google/gemini-cli-core>simple-git': 4.0.2
+  # which Agor never enables. 4.0.x is vulnerable too (argument injection,
+  # fixed in 4.1.0); match the version Agor's own git package resolves.
+  '@google/gemini-cli-core>simple-git': 4.2.1
   '@github/copilot': '>=1.0.43 <2'
   '@grpc/grpc-js': '>=1.14.4 <2'
   '@modelcontextprotocol/sdk': '>=1.32.2 <2'
