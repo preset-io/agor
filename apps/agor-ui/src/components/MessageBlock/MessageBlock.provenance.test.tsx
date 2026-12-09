@@ -155,6 +155,18 @@ describe('prompt provenance presentation', () => {
     expect(screen.queryByText('Sent by Release planning')).not.toBeInTheDocument();
   });
 
+  it('never links a legacy sender ID that is not a session UUID', () => {
+    const forged = 'javascript:alert(1)//';
+    const forgedBlock = block.replace(`sessionId="${origin}"`, `sessionId="${forged}"`);
+    expect(forgedBlock).toContain(forged);
+    agorStore.setState({
+      sessionById: new Map([[forged, { ...sender, session_id: forged as SessionID }]]),
+    });
+    render(<MessageBlock message={message(`${forgedBlock}\n\nship the branch`)} />);
+    expect(screen.getByText('Sent by another session')).toBeVisible();
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+  });
+
   it('drops the title and link when the sender leaves the viewer session map', () => {
     render(<MessageBlock message={message(`${block}\n\nship the branch`)} />);
     expect(screen.getByRole('link', { name: 'Open sender session' })).toBeVisible();
