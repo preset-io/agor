@@ -569,7 +569,7 @@
     "@feathersjs/socketio": "^5.0.54",
     "@feathersjs/socketio-client": "^5.0.54",
     "@feathersjs/typebox": "^5.0.54",
-    "@libsql/client": "^0.17.4",
+    "@libsql/client": "^0.18.0",
     "@microsoft/agents-activity": "1.10.1",
     "@microsoft/agents-hosting": "1.10.2",
     "@slack/socket-mode": "^2.0.7",
