@@ -1,30 +1,27 @@
 /**
  * SQLite busy_timeout must hold on every libsql connection, not only the first.
  *
- * libsql hands its connection to `transaction()` and serves later queries from
+ * libsql hands its connection to `transaction()` and serves other queries from
  * another connection (0.17 opened a fresh one; 0.18 draws from a pool). A
  * `PRAGMA busy_timeout` issued once through `client.execute` only configures
- * the connection it ran on, so after the first transaction other processes'
- * locks (CLI, executor, a second daemon) fail with SQLITE_BUSY immediately.
+ * the connection it ran on, so other processes' locks (CLI, executor, a second
+ * daemon) would fail with SQLITE_BUSY immediately on the other connections.
  * The client's `timeout` option applies the timeout to every connection.
+ *
+ * This exercises the libsql client directly, the layer whose connection
+ * handling is under test, rather than a Drizzle transaction.
  */
 
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sql } from 'drizzle-orm';
+import type { Client, Transaction } from '@libsql/client';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createDatabaseAsync } from './client';
 
-type SQLiteDb = {
-  all<T>(query: ReturnType<typeof sql>): Promise<T[]>;
-  transaction<T>(fn: (tx: unknown) => Promise<T>): Promise<T>;
-  $client: { close(): void };
-};
-
-const pragma = async (db: SQLiteDb, name: string): Promise<number> => {
-  const rows = await db.all<Record<string, number>>(sql.raw(`PRAGMA ${name}`));
-  return Number(Object.values(rows[0] ?? {})[0]);
+const pragma = async (target: Client | Transaction, name: string): Promise<number> => {
+  const result = await target.execute(`PRAGMA ${name}`);
+  return Number(Object.values(result.rows[0] ?? {})[0]);
 };
 
 describe('SQLite busy_timeout across libsql connections', () => {
@@ -33,27 +30,29 @@ describe('SQLite busy_timeout across libsql connections', () => {
     for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
   });
 
-  it('keeps the 5s busy timeout and foreign keys after a transaction', async () => {
+  it('applies the 5s busy timeout to a connection other than the setup one', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'agor-busy-timeout-'));
     dirs.push(dir);
-    const db = (await createDatabaseAsync({
+    const db = await createDatabaseAsync({
       dialect: 'sqlite',
       url: `file:${join(dir, 'agor.db')}`,
-    })) as unknown as SQLiteDb;
+    });
+    const client = (db as unknown as { $client: Client }).$client;
     try {
-      expect(await pragma(db, 'busy_timeout')).toBe(5000);
+      expect(await pragma(client, 'busy_timeout')).toBe(5000);
 
-      // While a transaction holds the setup connection, a query on the client
-      // must be served by a different connection.
-      const outside = await db.transaction(async () => ({
-        busyTimeout: await pragma(db, 'busy_timeout'),
-        foreignKeys: await pragma(db, 'foreign_keys'),
-      }));
-
-      expect(outside).toEqual({ busyTimeout: 5000, foreignKeys: 1 });
-      expect(await pragma(db, 'busy_timeout')).toBe(5000);
+      // The open transaction holds the setup connection, so this client query
+      // is served by a different connection.
+      const tx = await client.transaction('read');
+      try {
+        expect(await pragma(tx, 'busy_timeout')).toBe(5000);
+        expect(await pragma(client, 'busy_timeout')).toBe(5000);
+        expect(await pragma(client, 'foreign_keys')).toBe(1);
+      } finally {
+        await tx.rollback();
+      }
     } finally {
-      db.$client.close();
+      client.close();
     }
   });
 });

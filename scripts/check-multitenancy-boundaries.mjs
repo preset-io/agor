@@ -221,6 +221,10 @@ const checks = [
       // coordinator cannot be bypassed. No application database access lives
       // in this file.
       'packages/core/src/db/in-memory-sqlite-coordinator.test.ts': 10,
+      // Test-only: opens one libsql transaction on a throwaway temp-file
+      // database so the client must serve a query from a second connection,
+      // proving busy_timeout reaches every connection. No tenant data.
+      'packages/core/src/db/client.busy-timeout.sqlite.test.ts': 1,
       // One pre-existing raw `patch` transaction. The provisioning
       // compare-and-swaps (claimFailedForProvisioningRetry /
       // markProvisioningFailedIfCreating / acknowledgeProvisioningAttempt) and
