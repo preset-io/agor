@@ -31,6 +31,7 @@ import {
   isPostgresDatabaseHandle,
   MAX_OPENCODE_CLEANUP_OBJECTS,
   OpenCodeCheckpointRepository,
+  retryOnTransientDbError,
   runWithTenantContext,
   runWithTenantDatabaseScope,
   SessionRepository,
@@ -896,7 +897,10 @@ export class TasksService extends DrizzleService<Task, Partial<Task>, TaskParams
       params,
       async () => {
         const gateway = this.app.service('gateway') as unknown as GatewayService;
-        await gateway.flushOutboundBuffer(task.session_id, { taskId: task.task_id });
+        // Claim-fenced, so a repeat after a dropped connection cannot post twice.
+        await retryOnTransientDbError(() =>
+          gateway.flushOutboundBuffer(task.session_id, { taskId: task.task_id })
+        );
         await gateway.updateProgress({
           session_id: task.session_id,
           task_id: task.task_id,

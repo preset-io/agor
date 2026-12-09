@@ -2,6 +2,7 @@ import {
   CODEX_SUBSCRIPTION_CREDENTIALS_UNAVAILABLE_MESSAGE,
   KNOWLEDGE_TRANSFER,
 } from '@agor/core/types';
+import { relayTransientDbError } from './hooks/relay-transient-db-error.js';
 import { BranchCleanupStepsService } from './services/branch-cleanup-steps.js';
 /**
  * Service Registration
@@ -438,6 +439,7 @@ import {
 } from './utils/socket-request-authority.js';
 import { type SpawnExecutorOptions, spawnExecutor } from './utils/spawn-executor.js';
 import { classifyExecutorExit, executorExitTermination } from './utils/task-launch-state.js';
+import { markExecutorSpawnAttempted } from './utils/task-start-recovery.js';
 import { withFreshTenantWrite } from './utils/tenant-db-scope.js';
 import type { OAuthWidgetParams } from './widgets/oauth/index.js';
 
@@ -624,6 +626,7 @@ export async function registerServices(ctx: RegisterServicesContext): Promise<Re
     //      the executor for live tool/thinking visualization.
     events: [...TASKS_SERVICE_CUSTOM_EVENTS],
   });
+  app.service('tasks').hooks({ around: { all: [relayTransientDbError] } });
   app.use('/leaderboard', createLeaderboardService(db));
   app.use('/branch-counts', createBranchCountsService(db), { methods: ['find'] });
   // Per-board active branch counts: the same branch + board visibility as
@@ -1653,8 +1656,7 @@ export function createExecuteHandler(
     const executorHomeDir = homedir();
     const effectivePermissionMode =
       data.permissionMode || session.permission_config?.mode || undefined;
-    const permissionModeForPayload =
-      effectivePermissionMode === 'default' ? undefined : effectivePermissionMode;
+    // Explicit SDK defaults are pinned per turn, not a request to reload the Session default.
 
     // Resolve user environment variables
     const { createUserProcessEnvironment } = await import('@agor/core/config');
@@ -1828,7 +1830,7 @@ export function createExecuteHandler(
         // Informational only (an external launcher may record it); the
         // executor reads the model from the session.
         ...(session.model_config?.model ? { model: session.model_config.model } : {}),
-        permissionMode: permissionModeForPayload as 'ask' | 'auto' | 'allow-all' | undefined,
+        permissionMode: effectivePermissionMode,
         cwd,
         messageSource: data.messageSource,
         promptOrigin: data.promptOrigin,
@@ -2038,43 +2040,51 @@ export function createExecuteHandler(
     });
 
     // Spawn, spawn/exit callbacks and the lines they log run in this scope:
-    // the locked launch principal and Branch, with full IDs.
-    await runWithLogContext({ user_id: userId, branch_id: launchAuthority.branch_id }, async () => {
-      if (executorLaunch?.requiresLocalContainment) {
-        const ready = createDeferredSignal();
-        const finished = createDeferredSignal();
-        let spawned = false;
-        const slot = inOpenCodeNativeStateMutationSlot(
-          executorLaunch.namespaceKey,
-          async (fence) => {
+    // the locked launch principal and Branch, with full IDs. A failure from
+    // here on is tagged so launch retries never spawn a second executor.
+    try {
+      await runWithLogContext(
+        { user_id: userId, branch_id: launchAuthority.branch_id },
+        async () => {
+          if (executorLaunch?.requiresLocalContainment) {
+            const ready = createDeferredSignal();
+            const finished = createDeferredSignal();
+            let spawned = false;
+            const slot = inOpenCodeNativeStateMutationSlot(
+              executorLaunch.namespaceKey,
+              async (fence) => {
+                try {
+                  spawnExecutor(
+                    executorPayload,
+                    executorOptions({ fence, ready, finished, markSpawned: () => (spawned = true) })
+                  );
+                  await ready.promise;
+                  await finished.promise;
+                } catch (error) {
+                  if (!spawned) await fence.releaseWithoutWriter();
+                  throw error;
+                }
+              }
+            );
+            void slot.catch((error) => {
+              ready.reject(error);
+              console.error(`${logPrefix} Native-state writer failed:`, error);
+            });
+            await ready.promise;
+          } else {
             try {
-              spawnExecutor(
-                executorPayload,
-                executorOptions({ fence, ready, finished, markSpawned: () => (spawned = true) })
-              );
-              await ready.promise;
-              await finished.promise;
-            } catch (error) {
-              if (!spawned) await fence.releaseWithoutWriter();
-              throw error;
+              spawnExecutor(executorPayload, executorOptions());
+            } finally {
+              // The child inherits its own descriptor during synchronous spawn.
+              // Close only the daemon's copy once spawn returns or throws.
+              await branchCodexAuthBind?.handle?.close().catch(() => undefined);
             }
           }
-        );
-        void slot.catch((error) => {
-          ready.reject(error);
-          console.error(`${logPrefix} Native-state writer failed:`, error);
-        });
-        await ready.promise;
-      } else {
-        try {
-          spawnExecutor(executorPayload, executorOptions());
-        } finally {
-          // The child inherits its own descriptor during synchronous spawn.
-          // Close only the daemon's copy once spawn returns or throws.
-          await branchCodexAuthBind?.handle?.close().catch(() => undefined);
         }
-      }
-    });
+      );
+    } catch (error) {
+      throw markExecutorSpawnAttempted(error);
+    }
 
     return {
       success: true,

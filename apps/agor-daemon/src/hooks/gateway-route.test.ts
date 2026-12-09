@@ -23,6 +23,20 @@ function contextFor(message: Partial<Message>, routeMessageAfterCommit: ReturnTy
 }
 
 describe('gatewayRouteHook', () => {
+  it('keeps the launch diagnostic in the transcript but out of provider delivery', async () => {
+    const route = vi.fn();
+    await gatewayRouteHook(
+      contextFor(
+        {
+          metadata: { is_meta: true, is_task_start_failure: true },
+          content: 'The agent failed to start: private database diagnostic',
+        },
+        route
+      )
+    );
+    expect(route).not.toHaveBeenCalled();
+  });
+
   it('passes assistant Message identity to the legacy after-commit route', async () => {
     const routeMessageAfterCommit = vi.fn();
     const context = contextFor({ message_id: 'assistant-1' }, routeMessageAfterCommit);

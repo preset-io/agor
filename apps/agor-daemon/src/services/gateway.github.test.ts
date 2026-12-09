@@ -247,6 +247,33 @@ function makeGitHubHarness(existingMapping: ThreadSessionMap | null = null) {
     }),
   };
   const taskRepo = {
+    claimGatewayFailureNotice: vi.fn(async (id: string, token: string) => {
+      const task = tasks.find((task) => task.task_id === id);
+      if (
+        !task ||
+        task.metadata?.gateway_failure_notice ||
+        task.metadata?.gateway_failure_notice_claim
+      )
+        return false;
+      task.metadata = {
+        ...task.metadata,
+        gateway_failure_notice_claim: {
+          token,
+          expires_at: new Date(Date.now() + 300_000).toISOString(),
+        },
+      };
+      return true;
+    }),
+    settleGatewayFailureNotice: vi.fn(async (id: string, token: string, delivered: boolean) => {
+      const task = tasks.find((task) => task.task_id === id);
+      if (task?.metadata?.gateway_failure_notice_claim?.token !== token) return false;
+      task.metadata = {
+        ...task.metadata,
+        gateway_failure_notice_claim: undefined,
+        gateway_failure_notice: delivered ? new Date().toISOString() : undefined,
+      };
+      return true;
+    }),
     findById: vi.fn(
       async (taskId: string) => tasks.find((task) => task.task_id === taskId) ?? null
     ),
@@ -868,7 +895,7 @@ describe('GatewayService GitHub integration', () => {
       })
     );
 
-    expect(harness.threadMapRepo.findBySessionAmbiguityAware).toHaveBeenCalledOnce();
+    expect(harness.threadMapRepo.findBySessionAmbiguityAware).not.toHaveBeenCalled();
     expect(harness.messagesRepo.findByTaskId).not.toHaveBeenCalled();
     expect(harness.channelRepo.findById).not.toHaveBeenCalled();
   });
