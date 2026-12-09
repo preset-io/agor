@@ -66,7 +66,10 @@ overrides:
   engine.io: '>=6.6.13 <7'
   socket.io-parser: '>=4.2.7 <5'
   systeminformation: '>=5.31.7 <6'
-  tar@<7.5.21: '>=7.5.21 <8'
+  # Stay on tar 7: 8 removes the stream API that node-gyp 8 (sqlite3 5's
+  # source-build fallback) pipes Node headers into. No sqlite3 release accepts
+  # tar 8 yet (sqlite3 6.0.1 pins node-gyp 12 -> tar 7).
+  tar@<7.5.24: '>=7.5.24 <8'
   tar-fs@<2.1.6: '>=2.1.6 <3'
   tar-fs@>=3.0.0 <3.1.4: '>=3.1.4 <4'
   # Keep Vite's optional tsx peer aligned with the workspace's reviewed runner.
