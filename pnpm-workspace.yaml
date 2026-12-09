@@ -85,7 +85,7 @@ allowBuilds:
   '@github/keytar@7.10.6': false
   '@scarf/scarf@1.4.0': false
   'es5-ext@0.10.64': false
-  'esbuild@0.25.4 || 0.25.12': true
+  'esbuild@0.25.4 || 0.25.12 || 0.27.7 || 0.28.2': true
   'keytar@7.9.0': true
   'node-pty@1.0.0': true
   'opencode-ai@1.18.31': true
