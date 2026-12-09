@@ -30,6 +30,9 @@ overrides:
   # GHSA-ghv9-86vm-4v8m (critical): transitive via MCP SDK, agent SDKs, gemini-cli-core and nextra.
   cross-spawn@>=7.0.0 <7.1.0: '>=7.1.0 <8'
   dompurify: '>=3.5.0 <4'
+  # Only htmlparser2 8 (html-to-text 9, gemini-cli-core) uses domutils, for
+  # getFeed; no 3.x fix exists. 4 is ESM-only, which Node >=22.12 can require().
+  domutils@<4.1.0: '>=4.1.0 <5'
   express-rate-limit: '>=8.2.2 <9'
   fast-uri: '>=3.1.4 <4'
   follow-redirects: '>=1.16.2 <2'
