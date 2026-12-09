@@ -4,6 +4,7 @@
  * Helpers for calculating and rendering context window progress indicators.
  */
 
+import { alignContextUsageSnapshot } from '@agor/core/models';
 import type { ContextUsageSnapshot, Task } from '@agor/core/types';
 import type { ReactiveContextWindow } from '@agor-live/client';
 
@@ -103,9 +104,15 @@ export function selectLatestContextWindow(
 ) {
   if (!agenticTool || !projection) return null;
   const { contextWindowLimit, contextUsageSnapshot } = projection.normalized_sdk_response;
+  const alignedSnapshot = contextUsageSnapshot
+    ? alignContextUsageSnapshot(contextUsageSnapshot, projection.model)
+    : contextUsageSnapshot;
+  const normalized_sdk_response = alignedSnapshot
+    ? { ...projection.normalized_sdk_response, contextUsageSnapshot: alignedSnapshot }
+    : projection.normalized_sdk_response;
   return {
     used: projection.computed_context_window,
-    limit: contextUsageSnapshot?.maxTokens ?? contextWindowLimit ?? 0,
+    limit: alignedSnapshot?.maxTokens ?? contextWindowLimit ?? 0,
     // Forward the full normalized response so ContextWindowPill can honor
     // `contextUsageSnapshot.percentage` instead of recomputing from raw
     // used/limit (which is wrong for Codex's baseline-adjusted display).
@@ -114,7 +121,7 @@ export function selectLatestContextWindow(
       duration_ms: projection.duration_ms,
       agentic_tool: agenticTool,
       raw_sdk_response: tasks.find((task) => task.task_id === projection.task_id)?.raw_sdk_response,
-      normalized_sdk_response: projection.normalized_sdk_response,
+      normalized_sdk_response,
     },
   };
 }
