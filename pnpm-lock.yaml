@@ -18,6 +18,7 @@ overrides:
   ajv: '>=8.18.0 <9'
   axios: '>=1.22.0 <2'
   ansi-to-react>linkify-it: '>=5.0.2 <6'
+  basic-ftp@<6.2.6: '>=6.2.6 <7'
   body-parser@<2: '>=1.20.6 <2'
   body-parser@>=2 <3: '>=2.3.0 <3'
   brace-expansion@<2.1.3: '>=2.1.3 <3'
@@ -6073,8 +6074,8 @@ packages:
   base64-js@1.5.1:
     resolution: {integrity: sha512-AKpaYlHn8t4SVbOHCy+b5+KKgvR4vrsD8vbvrbiQJps7fKDTkjkDry6ji0rUJjC0kzbNePLwzxq8iypo41qeWA==}
 
-  basic-ftp@5.3.1:
-    resolution: {integrity: sha512-bopVNp6ugyA150DDuZfPFdt1KZ5a94ZDiwX4hMgZDzF+GttD80lEy8kj98kbyhLXnPvhtIo93mdnLIjpCAeeOw==}
+  basic-ftp@6.2.6:
+    resolution: {integrity: sha512-0EjZCaodOz6yiokv2JA1VyKGNdGxULZ+GGlPgG9tm4d+T/bHtX1hUch8CumDneBfpIbiSdn7TaCGwpM+gwsOlw==}
     engines: {node: '>=10.0.0'}
 
   bcryptjs@2.4.3:
@@ -16905,7 +16906,7 @@ snapshots:
 
   base64-js@1.5.1: {}
 
-  basic-ftp@5.3.1: {}
+  basic-ftp@6.2.6: {}
 
   bcryptjs@2.4.3: {}
 
@@ -18710,7 +18711,7 @@ snapshots:
 
   get-uri@6.0.5(supports-color@8.1.1):
     dependencies:
-      basic-ftp: 5.3.1
+      basic-ftp: 6.2.6
       data-uri-to-buffer: 6.0.2
       debug: 4.4.3(supports-color@8.1.1)
     transitivePeerDependencies:
