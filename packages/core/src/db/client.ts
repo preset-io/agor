@@ -127,9 +127,6 @@ export class DatabaseConnectionError extends Error {
 
 import { expandPath } from '../utils/path';
 
-/** Busy timeout for local SQLite, applied per connection and by PRAGMA. */
-const SQLITE_BUSY_TIMEOUT_MS = 5000;
-
 /**
  * Create LibSQL client with configuration
  */
@@ -139,13 +136,6 @@ function createLibSQLClient(config: DbConfig): Client {
     const url = expandPath(config.url);
 
     const clientConfig: Config = { url };
-
-    // libsql serves queries from more than one connection (a transaction keeps
-    // its own), and PRAGMA busy_timeout only configures the connection it runs
-    // on. The client option applies the timeout to every local connection.
-    if (url.startsWith('file:')) {
-      clientConfig.timeout = SQLITE_BUSY_TIMEOUT_MS;
-    }
 
     // Add auth token for remote databases
     if (config.authToken) {
@@ -182,7 +172,7 @@ async function configureSQLitePragmas(client: Client): Promise<void> {
     await client.execute('PRAGMA journal_mode = WAL');
     if (!silent) console.log('✅ WAL mode enabled for concurrent access');
 
-    await client.execute(`PRAGMA busy_timeout = ${SQLITE_BUSY_TIMEOUT_MS}`);
+    await client.execute('PRAGMA busy_timeout = 5000');
     if (!silent) console.log('✅ Busy timeout set to 5 seconds');
 
     await client.execute('PRAGMA foreign_keys = ON');
