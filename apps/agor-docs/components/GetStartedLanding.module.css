@@ -1,6 +1,6 @@
-/* /get-started-with-agor, the free setup-help page: a short hero over the same
- * HubSpot scheduler used by "Get setup help", rendered inline rather than in a
- * modal, then what happens on the call, starter teammates, and an FAQ. Mirrors the dark, teal-accented landing
+/* /get-started-with-agor, the limited-time setup offer: a short hero over the
+ * same HubSpot scheduler the hero's "Book a setup call" opens, rendered inline
+ * rather than in a modal, then what happens on the call, starter teammates, and an FAQ. Mirrors the dark, teal-accented landing
  * treatment of AgorCloudLanding without pulling in its full section system.
  *
  * The shell class name contains "landingShell" on purpose: app/styles.css keys
@@ -242,4 +242,12 @@
   margin: 6px 0 0;
   color: var(--landing-muted);
   line-height: 1.6;
+}
+
+/* The setup-offer line above the inline calendar (same copy as the modal). */
+.schedulerIntro {
+  margin: 0 0 16px;
+  color: var(--landing-muted);
+  line-height: 1.55;
+  text-align: center;
 }

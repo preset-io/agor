@@ -47,7 +47,6 @@ const MARKETING_PATHS = new Set([
   '/',
   '/cloud',
   '/contact',
-  '/get-started-with-agor',
   '/about',
   ...LANDING_PAGES.map((p) => p.href),
 ]);
@@ -304,8 +303,8 @@ export function IslandNav() {
       },
       {
         section: 'Actions',
-        label: 'Get setup help',
-        desc: 'Free help setting up your first AI teammate',
+        label: 'Book a demo',
+        desc: 'Grab time with the team',
         icon: CalendarDays,
         action: () => setDemoOpen(true),
       },
@@ -408,14 +407,25 @@ export function IslandNav() {
             >
               <Search size={17} aria-hidden />
             </button>
+            <a
+              href={GITHUB_REPO_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={styles.iconButton}
+              aria-label="Agor on GitHub"
+              onClick={() => trackNav({ href: GITHUB_REPO_URL }, 'navbar')}
+            >
+              <GitHubIcon size={17} aria-hidden />
+            </a>
             <span className={styles.ctaSlot}>
-              {/* Same HubSpot meeting scheduler as the hero's "Get setup help". */}
+              {/* Same HubSpot meeting scheduler as the hero's "Book a demo" and
+                  the sign-up modal's "book a demo instead" view. */}
               <button
                 type="button"
                 className={styles.ctaSecondary}
                 onClick={() => setDemoOpen(true)}
               >
-                Get setup help
+                Talk to Us
               </button>
               <a
                 href={AGOR_CLOUD_LOGIN_URL}

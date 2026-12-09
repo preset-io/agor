@@ -2952,7 +2952,7 @@ a.radarBlip .blipName {
 }
 
 /* CTA tiers (handoff "hero CTA tiers"): a labelled Agor Cloud tier, then a
- * smaller Agor Community Edition tier below it. */
+ * smaller limited-time setup offer below it, kept visually secondary. */
 .homeTiers {
   display: flex;
   flex-direction: column;
@@ -2968,19 +2968,10 @@ a.radarBlip .blipName {
   gap: 16px;
 }
 
-/* One line under the Cloud tier's CTA row about the free setup help. Muted
- * and small so the Cloud CTA stays the primary action. */
-.homeSetupNote {
-  max-width: 44ch;
-  margin: -4px 0 0;
-  color: rgba(234, 255, 249, 0.66);
-  font-size: 14px;
-  line-height: 1.45;
-  text-align: center;
-}
-
-.homeTierCe {
+.homeTierOffer {
   gap: 12px;
+  max-width: 34rem;
+  text-align: center;
 }
 
 .homeKicker {
@@ -2996,32 +2987,50 @@ a.radarBlip .blipName {
   font-size: 12px;
 }
 
-.homeCeRow {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 12px;
+.homeOfferLine {
+  margin: 0;
+  color: #c9d2d3;
+  font: 400 17px / 1.45 var(--font-body-stack);
 }
 
-.homeHero a.homeCeBtn {
+.homeOfferRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 12px 20px;
+}
+
+.homeHero .homeOfferBtn {
   display: inline-flex;
   flex: none;
   align-items: center;
-  gap: 8px;
   padding: 10px 18px;
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 999px;
+  background: transparent;
   color: #e8f2f1;
   font: 500 16px var(--font-body-stack);
-  text-decoration: none;
   white-space: nowrap;
+  cursor: pointer;
   transition:
     border-color 0.15s,
     color 0.15s;
 }
 
-.homeHero a.homeCeBtn:hover {
+.homeHero .homeOfferBtn:hover {
   border-color: #3fd9c4;
+  color: #fff;
+}
+
+.homeHero a.homeOfferLink {
+  color: #a1b9b5;
+  font: 500 15px var(--font-body-stack);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.homeHero a.homeOfferLink:hover {
   color: #fff;
 }
 
@@ -3125,7 +3134,8 @@ a.radarBlip .blipName {
 
 .homeHero a.homePrimary:focus-visible,
 .homeHero .homeSecondary:focus-visible,
-.homeHero a.homeCeBtn:focus-visible,
+.homeHero .homeOfferBtn:focus-visible,
+.homeHero a.homeOfferLink:focus-visible,
 .homeHero a.homeRowItem:focus-visible,
 .homeVideoToggle:focus-visible {
   outline: 2px solid #45c4bb;
@@ -3231,8 +3241,8 @@ a.radarBlip .blipName {
     width: 100%;
   }
 
-  /* Cloud buttons stack full width; keep the quieter CE pair together where
-   * space permits, and let it wrap naturally on the smallest phones. */
+  /* Cloud buttons stack full width; the quieter setup offer keeps its button
+   * and link together where space permits and wraps on the smallest phones. */
   .homeTiers {
     align-self: stretch;
     align-items: stretch;
@@ -3244,9 +3254,13 @@ a.radarBlip .blipName {
     text-align: center;
   }
 
-  .homeHero a.homeCeBtn {
-    padding: 10px 12px;
-    font-size: 14px;
+  .homeOfferLine {
+    font-size: 15px;
+  }
+
+  .homeHero .homeOfferBtn {
+    padding: 10px 14px;
+    font-size: 15px;
   }
 
   .homeHero a.homePrimary,

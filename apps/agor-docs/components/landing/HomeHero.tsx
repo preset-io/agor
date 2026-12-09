@@ -1,13 +1,12 @@
 'use client';
 
-import { Download, Pause, Play } from 'lucide-react';
+import { Pause, Play } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { trackEvent } from '../../lib/analytics';
 import { TIER_CTA_LABELS } from '../../lib/cloudCta';
-import { GITHUB_REPO_URL } from '../../lib/links';
-import { GitHubIcon } from '../BrandIcons';
 import { CloudCtaLink } from '../CloudCtaLink';
+import { SETUP_OFFER_TITLE } from '../HubSpotMeetingModal';
 import { HighlightedText, HOME_HERO } from '../heroCopy';
 import styles from '../LandingPage.module.css';
 import { DemoButton } from './DemoButton';
@@ -17,9 +16,10 @@ import { LANDING_PAGES } from './pages';
 
 /**
  * Home hero (design handoff 2a): the pitch over a full-bleed video, the CTAs
- * in two labelled tiers (handoff "hero CTA tiers": Agor Cloud first, Agor
- * Community Edition smaller below), and the landing pages as a quiet row along
- * the bottom edge, so visitors who never scroll still see a way in.
+ * in two labelled tiers (Agor Cloud first, then a smaller limited-time setup
+ * offer below it), and the landing pages as a quiet row along the bottom edge,
+ * so visitors who never scroll still see a way in. Community Edition lives in
+ * the nav (GitHub icon) and the docs.
  */
 /** `?heroBlur=true` soft-focuses the hero video for this browser; `?heroBlur=false` clears it. */
 const HERO_BLUR_KEY = 'agor-hero-blur';
@@ -131,42 +131,31 @@ export function HomeHero() {
                   labels={TIER_CTA_LABELS}
                   className={styles.homePrimary}
                 />
-                <DemoButton className={styles.homeSecondary}>Get setup help</DemoButton>
+                <DemoButton className={styles.homeSecondary}>Book a demo</DemoButton>
               </div>
-              <p className={styles.homeSetupNote}>
-                Free, no obligation. We’ll set up your first AI teammate with you on a real task.
-              </p>
             </div>
-            <div className={`${styles.homeTier} ${styles.homeTierCe}`}>
-              <p className={`${styles.homeKicker} ${styles.homeKickerMuted}`}>
-                Agor Community Edition
+            <div className={`${styles.homeTier} ${styles.homeTierOffer}`}>
+              <p className={`${styles.homeKicker} ${styles.homeKickerMuted}`}>Limited-time offer</p>
+              <p className={styles.homeOfferLine}>
+                Let us get you up and running. Book a time and we’ll set up your first agents with
+                you, free.
               </p>
-              <div className={styles.homeCeRow}>
+              <div className={styles.homeOfferRow}>
+                <DemoButton className={styles.homeOfferBtn} title={SETUP_OFFER_TITLE} showIntro>
+                  Book a setup call
+                </DemoButton>
                 <Link
-                  href="/guide/getting-started"
-                  className={styles.homeCeBtn}
+                  href="/get-started-with-agor"
+                  className={styles.homeOfferLink}
                   onClick={() =>
                     trackEvent('nav_click', {
-                      target: '/guide/getting-started',
-                      placement: 'home-hero-ce',
+                      target: '/get-started-with-agor',
+                      placement: 'home-hero-offer',
                     })
                   }
                 >
-                  <Download size={16} aria-hidden />
-                  Install locally
+                  How it works
                 </Link>
-                <a
-                  href={GITHUB_REPO_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className={styles.homeCeBtn}
-                  onClick={() =>
-                    trackEvent('nav_click', { target: GITHUB_REPO_URL, placement: 'home-hero-ce' })
-                  }
-                >
-                  <GitHubIcon size={16} />
-                  Star on GitHub
-                </a>
               </div>
             </div>
           </div>

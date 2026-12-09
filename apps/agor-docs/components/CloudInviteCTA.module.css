@@ -44,7 +44,7 @@
   outline-offset: 3px;
 }
 
-/* Secondary — outline / ghost, the "Get setup help" path. Lighter visual
+/* Secondary — outline / ghost, the "Book a Demo" path. Lighter visual
  * weight so the primary stays the obvious default. */
 .secondary {
   color: #7fe8df;

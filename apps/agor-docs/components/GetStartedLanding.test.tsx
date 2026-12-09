@@ -2,6 +2,7 @@
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { GetStartedLanding } from './GetStartedLanding';
+import { SETUP_OFFER_INTRO, SETUP_OFFER_TITLE } from './HubSpotMeetingModal';
 
 beforeEach(() => {
   window.dataLayer = [];
@@ -21,7 +22,9 @@ describe('GetStartedLanding', () => {
         name: 'Set up your team’s first AI teammate with us',
       })
     ).toBeTruthy();
-    expect(screen.getByTitle('Get setup help: scheduling calendar')).toBeTruthy();
+    expect(screen.getByText('Limited-time offer')).toBeTruthy();
+    expect(screen.getByText(SETUP_OFFER_INTRO)).toBeTruthy();
+    expect(screen.getByTitle(`${SETUP_OFFER_TITLE}: scheduling calendar`)).toBeTruthy();
     expect(window.dataLayer).toEqual([{ event: 'hubspot_meeting_open' }]);
   });
 

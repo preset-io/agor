@@ -22,7 +22,7 @@ interface CloudInviteCTAProps {
   primaryHref?: string;
   /** Render the primary pill. Set false for a demo-only secondary CTA. */
   showPrimary?: boolean;
-  /** Render the "Get setup help" button. Set false for a primary-only CTA. */
+  /** Render the "Book a Demo" button. Set false for a primary-only CTA. */
   showDemo?: boolean;
   /** Ignored: buttons never carry arrows on this site. Kept for existing posts. */
   arrow?: boolean;
@@ -30,7 +30,7 @@ interface CloudInviteCTAProps {
 
 export function CloudInviteCTA({
   placement,
-  demoLabel = 'Get setup help',
+  demoLabel = 'Book a Demo',
   primaryLabel,
   primaryHref,
   showPrimary = true,

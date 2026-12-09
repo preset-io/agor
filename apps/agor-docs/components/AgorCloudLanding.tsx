@@ -324,7 +324,7 @@ export function AgorCloudLanding() {
               className={styles.secondaryButton}
               onClick={() => setIsDemoOpen(true)}
             >
-              Talk to us
+              Book a demo
             </button>
             <Link href={ANNOUNCEMENT_HREF} className={styles.secondaryButton}>
               <BookOpen size={17} aria-hidden="true" />
@@ -701,7 +701,7 @@ export function AgorCloudLanding() {
               className={styles.secondaryButton}
               onClick={() => setIsDemoOpen(true)}
             >
-              Talk to us
+              Book a demo
             </button>
             <Link href={ANNOUNCEMENT_HREF} className={styles.secondaryButton}>
               Read the announcement
@@ -762,11 +762,7 @@ export function AgorCloudLanding() {
         </p>
       </footer>
 
-      <HubSpotMeetingModal
-        isOpen={isDemoOpen}
-        onClose={() => setIsDemoOpen(false)}
-        title="Talk to us"
-      />
+      <HubSpotMeetingModal isOpen={isDemoOpen} onClose={() => setIsDemoOpen(false)} />
     </main>
   );
 }

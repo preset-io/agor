@@ -7,16 +7,20 @@ import styles from './HubSpotMeetingModal.module.css';
 interface HubSpotMeetingModalProps {
   isOpen: boolean;
   onClose: () => void;
-  /** Defaults to "Get setup help"; /cloud passes "Talk to us". */
   title?: string;
+  /** Show SETUP_OFFER_INTRO above the calendar (the limited-time setup offer). */
+  showIntro?: boolean;
 }
 
-/** Shown above the calendar in the modal. */
-export const SETUP_HELP_INTRO =
+/** Modal title for the limited-time setup offer (hero and /get-started-with-agor). */
+export const SETUP_OFFER_TITLE = 'Let us get you up and running';
+
+/** Shown above the calendar when the scheduler opens from the setup offer. */
+export const SETUP_OFFER_INTRO =
   'Bring one workflow you want help with. You’ll leave with a teammate working on it and a plan for the next ones.';
 
 /**
- * Setup-help scheduler in a glass modal, instead of bouncing to the (Preset-branded) meetings.hubspot.com page. HubSpot's
+ * "Book a Demo" scheduler in a glass modal, instead of bouncing to the (Preset-branded) meetings.hubspot.com page. HubSpot's
  * official MeetingsEmbedCode.js just injects an iframe pointed at the
  * scheduler URL with ?embed=true — rendering that iframe directly makes
  * repeat opens deterministic (no loader-script re-scan). The calendar's
@@ -31,7 +35,7 @@ declare global {
 /** Spinner-gated scheduler iframe, shared by the meeting modal and the
  * /get-started-with-agor page. */
 export function MeetingEmbed({
-  label = 'Get setup help',
+  label = 'Book a demo',
 }: {
   /** Names the calendar for assistive tech: "<label>: scheduling calendar". */
   label?: string;
@@ -72,7 +76,8 @@ export function MeetingEmbed({
 export function HubSpotMeetingModal({
   isOpen,
   onClose,
-  title = 'Get setup help',
+  title = 'Book a demo',
+  showIntro = false,
 }: HubSpotMeetingModalProps) {
   const closeButtonRef = useRef<HTMLButtonElement>(null);
 
@@ -125,7 +130,7 @@ export function HubSpotMeetingModal({
           ✕
         </button>
         <h2 className={styles.title}>{title}</h2>
-        <p className={styles.intro}>{SETUP_HELP_INTRO}</p>
+        {showIntro && <p className={styles.intro}>{SETUP_OFFER_INTRO}</p>}
         <MeetingEmbed label={title} />
       </div>
     </div>

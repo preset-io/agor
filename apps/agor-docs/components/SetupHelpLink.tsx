@@ -7,7 +7,7 @@ import { trackEvent } from '../lib/analytics';
 const SETUP_HELP_HREF = '/get-started-with-agor';
 
 /**
- * Inline link to the free setup-help page for docs callouts, reported as a
+ * Inline link to the setup-offer page for docs callouts, reported as a
  * nav_click with its placement (e.g. `docs-first-teammate`).
  */
 export function SetupHelpLink({ placement, children }: { placement: string; children: ReactNode }) {

@@ -2,7 +2,12 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AGOR_CLOUD_DEMO_URL } from '../lib/links';
-import { HubSpotMeetingModal, MeetingEmbed, SETUP_HELP_INTRO } from './HubSpotMeetingModal';
+import {
+  HubSpotMeetingModal,
+  MeetingEmbed,
+  SETUP_OFFER_INTRO,
+  SETUP_OFFER_TITLE,
+} from './HubSpotMeetingModal';
 
 beforeEach(() => {
   window.dataLayer = [];
@@ -16,7 +21,7 @@ afterEach(() => {
 describe('MeetingEmbed', () => {
   it('embeds the HubSpot scheduler behind a spinner until it loads', () => {
     render(<MeetingEmbed />);
-    const frame = screen.getByTitle('Get setup help: scheduling calendar') as HTMLIFrameElement;
+    const frame = screen.getByTitle('Book a demo: scheduling calendar') as HTMLIFrameElement;
     expect(frame.src).toBe(`${AGOR_CLOUD_DEMO_URL}?embed=true`);
     expect(screen.getByLabelText('Loading scheduler')).toBeTruthy();
 
@@ -44,10 +49,10 @@ describe('HubSpotMeetingModal', () => {
   it('shows the scheduler in a titled dialog and locks page scroll while open', () => {
     const { unmount } = render(<HubSpotMeetingModal isOpen onClose={() => {}} />);
     const dialog = screen.getByRole('dialog');
-    expect(dialog.getAttribute('aria-label')).toBe('Get setup help');
-    expect(screen.getByRole('heading', { name: 'Get setup help' })).toBeTruthy();
-    expect(screen.getByText(SETUP_HELP_INTRO)).toBeTruthy();
-    expect(screen.getByTitle('Get setup help: scheduling calendar')).toBeTruthy();
+    expect(dialog.getAttribute('aria-label')).toBe('Book a demo');
+    expect(screen.getByRole('heading', { name: 'Book a demo' })).toBeTruthy();
+    expect(screen.getByTitle('Book a demo: scheduling calendar')).toBeTruthy();
+    expect(screen.queryByText(SETUP_OFFER_INTRO)).toBeNull();
     expect(document.body.style.overflow).toBe('hidden');
 
     unmount();
@@ -59,6 +64,13 @@ describe('HubSpotMeetingModal', () => {
     expect(screen.getByRole('dialog').getAttribute('aria-label')).toBe('Talk to us');
     expect(screen.getByRole('heading', { name: 'Talk to us' })).toBeTruthy();
     expect(screen.getByTitle('Talk to us: scheduling calendar')).toBeTruthy();
+  });
+
+  it('shows the setup-offer line above the calendar only when asked', () => {
+    render(<HubSpotMeetingModal isOpen onClose={() => {}} title={SETUP_OFFER_TITLE} showIntro />);
+    expect(screen.getByRole('heading', { name: SETUP_OFFER_TITLE })).toBeTruthy();
+    expect(screen.getByText(SETUP_OFFER_INTRO)).toBeTruthy();
+    expect(screen.getByTitle(`${SETUP_OFFER_TITLE}: scheduling calendar`)).toBeTruthy();
   });
 
   it('closes on Escape, the close button and the backdrop, but not a click inside', () => {
@@ -111,8 +123,8 @@ describe('HubSpotMeetingModal', () => {
 
   it('keeps focus where it is when the parent re-renders with a new onClose', () => {
     const { rerender } = render(<HubSpotMeetingModal isOpen onClose={() => {}} />);
-    const frame = screen.getByTitle(/Get setup help/) as HTMLIFrameElement;
-    const heading = screen.getByRole('heading', { name: 'Get setup help' });
+    const frame = screen.getByTitle(/Book a demo/) as HTMLIFrameElement;
+    const heading = screen.getByRole('heading', { name: 'Book a demo' });
     heading.tabIndex = -1;
     heading.focus();
 

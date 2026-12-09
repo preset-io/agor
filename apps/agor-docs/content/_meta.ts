@@ -33,11 +33,11 @@ export default {
       footer: false,
     },
   },
-  // Free setup-help offer: the nav's and footer's "Get setup help" destination,
-  // with the HubSpot scheduler inline. Hidden from the sidebar and rendered
+  // Limited-time setup offer: the hero's "How it works" and the docs callouts
+  // link here, with the HubSpot scheduler inline. Hidden from the sidebar and rendered
   // full-bleed like the homepage via `theme.layout: 'full'`.
   'get-started-with-agor': {
-    title: 'Get setup help',
+    title: 'Book a setup call',
     type: 'page',
     display: 'hidden',
     theme: {
