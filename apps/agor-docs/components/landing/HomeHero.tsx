@@ -137,8 +137,8 @@ export function HomeHero() {
             <div className={`${styles.homeTier} ${styles.homeTierOffer}`}>
               <p className={`${styles.homeKicker} ${styles.homeKickerMuted}`}>Limited-time offer</p>
               <p className={styles.homeOfferLine}>
-                Let us get you up and running. Book a time and we’ll set up your first agents with
-                you, free.
+                Let us get you up and running. Book a time and we’ll set up your first AI teammate
+                with you, free.
               </p>
               <div className={styles.homeOfferRow}>
                 <DemoButton className={styles.homeOfferBtn} title={SETUP_OFFER_TITLE} showIntro>
