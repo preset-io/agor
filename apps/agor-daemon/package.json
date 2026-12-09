@@ -68,7 +68,7 @@
     "@types/multer": "^2.3.0",
     "@types/node": "^24.6.0",
     "concurrently": "^9.2.1",
-    "glob": "^13.0.6",
+    "glob": "^14.0.6",
     "hot-shots": "^17.1.1",
     "mdast-util-gfm": "^3.1.0",
     "mdast-util-to-markdown": "^2.2.6",
