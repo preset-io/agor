@@ -110,8 +110,8 @@ importers:
         specifier: ^6.5.1
         version: 6.5.1(rollup@4.63.4)(typescript@6.0.3)
       socket.io-client:
-        specifier: ^4.8.3
-        version: 4.8.3(supports-color@8.1.1)
+        specifier: ^4.8.4
+        version: 4.8.4(supports-color@8.1.1)
       tsx:
         specifier: 4.23.15
         version: 4.23.15
@@ -231,11 +231,11 @@ importers:
         specifier: ^17.4.2
         version: 17.4.2
       express:
-        specifier: ^5.2.0
-        version: 5.2.1(supports-color@8.1.1)
+        specifier: ^5.3.0
+        version: 5.3.0(supports-color@8.1.1)
       express-rate-limit:
         specifier: '>=8.2.2 <9'
-        version: 8.7.3(express@5.2.1(supports-color@8.1.1))(supports-color@8.1.1)
+        version: 8.7.3(express@5.3.0(supports-color@8.1.1))(supports-color@8.1.1)
       express-static-gzip:
         specifier: ^3.0.2
         version: 3.0.2(supports-color@8.1.1)
@@ -255,8 +255,8 @@ importers:
         specifier: ^2.5.0
         version: 2.5.0
       socket.io:
-        specifier: ^4.8.3
-        version: 4.8.3(supports-color@8.1.1)
+        specifier: ^4.8.4
+        version: 4.8.4(supports-color@8.1.1)
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -775,7 +775,7 @@ importers:
     dependencies:
       '@google/gemini-cli-core':
         specifier: 0.61.0
-        version: 0.61.0(encoding@0.1.13)(express@5.2.1(supports-color@8.1.1))(supports-color@8.1.1)
+        version: 0.61.0(encoding@0.1.13)(express@5.3.0(supports-color@8.1.1))(supports-color@8.1.1)
     devDependencies:
       '@types/node':
         specifier: ^24.6.0
@@ -814,38 +814,38 @@ importers:
         specifier: ^2.0.4
         version: 2.0.4
       '@feathersjs/authentication':
-        specifier: ^5.0.50
-        version: 5.0.50(typescript@6.0.3)
+        specifier: ^5.0.54
+        version: 5.0.54(typescript@6.0.3)
       '@feathersjs/authentication-client':
-        specifier: ^5.0.50
-        version: 5.0.50(typescript@6.0.3)
+        specifier: ^5.0.54
+        version: 5.0.54(typescript@6.0.3)
       '@feathersjs/authentication-local':
-        specifier: ^5.0.50
-        version: 5.0.50(typescript@6.0.3)
+        specifier: ^5.0.54
+        version: 5.0.54(typescript@6.0.3)
       '@feathersjs/errors':
-        specifier: ^5.0.50
-        version: 5.0.50
+        specifier: ^5.0.54
+        version: 5.0.54
       '@feathersjs/express':
-        specifier: ^5.0.50
-        version: 5.0.50(supports-color@8.1.1)(typescript@6.0.3)
+        specifier: ^5.0.54
+        version: 5.0.54(supports-color@8.1.1)(typescript@6.0.3)
       '@feathersjs/feathers':
-        specifier: ^5.0.50
-        version: 5.0.50
+        specifier: ^5.0.54
+        version: 5.0.54
       '@feathersjs/rest-client':
-        specifier: ^5.0.50
-        version: 5.0.50
+        specifier: ^5.0.54
+        version: 5.0.54
       '@feathersjs/schema':
-        specifier: ^5.0.50
-        version: 5.0.50(typescript@6.0.3)
+        specifier: ^5.0.54
+        version: 5.0.54(typescript@6.0.3)
       '@feathersjs/socketio':
-        specifier: ^5.0.50
-        version: 5.0.50(supports-color@8.1.1)
+        specifier: ^5.0.54
+        version: 5.0.54(supports-color@8.1.1)
       '@feathersjs/socketio-client':
-        specifier: ^5.0.50
-        version: 5.0.50
+        specifier: ^5.0.54
+        version: 5.0.54
       '@feathersjs/typebox':
-        specifier: ^5.0.50
-        version: 5.0.50(typescript@6.0.3)
+        specifier: ^5.0.54
+        version: 5.0.54(typescript@6.0.3)
       '@libsql/client':
         specifier: ^0.17.4
         version: 0.17.4
@@ -916,17 +916,17 @@ importers:
         specifier: ^17.4.2
         version: 17.4.2
       drizzle-orm:
-        specifier: ^0.45.2
-        version: 0.45.2(@libsql/client@0.17.4)(@opentelemetry/api@1.9.0)(postgres@3.4.9)(sqlite3@5.1.7(supports-color@8.1.1))
+        specifier: ^0.45.4
+        version: 0.45.4(@libsql/client@0.17.4)(@opentelemetry/api@1.9.0)(postgres@3.4.9)(sqlite3@5.1.7(supports-color@8.1.1))
       emojibase-data:
         specifier: ^17.0.0
         version: 17.0.0(emojibase@17.0.0)
       express:
-        specifier: ^5.2.0
-        version: 5.2.1(supports-color@8.1.1)
+        specifier: ^5.3.0
+        version: 5.3.0(supports-color@8.1.1)
       express-rate-limit:
         specifier: '>=8.2.2 <9'
-        version: 8.7.3(express@5.2.1(supports-color@8.1.1))(supports-color@8.1.1)
+        version: 8.7.3(express@5.3.0(supports-color@8.1.1))(supports-color@8.1.1)
       express-static-gzip:
         specifier: ^3.0.2
         version: 3.0.2(supports-color@8.1.1)
@@ -970,11 +970,11 @@ importers:
         specifier: ^5.0.0
         version: 5.0.0(supports-color@8.1.1)
       socket.io:
-        specifier: ^4.8.3
-        version: 4.8.3(supports-color@8.1.1)
+        specifier: ^4.8.4
+        version: 4.8.4(supports-color@8.1.1)
       socket.io-client:
-        specifier: ^4.8.3
-        version: 4.8.3(supports-color@8.1.1)
+        specifier: ^4.8.4
+        version: 4.8.4(supports-color@8.1.1)
       uuid:
         specifier: ^14.0.3
         version: 14.0.3
@@ -1008,23 +1008,23 @@ importers:
   packages/client:
     dependencies:
       '@feathersjs/authentication-client':
-        specifier: ^5.0.50
-        version: 5.0.50(typescript@6.0.3)
+        specifier: ^5.0.54
+        version: 5.0.54(typescript@6.0.3)
       '@feathersjs/feathers':
-        specifier: ^5.0.50
-        version: 5.0.50
+        specifier: ^5.0.54
+        version: 5.0.54
       '@feathersjs/rest-client':
-        specifier: ^5.0.50
-        version: 5.0.50
+        specifier: ^5.0.54
+        version: 5.0.54
       '@feathersjs/socketio-client':
-        specifier: ^5.0.50
-        version: 5.0.50
+        specifier: ^5.0.54
+        version: 5.0.54
       js-yaml:
         specifier: '>=4.3.2 <5'
         version: 4.3.2
       socket.io-client:
-        specifier: ^4.8.3
-        version: 4.8.3(supports-color@8.1.1)
+        specifier: ^4.8.4
+        version: 4.8.4(supports-color@8.1.1)
     devDependencies:
       '@agor/agentic-tools':
         specifier: workspace:*
@@ -1063,38 +1063,38 @@ importers:
         specifier: ^2.0.4
         version: 2.0.4
       '@feathersjs/authentication':
-        specifier: ^5.0.50
-        version: 5.0.50(typescript@6.0.3)
+        specifier: ^5.0.54
+        version: 5.0.54(typescript@6.0.3)
       '@feathersjs/authentication-client':
-        specifier: ^5.0.50
-        version: 5.0.50(typescript@6.0.3)
+        specifier: ^5.0.54
+        version: 5.0.54(typescript@6.0.3)
       '@feathersjs/authentication-local':
-        specifier: ^5.0.50
-        version: 5.0.50(typescript@6.0.3)
+        specifier: ^5.0.54
+        version: 5.0.54(typescript@6.0.3)
       '@feathersjs/errors':
-        specifier: ^5.0.50
-        version: 5.0.50
+        specifier: ^5.0.54
+        version: 5.0.54
       '@feathersjs/express':
-        specifier: ^5.0.50
-        version: 5.0.50(supports-color@8.1.1)(typescript@6.0.3)
+        specifier: ^5.0.54
+        version: 5.0.54(supports-color@8.1.1)(typescript@6.0.3)
       '@feathersjs/feathers':
-        specifier: ^5.0.50
-        version: 5.0.50
+        specifier: ^5.0.54
+        version: 5.0.54
       '@feathersjs/rest-client':
-        specifier: ^5.0.50
-        version: 5.0.50
+        specifier: ^5.0.54
+        version: 5.0.54
       '@feathersjs/schema':
-        specifier: ^5.0.50
-        version: 5.0.50(typescript@6.0.3)
+        specifier: ^5.0.54
+        version: 5.0.54(typescript@6.0.3)
       '@feathersjs/socketio':
-        specifier: ^5.0.50
-        version: 5.0.50(supports-color@8.1.1)
+        specifier: ^5.0.54
+        version: 5.0.54(supports-color@8.1.1)
       '@feathersjs/socketio-client':
-        specifier: ^5.0.50
-        version: 5.0.50
+        specifier: ^5.0.54
+        version: 5.0.54
       '@feathersjs/typebox':
-        specifier: ^5.0.50
-        version: 5.0.50(typescript@6.0.3)
+        specifier: ^5.0.54
+        version: 5.0.54(typescript@6.0.3)
       '@libsql/client':
         specifier: ^0.17.4
         version: 0.17.4
@@ -1126,8 +1126,8 @@ importers:
         specifier: ^0.38.57
         version: 0.38.57
       drizzle-orm:
-        specifier: ^0.45.2
-        version: 0.45.2(@libsql/client@0.17.4)(@opentelemetry/api@1.9.0)(postgres@3.4.9)(sqlite3@5.1.7(supports-color@8.1.1))
+        specifier: ^0.45.4
+        version: 0.45.4(@libsql/client@0.17.4)(@opentelemetry/api@1.9.0)(postgres@3.4.9)(sqlite3@5.1.7(supports-color@8.1.1))
       emojibase-data:
         specifier: ^17.0.0
         version: 17.0.0(emojibase@17.0.0)
@@ -1147,8 +1147,8 @@ importers:
         specifier: ^5.0.0
         version: 5.0.0(supports-color@8.1.1)
       socket.io-client:
-        specifier: ^4.8.3
-        version: 4.8.3(supports-color@8.1.1)
+        specifier: ^4.8.4
+        version: 4.8.4(supports-color@8.1.1)
       uuid:
         specifier: ^14.0.3
         version: 14.0.3
@@ -1161,7 +1161,7 @@ importers:
         version: 0.3.321(@anthropic-ai/sdk@0.125.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.2(supports-color@8.1.1)(zod@4.6.7))(zod@4.6.7)
       '@google/gemini-cli-core':
         specifier: 0.61.0
-        version: 0.61.0(encoding@0.1.13)(express@5.2.1(supports-color@8.1.1))(supports-color@8.1.1)
+        version: 0.61.0(encoding@0.1.13)(express@5.3.0(supports-color@8.1.1))(supports-color@8.1.1)
       '@google/genai':
         specifier: ^1.52.0
         version: 1.52.0(@modelcontextprotocol/sdk@1.32.2(supports-color@8.1.1)(zod@4.6.7))(supports-color@8.1.1)
@@ -1246,7 +1246,7 @@ importers:
         version: 0.2.2
       '@google/gemini-cli-core':
         specifier: 0.61.0
-        version: 0.61.0(encoding@0.1.13)(express@5.2.1(supports-color@8.1.1))(supports-color@8.1.1)
+        version: 0.61.0(encoding@0.1.13)(express@5.3.0(supports-color@8.1.1))(supports-color@8.1.1)
       '@google/genai':
         specifier: ^1.52.0
         version: 1.52.0(@modelcontextprotocol/sdk@1.32.2(supports-color@8.1.1)(zod@4.6.7))(supports-color@8.1.1)
@@ -2202,66 +2202,66 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@feathersjs/adapter-commons@5.0.50':
-    resolution: {integrity: sha512-m3+TzrPtBdJiPI34e+bEOdBMmU/ApoF5Si5irRTlu3UsrFTfAHYg0bBUh80dpuhZZi8W+XHaJ7OQqtaXV4wNMg==}
+  '@feathersjs/adapter-commons@5.0.54':
+    resolution: {integrity: sha512-BJ4NzH9D3u7nikqI+oJuux/6WGPEW+UHr5Hh3hQi2krfSXsDLaRuRBgHyre99fa0TWwDi2mp1yOKClF409EFCw==}
     engines: {node: '>= 12'}
 
-  '@feathersjs/authentication-client@5.0.50':
-    resolution: {integrity: sha512-J2zLwhekNwgDDOZeMvtcImpIv5Ov2JgEygTEo+ZlkfD4T0gtrOrjTYwk83T1mWrU4YAZxwsIGdwvZqSoRlAfiQ==}
+  '@feathersjs/authentication-client@5.0.54':
+    resolution: {integrity: sha512-0OSqLYMTIvzGxwttqK69puWAuthbMjEIVOVyRWbHUoCq8GuEqE9LxqB4drDPRHgxtFBQ6003JBKe//3FEc1bBw==}
     engines: {node: '>= 12'}
 
-  '@feathersjs/authentication-local@5.0.50':
-    resolution: {integrity: sha512-nXgplxMeYz/eD+oJm/fwcSWYU/4iWxusDLDF1hcSCQNx7wHDhPdShALGIIdkYrVGRwY4+JbVZKnGxHVxPXPxIQ==}
+  '@feathersjs/authentication-local@5.0.54':
+    resolution: {integrity: sha512-Sgk929Pc7QwzCkdkDEa+/0bd2K5nbcE8jp4PmJfv31n+IrtSLOK12GeqS8yF6z0kUKRpLg3W/Uw3NksMXbkYlQ==}
     engines: {node: '>= 12'}
 
-  '@feathersjs/authentication@5.0.50':
-    resolution: {integrity: sha512-finvUR5Sz0CCa5iy8PDCbg8rcYEPqmiehb3bzDNmYqKUZn9t14npRgKv8ZbVUb/7lz2tGNd7jHCrUvmfbTubeg==}
+  '@feathersjs/authentication@5.0.54':
+    resolution: {integrity: sha512-PnYBhNtCCTV7VYN3meCRDfZK5QIIOEEmWOw0f8BPT3Sqlt21bOmexZ5tjUlJObHo7gSXaw5l801uk8lyL81D5w==}
     engines: {node: '>= 12'}
 
-  '@feathersjs/commons@5.0.50':
-    resolution: {integrity: sha512-vzdX1G3d2X1WK/cnH3a1PA2ry3z8y8XBvLjl+RHg9wvOAy1g6dOXwD+ULjOK7Z4LrPmbyUG4b4lvsQChdPcbPw==}
+  '@feathersjs/commons@5.0.54':
+    resolution: {integrity: sha512-sPbQdaBmsjCFvfPprO1ExThARrytzRxopfLAGlI5/ikXEjjsm0ESa1eOj3Y/zoH2WOCdnJgKR+V+h/FhyNZKEA==}
     engines: {node: '>= 12'}
 
-  '@feathersjs/errors@5.0.50':
-    resolution: {integrity: sha512-sMzZbaRfFio3CgbUDmmxjZqlv+6CgrWpR9eS/t1NYUkx2T29qhnMwvIuBefy9Eu4a/B/UrarIAYJaV09GcvDSg==}
+  '@feathersjs/errors@5.0.54':
+    resolution: {integrity: sha512-ZaHdfx/A3sGDo5izbjf4NeXsMM/+vNwm+mKlQ2tT/Q3ee65vFr/GiYG2wx0l4sMIlyshDwJWIwiJZon9O9Yg2Q==}
     engines: {node: '>= 12'}
 
-  '@feathersjs/express@5.0.50':
-    resolution: {integrity: sha512-nhFctY1qHxspufPzVpx/VcOX7vYRD+fVm4NqL5WlML/pjxQSr2dpy45MLJ9RkcCF2wWnwsq+wEtrtA4yYD4Y7w==}
+  '@feathersjs/express@5.0.54':
+    resolution: {integrity: sha512-Vu0rqKDcWQr5Z+s+iR+RXB+XypUZsq//XkwL4iU1FuaV1gjKr+2Ax+Mr3Hy3kJAmA4esIn5inTdy2/OWwHUezw==}
     engines: {node: '>= 12'}
 
-  '@feathersjs/feathers@5.0.50':
-    resolution: {integrity: sha512-rd3swoLKXZ70bcRQovmu1CdIe6NRLnvYmokM/nIyWUo0pHs5sJKZX/slhcNg/Mopcna1tRNZ8+1zzQ7bSKbs3Q==}
+  '@feathersjs/feathers@5.0.54':
+    resolution: {integrity: sha512-VOMuGz6VIEfOPccnyTuwQZaUlyMa9M2TMjLG+cpw94DQEcpWlPNAvKcymc8qBHsuDhc6+NJPd8fBo8riUWAZAg==}
     engines: {node: '>= 12'}
 
   '@feathersjs/hooks@0.9.0':
     resolution: {integrity: sha512-kLfWnuhbC25CPkR1/TDcVs0rSiv0JLNxrpUivLwc7FUnkyeciRi5VOmC1SOzL2SOagcozu3+m4VQiONyzgfY7w==}
     engines: {node: '>= 14'}
 
-  '@feathersjs/rest-client@5.0.50':
-    resolution: {integrity: sha512-d3JU6XWVno8Nr0g43gNJt/KGq115gCooesOh4qexYh4qhmrME+vzpEhw18PWRGbSACh03nnpKo3BvxCt+n3KLA==}
+  '@feathersjs/rest-client@5.0.54':
+    resolution: {integrity: sha512-l2AlTLTuYk+9YGIUDY9yNkn6utcbY6v+6g2xM+UgORX90Wej6CMe+z/D/bbHzxnC2Kz24wpuXrKTCbX57lOB8g==}
     engines: {node: '>= 12'}
 
-  '@feathersjs/schema@5.0.50':
-    resolution: {integrity: sha512-fnUI0F5V7VPzSl6ezBV5PPnfPkwNfIKscbV0wvmxpil6ktFHj1HjHiXkYvRtmfJ3kYdTDyAZ9DMbow+iYJ/SNw==}
+  '@feathersjs/schema@5.0.54':
+    resolution: {integrity: sha512-iSF55bZ9oaGEAZK/I5MRiYN9+HzRv9fEYfpOap/N9iprBJpuGpdrnvASzBYytxh27gVuJY+ljCZ92eKqmJm3ew==}
     engines: {node: '>= 12'}
     peerDependencies:
       typescript: '>=5.0'
 
-  '@feathersjs/socketio-client@5.0.50':
-    resolution: {integrity: sha512-s4zMJOmPjKulj2vcnUFcim5LAEp5u0++B1WfFXv4Rw7QYuDAz9ROEcezXqSCokznTiTX9Avf1vFVWCXST/GmbA==}
+  '@feathersjs/socketio-client@5.0.54':
+    resolution: {integrity: sha512-E+5zc8DZpQnjbEL1jo0A9ZUBzP7aq/NxqlMuNplMcN13CT1tZT1fZV7o/G6M2Mu7QDkYD8rYsqKppOTlvyzgJg==}
     engines: {node: '>= 12'}
 
-  '@feathersjs/socketio@5.0.50':
-    resolution: {integrity: sha512-+IHpmrGj/ClG3DY59Le/xl5ETQY8rNRNBgsaCJc8rMRruPZQ8LVSpL03Df4KbvzF96PuCfx9Y6JfuURN36EKHw==}
+  '@feathersjs/socketio@5.0.54':
+    resolution: {integrity: sha512-yytxenrNQa4cJN9kr4AIM+fP+Gfb/Y1xVkzm3yntTbHRdsf0q+px8vctyvzWX1Rv0uzalXuNKLyrdHHQHXZvkQ==}
     engines: {node: '>= 12'}
 
-  '@feathersjs/transport-commons@5.0.50':
-    resolution: {integrity: sha512-GCQneevIzzk6u3EDSfk4VXSm2/kNBQv9MU2aqmsNDeOV1VsPxn9/Qd4myHLQiXafHM8ZkASNNC19fM6d7tyiVQ==}
+  '@feathersjs/transport-commons@5.0.54':
+    resolution: {integrity: sha512-+8EGanE4f85xYVzQmsvDLdgkCRBlBOzwH3p/IEDluH8ucBjMxIT41Iefif2UPe3ZBoyxshOemJu9lrMwckkFnA==}
     engines: {node: '>= 12'}
 
-  '@feathersjs/typebox@5.0.50':
-    resolution: {integrity: sha512-cfuu7i05yGr8cFe1qnWcPqiVmHNVLKCLxyCUjRhUdgWHBU68+rKZ/yyBlSTiZU3fBhuw7/o+jeSLoNRXw4bznQ==}
+  '@feathersjs/typebox@5.0.54':
+    resolution: {integrity: sha512-Y9h3Q71kSlIGcpfTJyQSwxj0xGRcRX5eB+zCb4jAWSc9J+c7vgngB6B8kK4cGx3aXsKFEbtzsQn3uqfXyaMB/g==}
     engines: {node: '>= 12'}
 
   '@floating-ui/core@1.7.5':
@@ -6118,8 +6118,8 @@ packages:
     resolution: {integrity: sha512-FveZTNuGw04cxlAiWbzi6zTAL/lhehaWbTtgluJh4/E95DqMwTmha3KZN1aAWA8cFIhHzMZUvLevkw5Rqk+tSQ==}
     engines: {node: '>= 0.6'}
 
-  content-disposition@1.0.1:
-    resolution: {integrity: sha512-oIXISMynqSqm241k6kcQ5UwttDILMK4BiurCfGEREw6+X9jkkpEe5T9FZaApyLGGOnFuyMWZpdolTXMtvEJ08Q==}
+  content-disposition@2.0.1:
+    resolution: {integrity: sha512-e+H0ZXHSWYrENhQzw1LPuP4oF5MzVKmDU6d3hxlvaPEYLLg62MxtQNPRx4SYSuYJSBUgnQIG4HIN2tEtNv7Dog==}
     engines: {node: '>=18'}
 
   content-type@1.0.5:
@@ -6683,8 +6683,8 @@ packages:
     resolution: {integrity: sha512-YCYqxTLIB2OCqf6w9/Vef13baBVbwQIPcbT4Y56AfO6B9ajZhDhD8Jkveg/hJvT/iuMloKD/IYYkyMMNhr7Kqg==}
     hasBin: true
 
-  drizzle-orm@0.45.2:
-    resolution: {integrity: sha512-kY0BSaTNYWnoDMVoyY8uxmyHjpJW1geOmBMdSSicKo9CIIWkSxMIj2rkeSR51b8KAPB7m+qysjuHme5nKP+E5Q==}
+  drizzle-orm@0.45.4:
+    resolution: {integrity: sha512-NiM1YZpJ2UxyeE67DpDDZ+Tsw4YLX3trSlkNT7Tm9eKoUNb1LvaAaQzXgYQsWs+AQ9TUmmwMmBOCXuqqxUWKKQ==}
     peerDependencies:
       '@aws-sdk/client-rds-data': '>=3'
       '@cloudflare/workers-types': '>=4'
@@ -6692,6 +6692,7 @@ packages:
       '@libsql/client': '>=0.10.0'
       '@libsql/client-wasm': '>=0.10.0'
       '@neondatabase/serverless': '>=0.10.0'
+      '@netlify/db': '>=0.4.0'
       '@op-engineering/op-sqlite': '>=2'
       '@opentelemetry/api': ^1.4.1
       '@planetscale/database': '>=1.13'
@@ -6727,6 +6728,8 @@ packages:
       '@libsql/client-wasm':
         optional: true
       '@neondatabase/serverless':
+        optional: true
+      '@netlify/db':
         optional: true
       '@op-engineering/op-sqlite':
         optional: true
@@ -7070,8 +7073,8 @@ packages:
     resolution: {integrity: sha512-IuL+Elrou2ZvCFHs18/CIzy2Nzvo25nZ1/D2eIZlz7c+QUayAcYoiM2BthCjs+EBHVpjYjcuLDAiCWgeIX3X1Q==}
     engines: {node: '>= 0.10.0'}
 
-  express@5.2.1:
-    resolution: {integrity: sha512-hIS4idWWai69NezIdRt2xFVofaF4j+6INOpJlVOLDO8zXGpUVEVzIYk12UUi2JzjEzWL3IOAxcTubgz9Po0yXw==}
+  express@5.3.0:
+    resolution: {integrity: sha512-qCqy1xSoaugxOD4IVHb1ZWdkvCF2W3aE2okKouWj8VwJ+ztskSiXoBnCSJqfKT+cVPJhuJqe9YLbY425+Zh00g==}
     engines: {node: '>= 18'}
 
   ext@1.7.0:
@@ -9947,16 +9950,16 @@ packages:
   socket.io-adapter@2.5.5:
     resolution: {integrity: sha512-eLDQas5dzPgOWCk9GuuJC2lBqItuhKI4uxGgo9aIV7MYbk2h9Q6uULEh8WBzThoI7l+qU9Ast9fVUmkqPP9wYg==}
 
-  socket.io-client@4.8.3:
-    resolution: {integrity: sha512-uP0bpjWrjQmUt5DTHq9RuoCBdFJF10cdX9X+a368j/Ft0wmaVgxlrjvK3kjvgCODOMMOz9lcaRzxmso0bTWZ/g==}
+  socket.io-client@4.8.4:
+    resolution: {integrity: sha512-7wjKAvVXYOJsbmUgkWbnhPD4bFpkqrUR0++XOjpGFmqDqsqV1CI93VTraeExLxpjxEqrWgFoSRZu1ihjLWfkAA==}
     engines: {node: '>=10.0.0'}
 
   socket.io-parser@4.2.7:
     resolution: {integrity: sha512-IH/iSeO9T6gz1KkFleGDWkG9N3dl4jXVYUtMhIqH10Md0ttMer8nUNWiP1DKuNrybD2xBrixLJdCC9J6ECoYkg==}
     engines: {node: '>=10.0.0'}
 
-  socket.io@4.8.3:
-    resolution: {integrity: sha512-2Dd78bqzzjE6KPkD5fHZmDAKRNe3J15q+YHDrIsy9WEkqttc7GY+kT9OBLSMaPbQaEd0x1BjcmtMtXkfpc+T5A==}
+  socket.io@4.8.4:
+    resolution: {integrity: sha512-9ZV9zg8vN8hO3Y25DhR7nUkJ1VDnBhq5O/JrXhFT9s6+F0gqytSASTHVfCFc2mJXaTfARroErplXlzFWwETZqQ==}
     engines: {node: '>=10.2.0'}
 
   socks-proxy-agent@6.2.1:
@@ -11150,13 +11153,13 @@ packages:
 
 snapshots:
 
-  '@a2a-js/sdk@0.3.11(@bufbuild/protobuf@2.11.0)(@grpc/grpc-js@1.14.4)(express@5.2.1(supports-color@8.1.1))':
+  '@a2a-js/sdk@0.3.11(@bufbuild/protobuf@2.11.0)(@grpc/grpc-js@1.14.4)(express@5.3.0(supports-color@8.1.1))':
     dependencies:
       uuid: 11.1.1
     optionalDependencies:
       '@bufbuild/protobuf': 2.11.0
       '@grpc/grpc-js': 1.14.4
-      express: 5.2.1(supports-color@8.1.1)
+      express: 5.3.0(supports-color@8.1.1)
 
   '@acemir/cssom@0.9.20': {}
 
@@ -12130,40 +12133,40 @@ snapshots:
   '@esbuild/win32-x64@0.25.4':
     optional: true
 
-  '@feathersjs/adapter-commons@5.0.50':
+  '@feathersjs/adapter-commons@5.0.54':
     dependencies:
-      '@feathersjs/commons': 5.0.50
-      '@feathersjs/errors': 5.0.50
-      '@feathersjs/feathers': 5.0.50
+      '@feathersjs/commons': 5.0.54
+      '@feathersjs/errors': 5.0.54
+      '@feathersjs/feathers': 5.0.54
 
-  '@feathersjs/authentication-client@5.0.50(typescript@6.0.3)':
+  '@feathersjs/authentication-client@5.0.54(typescript@6.0.3)':
     dependencies:
-      '@feathersjs/authentication': 5.0.50(typescript@6.0.3)
-      '@feathersjs/commons': 5.0.50
-      '@feathersjs/errors': 5.0.50
-      '@feathersjs/feathers': 5.0.50
+      '@feathersjs/authentication': 5.0.54(typescript@6.0.3)
+      '@feathersjs/commons': 5.0.54
+      '@feathersjs/errors': 5.0.54
+      '@feathersjs/feathers': 5.0.54
     transitivePeerDependencies:
       - typescript
 
-  '@feathersjs/authentication-local@5.0.50(typescript@6.0.3)':
+  '@feathersjs/authentication-local@5.0.54(typescript@6.0.3)':
     dependencies:
-      '@feathersjs/authentication': 5.0.50(typescript@6.0.3)
-      '@feathersjs/commons': 5.0.50
-      '@feathersjs/errors': 5.0.50
-      '@feathersjs/feathers': 5.0.50
+      '@feathersjs/authentication': 5.0.54(typescript@6.0.3)
+      '@feathersjs/commons': 5.0.54
+      '@feathersjs/errors': 5.0.54
+      '@feathersjs/feathers': 5.0.54
       bcryptjs: 3.0.3
       lodash: 4.18.1
     transitivePeerDependencies:
       - typescript
 
-  '@feathersjs/authentication@5.0.50(typescript@6.0.3)':
+  '@feathersjs/authentication@5.0.54(typescript@6.0.3)':
     dependencies:
-      '@feathersjs/commons': 5.0.50
-      '@feathersjs/errors': 5.0.50
-      '@feathersjs/feathers': 5.0.50
+      '@feathersjs/commons': 5.0.54
+      '@feathersjs/errors': 5.0.54
+      '@feathersjs/feathers': 5.0.54
       '@feathersjs/hooks': 0.9.0
-      '@feathersjs/schema': 5.0.50(typescript@6.0.3)
-      '@feathersjs/transport-commons': 5.0.50
+      '@feathersjs/schema': 5.0.54(typescript@6.0.3)
+      '@feathersjs/transport-commons': 5.0.54
       '@types/jsonwebtoken': 9.0.10
       jsonwebtoken: 9.0.3
       lodash: 4.18.1
@@ -12172,17 +12175,17 @@ snapshots:
     transitivePeerDependencies:
       - typescript
 
-  '@feathersjs/commons@5.0.50': {}
+  '@feathersjs/commons@5.0.54': {}
 
-  '@feathersjs/errors@5.0.50': {}
+  '@feathersjs/errors@5.0.54': {}
 
-  '@feathersjs/express@5.0.50(supports-color@8.1.1)(typescript@6.0.3)':
+  '@feathersjs/express@5.0.54(supports-color@8.1.1)(typescript@6.0.3)':
     dependencies:
-      '@feathersjs/authentication': 5.0.50(typescript@6.0.3)
-      '@feathersjs/commons': 5.0.50
-      '@feathersjs/errors': 5.0.50
-      '@feathersjs/feathers': 5.0.50
-      '@feathersjs/transport-commons': 5.0.50
+      '@feathersjs/authentication': 5.0.54(typescript@6.0.3)
+      '@feathersjs/commons': 5.0.54
+      '@feathersjs/errors': 5.0.54
+      '@feathersjs/feathers': 5.0.54
+      '@feathersjs/transport-commons': 5.0.54
       '@types/compression': 1.8.1
       '@types/cors': 2.8.19
       '@types/express': 4.17.25
@@ -12194,28 +12197,28 @@ snapshots:
       - supports-color
       - typescript
 
-  '@feathersjs/feathers@5.0.50':
+  '@feathersjs/feathers@5.0.54':
     dependencies:
-      '@feathersjs/commons': 5.0.50
+      '@feathersjs/commons': 5.0.54
       '@feathersjs/hooks': 0.9.0
       events: 3.3.0
 
   '@feathersjs/hooks@0.9.0': {}
 
-  '@feathersjs/rest-client@5.0.50':
+  '@feathersjs/rest-client@5.0.54':
     dependencies:
-      '@feathersjs/commons': 5.0.50
-      '@feathersjs/errors': 5.0.50
-      '@feathersjs/feathers': 5.0.50
+      '@feathersjs/commons': 5.0.54
+      '@feathersjs/errors': 5.0.54
+      '@feathersjs/feathers': 5.0.54
       '@types/superagent': 8.1.11
       qs: 6.15.3
 
-  '@feathersjs/schema@5.0.50(typescript@6.0.3)':
+  '@feathersjs/schema@5.0.54(typescript@6.0.3)':
     dependencies:
-      '@feathersjs/adapter-commons': 5.0.50
-      '@feathersjs/commons': 5.0.50
-      '@feathersjs/errors': 5.0.50
-      '@feathersjs/feathers': 5.0.50
+      '@feathersjs/adapter-commons': 5.0.54
+      '@feathersjs/commons': 5.0.54
+      '@feathersjs/errors': 5.0.54
+      '@feathersjs/feathers': 5.0.54
       '@feathersjs/hooks': 0.9.0
       '@types/json-schema': 7.0.15
       ajv: 8.20.0
@@ -12223,33 +12226,33 @@ snapshots:
       json-schema-to-ts: 3.1.1
       typescript: 6.0.3
 
-  '@feathersjs/socketio-client@5.0.50':
+  '@feathersjs/socketio-client@5.0.54':
     dependencies:
-      '@feathersjs/feathers': 5.0.50
-      '@feathersjs/transport-commons': 5.0.50
+      '@feathersjs/feathers': 5.0.54
+      '@feathersjs/transport-commons': 5.0.54
 
-  '@feathersjs/socketio@5.0.50(supports-color@8.1.1)':
+  '@feathersjs/socketio@5.0.54(supports-color@8.1.1)':
     dependencies:
-      '@feathersjs/commons': 5.0.50
-      '@feathersjs/feathers': 5.0.50
-      '@feathersjs/transport-commons': 5.0.50
-      socket.io: 4.8.3(supports-color@8.1.1)
+      '@feathersjs/commons': 5.0.54
+      '@feathersjs/feathers': 5.0.54
+      '@feathersjs/transport-commons': 5.0.54
+      socket.io: 4.8.4(supports-color@8.1.1)
     transitivePeerDependencies:
       - bufferutil
       - supports-color
       - utf-8-validate
 
-  '@feathersjs/transport-commons@5.0.50':
+  '@feathersjs/transport-commons@5.0.54':
     dependencies:
-      '@feathersjs/commons': 5.0.50
-      '@feathersjs/errors': 5.0.50
-      '@feathersjs/feathers': 5.0.50
+      '@feathersjs/commons': 5.0.54
+      '@feathersjs/errors': 5.0.54
+      '@feathersjs/feathers': 5.0.54
       encodeurl: 2.0.0
       lodash: 4.18.1
 
-  '@feathersjs/typebox@5.0.50(typescript@6.0.3)':
+  '@feathersjs/typebox@5.0.54(typescript@6.0.3)':
     dependencies:
-      '@feathersjs/schema': 5.0.50(typescript@6.0.3)
+      '@feathersjs/schema': 5.0.54(typescript@6.0.3)
       '@sinclair/typebox': 0.25.25
     transitivePeerDependencies:
       - typescript
@@ -12459,9 +12462,9 @@ snapshots:
 
   '@google-cloud/promisify@4.0.0': {}
 
-  '@google/gemini-cli-core@0.61.0(encoding@0.1.13)(express@5.2.1(supports-color@8.1.1))(supports-color@8.1.1)':
+  '@google/gemini-cli-core@0.61.0(encoding@0.1.13)(express@5.3.0(supports-color@8.1.1))(supports-color@8.1.1)':
     dependencies:
-      '@a2a-js/sdk': 0.3.11(@bufbuild/protobuf@2.11.0)(@grpc/grpc-js@1.14.4)(express@5.2.1(supports-color@8.1.1))
+      '@a2a-js/sdk': 0.3.11(@bufbuild/protobuf@2.11.0)(@grpc/grpc-js@1.14.4)(express@5.3.0(supports-color@8.1.1))
       '@bufbuild/protobuf': 2.11.0
       '@google-cloud/logging': 11.2.1(encoding@0.1.13)(supports-color@8.1.1)
       '@google-cloud/opentelemetry-cloud-monitoring-exporter': 0.21.0(@opentelemetry/api@1.9.0)(@opentelemetry/core@2.7.1(@opentelemetry/api@1.9.0))(@opentelemetry/resources@2.7.1(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-metrics@2.7.1(@opentelemetry/api@1.9.0))(encoding@0.1.13)(supports-color@8.1.1)
@@ -13375,8 +13378,8 @@ snapshots:
       cross-spawn: 7.1.2
       eventsource: 3.0.7
       eventsource-parser: 3.1.1
-      express: 5.2.1(supports-color@8.1.1)
-      express-rate-limit: 8.7.3(express@5.2.1(supports-color@8.1.1))(supports-color@8.1.1)
+      express: 5.3.0(supports-color@8.1.1)
+      express-rate-limit: 8.7.3(express@5.3.0(supports-color@8.1.1))(supports-color@8.1.1)
       hono: 4.13.1
       jose: 6.2.15
       json-schema-typed: 8.0.2
@@ -13397,8 +13400,8 @@ snapshots:
       cross-spawn: 7.1.2
       eventsource: 3.0.7
       eventsource-parser: 3.1.1
-      express: 5.2.1(supports-color@8.1.1)
-      express-rate-limit: 8.7.3(express@5.2.1(supports-color@8.1.1))(supports-color@8.1.1)
+      express: 5.3.0(supports-color@8.1.1)
+      express-rate-limit: 8.7.3(express@5.3.0(supports-color@8.1.1))(supports-color@8.1.1)
       hono: 4.13.1
       jose: 6.2.15
       json-schema-typed: 8.0.2
@@ -15693,7 +15696,7 @@ snapshots:
 
   '@types/express-serve-static-core@4.19.9':
     dependencies:
-      '@types/node': 24.13.3
+      '@types/node': 24.19.2
       '@types/qs': 6.15.1
       '@types/range-parser': 1.2.7
       '@types/send': 1.2.1
@@ -15834,7 +15837,7 @@ snapshots:
   '@types/serve-static@1.15.10':
     dependencies:
       '@types/http-errors': 2.0.5
-      '@types/node': 24.13.3
+      '@types/node': 24.19.2
       '@types/send': 0.17.6
 
   '@types/serve-static@2.2.0':
@@ -15846,7 +15849,7 @@ snapshots:
     dependencies:
       '@types/cookiejar': 2.1.5
       '@types/methods': 1.1.4
-      '@types/node': 24.13.3
+      '@types/node': 24.19.2
       form-data: 4.0.6
 
   '@types/tough-cookie@4.0.5': {}
@@ -16864,7 +16867,7 @@ snapshots:
     dependencies:
       safe-buffer: 5.2.1
 
-  content-disposition@1.0.1: {}
+  content-disposition@2.0.1: {}
 
   content-type@1.0.5: {}
 
@@ -17446,7 +17449,7 @@ snapshots:
       esbuild: 0.25.12
       tsx: 4.23.15
 
-  drizzle-orm@0.45.2(@libsql/client@0.17.4)(@opentelemetry/api@1.9.0)(postgres@3.4.9)(sqlite3@5.1.7(supports-color@8.1.1)):
+  drizzle-orm@0.45.4(@libsql/client@0.17.4)(@opentelemetry/api@1.9.0)(postgres@3.4.9)(sqlite3@5.1.7(supports-color@8.1.1)):
     optionalDependencies:
       '@libsql/client': 0.17.4
       '@opentelemetry/api': 1.9.0
@@ -17525,7 +17528,7 @@ snapshots:
   engine.io@6.6.9(supports-color@8.1.1):
     dependencies:
       '@types/cors': 2.8.19
-      '@types/node': 24.13.3
+      '@types/node': 24.19.2
       '@types/ws': 8.18.1
       accepts: 1.3.8
       base64id: 2.0.0
@@ -17821,10 +17824,10 @@ snapshots:
 
   expect-type@1.4.0: {}
 
-  express-rate-limit@8.7.3(express@5.2.1(supports-color@8.1.1))(supports-color@8.1.1):
+  express-rate-limit@8.7.3(express@5.3.0(supports-color@8.1.1))(supports-color@8.1.1):
     dependencies:
       debug: 4.4.3(supports-color@8.1.1)
-      express: 5.2.1(supports-color@8.1.1)
+      express: 5.3.0(supports-color@8.1.1)
       ip-address: 10.7.5
     transitivePeerDependencies:
       - supports-color
@@ -17873,12 +17876,12 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  express@5.2.1(supports-color@8.1.1):
+  express@5.3.0(supports-color@8.1.1):
     dependencies:
       accepts: 2.0.0
       body-parser: 2.3.0(supports-color@8.1.1)
-      content-disposition: 1.0.1
-      content-type: 1.0.5
+      content-disposition: 2.0.1
+      content-type: 2.0.0
       cookie: 0.7.2
       cookie-signature: 1.2.2
       debug: 4.4.3(supports-color@8.1.1)
@@ -21771,7 +21774,7 @@ snapshots:
       - supports-color
       - utf-8-validate
 
-  socket.io-client@4.8.3(supports-color@8.1.1):
+  socket.io-client@4.8.4(supports-color@8.1.1):
     dependencies:
       '@socket.io/component-emitter': 3.1.2
       debug: 4.4.3(supports-color@8.1.1)
@@ -21789,10 +21792,9 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  socket.io@4.8.3(supports-color@8.1.1):
+  socket.io@4.8.4(supports-color@8.1.1):
     dependencies:
       accepts: 1.3.8
-      base64id: 2.0.0
       cors: 2.8.6
       debug: 4.4.3(supports-color@8.1.1)
       engine.io: 6.6.9(supports-color@8.1.1)
