@@ -17,6 +17,8 @@ interface Provenance {
   sessionId?: SessionID;
 }
 
+const SESSION_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function provenanceBlock(text: string): string | undefined {
   const start = text.indexOf(PROMPT_PROVENANCE_OPEN_TAG);
   if (start < 0) return undefined;
@@ -55,7 +57,10 @@ export function getPromptProvenance(message: Message): Provenance | undefined {
   // Older rows have only the reserved, server-rendered text projection.
   const lines = block.split('\n');
   const verify = lines.find((line) => line.startsWith('Verify: agor_sessions_get sessionId="'));
-  const sessionId = verify?.split('sessionId="')[1]?.split('"')[0] as SessionID | undefined;
+  const candidate = verify?.split('sessionId="')[1]?.split('"')[0];
+  // Message text is caller-controlled: only a well-formed ID may become a link target.
+  const sessionId =
+    candidate && SESSION_ID_PATTERN.test(candidate) ? (candidate as SessionID) : undefined;
   return { block, sessionId };
 }
 
@@ -72,8 +77,8 @@ export function PromptProvenance({ provenance }: { provenance: Provenance }) {
       expandLabel="Details"
       collapseLabel="Hide details"
       action={
-        senderTitle && provenance.sessionId ? (
-          <Button size="small" href={uiRouteHref(sessionPath(provenance.sessionId))}>
+        senderTitle && sender ? (
+          <Button size="small" href={uiRouteHref(sessionPath(sender.session_id))}>
             Open sender session
           </Button>
         ) : undefined

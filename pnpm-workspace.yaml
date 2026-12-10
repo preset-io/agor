@@ -10,25 +10,32 @@ overrides:
   '@google/gemini-cli-core>zod': ^3.25.76
   # Gemini 0.61 pins vulnerable 3.28.0 (no fixed 3.x exists); mirror the managed
   # npm install override. v4 only affects Gemini's checkpointing GitService,
-  # which Agor never enables.
-  '@google/gemini-cli-core>simple-git': 4.0.2
+  # which Agor never enables. 4.0.x is vulnerable too (argument injection,
+  # fixed in 4.1.0); match the version Agor's own git package resolves.
+  '@google/gemini-cli-core>simple-git': 4.2.1
   '@github/copilot': '>=1.0.43 <2'
   '@grpc/grpc-js': '>=1.14.4 <2'
   '@modelcontextprotocol/sdk': '>=1.32.2 <2'
   '@xmldom/xmldom': '>=0.9.10 <1'
   ajv: '>=8.18.0 <9'
-  axios: '>=1.18.0 <2'
+  axios: '>=1.22.0 <2'
   # ansi-to-react is still on vulnerable linkify-it 3.x; remove when it accepts >=5.0.2.
   ansi-to-react>linkify-it: '>=5.0.2 <6'
+  # get-uri 6 (proxy-agent, via puppeteer in gemini-cli-core) declares ^5; 6.0's
+  # only break refuses separate FTP transfer hosts. get-uri's API calls are unchanged.
+  basic-ftp@<6.2.6: '>=6.2.6 <7'
   body-parser@<2: '>=1.20.6 <2'
   body-parser@>=2 <3: '>=2.3.0 <3'
   brace-expansion@<2.1.3: '>=2.1.3 <3'
   # GHSA-ghv9-86vm-4v8m (critical): transitive via MCP SDK, agent SDKs, gemini-cli-core and nextra.
   cross-spawn@>=7.0.0 <7.1.0: '>=7.1.0 <8'
-  dompurify: '>=3.4.17 <4'
+  dompurify: '>=3.5.0 <4'
+  # Only htmlparser2 8 (html-to-text 9, gemini-cli-core) uses domutils, for
+  # getFeed; no 3.x fix exists. 4 is ESM-only, which Node >=22.12 can require().
+  domutils@<4.1.0: '>=4.1.0 <5'
   express-rate-limit: '>=8.2.2 <9'
   fast-uri: '>=3.1.4 <4'
-  follow-redirects: '>=1.16.0 <2'
+  follow-redirects: '>=1.16.2 <2'
   handlebars: '>=4.7.10 <5'
   hono: '>=4.12.34 <5'
   jws: '>=4.0.1 <5'
@@ -44,6 +51,9 @@ overrides:
   nextra-theme-docs>zod: 4.1.12
   nextra>zod: 4.1.12
   npm-run-path: ^5.3.0
+  # jsdom resolves parse5 8.0.0; 8.0.x is in the CVE-2026-133245 range. The 7.x
+  # consumers moved via their hast-util parents instead.
+  parse5@>=8.0.0 <8.1.1: '>=8.1.1 <9'
   path-to-regexp@<0.1.13: '>=0.1.13 <0.2'
   path-to-regexp@>=8.0.0 <8.4.2: '>=8.4.2 <9'
   postcss: '>=8.5.18 <9'
@@ -59,16 +69,21 @@ overrides:
   next>sharp: '>=0.35.4 <0.36'
   shiki: 3.23.0
   smol-toml: '>=1.6.1 <2'
-  engine.io: '>=6.6.7 <7'
+  engine.io: '>=6.6.13 <7'
   socket.io-parser: '>=4.2.7 <5'
   systeminformation: '>=5.31.7 <6'
-  tar@<7.5.21: '>=7.5.21 <8'
+  # Stay on tar 7: 8 removes the stream API that node-gyp 8 (sqlite3 5's
+  # source-build fallback) pipes Node headers into. No sqlite3 release accepts
+  # tar 8 yet (sqlite3 6.0.1 pins node-gyp 12 -> tar 7).
+  tar@<7.5.24: '>=7.5.24 <8'
+  tar-fs@<2.1.6: '>=2.1.6 <3'
+  tar-fs@>=3.0.0 <3.1.4: '>=3.1.4 <4'
   # Keep Vite's optional tsx peer aligned with the workspace's reviewed runner.
   tsx: 4.23.15
   # gemini-cli-core 0.61 pins undici 7.10.0 (GHSA-qrxm-fqhp-jwvm fixed in 7.30.1).
   undici@>=7.0.0 <7.30.1: '>=7.30.1 <8'
   vite: '>=8.3.0 <9'
-  ws: '>=8.21.0 <9'
+  ws: '>=8.23.0 <9'
   yaml: '>=2.8.3 <3'
   zod: ^4.6.7
 peerDependencyRules:
