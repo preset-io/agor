@@ -36,6 +36,7 @@ export function MeetingEmbed() {
   // "opened the scheduler" moment is something we already know ourselves —
   // this component mounting IS that moment, in every context it's used.
   useEffect(() => {
+    window.gtag?.('event', 'demo_scheduler_open', { form_name: 'agor_cloud_demo' });
     window.dataLayer = window.dataLayer || [];
     window.dataLayer.push({ event: 'hubspot_meeting_open' });
   }, []);
