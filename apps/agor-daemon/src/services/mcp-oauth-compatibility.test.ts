@@ -230,8 +230,8 @@ it('resolves actual hidden saved installs through the full runtime catalog, with
   const definitions = (await loadCatalog()).filter(
     (entry) => entry.hidden && entry.auth_type === 'oauth'
   );
-  // Five 2026-09 provider holds plus Shortcut (2026-10-07).
-  expect(definitions).toHaveLength(6);
+  // Five 2026-09 provider holds, Shortcut (2026-10-07) and Clerk (2026-12-10).
+  expect(definitions).toHaveLength(7);
   for (const definition of definitions) {
     const server = catalogServer({
       catalog_entry_name: definition.name,

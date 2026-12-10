@@ -309,6 +309,8 @@ describe('catalog visibility', () => {
       // 2026-10-07 additions held back; reasons are dated in curated.yaml.
       'com.shortcut/mcp',
       'com.getdbt/mcp',
+      // 2026-12-10: challenges only on tools/call; see curated.yaml.
+      'io.github.clerk/mcp-server',
     ].sort();
     expect(
       full
