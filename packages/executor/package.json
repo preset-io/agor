@@ -34,7 +34,7 @@
   },
   "devDependencies": {
     "@cursor/sdk": "1.3.0",
-    "@google/gemini-cli-core": "0.61.0",
+    "@google/gemini-cli-core": "0.72.1",
     "@google/genai": "^1.52.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@types/diff": "^6.0.0",
@@ -42,8 +42,8 @@
     "typescript": "^6.0.3",
     "vitest": "^5.0.1",
     "@github/copilot-sdk": "^0.2.2",
-    "@anthropic-ai/claude-agent-sdk": "0.3.321",
-    "@openai/codex-sdk": "0.169.0"
+    "@anthropic-ai/claude-agent-sdk": "0.3.339",
+    "@openai/codex-sdk": "0.174.0"
   },
   "files": [
     "dist",
