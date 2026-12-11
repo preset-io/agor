@@ -87,6 +87,38 @@ describe('external launch effective config', () => {
     ).not.toHaveProperty('session_revalidation_url');
   });
 
+  it('resolves the member lookup URL from the file, the environment over it, or neither', () => {
+    const fromFile = resolveValidExternalLaunchProvider(
+      unsafeConfig({
+        ...completeProvider,
+        member_lookup_url: 'https://issuer.example.test/members/lookup',
+      })
+    );
+    expect(fromFile.memberLookupUrl).toBe('https://issuer.example.test/members/lookup');
+
+    const overridden = resolveEffectiveExternalLaunchConfig(
+      { ...completeProvider, member_lookup_url: 'https://file.example.test/members/lookup' },
+      { AGOR_EXTERNAL_LAUNCH_MEMBER_LOOKUP_URL: ' https://issuer.example.test/members/lookup ' }
+    );
+    expect(overridden?.member_lookup_url).toBe('https://issuer.example.test/members/lookup');
+    expect(
+      resolveValidExternalLaunchProvider({ external_launch: overridden }).memberLookupUrl
+    ).toBe('https://issuer.example.test/members/lookup');
+
+    expect(
+      resolveEffectiveExternalLaunchConfig(undefined, {
+        AGOR_EXTERNAL_LAUNCH_MEMBER_LOOKUP_URL: 'https://issuer.example.test/members/lookup',
+      })
+    ).toEqual({ member_lookup_url: 'https://issuer.example.test/members/lookup' });
+
+    expect(resolveEffectiveExternalLaunchConfig(completeProvider, {})).not.toHaveProperty(
+      'member_lookup_url'
+    );
+    expect(resolveValidExternalLaunchProvider(unsafeConfig(completeProvider)).memberLookupUrl).toBe(
+      undefined
+    );
+  });
+
   it('rejects invalid environment booleans instead of silently disabling auth', () => {
     expect(() =>
       resolveEffectiveExternalLaunchConfig(undefined, {

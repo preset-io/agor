@@ -160,9 +160,11 @@ import {
   matchesExecutorCommandRuntimeScope,
   matchesTaskExecutorRuntimeScope,
 } from './auth/executor-runtime-scope.js';
+import { createGatewayMemberLookup } from './auth/gateway-member-lookup.js';
 import { createIssueBrowserTokensHook } from './auth/issue-browser-tokens-hook.js';
 import {
   createLaunchAuthService,
+  createLaunchMemberProvisioner,
   createLaunchProjectionSerializer,
   createLaunchSessionRevalidator,
   launchSessionsAreRevalidated,
@@ -1372,6 +1374,25 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
       })
     : undefined;
   apiKeyStrategy.setMembershipCheck(apiKeyMembershipCheck);
+
+  // Gateway alignment asks the issuer about unknown senders; projected through the same queue as launch.
+  const provisionLaunchMember = createLaunchMemberProvisioner({
+    db,
+    config,
+    provider: externalLaunchProvider,
+    serializeProjection: serializeLaunchProjection,
+    onAuthorizationInvalidated: (tenantId, userId) => {
+      app.emit(
+        'realtime:authorization-invalidated',
+        userScopedAuthorizationInvalidation(tenantId, userId)
+      );
+    },
+  });
+  if (provisionLaunchMember) {
+    (app.service('gateway') as unknown as GatewayService).setMemberLookup(
+      createGatewayMemberLookup({ provision: provisionLaunchMember })
+    );
+  }
 
   app.use(
     '/authentication/refresh',

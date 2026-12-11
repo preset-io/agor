@@ -327,6 +327,31 @@ launched refresh token issued before this setting existed counts its session fro
 time. Without that URL, such a token isn't recognized as launched and keeps sliding until it
 expires or the user launches again.
 
+## Gateway member lookup
+
+With [one-time launch](/guide/one-time-launch-auth) enabled, the daemon can ask the launch issuer
+about gateway senders whose email matches no account, and create the account for a confirmed
+member:
+
+```yaml
+external_launch:
+  enabled: true
+  # ...the rest of the launch provider...
+  member_lookup_url: https://launch.example.com/runtime/members/lookup
+```
+
+| Key                                 | Default | Observable effect                                                                                                                                                         |
+| ----------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `external_launch.member_lookup_url` | unset   | Unset: unknown senders are rejected as before and no request is made. Set (with `enabled: true`): unknown senders on email-aligned channels are looked up at this URL. |
+
+`AGOR_EXTERNAL_LAUNCH_MEMBER_LOOKUP_URL` overrides it. The value must be an `http://` or `https://`
+URL without embedded credentials, or the daemon refuses to start. The request uses the existing
+`service_credential` bearer, and one lookup waits on the issuer for at most
+`min(request_timeout_ms, 5000)` milliseconds in total, including the fetch of the verification key.
+A daemon older than this key, started with `AGOR_UNKNOWN_CONFIG_KEYS=warn`, ignores it. See
+[Gateway member lookup](/guide/one-time-launch-auth#gateway-member-lookup) for the request,
+answers and log lines.
+
 ## Local password policy
 
 The effective daemon config owns local password policy. New installations materialize the

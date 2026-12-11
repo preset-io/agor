@@ -1512,6 +1512,42 @@ describe('loadConfig', () => {
     await expect(loadConfig()).rejects.toThrow(/external_launch\.login_redirect_url.*http/i);
   });
 
+  it.each([
+    ['ftp://x', 'Config error: external_launch.member_lookup_url must be a valid HTTP(S) URL'],
+    [
+      'https://user:pw@issuer.example.test/x',
+      'Config error: external_launch.member_lookup_url must not include URL credentials',
+    ],
+  ])('rejects external_launch.member_lookup_url %s', async (memberLookupUrl, message) => {
+    const agorDir = path.join(tempDir, '.agor');
+    await fs.mkdir(agorDir, { recursive: true });
+    await fs.writeFile(
+      path.join(agorDir, 'config.yaml'),
+      yaml.dump({ external_launch: { member_lookup_url: memberLookupUrl } }),
+      'utf-8'
+    );
+    __resetConfigCacheForTests();
+    await expect(loadConfig()).rejects.toThrow(message);
+  });
+
+  it('loads a valid external_launch.member_lookup_url under the default unknown-key policy', async () => {
+    delete process.env.AGOR_UNKNOWN_CONFIG_KEYS;
+    const agorDir = path.join(tempDir, '.agor');
+    await fs.mkdir(agorDir, { recursive: true });
+    await fs.writeFile(
+      path.join(agorDir, 'config.yaml'),
+      yaml.dump({
+        external_launch: { member_lookup_url: 'https://issuer.example.test/members/lookup' },
+      }),
+      'utf-8'
+    );
+    __resetConfigCacheForTests();
+    const loaded = await loadConfig();
+    expect(loaded.external_launch?.member_lookup_url).toBe(
+      'https://issuer.example.test/members/lookup'
+    );
+  });
+
   it('rejects external_launch.return_host_param equal to the reserved return_to', async () => {
     const agorDir = path.join(tempDir, '.agor');
     const configPath = path.join(agorDir, 'config.yaml');

@@ -918,6 +918,7 @@ function validateConfig(config: AgorConfig): void {
     'enabled',
     'exchange_url',
     'session_revalidation_url',
+    'member_lookup_url',
     'issuer',
     'audience',
     'instance_id',
