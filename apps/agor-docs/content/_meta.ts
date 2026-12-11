@@ -33,9 +33,10 @@ export default {
       footer: false,
     },
   },
-  // Limited-time setup offer: the hero's "How it works" and the docs callouts
-  // link here, with the HubSpot scheduler inline. Hidden from the sidebar and rendered
-  // full-bleed like the homepage via `theme.layout: 'full'`.
+  // Free setup-call offer (copy and on/off switch in lib/setupOffer.ts): the
+  // hero's "How it works" and the docs callouts link here, with the HubSpot
+  // scheduler inline. Hidden from the sidebar and rendered full-bleed like the
+  // homepage via `theme.layout: 'full'`.
   'get-started-with-agor': {
     title: 'Book a setup call',
     type: 'page',
@@ -44,7 +45,9 @@ export default {
       layout: 'full',
     },
   },
-  // Retired: redirects to /get-started-with-agor (content/contact.mdx).
+  // Contact / "Talk to us" landing page. A standalone destination that renders
+  // the same HubSpot scheduler as "Book a demo" inline; hidden from the sidebar
+  // and rendered full-bleed like the homepage via `theme.layout: 'full'`.
   contact: {
     title: 'Contact',
     type: 'page',

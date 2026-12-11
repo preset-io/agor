@@ -5,8 +5,8 @@ import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { trackEvent } from '../../lib/analytics';
 import { TIER_CTA_LABELS } from '../../lib/cloudCta';
+import { SETUP_OFFER } from '../../lib/setupOffer';
 import { CloudCtaLink } from '../CloudCtaLink';
-import { SETUP_OFFER_TITLE } from '../HubSpotMeetingModal';
 import { HighlightedText, HOME_HERO } from '../heroCopy';
 import styles from '../LandingPage.module.css';
 import { DemoButton } from './DemoButton';
@@ -16,10 +16,10 @@ import { LANDING_PAGES } from './pages';
 
 /**
  * Home hero (design handoff 2a): the pitch over a full-bleed video, the CTAs
- * in two labelled tiers (Agor Cloud first, then a smaller limited-time setup
- * offer below it), and the landing pages as a quiet row along the bottom edge,
- * so visitors who never scroll still see a way in. Community Edition lives in
- * the nav (GitHub icon) and the docs.
+ * in two tiers (Agor Cloud first, then a smaller free setup-call offer below
+ * it while SETUP_OFFER.active), and the landing pages as a quiet
+ * row along the bottom edge, so visitors who never scroll still see a way in.
+ * Community Edition lives in the nav (GitHub icon) and the docs.
  */
 /** `?heroBlur=true` soft-focuses the hero video for this browser; `?heroBlur=false` clears it. */
 const HERO_BLUR_KEY = 'agor-hero-blur';
@@ -134,30 +134,28 @@ export function HomeHero() {
                 <DemoButton className={styles.homeSecondary}>Book a demo</DemoButton>
               </div>
             </div>
-            <div className={`${styles.homeTier} ${styles.homeTierOffer}`}>
-              <p className={`${styles.homeKicker} ${styles.homeKickerMuted}`}>Limited-time offer</p>
-              <p className={styles.homeOfferLine}>
-                Let us get you up and running. Book a time and we’ll set up your first AI teammate
-                with you, free.
-              </p>
-              <div className={styles.homeOfferRow}>
-                <DemoButton className={styles.homeOfferBtn} title={SETUP_OFFER_TITLE} showIntro>
-                  Book a setup call
-                </DemoButton>
-                <Link
-                  href="/get-started-with-agor"
-                  className={styles.homeOfferLink}
-                  onClick={() =>
-                    trackEvent('nav_click', {
-                      target: '/get-started-with-agor',
-                      placement: 'home-hero-offer',
-                    })
-                  }
-                >
-                  How it works
-                </Link>
+            {SETUP_OFFER.active && (
+              <div className={`${styles.homeTier} ${styles.homeTierOffer}`}>
+                <p className={styles.homeOfferLine}>{SETUP_OFFER.heroLine}</p>
+                <div className={styles.homeOfferRow}>
+                  <DemoButton className={styles.homeOfferBtn} title={SETUP_OFFER.title} showIntro>
+                    {SETUP_OFFER.cta}
+                  </DemoButton>
+                  <Link
+                    href={SETUP_OFFER.href}
+                    className={styles.homeOfferLink}
+                    onClick={() =>
+                      trackEvent('nav_click', {
+                        target: SETUP_OFFER.href,
+                        placement: 'home-hero-offer',
+                      })
+                    }
+                  >
+                    How it works
+                  </Link>
+                </div>
               </div>
-            </div>
+            )}
           </div>
         </div>
       </section>

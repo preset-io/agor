@@ -2982,11 +2982,6 @@ a.radarBlip .blipName {
   text-transform: uppercase;
 }
 
-.homeKickerMuted {
-  color: #a1b9b5;
-  font-size: 12px;
-}
-
 .homeOfferLine {
   margin: 0;
   color: #c9d2d3;

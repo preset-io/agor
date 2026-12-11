@@ -2,12 +2,8 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AGOR_CLOUD_DEMO_URL } from '../lib/links';
-import {
-  HubSpotMeetingModal,
-  MeetingEmbed,
-  SETUP_OFFER_INTRO,
-  SETUP_OFFER_TITLE,
-} from './HubSpotMeetingModal';
+import { SETUP_OFFER } from '../lib/setupOffer';
+import { HubSpotMeetingModal, MeetingEmbed } from './HubSpotMeetingModal';
 
 beforeEach(() => {
   window.dataLayer = [];
@@ -52,7 +48,7 @@ describe('HubSpotMeetingModal', () => {
     expect(dialog.getAttribute('aria-label')).toBe('Book a demo');
     expect(screen.getByRole('heading', { name: 'Book a demo' })).toBeTruthy();
     expect(screen.getByTitle('Book a demo: scheduling calendar')).toBeTruthy();
-    expect(screen.queryByText(SETUP_OFFER_INTRO)).toBeNull();
+    expect(screen.queryByText(SETUP_OFFER.intro)).toBeNull();
     expect(document.body.style.overflow).toBe('hidden');
 
     unmount();
@@ -67,10 +63,10 @@ describe('HubSpotMeetingModal', () => {
   });
 
   it('shows the setup-offer line above the calendar only when asked', () => {
-    render(<HubSpotMeetingModal isOpen onClose={() => {}} title={SETUP_OFFER_TITLE} showIntro />);
-    expect(screen.getByRole('heading', { name: SETUP_OFFER_TITLE })).toBeTruthy();
-    expect(screen.getByText(SETUP_OFFER_INTRO)).toBeTruthy();
-    expect(screen.getByTitle(`${SETUP_OFFER_TITLE}: scheduling calendar`)).toBeTruthy();
+    render(<HubSpotMeetingModal isOpen onClose={() => {}} title={SETUP_OFFER.title} showIntro />);
+    expect(screen.getByRole('heading', { name: SETUP_OFFER.title })).toBeTruthy();
+    expect(screen.getByText(SETUP_OFFER.intro)).toBeTruthy();
+    expect(screen.getByTitle(`${SETUP_OFFER.title}: scheduling calendar`)).toBeTruthy();
   });
 
   it('closes on Escape, the close button and the backdrop, but not a click inside', () => {

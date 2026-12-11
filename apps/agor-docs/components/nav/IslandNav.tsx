@@ -47,6 +47,7 @@ const MARKETING_PATHS = new Set([
   '/',
   '/cloud',
   '/contact',
+  '/get-started-with-agor',
   '/about',
   ...LANDING_PAGES.map((p) => p.href),
 ]);

@@ -51,17 +51,6 @@
   max-width: 60ch;
 }
 
-.eyebrow {
-  display: block;
-  margin: 0 0 18px;
-  color: var(--landing-teal);
-  font-family: var(--font-mono-stack);
-  font-size: 0.75rem;
-  font-weight: 500;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-}
-
 .hero h1 {
   margin: 0;
   color: var(--landing-ink);

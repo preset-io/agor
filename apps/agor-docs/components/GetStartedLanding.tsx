@@ -1,7 +1,9 @@
 import Link from 'next/link';
+import { SETUP_OFFER } from '../lib/setupOffer';
 import styles from './GetStartedLanding.module.css';
-import { MeetingEmbed, SETUP_OFFER_INTRO, SETUP_OFFER_TITLE } from './HubSpotMeetingModal';
+import { MeetingEmbed } from './HubSpotMeetingModal';
 import { ROSTER } from './landing/roster';
+import { RedirectTo } from './RedirectTo';
 
 const STEPS = [
   {
@@ -56,18 +58,19 @@ function starter(id: string) {
 }
 
 /**
- * /get-started-with-agor: the limited-time setup offer, linked from the hero's
- * "How it works" and the docs callouts (/contact redirects here too). The
- * scheduler is the same HubSpot embed the modal uses, rendered inline.
+ * /get-started-with-agor: the free setup-call offer, linked from the hero's
+ * "How it works" and the docs callouts. The scheduler is the same HubSpot embed
+ * the modal uses, rendered inline. Once the offer ends (SETUP_OFFER.active is
+ * false), the page redirects to /contact.
  */
 export function GetStartedLanding() {
+  if (!SETUP_OFFER.active) return <RedirectTo href="/contact" />;
   return (
     // <main> with Nextra's skip-nav id; the "full" layout provides no main
     // landmark of its own, so this is the page's only one.
     <main id="nextra-skip-nav" className={styles.landingShell}>
       <div className={styles.inner}>
         <div className={styles.hero}>
-          <span className={styles.eyebrow}>Limited-time offer</span>
           <h1>Set up your team’s first AI teammate with us</h1>
           <p className={styles.sub}>
             For ops and business teams that want to try AI on real work, together.
@@ -75,8 +78,8 @@ export function GetStartedLanding() {
         </div>
 
         <div id="schedule" className={styles.schedulerCard}>
-          <p className={styles.schedulerIntro}>{SETUP_OFFER_INTRO}</p>
-          <MeetingEmbed label={SETUP_OFFER_TITLE} />
+          <p className={styles.schedulerIntro}>{SETUP_OFFER.intro}</p>
+          <MeetingEmbed label={SETUP_OFFER.title} />
         </div>
 
         <section className={styles.section} aria-labelledby="on-the-call">

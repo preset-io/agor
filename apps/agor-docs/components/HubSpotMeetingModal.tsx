@@ -2,22 +2,16 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { AGOR_CLOUD_DEMO_URL } from '../lib/links';
+import { SETUP_OFFER } from '../lib/setupOffer';
 import styles from './HubSpotMeetingModal.module.css';
 
 interface HubSpotMeetingModalProps {
   isOpen: boolean;
   onClose: () => void;
   title?: string;
-  /** Show SETUP_OFFER_INTRO above the calendar (the limited-time setup offer). */
+  /** Show SETUP_OFFER.intro above the calendar (the setup-call offer). */
   showIntro?: boolean;
 }
-
-/** Modal title for the limited-time setup offer (hero and /get-started-with-agor). */
-export const SETUP_OFFER_TITLE = 'Let us get you up and running';
-
-/** Shown above the calendar when the scheduler opens from the setup offer. */
-export const SETUP_OFFER_INTRO =
-  'Bring one workflow you want help with. You’ll leave with a teammate working on it and a plan for the next ones.';
 
 /**
  * "Book a Demo" scheduler in a glass modal, instead of bouncing to the (Preset-branded) meetings.hubspot.com page. HubSpot's
@@ -130,7 +124,7 @@ export function HubSpotMeetingModal({
           ✕
         </button>
         <h2 className={styles.title}>{title}</h2>
-        {showIntro && <p className={styles.intro}>{SETUP_OFFER_INTRO}</p>}
+        {showIntro && <p className={styles.intro}>{SETUP_OFFER.intro}</p>}
         <MeetingEmbed label={title} />
       </div>
     </div>
