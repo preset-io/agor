@@ -14,8 +14,8 @@ export function EventsLanding() {
           <span className={styles.eyebrow}>Events</span>
           <h1>See Agor live</h1>
           <p className={styles.sub}>
-            Join the Agor team online for a live walkthrough and open Q&amp;A. Bring your questions
-            and the problems you'd like agents to take on.
+            Watch the Agor team demo Agor live, then ask your questions. Bring the problems you'd
+            like agents to take on.
           </p>
         </header>
         <EventLists renderedAt={Date.now()} />

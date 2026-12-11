@@ -29,7 +29,7 @@ function event(slug: string, startsAt: string, extra: Partial<AgorEvent> = {}): 
 const events = [
   event('feb', '2027-02-12T13:00:00-08:00'),
   event('nov', '2026-11-13T13:00:00-08:00'),
-  event('jan', '2027-01-15T13:00:00-08:00'),
+  event('jan', '2027-01-15T12:00:00-08:00'),
   event('oct', '2026-10-09T13:00:00-07:00'),
 ];
 const now = new Date('2026-12-11T12:00:00Z');
@@ -44,7 +44,7 @@ describe('upcomingEvents / pastEvents', () => {
   });
 
   it('moves an event to past the moment it starts, whatever the offset', () => {
-    const start = new Date('2027-01-15T21:00:00Z'); // 1:00pm PST
+    const start = new Date('2027-01-15T20:00:00Z'); // 12:00pm PST
     expect(upcomingEvents(start.getTime() - 1, events).map((e) => e.slug)).toContain('jan');
     expect(pastEvents(start, events).map((e) => e.slug)).toContain('jan');
     expect(upcomingEvents(start, events).map((e) => e.slug)).not.toContain('jan');
@@ -65,26 +65,26 @@ describe('upcomingEvents / pastEvents', () => {
 
 describe('getEvent', () => {
   it('finds an event by slug', () => {
-    expect(getEvent('jan', events)?.startsAt).toBe('2027-01-15T13:00:00-08:00');
+    expect(getEvent('jan', events)?.startsAt).toBe('2027-01-15T12:00:00-08:00');
     expect(getEvent('missing', events)).toBeUndefined();
   });
 });
 
 describe('isRegistrationOpen', () => {
   it('needs both the shared form and a webinar ID', () => {
-    const withWebinar = event('a', '2027-01-15T13:00:00-08:00', { zoomWebinarId: '12345678901' });
+    const withWebinar = event('a', '2027-01-15T12:00:00-08:00', { zoomWebinarId: '12345678901' });
     expect(isRegistrationOpen(withWebinar, 'form-guid')).toBe(true);
     expect(isRegistrationOpen(withWebinar, '')).toBe(false);
-    expect(isRegistrationOpen(event('b', '2027-01-15T13:00:00-08:00'), 'form-guid')).toBe(false);
+    expect(isRegistrationOpen(event('b', '2027-01-15T12:00:00-08:00'), 'form-guid')).toBe(false);
   });
 });
 
 describe('formatting', () => {
-  const jan = event('jan', '2027-01-15T13:00:00-08:00');
+  const jan = event('jan', '2027-01-15T12:00:00-08:00');
 
   it('shows the date and time in Pacific time', () => {
     expect(formatEventDate(jan)).toBe('Friday, January 15, 2027');
-    expect(formatEventTime(jan)).toBe('1:00 PM PT');
+    expect(formatEventTime(jan)).toBe('12:00 PM PT');
     // Late evening Pacific is the next day in UTC; the date must not roll over.
     const late = event('late', '2027-01-15T22:30:00-08:00');
     expect(formatEventDate(late)).toBe('Friday, January 15, 2027');
@@ -99,7 +99,7 @@ describe('formatting', () => {
   });
 
   it('computes the end time', () => {
-    expect(eventEndsAt(jan).toISOString()).toBe('2027-01-15T21:30:00.000Z');
+    expect(eventEndsAt(jan).toISOString()).toBe('2027-01-15T20:30:00.000Z');
   });
 
   it('splits the long description into paragraphs', () => {

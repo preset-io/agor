@@ -6,11 +6,11 @@ import type { AgorEvent } from '../lib/events';
 const FORM_ID = '00000000-1111-2222-3333-444444444444';
 
 const baseEvent: AgorEvent = {
-  slug: 'agor-office-hours-test',
-  title: 'Agor Office Hours',
+  slug: 'agor-live-demo-test',
+  title: 'Agor Live Demo',
   shortDescription: 'Short.',
   longDescription: 'Long.',
-  startsAt: '2027-01-15T13:00:00-08:00',
+  startsAt: '2027-01-15T12:00:00-08:00',
   durationMinutes: 30,
   location: 'Zoom (online)',
 };
@@ -105,23 +105,23 @@ describe('EventRegistration', () => {
       region: 'na2',
       portalId: '246818610',
       formId: FORM_ID,
-      target: '#event-registration-agor-office-hours-test',
+      target: '#event-registration-agor-live-demo-test',
       css: '',
       cssRequired: '',
     });
     expect(document.querySelector(options.target)).not.toBeNull();
 
-    window.history.replaceState(null, '', '/events/agor-office-hours-test');
+    window.history.replaceState(null, '', '/events/agor-live-demo-test');
     const form = hiddenForm(['zoom_webinar_id', 'event_slug', 'source_page']);
     act(() => options.onFormReady(form));
     expect((form.elements.namedItem('source_page') as HTMLInputElement).value).toBe(
-      '/events/agor-office-hours-test'
+      '/events/agor-live-demo-test'
     );
     expect((form.elements.namedItem('zoom_webinar_id') as HTMLInputElement).value).toBe(
       '12345678901'
     );
     expect((form.elements.namedItem('event_slug') as HTMLInputElement).value).toBe(
-      'agor-office-hours-test'
+      'agor-live-demo-test'
     );
     expect(screen.queryByRole('status')).toBeNull();
   });
@@ -134,7 +134,7 @@ describe('EventRegistration', () => {
     const form = hiddenForm(['event_slug']);
     expect(() => act(() => options.onFormReady({ 0: form, length: 1 }))).not.toThrow();
     expect((form.elements.namedItem('event_slug') as HTMLInputElement).value).toBe(
-      'agor-office-hours-test'
+      'agor-live-demo-test'
     );
     expect(() => act(() => options.onFormReady(null))).not.toThrow();
   });
@@ -148,8 +148,8 @@ describe('EventRegistration', () => {
     expect(window.dataLayer).toEqual([
       {
         event: 'event_registration',
-        form_name: 'Event registration - Agor Office Hours',
-        event_slug: 'agor-office-hours-test',
+        form_name: 'Event registration - Agor Live Demo',
+        event_slug: 'agor-live-demo-test',
       },
     ]);
   });

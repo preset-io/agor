@@ -39,7 +39,7 @@ export interface AgorEvent {
   shortDescription: string;
   /** Plain text; blank lines separate paragraphs. */
   longDescription: string;
-  /** ISO 8601 with an explicit UTC offset, e.g. 2027-01-15T13:00:00-08:00. */
+  /** ISO 8601 with an explicit UTC offset, e.g. 2027-01-15T12:00:00-08:00. */
   startsAt: string;
   durationMinutes: number;
   location: string;
@@ -55,15 +55,14 @@ export interface AgorEvent {
 
 export const AGOR_EVENTS: readonly AgorEvent[] = [
   {
-    slug: 'agor-office-hours-jan-2027',
-    title: 'Agor Office Hours',
-    shortDescription:
-      "A live walkthrough of Agor followed by open Q&A. Bring your questions and the work you'd like to hand to agents.",
+    slug: 'agor-live-demo-jan-2027',
+    title: 'Agor Live Demo',
+    shortDescription: 'A live demo of Agor, with time for your questions at the end.',
     longDescription: [
-      "We'll start by running Agor live: a shared board, agent sessions working on their own branches, and the AI teammates we use at Preset every day. The rest of the half hour is open Q&A.",
-      "Bring questions and your own use cases, and we'll work through them on screen. This session is for anyone curious about Agor who wants to see it running before trying it themselves.",
+      "We'll spend about 20 minutes showing Agor running: a shared board, agent sessions working on their own branches, and the AI teammates we use at Preset every day.",
+      "The last 10 minutes are for questions. Bring your own use cases and we'll talk them through. The demo is for anyone curious about Agor who wants to see it working before trying it themselves.",
     ].join('\n\n'),
-    startsAt: '2027-01-15T13:00:00-08:00',
+    startsAt: '2027-01-15T12:00:00-08:00',
     durationMinutes: 30,
     location: 'Zoom (online)',
     // TODO: set the 11-digit Zoom webinar ID once the webinar is created.
@@ -124,7 +123,7 @@ export function formatEventDate(event: AgorEvent): string {
   }).format(new Date(event.startsAt));
 }
 
-/** "1:00 PM PT". */
+/** "12:00 PM PT". */
 export function formatEventTime(event: AgorEvent): string {
   const time = new Intl.DateTimeFormat('en-US', {
     timeZone: EVENT_TIME_ZONE,
