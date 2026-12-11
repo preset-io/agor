@@ -124,10 +124,7 @@ export function GetStartedLanding() {
           <dl className={styles.faq}>
             <div>
               <dt>Is it free?</dt>
-              <dd>
-                The call and the setup help are free. Model and API usage and Agor Cloud plans are
-                not included.
-              </dd>
+              <dd>The call and the setup help are free. Model and API usage is not included.</dd>
             </div>
             <div>
               <dt>Who should join?</dt>

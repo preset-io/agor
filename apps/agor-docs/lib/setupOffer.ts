@@ -1,7 +1,8 @@
 /**
  * The free setup-call offer, in one place. The homepage hero, the scheduler
- * modal, /get-started-with-agor (copy and meta description), and the docs
- * callouts all read from here.
+ * modal, /get-started-with-agor, and the docs callouts all read from here. (The
+ * page's meta description stays in its MDX frontmatter: Nextra's dev server
+ * reads that metadata without the file's imports.)
  *
  * To end the offer, set `active` to false: the hero block and the docs callouts
  * disappear, and /get-started-with-agor redirects to /contact.
@@ -17,8 +18,6 @@ export const SETUP_OFFER = {
   /** Shown above the calendar in the modal and on /get-started-with-agor. */
   intro:
     'Bring one workflow you want help with. You’ll leave with a teammate working on it and a plan for the next ones.',
-  metaDescription:
-    "Book a free setup call. Bring one workflow and we'll set up your first AI teammate on it with you on Agor Cloud.",
   /** Docs callouts, keyed by placement: text before and after the link. */
   callouts: {
     'docs-first-teammate': {
