@@ -23,3 +23,27 @@ it('opens its breakdown by keyboard and closes with Escape without nesting contr
   expect(trigger).toHaveAttribute('aria-expanded', 'false');
   expect(container.querySelectorAll('button')).toHaveLength(1);
 });
+
+it('keeps authoritative native 1M usage instead of rebasing it to 200k', async () => {
+  render(
+    <ContextWindowPill
+      used={72_320}
+      limit={1_000_000}
+      taskMetadata={{
+        model: 'claude-opus-4-8',
+        normalized_sdk_response: {
+          tokenUsage: { inputTokens: 12, outputTokens: 3175, totalTokens: 3187 },
+          contextUsageSnapshot: { totalTokens: 72_320, maxTokens: 1_000_000, percentage: 7 },
+        },
+      }}
+    />
+  );
+  const trigger = screen.getByRole('button', {
+    name: /Context window 7% used; show token breakdown/,
+  });
+  expect(screen.getByText('7%')).toBeVisible();
+  fireEvent.click(trigger);
+  expect(await screen.findByText('Context Window Usage')).toBeInTheDocument();
+  expect(screen.getByText(/72,320 \/ 1,000,000/)).toBeInTheDocument();
+  expect(screen.getByText('(7%)')).toBeInTheDocument();
+});

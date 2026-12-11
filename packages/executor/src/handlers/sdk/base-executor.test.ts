@@ -576,6 +576,67 @@ describe('executeToolTask normal completion', () => {
       expect.objectContaining({ status: 'completed' })
     );
   });
+
+  it('persists authoritative native 1M context usage instead of rebasing it to 200k', async () => {
+    const taskPatch = vi.fn().mockResolvedValue(undefined);
+    const abortController = new AbortController();
+    const client = {
+      service(name: string) {
+        if (name === 'config/resolve-api-key') {
+          return {
+            create: vi.fn().mockResolvedValue({
+              apiKey: 'daemon-key',
+              source: 'user',
+              useNativeAuth: false,
+            }),
+          };
+        }
+        if (name === 'sessions') return { get: vi.fn().mockResolvedValue({}) };
+        if (name === 'tasks') return { patch: taskPatch };
+        if (name === 'messages') return { create: vi.fn(), patch: vi.fn() };
+        if (name === '/tasks/streaming') return { create: vi.fn() };
+        throw new Error(`unexpected service ${name}`);
+      },
+    } as never;
+
+    await executeToolTask({
+      client,
+      sessionId: 'session-1' as never,
+      taskId: 'task-1' as never,
+      prompt: 'hello',
+      abortController,
+      apiKeyEnvVar: 'ANTHROPIC_API_KEY',
+      toolName: 'claude-code',
+      createTool: vi.fn(() => ({
+        executePromptWithStreaming: vi.fn(async () => ({
+          userMessageId: 'user-1' as MessageID,
+          assistantMessageIds: [],
+          model: 'claude-opus-4-8',
+          rawSdkResponse: {
+            type: 'result',
+            duration_ms: 42,
+            total_cost_usd: 0.12,
+            usage: { input_tokens: 10, output_tokens: 4 },
+          },
+          rawContextUsage: {
+            totalTokens: 72_320,
+            maxTokens: 1_000_000,
+            percentage: 7,
+          },
+        })),
+        stopTask: vi.fn().mockResolvedValue({ success: true }),
+      })),
+    });
+
+    const patch = taskPatch.mock.calls[0]?.[1];
+    expect(patch).toMatchObject({
+      computed_context_window: 72_320,
+      normalized_sdk_response: {
+        contextWindowLimit: 1_000_000,
+        contextUsageSnapshot: { totalTokens: 72_320, maxTokens: 1_000_000, percentage: 7 },
+      },
+    });
+  });
 });
 
 describe('executeToolTask failure settlement race', () => {

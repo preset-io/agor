@@ -16,19 +16,29 @@ describe('Claude model discovery materialization', () => {
 
     expect(options.map((option) => option.id)).toEqual([
       'claude-opus-4-8',
-      'claude-opus-4-8[1m]',
       'claude-opus-5',
       'claude-opus-5[1m]',
       'claude-opus-5-5',
       'claude-opus-5-5[1m]',
     ]);
     expect(options.map((option) => option.displayName)).toEqual([
-      'Claude Opus 4.8 · 200k',
       'Claude Opus 4.8 · 1M',
       'Claude Opus 5 · 200k',
       'Claude Opus 5 · 1M',
       'Claude Opus 5.5 · 200k',
       'Claude Opus 5.5 · 1M',
+    ]);
+  });
+
+  it('materializes the plain Claude Opus 4.8 alias as native 1M without a suffixed variant', () => {
+    expect(toModelOptions([model('claude-opus-4-8', 'Claude Opus 4.8')])).toEqual([
+      {
+        id: 'claude-opus-4-8',
+        displayName: 'Claude Opus 4.8 · 1M',
+        description:
+          'Most capable model for complex reasoning, long-horizon agentic coding, and high-autonomy work; native 1M context window',
+        source: 'dynamic',
+      },
     ]);
   });
 

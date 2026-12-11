@@ -39,7 +39,15 @@ export function getClaudeContextWindowLimit(modelId?: string): number | undefine
   if (!modelId) return undefined;
   const normalizedId = modelId.toLowerCase();
   const known = AVAILABLE_CLAUDE_MODEL_ALIASES.find((entry) => entry.id === normalizedId);
-  return known?.contextWindow;
+  if (known) return known.contextWindow;
+
+  // Sessions that selected the old `[1m]` variant of a model now native at 1M
+  // still account against the same window. Only fold the suffix for native-1M
+  // models so unsupported suffixes on standard-context models stay unknown.
+  const baseId = normalizedId.replace(/\[1m\]$/, '');
+  if (baseId === normalizedId) return undefined;
+  const base = AVAILABLE_CLAUDE_MODEL_ALIASES.find((entry) => entry.id === baseId);
+  return base && hasNativeMillionContext(baseId) ? base.contextWindow : undefined;
 }
 
 // Claude Code resolves the `fable` alias to Fable 5.2; it has no `mythos` alias.
@@ -126,17 +134,10 @@ export const AVAILABLE_CLAUDE_MODEL_ALIASES: ClaudeModel[] = [
   },
   {
     id: 'claude-opus-4-8',
-    displayName: 'Claude Opus 4.8 · 200k',
-    family: 'claude-4',
-    description:
-      'Most capable model for complex reasoning, long-horizon agentic coding, and high-autonomy work',
-    contextWindow: CLAUDE_STANDARD_CONTEXT_WINDOW,
-  },
-  {
-    id: 'claude-opus-4-8[1m]',
     displayName: 'Claude Opus 4.8 · 1M',
     family: 'claude-4',
-    description: 'Opus 4.8 with extended 1M token context window',
+    description:
+      'Most capable model for complex reasoning, long-horizon agentic coding, and high-autonomy work; native 1M context window',
     contextWindow: CLAUDE_EXTENDED_CONTEXT_WINDOW,
   },
   {

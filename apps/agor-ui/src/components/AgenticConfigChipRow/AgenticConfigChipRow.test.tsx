@@ -191,7 +191,7 @@ describe('AgenticConfigChipRow', () => {
     // Source Select shows the resolved "My default" summary.
     await waitFor(() =>
       expect(
-        screen.getByText(/My default · Claude Opus 4.8 · 200k · Accept edits/)
+        screen.getByText(/My default · Claude Opus 4.8 · 1M · Accept edits/)
       ).toBeInTheDocument()
     );
     // Chips render real values · never "default".
@@ -203,7 +203,7 @@ describe('AgenticConfigChipRow', () => {
 
   it('uses semantic, focusable buttons for popover chips', async () => {
     render(<Harness user={userWithDefault} initialSource={USER_DEFAULT_AGENTIC_CONFIGURATION} />);
-    const modelChip = await screen.findByRole('button', { name: 'Model: Opus 4.8 · 200k' });
+    const modelChip = await screen.findByRole('button', { name: 'Model: Opus 4.8 · 1M' });
 
     modelChip.focus();
     expect(modelChip).toHaveFocus();
@@ -264,7 +264,7 @@ describe('AgenticConfigChipRow', () => {
   it('flips the Select to Custom (seeded from resolved values) when a chip is edited', async () => {
     render(<Harness user={userWithDefault} />);
     await waitFor(() =>
-      expect(screen.getByText(/My default · Claude Opus 4.8 · 200k/)).toBeInTheDocument()
+      expect(screen.getByText(/My default · Claude Opus 4.8 · 1M/)).toBeInTheDocument()
     );
 
     // Open the model chip popover and change the model.
@@ -288,7 +288,7 @@ describe('AgenticConfigChipRow', () => {
   it('keeps the model popover open for exact-model edits and closes only on commit', async () => {
     render(<Harness user={userWithDefault} initialSource={USER_DEFAULT_AGENTIC_CONFIGURATION} />);
 
-    const modelChip = await screen.findByRole('button', { name: 'Model: Opus 4.8 · 200k' });
+    const modelChip = await screen.findByRole('button', { name: 'Model: Opus 4.8 · 1M' });
     fireEvent.click(modelChip);
     fireEvent.click(await screen.findByTestId('model-type'));
 
@@ -404,13 +404,13 @@ describe('AgenticConfigChipRow', () => {
     // The Configuration select stays visible even while chips are collapsed.
     await waitFor(() =>
       expect(
-        screen.getByText(/My default · Claude Opus 4.8 · 200k · Accept edits/)
+        screen.getByText(/My default · Claude Opus 4.8 · 1M · Accept edits/)
       ).toBeInTheDocument()
     );
 
     // The collapsed summary keeps every resolved value on one middot-joined line.
     const summary = screen.getByText(
-      'Opus 4.8 · 200k · Accept edits · Effort: High · No MCP servers · Advisor: Off'
+      'Opus 4.8 · 1M · Accept edits · Effort: High · No MCP servers · Advisor: Off'
     );
     const header = summary.closest('[role="button"]');
     expect(header).toHaveAttribute('aria-expanded', 'false');
