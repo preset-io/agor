@@ -1285,9 +1285,9 @@ describe('GatewayService user alignment operational logs', () => {
 
   describe('member lookup on an alignment miss', () => {
     const notMemberText = (email: string) =>
-      `Agor couldn't match ${email} to an active member of this workspace's team. Ask a team admin to check your invitation and that this email is verified, then send your message again.`;
+      `Couldn't match ${email} to an active member of this workspace's team. Ask a team admin to check your invitation and that this email is verified, then send your message again.`;
     const unavailableText =
-      "Agor couldn't check your team membership just now, so your message wasn't processed. Send it again in a minute.";
+      "Couldn't check your team membership just now, so your message wasn't processed. Send it again in a minute.";
 
     function memberLookupHarness(opts: {
       result?: Awaited<ReturnType<GatewayMemberLookup>>;
@@ -1720,9 +1720,9 @@ describe('GatewayService user alignment operational logs', () => {
     describe('IT-046: Teams', () => {
       const teamsTexts = {
         not_member:
-          "Agor couldn't match your Microsoft Teams account to an active member of this workspace's team. Ask a team admin to check your invitation and that your work email is verified, or to map your Teams account to your Agor user.",
+          "Couldn't match your Microsoft Teams account to an active member of this workspace's team. Ask a team admin to check your invitation and that your work email is verified, or to map your Teams account to your Agor user.",
         unavailable:
-          "Agor couldn't check your team membership just now, so your message wasn't processed. Send it again in a minute.",
+          "Couldn't check your team membership just now, so your message wasn't processed. Send it again in a minute.",
       } as const;
 
       function teamsLookupHarness(result: Awaited<ReturnType<GatewayMemberLookup>>) {
