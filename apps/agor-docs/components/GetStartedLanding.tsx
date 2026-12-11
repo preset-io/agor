@@ -73,7 +73,7 @@ export function GetStartedLanding() {
         <div className={styles.hero}>
           <h1>Set up your team’s first AI teammate with us</h1>
           <p className={styles.sub}>
-            For ops and business teams that want to try AI on real work, together.
+            For teams that want to fast-track human and agentic work, together.
           </p>
         </div>
 
