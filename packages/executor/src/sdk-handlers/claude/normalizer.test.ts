@@ -11,8 +11,10 @@ const topLevelUsage = {
 
 describe('ClaudeCodeNormalizer context-window precedence', () => {
   it.each([
-    ['claude-opus-4-8', 200_000],
+    ['claude-opus-4-8', 1_000_000],
     ['claude-opus-4-8[1m]', 1_000_000],
+    ['claude-opus-4-7', 200_000],
+    ['claude-opus-4-7[1m]', 1_000_000],
     ['claude-opus-5', 200_000],
     ['claude-opus-5[1m]', 1_000_000],
     ['claude-opus-5-5', 200_000],
