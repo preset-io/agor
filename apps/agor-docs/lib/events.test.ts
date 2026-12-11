@@ -4,11 +4,13 @@ import {
   AGOR_EVENTS_FORM_ID,
   type AgorEvent,
   eventEndsAt,
+  eventEndTime,
   eventParagraphs,
   formatEventDate,
   formatEventDuration,
   formatEventTime,
   getEvent,
+  isEventHappening,
   isRegistrationOpen,
   pastEvents,
   upcomingEvents,
@@ -44,11 +46,35 @@ describe('upcomingEvents / pastEvents', () => {
     expect(pastEvents(now, events).map((e) => e.slug)).toEqual(['nov', 'oct']);
   });
 
-  it('moves an event to past the moment it starts, whatever the offset', () => {
-    const start = new Date('2027-01-15T20:00:00Z'); // 12:00pm PST
-    expect(upcomingEvents(start.getTime() - 1, events).map((e) => e.slug)).toContain('jan');
-    expect(pastEvents(start, events).map((e) => e.slug)).toContain('jan');
-    expect(upcomingEvents(start, events).map((e) => e.slug)).not.toContain('jan');
+  it('keeps an event upcoming while it runs and moves it to past when it ends', () => {
+    const start = Date.parse('2027-01-15T20:00:00Z'); // 12:00pm PST
+    const end = Date.parse('2027-01-15T20:30:00Z'); // start + 30 minutes
+    for (const at of [start - 1, start, start + 1, end - 1]) {
+      expect(upcomingEvents(at, events).map((e) => e.slug)).toContain('jan');
+      expect(pastEvents(at, events).map((e) => e.slug)).not.toContain('jan');
+    }
+    for (const at of [end, end + 1]) {
+      expect(upcomingEvents(at, events).map((e) => e.slug)).not.toContain('jan');
+      expect(pastEvents(at, events).map((e) => e.slug)).toContain('jan');
+    }
+  });
+
+  it('sorts a running event with the upcoming ones by start time', () => {
+    const during = Date.parse('2027-01-15T20:10:00Z');
+    expect(upcomingEvents(during, events).map((e) => e.slug)).toEqual(['jan', 'feb']);
+    expect(pastEvents(during, events).map((e) => e.slug)).toEqual(['nov', 'oct']);
+  });
+
+  it('treats an event with no duration as ending when it starts', () => {
+    const start = Date.parse('2027-01-15T20:00:00Z');
+    for (const durationMinutes of [0, Number.NaN, -5]) {
+      const instant = [event('flash', '2027-01-15T12:00:00-08:00', { durationMinutes })];
+      expect(eventEndTime(instant[0])).toBe(start);
+      expect(upcomingEvents(start - 1, instant)).toHaveLength(1);
+      expect(pastEvents(start, instant)).toHaveLength(1);
+      expect(upcomingEvents(start, instant)).toHaveLength(0);
+      expect(isEventHappening(instant[0], start)).toBe(false);
+    }
   });
 
   it('returns empty lists without throwing', () => {
@@ -101,6 +127,16 @@ describe('formatting', () => {
 
   it('computes the end time', () => {
     expect(eventEndsAt(jan).toISOString()).toBe('2027-01-15T20:30:00.000Z');
+    expect(eventEndTime(jan)).toBe(Date.parse('2027-01-15T20:30:00Z'));
+  });
+
+  it('is happening from the start instant up to, not including, the end instant', () => {
+    const start = Date.parse('2027-01-15T20:00:00Z');
+    const end = Date.parse('2027-01-15T20:30:00Z');
+    expect(isEventHappening(jan, start - 1)).toBe(false);
+    expect(isEventHappening(jan, start)).toBe(true);
+    expect(isEventHappening(jan, end - 1)).toBe(true);
+    expect(isEventHappening(jan, end)).toBe(false);
   });
 
   it('splits the long description into paragraphs', () => {
@@ -139,6 +175,16 @@ describe('AGOR_EVENTS', () => {
     for (const e of AGOR_EVENTS) {
       if (e.zoomWebinarId !== undefined) expect(e.zoomWebinarId).toMatch(/^\d{11}$/);
     }
+  });
+
+  it('keeps the Agor Live Demo upcoming until 12:30pm PT on Jan 15, 2027', () => {
+    const demo = getEvent('agor-live-demo-jan-2027');
+    expect(demo).toBeDefined();
+    if (!demo) return;
+    const end = Date.parse('2027-01-15T12:30:00-08:00');
+    expect(eventEndTime(demo)).toBe(end);
+    expect(upcomingEvents(end - 1).map((e) => e.slug)).toContain(demo.slug);
+    expect(pastEvents(end).map((e) => e.slug)).toContain(demo.slug);
   });
 
   it('has a positive duration and copy for every event', () => {

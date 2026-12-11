@@ -74,27 +74,47 @@ function startTime(event: AgorEvent): number {
   return Date.parse(event.startsAt);
 }
 
-/** When the event ends, from its start time and duration. */
-export function eventEndsAt(event: AgorEvent): Date {
-  return new Date(startTime(event) + event.durationMinutes * 60_000);
+/**
+ * When the event ends, in ms: start plus duration. An event without a usable
+ * duration ends when it starts. Everything that decides whether an event is
+ * over (listing, registration) goes through this.
+ */
+export function eventEndTime(event: AgorEvent): number {
+  const minutes = event.durationMinutes;
+  const duration = Number.isFinite(minutes) && minutes > 0 ? minutes * 60_000 : 0;
+  return startTime(event) + duration;
 }
 
-/** Events that have not started yet, soonest first. */
+/** When the event ends, as a Date (structured data). */
+export function eventEndsAt(event: AgorEvent): Date {
+  return new Date(eventEndTime(event));
+}
+
+/** Whether the event is running: started, not yet ended. */
+export function isEventHappening(event: AgorEvent, now: Date | number = Date.now()): boolean {
+  const at = Number(now);
+  return startTime(event) <= at && at < eventEndTime(event);
+}
+
+/**
+ * Events that haven't ended yet, soonest first. An event stays here (and keeps
+ * registration open) while it runs, so people can still join.
+ */
 export function upcomingEvents(
   now: Date | number = Date.now(),
   events: readonly AgorEvent[] = AGOR_EVENTS
 ): AgorEvent[] {
   const at = Number(now);
-  return events.filter((e) => startTime(e) > at).sort((a, b) => startTime(a) - startTime(b));
+  return events.filter((e) => eventEndTime(e) > at).sort((a, b) => startTime(a) - startTime(b));
 }
 
-/** Events that have started, most recent first. */
+/** Events that have ended, most recent first. */
 export function pastEvents(
   now: Date | number = Date.now(),
   events: readonly AgorEvent[] = AGOR_EVENTS
 ): AgorEvent[] {
   const at = Number(now);
-  return events.filter((e) => startTime(e) <= at).sort((a, b) => startTime(b) - startTime(a));
+  return events.filter((e) => eventEndTime(e) <= at).sort((a, b) => startTime(b) - startTime(a));
 }
 
 export function getEvent(

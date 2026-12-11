@@ -4,9 +4,11 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import {
   type AgorEvent,
+  eventEndTime,
   formatEventDate,
   formatEventDuration,
   formatEventTime,
+  isEventHappening,
   pastEvents,
   upcomingEvents,
 } from '../lib/events';
@@ -16,8 +18,9 @@ import styles from './Events.module.css';
 /**
  * The site is a static export, so "now" on the server is the build time. Pages
  * render with that (so hydration matches), then re-check the clock in the
- * browser: an event that started after the last deploy moves to "Past" and
- * stops offering a registration form without waiting for a rebuild.
+ * browser: an event that is running shows "Happening now", and one that ended
+ * after the last deploy moves to "Past" and stops offering a registration form,
+ * without waiting for a rebuild.
  */
 function useNow(renderedAt: number): number {
   const [now, setNow] = useState(renderedAt);
@@ -26,28 +29,44 @@ function useNow(renderedAt: number): number {
 }
 
 /** Date, time and duration, shared by the listing cards and the event page. */
-export function EventWhen({ event }: { event: AgorEvent }) {
+export function EventWhen({ event, live = false }: { event: AgorEvent; live?: boolean }) {
   return (
     <p className={styles.when}>
       <time dateTime={event.startsAt}>
         {formatEventDate(event)} at {formatEventTime(event)}
       </time>
-      <span aria-hidden="true"> · </span>
-      <span>{formatEventDuration(event)}</span>
+      {event.durationMinutes > 0 ? (
+        <>
+          <span aria-hidden="true"> · </span>
+          <span>{formatEventDuration(event)}</span>
+        </>
+      ) : null}
       <span aria-hidden="true"> · </span>
       <span>{event.location}</span>
+      {live ? (
+        <>
+          <span aria-hidden="true"> · </span>
+          <strong>Happening now</strong>
+        </>
+      ) : null}
     </p>
   );
 }
 
-function UpcomingCard({ event }: { event: AgorEvent }) {
+/** EventWhen for the event page, with "Happening now" while the event runs. */
+export function EventWhenLive({ event, renderedAt }: { event: AgorEvent; renderedAt: number }) {
+  const now = useNow(renderedAt);
+  return <EventWhen event={event} live={isEventHappening(event, now)} />;
+}
+
+function UpcomingCard({ event, now }: { event: AgorEvent; now: number }) {
   const href = `/events/${event.slug}`;
   return (
     <li className={styles.card}>
       <h3 className={styles.cardTitle}>
         <Link href={href}>{event.title}</Link>
       </h3>
-      <EventWhen event={event} />
+      <EventWhen event={event} live={isEventHappening(event, now)} />
       <p className={styles.cardDescription}>{event.shortDescription}</p>
       <Link href={href} className={styles.cta} aria-label={`Register for ${event.title}`}>
         Register
@@ -97,7 +116,7 @@ export function EventLists({ renderedAt }: { renderedAt: number }) {
         {upcoming.length > 0 ? (
           <ul className={styles.cardList}>
             {upcoming.map((event) => (
-              <UpcomingCard key={event.slug} event={event} />
+              <UpcomingCard key={event.slug} event={event} now={now} />
             ))}
           </ul>
         ) : (
@@ -124,15 +143,15 @@ export function EventLists({ renderedAt }: { renderedAt: number }) {
 }
 
 /**
- * The registration block on an event page. Once the event starts, registration
- * closes; the note says so rather than "ended", since the event may still be
- * running.
+ * The registration block on an event page. Registration stays open until the
+ * event ends (start plus duration), so people can still join while it runs;
+ * after that it shows "Registration is closed".
  */
 export function EventSignup({ event, renderedAt }: { event: AgorEvent; renderedAt: number }) {
   const now = useNow(renderedAt);
-  const started = Date.parse(event.startsAt) <= now;
+  const ended = eventEndTime(event) <= now;
 
-  if (!started) {
+  if (!ended) {
     return (
       <>
         <h2 className={styles.signupTitle}>Register</h2>

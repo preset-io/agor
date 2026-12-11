@@ -1,10 +1,12 @@
 import Link from 'next/link';
 import { type AgorEvent, eventParagraphs } from '../lib/events';
-import { EventSignup, EventWhen } from './EventSchedule';
+import { EventSignup, EventWhenLive } from './EventSchedule';
 import styles from './Events.module.css';
 
 /** One event page, /events/<slug> (app/(docs)/events/[slug]/page.tsx). */
 export function EventDetail({ event }: { event: AgorEvent }) {
+  // Build time in the static export; both client parts re-check in the browser.
+  const renderedAt = Date.now();
   return (
     <main id="nextra-skip-nav" className={styles.landingShell}>
       <div className={styles.inner}>
@@ -15,7 +17,7 @@ export function EventDetail({ event }: { event: AgorEvent }) {
           <article className={styles.detailBody}>
             <span className={styles.eyebrow}>Live on Zoom</span>
             <h1 className={styles.detailTitle}>{event.title}</h1>
-            <EventWhen event={event} />
+            <EventWhenLive event={event} renderedAt={renderedAt} />
             {eventParagraphs(event).map((paragraph) => (
               <p key={paragraph} className={styles.paragraph}>
                 {paragraph}
@@ -38,7 +40,7 @@ export function EventDetail({ event }: { event: AgorEvent }) {
             ) : null}
           </article>
           <section className={styles.signupCard} aria-label="Registration">
-            <EventSignup event={event} renderedAt={Date.now()} />
+            <EventSignup event={event} renderedAt={renderedAt} />
           </section>
         </div>
       </div>
