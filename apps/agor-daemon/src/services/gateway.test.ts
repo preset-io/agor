@@ -51,6 +51,7 @@ import { SessionStatus, TaskStatus } from '@agor/core/types';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { dbTest } from '../../../../packages/core/src/db/test-helpers';
 import { gatewayCommandFixture } from '../../test/gateway-command-fixture.js';
+import type { GatewayMemberLookup } from '../auth/gateway-member-lookup.js';
 import {
   ingestDiscordInboundImages,
   ingestInboundAttachments,
@@ -1281,6 +1282,560 @@ describe('GatewayService user alignment operational logs', () => {
       );
     }
   );
+
+  describe('member lookup on an alignment miss', () => {
+    const notMemberText = (email: string) =>
+      `Couldn't match ${email} to an active member of this workspace's team. Ask a team admin to check your invitation and that this email is verified, then send your message again.`;
+    const unavailableText =
+      "Couldn't check your team membership just now, so your message wasn't processed. Send it again in a minute.";
+
+    function memberLookupHarness(opts: {
+      result?: Awaited<ReturnType<GatewayMemberLookup>>;
+      localUser?: User | null;
+      channel?: GatewayChannel;
+      config?: Record<string, unknown>;
+      existingMapping?: ThreadSessionMap;
+    }) {
+      const channel =
+        opts.channel ??
+        ({
+          ...slackChannel,
+          agor_user_id: null,
+          config: opts.config ?? { align_slack_users: true },
+        } as unknown as GatewayChannel);
+      const sendMessage = vi.fn(async () => 'sent');
+      const harness = makeGatewayHarness({
+        channel,
+        user: alignedUser,
+        alignedUser,
+        connector: { sendMessage },
+        existingMapping: opts.existingMapping,
+      });
+      harness.findByEmailForAlignment.mockResolvedValue(opts.localUser ?? null);
+      const lookup = vi.fn<GatewayMemberLookup>(
+        async () => opts.result ?? { outcome: 'not_member' }
+      );
+      harness.service.setMemberLookup(lookup);
+      const internals = harness.service as unknown as {
+        sendSystemMessage: (...args: unknown[]) => Promise<void>;
+      };
+      const notice = vi.spyOn(internals, 'sendSystemMessage');
+      const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const send = (email: string, metadata: Record<string, unknown> = {}) =>
+        harness.service.create({
+          channel_key: channel.channel_key,
+          thread_id: sensitive.threadId,
+          text: 'hello',
+          user_name: sensitive.slackUsername,
+          metadata: { channel_type: 'im', slack_user_email: email, ...metadata },
+        });
+      const lines = () =>
+        [...log.mock.calls, ...warn.mock.calls]
+          .map(([line]) => String(line))
+          .filter(
+            (line) => line.startsWith('[gateway.member_lookup]') || line.includes('alignment')
+          );
+      return { ...harness, channel, lookup, notice, sendMessage, send, log, warn, lines };
+    }
+
+    it('IT-040: provisions an unknown Slack sender and runs the message as that user', async () => {
+      const { send, lookup, promptCreate, notice } = memberLookupHarness({
+        result: { outcome: 'provisioned', userId: alignedUser.user_id },
+      });
+
+      await expect(send('bri@example.com')).resolves.toMatchObject({
+        success: true,
+        created: true,
+      });
+
+      expect(lookup).toHaveBeenCalledOnce();
+      expect(lookup).toHaveBeenCalledWith({
+        tenantId: 'tenant-channel',
+        email: 'bri@example.com',
+        channelType: 'slack',
+      });
+      expect(promptCreate).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          user: expect.objectContaining({ user_id: alignedUser.user_id }),
+        })
+      );
+      // Only lifecycle notices; nothing about accounts or membership.
+      expect(
+        notice.mock.calls
+          .map(([, , text]) => String(text))
+          .filter((text) => /couldn't (match|check)|Agor account/.test(text))
+      ).toEqual([]);
+    });
+
+    it('IT-041: a sender with a local account never asks the issuer, even during an outage', async () => {
+      const { send, lookup, promptCreate } = memberLookupHarness({
+        localUser: alignedUser,
+        result: { outcome: 'unavailable', reason: 'issuer_unavailable' },
+      });
+      await expect(send(sensitive.email)).resolves.toMatchObject({ success: true });
+      expect(lookup).not.toHaveBeenCalled();
+      expect(promptCreate).toHaveBeenCalledOnce();
+    });
+
+    it('IT-042: a refused sender gets the "not a member" text and one lookup line', async () => {
+      const { send, channel, notice, lines, promptCreate } = memberLookupHarness({
+        result: { outcome: 'not_member' },
+      });
+      await expect(send(sensitive.email)).resolves.toEqual({
+        success: false,
+        sessionId: '',
+        created: false,
+      });
+      expect(notice).toHaveBeenCalledOnce();
+      expect(notice).toHaveBeenCalledWith(
+        channel,
+        sensitive.threadId,
+        notMemberText(sensitive.email)
+      );
+      expect(lines()).toEqual(['[gateway.member_lookup] outcome=not_member channel_type=slack']);
+      expect(promptCreate).not.toHaveBeenCalled();
+    });
+
+    it('IT-043: an unavailable issuer resolves with the "couldn\'t check" text and one lookup line', async () => {
+      const { send, channel, notice, lines, promptCreate } = memberLookupHarness({
+        result: { outcome: 'unavailable', reason: 'issuer_unavailable' },
+      });
+      await expect(send(sensitive.email)).resolves.toEqual({
+        success: false,
+        sessionId: '',
+        created: false,
+      });
+      expect(notice).toHaveBeenCalledOnce();
+      expect(notice).toHaveBeenCalledWith(channel, sensitive.threadId, unavailableText);
+      expect(lines()).toEqual([
+        '[gateway.member_lookup] outcome=unavailable channel_type=slack reason=issuer_unavailable',
+      ]);
+      expect(promptCreate).not.toHaveBeenCalled();
+    });
+
+    it('IT-044: a reaction from an unknown sender never asks the issuer and stays silent', async () => {
+      const { send, lookup, notice, sendMessage, promptCreate } = memberLookupHarness({
+        config: { align_slack_users: true, inbound_reactions: true },
+        existingMapping: makeMapping(),
+      });
+      await expect(
+        send(sensitive.email, {
+          channel: 'C123',
+          channel_type: 'channel',
+          slack_user_id: 'U_ADA',
+          slack_bot_user_id: 'U_BOT',
+          slack_thread_ts: '100.000000',
+          slack_event_type: 'reaction_added',
+          slack_reaction: 'white_check_mark',
+          slack_reaction_item_ts: '102.000000',
+          slack_reaction_item_user_id: 'U_BOT',
+        })
+      ).resolves.toEqual({ success: false, sessionId: '', created: false });
+      expect(lookup).not.toHaveBeenCalled();
+      expect(notice).not.toHaveBeenCalled();
+      expect(sendMessage).not.toHaveBeenCalled();
+      expect(promptCreate).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['provisioned', { outcome: 'provisioned', userId: alignedUser.user_id }],
+      ['not_member', { outcome: 'not_member' }],
+      ['unavailable', { outcome: 'unavailable', reason: 'issuer_unavailable' }],
+    ] as const)('IT-047: %s logs no email, name or thread identity', async (outcome, result) => {
+      const { send, log, warn, lines } = memberLookupHarness({ result });
+      await send(sensitive.email);
+      expectNoSensitiveValues(log, warn);
+      if (outcome === 'provisioned') {
+        expect(lines()).toEqual([
+          `[gateway.member_lookup] outcome=provisioned channel_type=slack agor_user=${shortId(alignedUser.user_id)}`,
+          `[gateway] Slack user alignment succeeded: agor_user=${shortId(alignedUser.user_id)}`,
+        ]);
+      }
+    });
+
+    it('IT-048: alignment off never asks the issuer and runs as the configured user', async () => {
+      const channel = { ...slackChannel, config: {} } as unknown as GatewayChannel;
+      const { send, lookup, promptCreate } = memberLookupHarness({ channel });
+      await expect(send(sensitive.email)).resolves.toMatchObject({ success: true });
+      expect(lookup).not.toHaveBeenCalled();
+      expect(promptCreate).toHaveBeenCalledOnce();
+    });
+
+    it('IT-050: a channel row from another workspace stops the lookup as tenant_unavailable', async () => {
+      const channel = attachHiddenTenant(
+        {
+          ...slackChannel,
+          agor_user_id: null,
+          config: { align_slack_users: true },
+        } as unknown as GatewayChannel,
+        { tenant_id: 'tenant-other' }
+      );
+      const { send, lookup, notice, lines } = memberLookupHarness({ channel });
+      await expect(send(sensitive.email)).resolves.toEqual({
+        success: false,
+        sessionId: '',
+        created: false,
+      });
+      expect(lookup).not.toHaveBeenCalled();
+      expect(notice).toHaveBeenCalledWith(channel, sensitive.threadId, unavailableText);
+      expect(lines()).toEqual([
+        '[gateway.member_lookup] outcome=unavailable channel_type=slack reason=tenant_unavailable',
+      ]);
+    });
+
+    it('S-11: the Slack refusal names the email as reported; matching and the issuer use it normalized', async () => {
+      const { send, channel, lookup, notice, findByEmailForAlignment } = memberLookupHarness({
+        result: { outcome: 'not_member' },
+      });
+      await send('  Member@Example.com ');
+      expect(findByEmailForAlignment).toHaveBeenCalledWith('member@example.com');
+      expect(lookup).toHaveBeenCalledWith({
+        tenantId: 'tenant-channel',
+        email: 'member@example.com',
+        channelType: 'slack',
+      });
+      expect(notice).toHaveBeenCalledWith(
+        channel,
+        sensitive.threadId,
+        notMemberText('Member@Example.com')
+      );
+    });
+
+    it('S-11: the legacy Slack rejection keeps the normalized email byte for byte', async () => {
+      const { send, channel, service, notice } = memberLookupHarness({});
+      service.setMemberLookup(undefined);
+      await send('  Member@Example.com ');
+      expect(notice).toHaveBeenCalledWith(
+        channel,
+        sensitive.threadId,
+        "User member@example.com doesn't have an Agor account. Ask an admin to create an account with this email, or disable user alignment."
+      );
+    });
+
+    it('S-3: a Slack event whose alignment bit is on while the persisted config is off never asks the issuer', async () => {
+      const channel = {
+        ...slackChannel,
+        agor_user_id: null,
+        config: {},
+      } as unknown as GatewayChannel;
+      const { send, lookup, notice, lines, promptCreate } = memberLookupHarness({ channel });
+      await expect(send(sensitive.email, { align_slack_users: true })).resolves.toEqual({
+        success: false,
+        sessionId: '',
+        created: false,
+      });
+      expect(lookup).not.toHaveBeenCalled();
+      expect(notice).toHaveBeenCalledWith(
+        channel,
+        sensitive.threadId,
+        `User ${sensitive.email} doesn't have an Agor account. Ask an admin to create an account with this email, or disable user alignment.`
+      );
+      expect(lines()).toEqual([
+        '[gateway] Slack user alignment failed: result=agor_user_not_found',
+      ]);
+      expect(promptCreate).not.toHaveBeenCalled();
+    });
+
+    it.each(['github', 'shortcut'] as const)(
+      'S-3: a %s event whose alignment bit is on while the persisted config is off never asks the issuer',
+      async (platform) => {
+        const channel = {
+          ...slackChannel,
+          channel_type: platform,
+          agor_user_id: null,
+          config: {},
+        } as unknown as GatewayChannel;
+        const sendMessage = vi.fn(async () => 'sent');
+        vi.mocked(getConnector).mockReturnValue({ sendMessage } as never);
+        const harness = makeGatewayHarness({ channel, connector: { sendMessage } });
+        harness.findByEmailForAlignment.mockResolvedValue(null);
+        const lookup = vi.fn<GatewayMemberLookup>(async () => ({
+          outcome: 'provisioned',
+          userId: alignedUser.user_id,
+        }));
+        harness.service.setMemberLookup(lookup);
+        vi.spyOn(console, 'log').mockImplementation(() => undefined);
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+        await expect(
+          harness.service.create({
+            channel_key: channel.channel_key,
+            thread_id: sensitive.threadId,
+            text: 'hello',
+            metadata: {
+              [`align_${platform}_users`]: true,
+              [`${platform}_user`]: sensitive.externalId,
+              [`${platform}_user_email`]: 'sender@example.com',
+              processing_comment_id: 42,
+            },
+          })
+        ).resolves.toEqual({ success: false, sessionId: '', created: false });
+        expect(lookup).not.toHaveBeenCalled();
+        expect(harness.promptCreate).not.toHaveBeenCalled();
+        expect(sendMessage).toHaveBeenCalledWith(
+          expect.objectContaining({ text: expect.stringContaining("isn't linked to an Agor user") })
+        );
+      }
+    );
+
+    const commentTexts = {
+      github: {
+        not_member: `⚠️ @${sensitive.externalId} — Agor couldn't match your GitHub account to an active member of this workspace's team. Ask a team admin to invite the email on your GitHub profile, or to add a \`user_map\` entry for your GitHub login.`,
+        unavailable: `⚠️ @${sensitive.externalId} — Agor couldn't check your team membership just now, so this comment wasn't processed. Comment again in a minute.`,
+      },
+      shortcut: {
+        not_member:
+          "⚠️ Agor couldn't match your Shortcut account to an active member of this workspace's team. Ask a team admin to invite your Shortcut email, or to add a user_map entry for your Shortcut member id.",
+        unavailable:
+          "⚠️ Agor couldn't check your team membership just now, so this comment wasn't processed. Comment again in a minute.",
+      },
+    } as const;
+
+    function commentLookupHarness(
+      platform: 'github' | 'shortcut',
+      result: Awaited<ReturnType<GatewayMemberLookup>>,
+      withProcessingComment = true
+    ) {
+      const channel = {
+        ...slackChannel,
+        channel_type: platform,
+        agor_user_id: null,
+        config: {
+          [`align_${platform}_users`]: true,
+          user_map: { [sensitive.externalId]: 'mapped@example.com' },
+        },
+      } as unknown as GatewayChannel;
+      const sendMessage = vi.fn(async () => 'sent');
+      vi.mocked(getConnector).mockReturnValue({ sendMessage } as never);
+      const harness = makeGatewayHarness({
+        channel,
+        user: alignedUser,
+        alignedUser,
+        connector: { sendMessage },
+      });
+      harness.findByEmailForAlignment.mockResolvedValue(null);
+      const lookup = vi.fn<GatewayMemberLookup>(async () => result);
+      harness.service.setMemberLookup(lookup);
+      vi.spyOn(console, 'log').mockImplementation(() => undefined);
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const create = () =>
+        harness.service.create({
+          channel_key: channel.channel_key,
+          thread_id: sensitive.threadId,
+          text: 'hello',
+          user_name: sensitive.slackUsername,
+          metadata: {
+            [`${platform}_user`]: sensitive.externalId,
+            [`${platform}_user_email`]: 'sender@example.com',
+            ...(withProcessingComment ? { processing_comment_id: 42 } : {}),
+          },
+        });
+      return { ...harness, lookup, sendMessage, create };
+    }
+
+    describe.each(['github', 'shortcut'] as const)('IT-045: %s', (platform) => {
+      it('asks with the platform email (never the user_map email) and continues as the provisioned user', async () => {
+        const { create, lookup, findByEmailForAlignment, promptCreate, sendMessage } =
+          commentLookupHarness(platform, { outcome: 'provisioned', userId: alignedUser.user_id });
+
+        await expect(create()).resolves.toMatchObject({ success: true });
+
+        expect(findByEmailForAlignment).toHaveBeenCalledWith('mapped@example.com');
+        expect(lookup).toHaveBeenCalledOnce();
+        expect(lookup).toHaveBeenCalledWith({
+          tenantId: 'tenant-channel',
+          email: 'sender@example.com',
+          channelType: platform,
+        });
+        expect(promptCreate).toHaveBeenCalledWith(
+          expect.anything(),
+          expect.objectContaining({
+            user: expect.objectContaining({ user_id: alignedUser.user_id }),
+          })
+        );
+        expect(
+          sendMessage.mock.calls
+            .map((call) => JSON.stringify(call))
+            .filter((text) => /couldn't (match|check)|isn't linked/.test(text))
+        ).toEqual([]);
+      });
+
+      it.each([
+        ['not_member', { outcome: 'not_member' }],
+        ['unavailable', { outcome: 'unavailable', reason: 'issuer_unavailable' }],
+      ] as const)(
+        '%s edits the processing comment with the platform text',
+        async (outcome, result) => {
+          const { create, lookup, sendMessage, promptCreate } = commentLookupHarness(
+            platform,
+            result
+          );
+
+          await expect(create()).resolves.toEqual({
+            success: false,
+            sessionId: '',
+            created: false,
+          });
+
+          expect(lookup).toHaveBeenCalledOnce();
+          expect(lookup).toHaveBeenCalledWith({
+            tenantId: 'tenant-channel',
+            email: 'sender@example.com',
+            channelType: platform,
+          });
+          expect(sendMessage).toHaveBeenCalledOnce();
+          expect(sendMessage).toHaveBeenCalledWith({
+            threadId: sensitive.threadId,
+            text: commentTexts[platform][outcome],
+            metadata: { edit_comment_id: 42 },
+          });
+          expect(promptCreate).not.toHaveBeenCalled();
+        }
+      );
+
+      it.each([
+        ['not_member', { outcome: 'not_member' }],
+        ['unavailable', { outcome: 'unavailable', reason: 'issuer_unavailable' }],
+      ] as const)('%s without a processing comment', async (outcome, result) => {
+        const { create, sendMessage, promptCreate } = commentLookupHarness(platform, result, false);
+
+        await expect(create()).resolves.toEqual({ success: false, sessionId: '', created: false });
+
+        if (platform === 'shortcut') {
+          expect(sendMessage).toHaveBeenCalledOnce();
+          expect(sendMessage).toHaveBeenCalledWith({
+            threadId: sensitive.threadId,
+            text: commentTexts.shortcut[outcome],
+            metadata: undefined,
+          });
+        } else {
+          expect(sendMessage).not.toHaveBeenCalled();
+        }
+        expect(promptCreate).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('IT-046: Teams', () => {
+      const teamsTexts = {
+        not_member:
+          "Couldn't match your Microsoft Teams account to an active member of this workspace's team. Ask a team admin to check your invitation and that your work email is verified, or to map your Teams account to your Agor user.",
+        unavailable:
+          "Couldn't check your team membership just now, so your message wasn't processed. Send it again in a minute.",
+      } as const;
+
+      function teamsLookupHarness(result: Awaited<ReturnType<GatewayMemberLookup>>) {
+        vi.spyOn(console, 'log').mockImplementation(() => undefined);
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const harness = teamsAlignedHarness({ alignedUser });
+        harness.findByEmailForAlignment.mockResolvedValue(null);
+        const memberLookup = vi.fn<GatewayMemberLookup>(async () => result);
+        harness.service.setMemberLookup(memberLookup);
+        // Observe which user the message runs as.
+        const internals = harness.service as unknown as {
+          app: { service: (name: string) => unknown };
+        };
+        const appService = internals.app.service;
+        const usersGet = vi.fn(async (_id: string) => alignedUser);
+        internals.app.service = (name) => (name === 'users' ? { get: usersGet } : appService(name));
+        return { ...harness, memberLookup, usersGet };
+      }
+
+      it('provisions an unknown Teams sender and continues as that user', async () => {
+        const { create, memberLookup, usersGet, promptCreate, notice } = teamsLookupHarness({
+          outcome: 'provisioned',
+          userId: alignedUser.user_id,
+        });
+
+        await expect(create()).resolves.toMatchObject({ success: true });
+
+        expect(memberLookup).toHaveBeenCalledOnce();
+        expect(memberLookup).toHaveBeenCalledWith({
+          tenantId: 'tenant-channel',
+          email: sensitive.email,
+          channelType: 'teams',
+        });
+        expect(usersGet).toHaveBeenCalledWith(alignedUser.user_id);
+        expect(promptCreate).toHaveBeenCalledWith(
+          expect.anything(),
+          expect.objectContaining({
+            user: expect.objectContaining({ user_id: alignedUser.user_id }),
+          })
+        );
+        expect(
+          notice.mock.calls
+            .map(([, , text]) => String(text))
+            .filter((text) => /couldn't (match|check)|isn't linked/.test(text))
+        ).toEqual([]);
+      });
+
+      it.each([
+        ['not_member', { outcome: 'not_member' }],
+        ['unavailable', { outcome: 'unavailable', reason: 'issuer_unavailable' }],
+      ] as const)('%s posts the Teams text and resolves', async (outcome, result) => {
+        const { create, channel, notice, promptCreate } = teamsLookupHarness(result);
+
+        await expect(create()).resolves.toEqual({ success: false, sessionId: '', created: false });
+
+        expect(notice).toHaveBeenCalledOnce();
+        expect(notice).toHaveBeenCalledWith(channel, '19:dm-thread', teamsTexts[outcome]);
+        expect(promptCreate).not.toHaveBeenCalled();
+      });
+    });
+
+    it('IT-049: a Discord channel with alignment on never asks for an unmapped author', async () => {
+      const channel = {
+        ...slackChannel,
+        id: 'chan-discord',
+        channel_type: 'discord',
+        channel_key: 'discord-key',
+        agor_user_id: null,
+        config: {
+          bot_token: 'discord-token',
+          application_id: '123456789012345678',
+          guild_id: '223456789012345678',
+          allowed_channel_ids: ['323456789012345678'],
+          allowed_user_ids: ['423456789012345678'],
+          allowed_role_ids: [],
+          align_discord_users: true,
+          user_map: {},
+        },
+      } as unknown as GatewayChannel;
+      const sendMessage = vi.fn(async () => 'sent');
+      vi.mocked(getConnector).mockReturnValue({ sendMessage } as never);
+      const { service, promptCreate } = makeGatewayHarness({
+        channel,
+        alignedUser: null,
+        connector: { sendMessage },
+      });
+      const lookup = vi.fn<GatewayMemberLookup>(async () => ({ outcome: 'not_member' }));
+      service.setMemberLookup(lookup);
+      vi.spyOn(console, 'log').mockImplementation(() => undefined);
+
+      await expect(
+        service.create({
+          channel_key: channel.channel_key,
+          thread_id: 'discord:message:323456789012345678:523456789012345678',
+          text: 'hello',
+          user_name: '423456789012345678',
+          metadata: {
+            discord_guild_id: '223456789012345678',
+            discord_channel_id: '323456789012345678',
+            discord_message_id: '523456789012345678',
+            discord_author_id: '423456789012345678',
+            discord_role_ids: [],
+            discord_bot_user_id: '123456789012345678',
+            discord_is_thread: false,
+            discord_has_mention: true,
+          },
+        })
+      ).resolves.toMatchObject({ success: false });
+
+      expect(lookup).not.toHaveBeenCalled();
+      expect(promptCreate).not.toHaveBeenCalled();
+    });
+  });
 });
 
 describe('GatewayService multi-tenant process state', () => {

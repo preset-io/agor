@@ -179,6 +179,10 @@ import {
 } from '@agor/core/types';
 import { assertExecutionHomeKeySatisfiesMode } from '@agor/core/unix';
 import { getMcpSlackRecoveryUrl, getSessionUrl } from '@agor/core/utils/url';
+import type {
+  GatewayMemberLookup,
+  MemberLookupChannelType,
+} from '../auth/gateway-member-lookup.js';
 import { gatewayAgenticConfigToInlineConfiguration } from '../utils/agentic-configuration-sources.js';
 import { requireActiveAgenticTool } from '../utils/agentic-tool-runtime.js';
 import { hasBranchPermission, sessionPromptDeniedMessage } from '../utils/branch-authorization.js';
@@ -1504,6 +1508,15 @@ export function mcpSlackRecoveryMessageCopy(
       };
   }
 }
+
+type AlignedUser = NonNullable<Awaited<ReturnType<UsersRepository['findByEmailForAlignment']>>>;
+
+/** Outcome of matching a platform-provided email to a workspace user. */
+type AlignedEmailMatch =
+  | { status: 'matched'; user: AlignedUser }
+  /** `issuerRefused` selects the rejection copy: true only when the member lookup answered "not a member". */
+  | { status: 'unmatched'; issuerRefused: boolean }
+  | { status: 'unavailable' };
 
 export class GatewayService {
   private channelRepo: GatewayChannelRepository;
@@ -3960,19 +3973,19 @@ export class GatewayService {
    * Resolve an aligned Agor user from an external platform identity.
    *
    * Two-tier lookup shared by the GitHub and Shortcut alignment branches:
-   *   1. `user_map[externalId]` → Agor email (explicit operator mapping)
-   *   2. the platform-provided email
-   * Returns the matched user row, or null when neither resolves. Callers own
-   * the platform-specific rejection — there is never a fallback to the channel
-   * owner (that would be a privilege-escalation path).
+   *   1. `user_map[externalId]` → Agor email (explicit operator mapping; never asks the issuer)
+   *   2. the platform-provided email, through `matchAlignedEmail` when `lookup` is given
+   * Callers own the platform-specific rejection — there is never a fallback to
+   * the channel owner (that would be a privilege-escalation path).
    */
-  private async resolveAlignedUser(opts: {
+  private async matchAlignedIdentity(opts: {
     platform: string;
     externalId: string | undefined;
     email: unknown;
     userMap: Record<string, string> | undefined;
-  }): Promise<Awaited<ReturnType<UsersRepository['findByEmailForAlignment']>>> {
-    const { platform, externalId, email, userMap } = opts;
+    lookup?: { channel: GatewayChannel; channelType: MemberLookupChannelType };
+  }): Promise<AlignedEmailMatch> {
+    const { platform, externalId, email, userMap, lookup } = opts;
 
     // Tier 1: explicit user_map (externalId → Agor email).
     const mappedEmail =
@@ -3983,44 +3996,122 @@ export class GatewayService {
         console.log(
           `[gateway] ${platform} user alignment succeeded: source=user_map agor_user=${shortId(matched.user_id)}`
         );
-        return matched;
+        return { status: 'matched', user: matched };
       }
       console.warn(
         `[gateway] ${platform} user alignment failed: source=user_map result=agor_user_not_found`
       );
     }
 
-    // Tier 2: platform-provided email → Agor user email match.
+    // Tier 2: platform-provided email → Agor user email match, then the issuer when configured.
     const normalizedEmail = typeof email === 'string' ? email.toLowerCase().trim() || null : null;
-    if (normalizedEmail) {
-      const matched = await this.usersRepo.findByEmailForAlignment(normalizedEmail);
-      if (matched) {
-        console.log(
-          `[gateway] ${platform} user alignment succeeded: source=email agor_user=${shortId(matched.user_id)}`
-        );
-        return matched;
-      }
+    if (!normalizedEmail) return { status: 'unmatched', issuerRefused: false };
+    let match: AlignedEmailMatch;
+    if (lookup) {
+      match = await this.matchAlignedEmail(lookup.channel, normalizedEmail, lookup.channelType, {
+        allowLookup: true,
+      });
+    } else {
+      const local = await this.usersRepo.findByEmailForAlignment(normalizedEmail);
+      match = local
+        ? { status: 'matched', user: local }
+        : { status: 'unmatched', issuerRefused: false };
     }
+    if (match.status === 'matched') {
+      console.log(
+        `[gateway] ${platform} user alignment succeeded: source=email agor_user=${shortId(match.user.user_id)}`
+      );
+    }
+    return match;
+  }
 
-    return null;
+  /** Local-only alignment (no issuer lookup): the matched user row, or null. */
+  private async resolveAlignedUser(opts: {
+    platform: string;
+    externalId: string | undefined;
+    email: unknown;
+    userMap: Record<string, string> | undefined;
+  }): Promise<AlignedUser | null> {
+    const match = await this.matchAlignedIdentity(opts);
+    return match.status === 'matched' ? match.user : null;
   }
 
   /** Bot Connector member lookup; replaceable in tests. */
   private teamsMemberLookup: typeof fetchTeamsMemberIdentity = fetchTeamsMemberIdentity;
 
+  /** Issuer member lookup asked on an email alignment miss; unset keeps today's rejection. */
+  private memberLookup: GatewayMemberLookup | undefined;
+
+  setMemberLookup(lookup: GatewayMemberLookup | undefined): void {
+    this.memberLookup = lookup;
+  }
+
+  /** Local account first, then the issuer lookup when allowed; one `[gateway.member_lookup]` line per consulted lookup. */
+  private async matchAlignedEmail(
+    channel: GatewayChannel,
+    email: string,
+    channelType: MemberLookupChannelType,
+    opts: { allowLookup: boolean }
+  ): Promise<AlignedEmailMatch> {
+    const local = await this.usersRepo.findByEmailForAlignment(email);
+    if (local) return { status: 'matched', user: local };
+    const lookup = this.memberLookup;
+    // Only the persisted channel config enables the issuer; an event's alignment bit alone stays local-only.
+    const persistedAlignment =
+      (channel.config as Record<string, unknown> | null)?.[
+        GATEWAY_USER_ALIGNMENT_CONFIG_KEYS[channelType]
+      ] === true;
+    if (!lookup || !opts.allowLookup || !persistedAlignment) {
+      return { status: 'unmatched', issuerRefused: false };
+    }
+
+    // The workspace asked about is only ever the trusted current tenant; the channel row is a cross-check.
+    const tenantId = getCurrentTenantId();
+    const channelTenantId = tenantIdFromGatewayChannel(channel);
+    const result =
+      !tenantId || (channelTenantId !== undefined && channelTenantId !== tenantId)
+        ? ({ outcome: 'unavailable', reason: 'tenant_unavailable' } as const)
+        : await lookup({ tenantId, email, channelType });
+
+    if (result.outcome === 'provisioned') {
+      const provisioned = await this.usersRepo.findById(result.userId);
+      if (provisioned) {
+        console.log(
+          `[gateway.member_lookup] outcome=provisioned channel_type=${channelType} agor_user=${shortId(provisioned.user_id)}`
+        );
+        return { status: 'matched', user: provisioned };
+      }
+    }
+    if (result.outcome === 'not_member') {
+      console.log(`[gateway.member_lookup] outcome=not_member channel_type=${channelType}`);
+      return { status: 'unmatched', issuerRefused: true };
+    }
+    const reason = result.outcome === 'unavailable' ? result.reason : 'projection_unavailable';
+    console.warn(
+      `[gateway.member_lookup] outcome=unavailable channel_type=${channelType} reason=${reason}`
+    );
+    return { status: 'unavailable' };
+  }
+
   /**
    * Teams identity alignment inside the channel's tenant: an explicit
    * `user_map` entry (AAD object ID → immutable User ID) wins, then the
-   * sender's Teams email (UPN fallback) is matched to an Agor account.
-   * Transient lookup failures throw so the queued activity is retried.
+   * sender's Teams email (UPN fallback) is matched to an Agor account, then
+   * asked of the issuer when `allowLookup`. Transient Bot Connector member
+   * lookup failures throw so the queued activity is retried.
    */
   private async resolveTeamsUser(
     channel: GatewayChannel,
-    data: PostMessageData
-  ): Promise<{
-    user: NonNullable<Awaited<ReturnType<UsersRepository['findById']>>>;
-    email?: string;
-  } | null> {
+    data: PostMessageData,
+    opts: { allowLookup: boolean }
+  ): Promise<
+    | {
+        status: 'matched';
+        user: NonNullable<Awaited<ReturnType<UsersRepository['findById']>>>;
+        email?: string;
+      }
+    | Exclude<AlignedEmailMatch, { status: 'matched' }>
+  > {
     const aadObjectId =
       typeof data.teams_user_aad_object_id === 'string' ? data.teams_user_aad_object_id : undefined;
     const userMap = (channel.config as { user_map?: TeamsUserMap }).user_map;
@@ -4031,15 +4122,16 @@ export class GatewayService {
         console.log(
           `[gateway] Teams user alignment succeeded: source=user_map agor_user=${shortId(matched.user_id)}`
         );
-        return { user: matched };
+        return { status: 'matched', user: matched };
       }
       console.warn(
         '[gateway] Teams user alignment failed: source=user_map result=agor_user_not_found'
       );
     }
 
+    const unmatched = { status: 'unmatched', issuerRefused: false } as const;
     const member = data.teams_member;
-    if (!member) return null;
+    if (!member) return unmatched;
     let identity: Awaited<ReturnType<typeof fetchTeamsMemberIdentity>>;
     try {
       identity = await this.teamsMemberLookup({
@@ -4051,18 +4143,18 @@ export class GatewayService {
     } catch (error) {
       if (error instanceof TeamsMemberLookupError && !error.retryable) {
         console.warn(`[gateway] Teams user alignment failed: source=email code=${error.code}`);
-        return null;
+        return unmatched;
       }
       throw error;
     }
     const email = identity?.email ?? identity?.userPrincipalName;
-    if (!email) return null;
-    const matched = await this.usersRepo.findByEmailForAlignment(email);
-    if (!matched) return null;
+    if (!email) return unmatched;
+    const match = await this.matchAlignedEmail(channel, email.toLowerCase().trim(), 'teams', opts);
+    if (match.status !== 'matched') return match;
     console.log(
-      `[gateway] Teams user alignment succeeded: source=email agor_user=${shortId(matched.user_id)}`
+      `[gateway] Teams user alignment succeeded: source=email agor_user=${shortId(match.user.user_id)}`
     );
-    return { user: matched, email };
+    return { status: 'matched', user: match.user, email };
   }
 
   private truncateSlackInline(value: string, maxChars = 70): string {
@@ -6302,14 +6394,24 @@ export class GatewayService {
     // Teams alignment: user_map override, then member email; unmatched senders are rejected.
     let teamsUserEmail: string | undefined;
     if (alignTeamsUsers) {
-      const matched = await this.resolveTeamsUser(channel, data);
-      if (!matched) {
-        console.log('[gateway] Teams user alignment failed: result=agor_user_not_found');
+      // Reactions stay silent and never ask the issuer.
+      const matched = await this.resolveTeamsUser(channel, data, {
+        allowLookup: !isTeamsReaction,
+      });
+      if (matched.status !== 'matched') {
+        const lookupConsulted = matched.status === 'unavailable' || matched.issuerRefused;
+        if (!lookupConsulted) {
+          console.log('[gateway] Teams user alignment failed: result=agor_user_not_found');
+        }
         if (!isTeamsReaction) {
           await this.sendSystemMessage(
             channel,
             data.thread_id,
-            "Your Microsoft Teams account isn't linked to an Agor user. Ask an Agor admin to create an account with your work email, or to map your Teams account to your Agor user."
+            matched.status === 'unavailable'
+              ? "Couldn't check your team membership just now, so your message wasn't processed. Send it again in a minute."
+              : matched.issuerRefused
+                ? "Couldn't match your Microsoft Teams account to an active member of this workspace's team. Ask a team admin to check your invitation and that your work email is verified, or to map your Teams account to your Agor user."
+                : "Your Microsoft Teams account isn't linked to an Agor user. Ask an Agor admin to create an account with your work email, or to map your Teams account to your Agor user."
           );
         }
         return { success: false, sessionId: '', created: false };
@@ -6322,20 +6424,32 @@ export class GatewayService {
     if (alignSlackUsers) {
       if (data.metadata?.slack_user_email && typeof data.metadata.slack_user_email === 'string') {
         const email = data.metadata.slack_user_email.toLowerCase().trim();
-        const matchedUser = await this.usersRepo.findByEmailForAlignment(email);
+        // The refusal names the email as Slack reported it; matching and the issuer use the normalized one.
+        const reportedEmail = data.metadata.slack_user_email.trim();
+        // Reactions stay silent and never ask the issuer.
+        const match = await this.matchAlignedEmail(channel, email, 'slack', {
+          allowLookup: !isSlackReaction,
+        });
 
-        if (matchedUser) {
+        if (match.status === 'matched') {
           console.log(
-            `[gateway] Slack user alignment succeeded: agor_user=${shortId(matchedUser.user_id)}`
+            `[gateway] Slack user alignment succeeded: agor_user=${shortId(match.user.user_id)}`
           );
-          user = await usersService.get(matchedUser.user_id);
+          user = await usersService.get(match.user.user_id);
         } else {
-          console.log('[gateway] Slack user alignment failed: result=agor_user_not_found');
+          const lookupConsulted = match.status === 'unavailable' || match.issuerRefused;
+          if (!lookupConsulted) {
+            console.log('[gateway] Slack user alignment failed: result=agor_user_not_found');
+          }
           if (!isSlackReaction) {
             this.sendSystemMessage(
               channel,
               data.thread_id,
-              `User ${email} doesn't have an Agor account. Ask an admin to create an account with this email, or disable user alignment.`
+              match.status === 'unavailable'
+                ? "Couldn't check your team membership just now, so your message wasn't processed. Send it again in a minute."
+                : match.issuerRefused
+                  ? `Couldn't match ${reportedEmail} to an active member of this workspace's team. Ask a team admin to check your invitation and that this email is verified, then send your message again.`
+                  : `User ${email} doesn't have an Agor account. Ask an admin to create an account with this email, or disable user alignment.`
             );
           }
           return {
@@ -6371,25 +6485,35 @@ export class GatewayService {
       const githubLogin = data.metadata?.github_user as string | undefined;
       // Read user_map from fresh channel.config (NOT connector metadata, which
       // can be stale since the connector holds config from construction time).
-      const matchedUser = await this.resolveAlignedUser({
+      const match = await this.matchAlignedIdentity({
         platform: 'GitHub',
         externalId: githubLogin,
         email: data.metadata?.github_user_email,
         userMap: channelConfig.user_map as Record<string, string> | undefined,
+        lookup: { channel, channelType: 'github' },
       });
 
-      if (matchedUser) {
-        user = await usersService.get(matchedUser.user_id);
+      if (match.status === 'matched') {
+        user = await usersService.get(match.user.user_id);
       } else {
         // Reject — no silent fallback to channel owner.
-        console.log('[gateway] GitHub user alignment failed: result=agor_user_not_found');
+        const lookupConsulted = match.status === 'unavailable' || match.issuerRefused;
+        if (!lookupConsulted) {
+          console.log('[gateway] GitHub user alignment failed: result=agor_user_not_found');
+        }
         // Edit the Processing comment with rejection message (if we have one)
         if (data.metadata?.processing_comment_id) {
+          const login = githubLogin ?? 'unknown';
           try {
             const connector = getConnector(channel.channel_type as ChannelType, channel.config);
             await connector.sendMessage({
               threadId: data.thread_id,
-              text: `⚠️ @${githubLogin ?? 'unknown'} — your GitHub account isn't linked to an Agor user. Ask an admin to add a \`user_map\` entry for your GitHub login, or set a public email on your GitHub profile that matches your Agor account.`,
+              text:
+                match.status === 'unavailable'
+                  ? `⚠️ @${login} — Agor couldn't check your team membership just now, so this comment wasn't processed. Comment again in a minute.`
+                  : match.issuerRefused
+                    ? `⚠️ @${login} — Agor couldn't match your GitHub account to an active member of this workspace's team. Ask a team admin to invite the email on your GitHub profile, or to add a \`user_map\` entry for your GitHub login.`
+                    : `⚠️ @${login} — your GitHub account isn't linked to an Agor user. Ask an admin to add a \`user_map\` entry for your GitHub login, or set a public email on your GitHub profile that matches your Agor account.`,
               metadata: { edit_comment_id: data.metadata.processing_comment_id },
             });
           } catch (err) {
@@ -6409,24 +6533,33 @@ export class GatewayService {
     // Never falls back to channel owner — unmapped users are rejected.
     if (alignShortcutUsers && !alignSlackUsers && !alignGitHubUsers) {
       const shortcutMemberId = data.metadata?.shortcut_user as string | undefined;
-      const matchedUser = await this.resolveAlignedUser({
+      const match = await this.matchAlignedIdentity({
         platform: 'Shortcut',
         externalId: shortcutMemberId,
         email: data.metadata?.shortcut_user_email,
         userMap: channelConfig.user_map as Record<string, string> | undefined,
+        lookup: { channel, channelType: 'shortcut' },
       });
 
-      if (matchedUser) {
-        user = await usersService.get(matchedUser.user_id);
+      if (match.status === 'matched') {
+        user = await usersService.get(match.user.user_id);
       } else {
         // Reject — no silent fallback to channel owner. Deliver the rejection by
         // editing the "👀 on it" ack (or a fresh comment if the ack is absent).
-        console.log('[gateway] Shortcut user alignment failed: result=agor_user_not_found');
+        const lookupConsulted = match.status === 'unavailable' || match.issuerRefused;
+        if (!lookupConsulted) {
+          console.log('[gateway] Shortcut user alignment failed: result=agor_user_not_found');
+        }
         try {
           const connector = getConnector(channel.channel_type as ChannelType, channel.config);
           await connector.sendMessage({
             threadId: data.thread_id,
-            text: "⚠️ Your Shortcut account isn't linked to an Agor user. Ask an admin to add a user_map entry for your Shortcut member id, or set your Agor account email to match your Shortcut email.",
+            text:
+              match.status === 'unavailable'
+                ? "⚠️ Agor couldn't check your team membership just now, so this comment wasn't processed. Comment again in a minute."
+                : match.issuerRefused
+                  ? "⚠️ Agor couldn't match your Shortcut account to an active member of this workspace's team. Ask a team admin to invite your Shortcut email, or to add a user_map entry for your Shortcut member id."
+                  : "⚠️ Your Shortcut account isn't linked to an Agor user. Ask an admin to add a user_map entry for your Shortcut member id, or set your Agor account email to match your Shortcut email.",
             metadata: data.metadata?.processing_comment_id
               ? { edit_comment_id: data.metadata.processing_comment_id }
               : undefined,

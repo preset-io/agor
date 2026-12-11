@@ -14,12 +14,14 @@ import {
 } from '@agor/core/config';
 import {
   and,
+  assertTenantWritable,
   eq,
   generateId,
   hash,
   insert,
   isExecutionHomeKeyAvailable,
   reattributeLegacyAnonymousRows,
+  runWithoutTenantDatabaseScope,
   runWithTenantContext,
   runWithTenantDatabaseTransaction,
   seedInitialDataInTransaction,
@@ -39,6 +41,7 @@ import {
 } from '@agor/core/db';
 import { BadRequest, NotAuthenticated, Unavailable } from '@agor/core/feathers';
 import type {
+  ChannelType,
   Params,
   TenantDisplay,
   User,
@@ -85,6 +88,7 @@ interface LaunchExchangeResponse {
 interface LaunchClaims extends JwtPayload {
   iss: string;
   sub: string;
+  tenant_id?: string;
   aud?: string | string[];
   email?: string;
   email_verified?: boolean;
@@ -336,8 +340,8 @@ async function projectLaunchUser(
   db: TenantScopedDatabase,
   options: Pick<LaunchAuthServiceOptions, 'config' | 'provider'>,
   claims: LaunchClaims,
-  /** Revalidation only reprojects an already-bound user; it never links or creates one. */
-  mode: 'launch' | 'revalidate' = 'launch'
+  /** Revalidation only reprojects an already-bound user; provisioning links or creates one without a sign-in. */
+  mode: 'launch' | 'revalidate' | 'provision' = 'launch'
 ): Promise<{ userId: UserID; authorizationChanged: boolean }> {
   const { config } = options;
   const issuer = claims.iss;
@@ -387,9 +391,9 @@ async function projectLaunchUser(
     return {
       data,
       stored,
-      // A refresh is not a sign-in: only a launch moves last_login_at.
+      // A refresh or a provisioning is not a sign-in: only a launch moves last_login_at.
       identity:
-        mode === 'revalidate' && stored?.last_login_at
+        mode !== 'launch' && stored?.last_login_at
           ? { ...identity, last_login_at: stored.last_login_at }
           : identity,
       role: mapRole(
@@ -453,7 +457,7 @@ async function projectLaunchUser(
 
   const existing =
     (await findUserByExternalIdentity(db, identityRepository, key)) ??
-    (mode === 'launch' ? await findUserByTrustedEmail(db, email, key, settings, claims) : null);
+    (mode !== 'revalidate' ? await findUserByTrustedEmail(db, email, key, settings, claims) : null);
   if (!existing && mode === 'revalidate') {
     throw new NotAuthenticated('Invalid external identity binding');
   }
@@ -551,7 +555,7 @@ async function projectLaunchUser(
     })
     .run();
   await identityRepository.bind(userId, identity, now);
-  await reattributeLegacyAnonymousRows(db, userId);
+  if (mode === 'launch') await reattributeLegacyAnonymousRows(db, userId);
 
   return { userId, authorizationChanged: false };
 }
@@ -652,7 +656,8 @@ class LaunchVerificationKeyUnavailableError extends NotAuthenticated {
 
 export async function resolveVerificationKey(
   header: JwtHeader,
-  settings: ResolvedExternalLaunchProvider
+  settings: ResolvedExternalLaunchProvider,
+  timeoutMs: number = settings.requestTimeoutMs
 ): Promise<string | KeyObject> {
   if (settings.devSharedSecret) return settings.devSharedSecret;
   if (settings.publicKey) return settings.publicKey;
@@ -664,7 +669,7 @@ export async function resolveVerificationKey(
 
   let jwks: unknown;
   try {
-    jwks = await fetchJson(settings.jwksUrl, { method: 'GET' }, settings.requestTimeoutMs);
+    jwks = await fetchJson(settings.jwksUrl, { method: 'GET' }, timeoutMs);
   } catch {
     throw new LaunchVerificationKeyUnavailableError();
   }
@@ -681,11 +686,18 @@ export async function resolveVerificationKey(
 
 /** Purpose claim the issuer puts on refresh-time revalidation assertions; never a login assertion. */
 export const LAUNCH_SESSION_REVALIDATION_PURPOSE = 'session_revalidation';
+/** Purpose claim the issuer puts on gateway member lookup assertions; never a login or revalidation. */
+export const LAUNCH_MEMBER_LOOKUP_PURPOSE = 'member_lookup';
+
+type LaunchAssertionPurpose =
+  | typeof LAUNCH_SESSION_REVALIDATION_PURPOSE
+  | typeof LAUNCH_MEMBER_LOOKUP_PURPOSE;
 
 async function verifyLaunchAssertion(
   assertion: string,
   settings: ResolvedExternalLaunchProvider,
-  expectedPurpose?: typeof LAUNCH_SESSION_REVALIDATION_PURPOSE
+  expectedPurpose?: LaunchAssertionPurpose,
+  keyTimeoutMs?: number
 ): Promise<LaunchClaims> {
   const decoded = jwt.decode(assertion, { complete: true });
   if (!decoded || typeof decoded !== 'object') {
@@ -697,7 +709,7 @@ async function verifyLaunchAssertion(
     throw new NotAuthenticated('Launch assertion verification failed');
   }
 
-  const key = await resolveVerificationKey(decoded.header, settings);
+  const key = await resolveVerificationKey(decoded.header, settings, keyTimeoutMs);
   // The shared config parser supplies a key-compatible algorithm allow-list.
   // These fallbacks are defensive for callers constructing resolved settings
   // outside that parser; they preserve the historical JWKS/dev defaults.
@@ -717,14 +729,15 @@ async function verifyLaunchAssertion(
 function validateLaunchClaims(
   claims: LaunchClaims,
   settings: ResolvedExternalLaunchProvider,
-  expectedPurpose?: typeof LAUNCH_SESSION_REVALIDATION_PURPOSE
+  expectedPurpose?: LaunchAssertionPurpose
 ): void {
-  // Callback delivery and revalidation assertions share the launch signing key but are never logins.
+  // Callback delivery, revalidation and member lookup assertions share the launch signing key but are never logins.
   if (
     expectedPurpose
       ? claims.purpose !== expectedPurpose
       : claims.purpose === MCP_OAUTH_RELAY.callbackPurpose ||
-        claims.purpose === LAUNCH_SESSION_REVALIDATION_PURPOSE
+        claims.purpose === LAUNCH_SESSION_REVALIDATION_PURPOSE ||
+        claims.purpose === LAUNCH_MEMBER_LOOKUP_PURPOSE
   ) {
     throw new NotAuthenticated('Invalid one-time launch assertion purpose');
   }
@@ -1305,4 +1318,190 @@ export function createLaunchSessionRevalidator(
       throw new NotAuthenticated('Invalid or expired refresh token');
     }
   };
+}
+
+/** The issuer's refusal code: the email is not an admitted member of the workspace's team. */
+export const LAUNCH_MEMBER_NOT_FOUND = 'member_not_found';
+/** One deadline for the issuer request plus key resolution, not a per-request timeout. */
+export const LAUNCH_MEMBER_LOOKUP_MAX_DEADLINE_MS = 5_000;
+
+export type MemberLookupChannelType = Extract<
+  ChannelType,
+  'slack' | 'teams' | 'github' | 'shortcut'
+>;
+
+export type LaunchMemberProvisionResult =
+  | { outcome: 'provisioned'; userId: UserID }
+  | { outcome: 'not_member' }
+  /** `reason` is a static literal, safe to log. */
+  | { outcome: 'unavailable'; reason: string };
+
+export type LaunchMemberProvisioner = (input: {
+  /** Trusted: the gateway's current tenant, never message content. */
+  tenantId: string;
+  /** Normalized (trimmed, lower-cased). */
+  email: string;
+  channelType: MemberLookupChannelType;
+}) => Promise<LaunchMemberProvisionResult>;
+
+export interface LaunchMemberProvisionerOptions {
+  db: TenantScopeAwareDatabase;
+  config: AgorConfig;
+  provider: ResolvedExternalLaunchProvider;
+  serializeProjection: LaunchProjectionSerializer;
+  onAuthorizationInvalidated?: (tenantId: string, userId: UserID) => void;
+}
+
+class LaunchMemberLookupFailure extends Error {
+  constructor(readonly reason: string) {
+    super(reason);
+  }
+}
+
+async function requestMemberLookup(
+  url: string,
+  body: Record<string, unknown>,
+  settings: ResolvedExternalLaunchProvider,
+  timeoutMs: number
+): Promise<string | null> {
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    'Content-Type': 'application/json',
+  };
+  if (settings.serviceCredential) headers.Authorization = `Bearer ${settings.serviceCredential}`;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+        signal: controller.signal,
+        redirect: 'error',
+      });
+    } catch {
+      throw new LaunchMemberLookupFailure('issuer_unavailable');
+    }
+    if (response.status !== 200) {
+      // Only the issuer's own refusal means "not a member"; any other answer, including another 2xx, is an outage.
+      const error =
+        response.status === 403
+          ? await response.json().then(
+              (json: unknown) => (json as { error?: unknown } | null)?.error,
+              () => undefined
+            )
+          : undefined;
+      if (error === LAUNCH_MEMBER_NOT_FOUND) return null;
+      throw new LaunchMemberLookupFailure('issuer_unavailable');
+    }
+    let json: unknown;
+    try {
+      json = await response.json();
+    } catch {
+      // A body cut off by the deadline is a timeout, not a malformed answer.
+      throw new LaunchMemberLookupFailure(
+        controller.signal.aborted ? 'issuer_unavailable' : 'response_invalid'
+      );
+    }
+    const assertion = (json as { assertion?: unknown } | null)?.assertion;
+    if (typeof assertion !== 'string' || !assertion) {
+      throw new LaunchMemberLookupFailure('response_invalid');
+    }
+    return assertion;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+/** Gateway member provisioning from a purpose-bound issuer assertion; undefined unless launch, lookup URL and issuer are set; never throws. */
+export function createLaunchMemberProvisioner(
+  options: LaunchMemberProvisionerOptions
+): LaunchMemberProvisioner | undefined {
+  const settings = options.provider;
+  const lookupUrl = settings.memberLookupUrl;
+  if (!settings.enabled || !lookupUrl || !settings.issuer) return undefined;
+  const multiTenancy = resolveMultiTenancyConfig(options.config);
+  const deadlineMs = Math.min(settings.requestTimeoutMs, LAUNCH_MEMBER_LOOKUP_MAX_DEADLINE_MS);
+
+  const provision: LaunchMemberProvisioner = async ({ tenantId, email, channelType }) => {
+    // Monotonic, so a wall-clock step cannot stretch the one deadline over the request and the key fetch.
+    const deadlineAt = performance.now() + deadlineMs;
+    const remainingMs = () => Math.max(0, deadlineAt - performance.now());
+    try {
+      const assertion = await requestMemberLookup(
+        lookupUrl,
+        {
+          email,
+          tenant_id: tenantId,
+          channel_type: channelType,
+          audience: settings.audience,
+          ...(settings.instanceId ? { instance_id: settings.instanceId } : {}),
+        },
+        settings,
+        remainingMs()
+      );
+      if (assertion === null) return { outcome: 'not_member' };
+
+      let claims: LaunchClaims;
+      try {
+        claims = await verifyLaunchAssertion(
+          assertion,
+          settings,
+          LAUNCH_MEMBER_LOOKUP_PURPOSE,
+          remainingMs()
+        );
+      } catch (error) {
+        throw new LaunchMemberLookupFailure(
+          error instanceof LaunchVerificationKeyUnavailableError
+            ? 'verification_key_unavailable'
+            : 'assertion_rejected'
+        );
+      }
+      if (claims.email_verified !== true) throw new LaunchMemberLookupFailure('email_unverified');
+      if (normalizeLaunchEmail(claims.email) !== email) {
+        throw new LaunchMemberLookupFailure('email_mismatch');
+      }
+      // The signed tenant claim must name the asked workspace in every mode; a static resolver never reads it.
+      if (claims.tenant_id !== tenantId) throw new LaunchMemberLookupFailure('tenant_mismatch');
+      let assertionTenant: string;
+      try {
+        assertionTenant = resolveTenantContext(multiTenancy, { authPayload: claims }).tenant_id;
+      } catch {
+        throw new LaunchMemberLookupFailure('tenant_mismatch');
+      }
+      if (assertionTenant !== tenantId) throw new LaunchMemberLookupFailure('tenant_mismatch');
+
+      const provider = claims.provider || settings.providerId || claims.iss;
+      const projectionKey = `${tenantId}\0${provider}\0${claims.iss}\0${claims.sub}`;
+      let projected: { userId: UserID; authorizationChanged: boolean };
+      try {
+        projected = await options.serializeProjection(projectionKey, () =>
+          runWithTenantDatabaseTransaction(options.db, tenantId, async (scopedDb) => {
+            // A write-gated workspace (re-home freeze) must not gain or change accounts.
+            await assertTenantWritable(scopedDb, tenantId);
+            return projectLaunchUser(scopedDb, options, claims, 'provision');
+          })
+        );
+      } catch (error) {
+        // Projection rules refuse with NotAuthenticated; anything else is the database.
+        throw new LaunchMemberLookupFailure(
+          error instanceof NotAuthenticated ? 'projection_rejected' : 'projection_unavailable'
+        );
+      }
+      if (projected.authorizationChanged) {
+        options.onAuthorizationInvalidated?.(tenantId, projected.userId);
+      }
+      return { outcome: 'provisioned', userId: projected.userId };
+    } catch (error) {
+      return {
+        outcome: 'unavailable',
+        reason: error instanceof LaunchMemberLookupFailure ? error.reason : 'issuer_unavailable',
+      };
+    }
+  };
+
+  // Keep the issuer call and the projection out of any caller transaction.
+  return (input) => runWithoutTenantDatabaseScope(() => provision(input));
 }

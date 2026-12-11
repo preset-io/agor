@@ -225,6 +225,9 @@ export interface AgorExternalLaunchSettings {
    */
   session_revalidation_url?: string;
 
+  /** Optional issuer endpoint asked when gateway user alignment finds no account for a sender's email. */
+  member_lookup_url?: string;
+
   /** Expected JWT issuer for returned launch assertions. */
   issuer?: string;
 

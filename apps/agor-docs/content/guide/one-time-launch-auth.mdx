@@ -41,6 +41,10 @@ external_launch:
   # A refusal ends the session; an unavailable issuer is tolerated for at most an hour.
   session_revalidation_url: https://launch.example.com/runtime/sessions/revalidate
 
+  # Optional: when gateway user alignment finds no account for a sender's email,
+  # ask the issuer whether that email is a member and create the account if so.
+  member_lookup_url: https://launch.example.com/runtime/members/lookup
+
   # Optional: allow role claims above member. Defaults to false.
   allow_admin_roles: false
 
@@ -402,6 +406,84 @@ them too. These tokens are checked per daemon, with no durable record of a
 refusal. So during an issuer outage a token keeps working until it expires unless
 the daemon handling it has already seen a refusal, and a running agent keeps its
 tools.
+
+## Gateway member lookup
+
+When `member_lookup_url` is set (and `enabled: true`), a message on a Slack,
+Microsoft Teams, GitHub or Shortcut channel with user alignment on, from a sender
+whose email matches no account in the workspace, makes the daemon ask the issuer
+whether that email belongs to a member. Each platform's messages are in
+[Message Gateway troubleshooting](/guide/message-gateway#unknown-senders-on-a-hosted-workspace). `AGOR_EXTERNAL_LAUNCH_MEMBER_LOOKUP_URL` overrides the file value. Unset,
+unknown senders are rejected as before and no request is made. The URL must be
+`http://` or `https://` without embedded credentials, or the daemon refuses to start:
+
+```text
+Config error: external_launch.member_lookup_url must be a valid HTTP(S) URL
+Config error: external_launch.member_lookup_url must not include URL credentials
+```
+
+The daemon sends a JSON `POST` with the same bearer credential as the exchange:
+
+```json
+{
+  "email": "bri@example.com",
+  "tenant_id": "ws_example",
+  "channel_type": "slack",
+  "audience": "agor-runtime:my-instance",
+  "instance_id": "my-instance"
+}
+```
+
+`email` is the sender's email as the channel platform reported it, trimmed and
+lower-cased. `tenant_id` is the workspace the message arrived in, taken only from
+the daemon's own tenant context, never from the message. `channel_type` is one of
+`slack`, `teams`, `github` or `shortcut`; it is for the issuer's audit and grants
+nothing. `audience` and `instance_id` are echoes; `instance_id` is sent only when
+configured.
+
+- A member gets `200` with `{ "assertion": "<signed JWT>" }`: the claims a launch
+  for that member would carry, plus `purpose: "member_lookup"`. The daemon verifies
+  it like a launch assertion and also requires that purpose, `email_verified: true`,
+  the email it asked about, and the tenant it sent. Login and session revalidation
+  reject this purpose, and this path rejects theirs, so the three kinds can't be
+  swapped.
+- A `403` with `{ "error": "member_not_found" }` is a refusal. The sender is told
+  that Agor couldn't match them to an active member of the workspace's team.
+- Anything else (a timeout, network error, redirect, any other status or error
+  code, an unreadable body, an assertion that does not verify) means membership
+  could not be checked. The sender is told to send the message again in a minute,
+  and nothing is created.
+
+On a confirmed member, the daemon creates the account through the same projection
+a launch uses: it finds the user by launch identity, then by trusted verified email,
+else creates one, with the role from the claims. The account is not signed in by
+this, so a later launch for the same identity signs in to that same account. Being
+created grants no branch access by itself: the teammate's branch rules still apply.
+
+One lookup waits on the issuer for at most `min(request_timeout_ms, 5000)`
+milliseconds in total: the request and the fetch of the verification key
+(`jwks_url`) share that one deadline. Creating the account afterwards is a local
+database write and is not part of it. Login and revalidation keep their own
+`request_timeout_ms`.
+
+A refusal or a "could not check" answer is remembered for 60 seconds per workspace
+and email, on each daemon replica. Each replica asks the issuer about at most 30
+unknown emails per workspace per minute; past that, further unknown senders are
+told to try again, and that limit is not remembered against them. Reactions, an
+explicit `user_map` entry, and channels with user alignment off never ask.
+
+The daemon logs exactly one line per lookup, never with an email:
+
+```text
+[gateway.member_lookup] outcome=provisioned channel_type=slack agor_user=019f8a3c
+[gateway.member_lookup] outcome=not_member channel_type=slack
+[gateway.member_lookup] outcome=unavailable channel_type=slack reason=issuer_unavailable
+```
+
+`reason` is one of `issuer_unavailable`, `response_invalid`,
+`verification_key_unavailable`, `assertion_rejected`, `email_unverified`,
+`email_mismatch`, `tenant_mismatch`, `projection_rejected`,
+`projection_unavailable`, `rate_limited` or `tenant_unavailable`.
 
 ## Compatibility and upgrade notes
 

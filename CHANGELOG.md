@@ -33,6 +33,13 @@ Every release-version bump PR must include its finalized changelog section; a ve
 
 ## Unreleased
 
+### Features
+
+- **Team members can message a teammate before opening the Workspace** — with the new `external_launch.member_lookup_url` (env `AGOR_EXTERNAL_LAUNCH_MEMBER_LOOKUP_URL`), a Slack, Teams, GitHub or Shortcut sender whose email has no account is checked with the launch issuer; an active member gets an account and their message is handled as them. Unset, nothing changes.
+  - The issuer answers with a signed assertion of its own `member_lookup` purpose, which login and session revalidation refuse; one lookup waits at most `min(request_timeout_ms, 5000)` ms for the request and the key fetch together.
+  - A sender the issuer refuses is told to ask a team admin about their invitation; when the issuer can't be reached, they are asked to send the message again in a minute and nothing is created. Refusals and outages are remembered for 60 seconds, and each workspace asks at most 30 times a minute per replica.
+  - `user_map` entries, reactions and Discord never trigger a lookup, and each lookup logs one `[gateway.member_lookup]` line without the email.
+
 ## 0.29.0 (2026-11-17)
 
 Release preparation covers merged changes from `v0.28.0` (`578bf8a6`) through `b0d846ad`, plus the Codex model and runtime update in this release: [compare merged changes](https://github.com/preset-io/agor/compare/v0.28.0...b0d846ad4d79f184acf0145c9a035a2cdfe038e5). This entry does not imply publication or deployment.

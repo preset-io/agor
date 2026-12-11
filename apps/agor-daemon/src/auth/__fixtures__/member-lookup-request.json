@@ -1,0 +1,11 @@
+{
+  "$comment": "Gateway member lookup request body the daemon POSTs to the configured external_launch.member_lookup_url. Daemon-side contract tripwire: this fixture pins the request shape the daemon emits so an accidental daemon-side change is caught in review. The issuer's lookup schema is the source of truth and must be kept in sync out of band. `audience` and `instance_id` are compatibility echoes; a correct issuer derives authority from its own records and the authenticated service credential, never from these caller-supplied values. `channel_type` is recorded for audit and grants nothing.",
+  "required": ["email", "tenant_id", "channel_type"],
+  "properties": {
+    "email": "sender email as the channel platform reported it, trimmed and lower-cased",
+    "tenant_id": "workspace the message arrived in, from the daemon's trusted tenant context",
+    "channel_type": "slack | teams | github | shortcut",
+    "audience": "configured runtime audience (compatibility echo)",
+    "instance_id": "configured runtime instance id (compatibility echo, only when configured)"
+  }
+}
