@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AGOR_CLOUD_DEMO_URL } from '../lib/links';
+import { SETUP_OFFER } from '../lib/setupOffer';
 import { HubSpotMeetingModal, MeetingEmbed } from './HubSpotMeetingModal';
 
 beforeEach(() => {
@@ -16,7 +17,7 @@ afterEach(() => {
 describe('MeetingEmbed', () => {
   it('embeds the HubSpot scheduler behind a spinner until it loads', () => {
     render(<MeetingEmbed />);
-    const frame = screen.getByTitle(/Book a demo/) as HTMLIFrameElement;
+    const frame = screen.getByTitle('Book a demo: scheduling calendar') as HTMLIFrameElement;
     expect(frame.src).toBe(`${AGOR_CLOUD_DEMO_URL}?embed=true`);
     expect(screen.getByLabelText('Loading scheduler')).toBeTruthy();
 
@@ -46,7 +47,8 @@ describe('HubSpotMeetingModal', () => {
     const dialog = screen.getByRole('dialog');
     expect(dialog.getAttribute('aria-label')).toBe('Book a demo');
     expect(screen.getByRole('heading', { name: 'Book a demo' })).toBeTruthy();
-    expect(screen.getByTitle(/Book a demo/)).toBeTruthy();
+    expect(screen.getByTitle('Book a demo: scheduling calendar')).toBeTruthy();
+    expect(screen.queryByText(SETUP_OFFER.intro)).toBeNull();
     expect(document.body.style.overflow).toBe('hidden');
 
     unmount();
@@ -56,6 +58,15 @@ describe('HubSpotMeetingModal', () => {
   it('uses a custom title', () => {
     render(<HubSpotMeetingModal isOpen onClose={() => {}} title="Talk to us" />);
     expect(screen.getByRole('dialog').getAttribute('aria-label')).toBe('Talk to us');
+    expect(screen.getByRole('heading', { name: 'Talk to us' })).toBeTruthy();
+    expect(screen.getByTitle('Talk to us: scheduling calendar')).toBeTruthy();
+  });
+
+  it('shows the setup-offer line above the calendar only when asked', () => {
+    render(<HubSpotMeetingModal isOpen onClose={() => {}} title={SETUP_OFFER.title} showIntro />);
+    expect(screen.getByRole('heading', { name: SETUP_OFFER.title })).toBeTruthy();
+    expect(screen.getByText(SETUP_OFFER.intro)).toBeTruthy();
+    expect(screen.getByTitle(`${SETUP_OFFER.title}: scheduling calendar`)).toBeTruthy();
   });
 
   it('closes on Escape, the close button and the backdrop, but not a click inside', () => {

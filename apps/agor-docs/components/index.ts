@@ -1,5 +1,6 @@
 export { AgorCloudLanding } from './AgorCloudLanding';
 export { ContactLanding } from './ContactLanding';
+export { GetStartedLanding } from './GetStartedLanding';
 export { GifGallery } from './GifGallery';
 export { LandingPage } from './LandingPage';
 export { AboutPage } from './landing/AboutPage';
