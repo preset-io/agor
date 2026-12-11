@@ -35,7 +35,9 @@ export function createGatewayMemberLookup(options: {
   const now = options.now ?? Date.now;
   const remembered = new Map<string, RememberedAnswer>();
   const inFlight = new Map<string, Promise<LaunchMemberProvisionResult>>();
-  const windows = new Map<string, { startedAtMs: number; calls: number }>();
+  // Calls per tenant in the current fixed minute only; earlier minutes are dropped whole, never a live count.
+  let windowStartedAtMs: number | undefined;
+  const callsThisMinute = new Map<string, number>();
 
   const remember = (key: string, result: LaunchMemberProvisionResult) => {
     // Re-inserting keeps the Map ordered by last answer, so eviction takes the stalest key.
@@ -50,17 +52,13 @@ export function createGatewayMemberLookup(options: {
   const takeCall = (tenantId: string): boolean => {
     const nowMs = now();
     const startedAtMs = nowMs - (nowMs % WINDOW_MS);
-    const window = windows.get(tenantId);
-    if (!window || window.startedAtMs !== startedAtMs) {
-      windows.delete(tenantId);
-      windows.set(tenantId, { startedAtMs, calls: 1 });
-      if (windows.size > GATEWAY_MEMBER_LOOKUP_MAX_TRACKED) {
-        windows.delete(windows.keys().next().value as string);
-      }
-      return true;
+    if (startedAtMs !== windowStartedAtMs) {
+      windowStartedAtMs = startedAtMs;
+      callsThisMinute.clear();
     }
-    if (window.calls >= GATEWAY_MEMBER_LOOKUP_MAX_PER_TENANT_PER_MINUTE) return false;
-    window.calls += 1;
+    const calls = callsThisMinute.get(tenantId) ?? 0;
+    if (calls >= GATEWAY_MEMBER_LOOKUP_MAX_PER_TENANT_PER_MINUTE) return false;
+    callsThisMinute.set(tenantId, calls + 1);
     return true;
   };
 

@@ -1485,6 +1485,101 @@ describe('GatewayService user alignment operational logs', () => {
       ]);
     });
 
+    it('S-11: the Slack refusal names the email as reported; matching and the issuer use it normalized', async () => {
+      const { send, channel, lookup, notice, findByEmailForAlignment } = memberLookupHarness({
+        result: { outcome: 'not_member' },
+      });
+      await send('  Member@Example.com ');
+      expect(findByEmailForAlignment).toHaveBeenCalledWith('member@example.com');
+      expect(lookup).toHaveBeenCalledWith({
+        tenantId: 'tenant-channel',
+        email: 'member@example.com',
+        channelType: 'slack',
+      });
+      expect(notice).toHaveBeenCalledWith(
+        channel,
+        sensitive.threadId,
+        notMemberText('Member@Example.com')
+      );
+    });
+
+    it('S-11: the legacy Slack rejection keeps the normalized email byte for byte', async () => {
+      const { send, channel, service, notice } = memberLookupHarness({});
+      service.setMemberLookup(undefined);
+      await send('  Member@Example.com ');
+      expect(notice).toHaveBeenCalledWith(
+        channel,
+        sensitive.threadId,
+        "User member@example.com doesn't have an Agor account. Ask an admin to create an account with this email, or disable user alignment."
+      );
+    });
+
+    it('S-3: a Slack event whose alignment bit is on while the persisted config is off never asks the issuer', async () => {
+      const channel = {
+        ...slackChannel,
+        agor_user_id: null,
+        config: {},
+      } as unknown as GatewayChannel;
+      const { send, lookup, notice, lines, promptCreate } = memberLookupHarness({ channel });
+      await expect(send(sensitive.email, { align_slack_users: true })).resolves.toEqual({
+        success: false,
+        sessionId: '',
+        created: false,
+      });
+      expect(lookup).not.toHaveBeenCalled();
+      expect(notice).toHaveBeenCalledWith(
+        channel,
+        sensitive.threadId,
+        `User ${sensitive.email} doesn't have an Agor account. Ask an admin to create an account with this email, or disable user alignment.`
+      );
+      expect(lines()).toEqual([
+        '[gateway] Slack user alignment failed: result=agor_user_not_found',
+      ]);
+      expect(promptCreate).not.toHaveBeenCalled();
+    });
+
+    it.each(['github', 'shortcut'] as const)(
+      'S-3: a %s event whose alignment bit is on while the persisted config is off never asks the issuer',
+      async (platform) => {
+        const channel = {
+          ...slackChannel,
+          channel_type: platform,
+          agor_user_id: null,
+          config: {},
+        } as unknown as GatewayChannel;
+        const sendMessage = vi.fn(async () => 'sent');
+        vi.mocked(getConnector).mockReturnValue({ sendMessage } as never);
+        const harness = makeGatewayHarness({ channel, connector: { sendMessage } });
+        harness.findByEmailForAlignment.mockResolvedValue(null);
+        const lookup = vi.fn<GatewayMemberLookup>(async () => ({
+          outcome: 'provisioned',
+          userId: alignedUser.user_id,
+        }));
+        harness.service.setMemberLookup(lookup);
+        vi.spyOn(console, 'log').mockImplementation(() => undefined);
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+        await expect(
+          harness.service.create({
+            channel_key: channel.channel_key,
+            thread_id: sensitive.threadId,
+            text: 'hello',
+            metadata: {
+              [`align_${platform}_users`]: true,
+              [`${platform}_user`]: sensitive.externalId,
+              [`${platform}_user_email`]: 'sender@example.com',
+              processing_comment_id: 42,
+            },
+          })
+        ).resolves.toEqual({ success: false, sessionId: '', created: false });
+        expect(lookup).not.toHaveBeenCalled();
+        expect(harness.promptCreate).not.toHaveBeenCalled();
+        expect(sendMessage).toHaveBeenCalledWith(
+          expect.objectContaining({ text: expect.stringContaining("isn't linked to an Agor user") })
+        );
+      }
+    );
+
     const commentTexts = {
       github: {
         not_member: `⚠️ @${sensitive.externalId} — Agor couldn't match your GitHub account to an active member of this workspace's team. Ask a team admin to invite the email on your GitHub profile, or to add a \`user_map\` entry for your GitHub login.`,
