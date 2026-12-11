@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   AGOR_EVENTS,
+  AGOR_EVENTS_FORM_ID,
   type AgorEvent,
   eventEndsAt,
   eventParagraphs,
@@ -108,6 +109,14 @@ describe('formatting', () => {
       'Two.',
       'Three.',
     ]);
+  });
+});
+
+describe('AGOR_EVENTS_FORM_ID', () => {
+  it('is a HubSpot form GUID', () => {
+    expect(AGOR_EVENTS_FORM_ID).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+    );
   });
 });
 

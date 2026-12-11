@@ -18,10 +18,11 @@ export const HUBSPOT_FORMS_EMBED_SRC = 'https://js-na2.hsforms.net/forms/embed/v
 
 /**
  * GUID of the shared event registration form in HubSpot portal 246818610.
- * TODO: the form does not exist yet. Paste its GUID here before this ships;
- * until then every event page shows "Registration opens soon" instead of a form.
+ * It carries the hidden fields `zoom_webinar_id`, `event_slug` and
+ * `source_page`. An event still shows "Registration opens soon" until it
+ * also has a zoomWebinarId.
  */
-export const AGOR_EVENTS_FORM_ID = '';
+export const AGOR_EVENTS_FORM_ID = '3bf20c00-283a-4e09-b4e2-6a2ed3ebd1a8';
 
 /** Event times are shown in Pacific time, labelled "PT". */
 export const EVENT_TIME_ZONE = 'America/Los_Angeles';

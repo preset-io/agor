@@ -83,6 +83,18 @@ describe('EventRegistration', () => {
     expect(document.getElementById('hs-forms-embed')).toBeNull();
   });
 
+  it("with the real shared form ID set, still waits for the event's webinar", async () => {
+    vi.resetModules();
+    vi.doUnmock('../lib/events');
+    const events = await import('../lib/events');
+    expect(events.AGOR_EVENTS_FORM_ID).not.toBe('');
+    const { EventRegistration } = await import('./EventRegistration');
+    render(<EventRegistration event={baseEvent} />);
+    expect(screen.getByText('Registration opens soon')).toBeTruthy();
+    expect(document.getElementById('hs-forms-embed')).toBeNull();
+    expect(window.hbspt).toBeUndefined();
+  });
+
   it('shows "Registration opens soon" while the event has no webinar', async () => {
     const EventRegistration = await loadEventRegistration(FORM_ID);
     render(<EventRegistration event={baseEvent} />);
