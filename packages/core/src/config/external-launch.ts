@@ -19,6 +19,7 @@ export const EXTERNAL_LAUNCH_ENV = {
   ENABLED: 'AGOR_EXTERNAL_LAUNCH_ENABLED',
   EXCHANGE_URL: 'AGOR_EXTERNAL_LAUNCH_EXCHANGE_URL',
   SESSION_REVALIDATION_URL: 'AGOR_EXTERNAL_LAUNCH_SESSION_REVALIDATION_URL',
+  MEMBER_LOOKUP_URL: 'AGOR_EXTERNAL_LAUNCH_MEMBER_LOOKUP_URL',
   ISSUER: 'AGOR_EXTERNAL_LAUNCH_ISSUER',
   AUDIENCE: 'AGOR_EXTERNAL_LAUNCH_AUDIENCE',
   INSTANCE_ID: 'AGOR_EXTERNAL_LAUNCH_INSTANCE_ID',
@@ -152,6 +153,7 @@ export interface ResolvedExternalLaunchProvider {
   readonly enabled: boolean;
   readonly exchangeUrl?: string;
   readonly sessionRevalidationUrl?: string;
+  readonly memberLookupUrl?: string;
   readonly audience?: string;
   readonly issuer?: string;
   readonly instanceId?: string;
@@ -188,6 +190,11 @@ function parseExternalLaunchSettings(
   const sessionRevalidationUrl = httpUrl(
     requiredString(raw, 'session_revalidation_url'),
     'external_launch.session_revalidation_url',
+    { rejectUserinfo: true }
+  );
+  const memberLookupUrl = httpUrl(
+    requiredString(raw, 'member_lookup_url'),
+    'external_launch.member_lookup_url',
     { rejectUserinfo: true }
   );
   const issuer = requiredString(raw, 'issuer');
@@ -303,6 +310,7 @@ function parseExternalLaunchSettings(
     enabled,
     exchangeUrl,
     sessionRevalidationUrl,
+    memberLookupUrl,
     issuer,
     audience,
     instanceId,
@@ -380,6 +388,7 @@ export function resolveEffectiveExternalLaunchConfig(
     forwardRequestHost,
     nonEmptyEnvironmentValue(env[EXTERNAL_LAUNCH_ENV.EXCHANGE_URL]),
     nonEmptyEnvironmentValue(env[EXTERNAL_LAUNCH_ENV.SESSION_REVALIDATION_URL]),
+    nonEmptyEnvironmentValue(env[EXTERNAL_LAUNCH_ENV.MEMBER_LOOKUP_URL]),
     nonEmptyEnvironmentValue(env[EXTERNAL_LAUNCH_ENV.ISSUER]),
     nonEmptyEnvironmentValue(env[EXTERNAL_LAUNCH_ENV.AUDIENCE]),
     nonEmptyEnvironmentValue(env[EXTERNAL_LAUNCH_ENV.INSTANCE_ID]),
@@ -403,6 +412,11 @@ export function resolveEffectiveExternalLaunchConfig(
           session_revalidation_url: nonEmptyEnvironmentValue(
             env[EXTERNAL_LAUNCH_ENV.SESSION_REVALIDATION_URL]
           ),
+        }
+      : {}),
+    ...(nonEmptyEnvironmentValue(env[EXTERNAL_LAUNCH_ENV.MEMBER_LOOKUP_URL])
+      ? {
+          member_lookup_url: nonEmptyEnvironmentValue(env[EXTERNAL_LAUNCH_ENV.MEMBER_LOOKUP_URL]),
         }
       : {}),
     ...(nonEmptyEnvironmentValue(env[EXTERNAL_LAUNCH_ENV.ISSUER])
