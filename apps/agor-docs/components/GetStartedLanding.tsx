@@ -131,6 +131,13 @@ export function GetStartedLanding() {
               <dd>The person who owns the workflow, and whoever would approve trying it.</dd>
             </div>
             <div>
+              <dt>What do I need ready for the call?</dt>
+              <dd>
+                Administrative systems access for any systems involved in the workflow you want to
+                work with and a paid ChatGPT or Claude subscription.
+              </dd>
+            </div>
+            <div>
               <dt>Agor Cloud or Community Edition?</dt>
               <dd>
                 We set up on <Link href="/cloud">Agor Cloud</Link> during the call. If you’d rather
