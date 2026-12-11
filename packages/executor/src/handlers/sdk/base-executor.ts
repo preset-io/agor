@@ -12,7 +12,6 @@ import {
   stripProviderCredentialEnvironment,
 } from '@agor/core/config';
 import { generateId, retryOnTransientDbError, sanitizeDbError, shortId } from '@agor/core/db';
-import { alignContextUsageSnapshot } from '@agor/core/models';
 import type {
   AgenticToolName,
   ContextUsageSnapshot,
@@ -764,15 +763,15 @@ export async function executeToolTask(params: {
     // be near zero.
     const contextUsageSnapshot = projectContextUsageSnapshot(result.rawContextUsage);
     if (contextUsageSnapshot && contextUsageSnapshot.maxTokens > 0) {
-      const alignedSnapshot = alignContextUsageSnapshot(contextUsageSnapshot, resolvedTaskModel);
-      patchData.computed_context_window = alignedSnapshot.totalTokens;
+      patchData.computed_context_window = contextUsageSnapshot.totalTokens;
 
       // Override contextWindowLimit in the normalized response with the
-      // window we will display against, and attach the snapshot itself so
+      // authoritative maxTokens so the UI computes percentage against the
+      // model's actual reported window, and attach the snapshot itself so
       // UI consumers can prefer the agent's own displayed percentage.
       if (patchData.normalized_sdk_response) {
-        patchData.normalized_sdk_response.contextWindowLimit = alignedSnapshot.maxTokens;
-        patchData.normalized_sdk_response.contextUsageSnapshot = alignedSnapshot;
+        patchData.normalized_sdk_response.contextWindowLimit = contextUsageSnapshot.maxTokens;
+        patchData.normalized_sdk_response.contextUsageSnapshot = contextUsageSnapshot;
       }
     } else {
       // No authoritative event_msg/token_count snapshot was captured during the

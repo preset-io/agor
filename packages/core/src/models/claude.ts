@@ -1,4 +1,3 @@
-import type { ContextUsageSnapshot } from '../types/task.js';
 /**
  * Claude model metadata for UI display and selection
  */
@@ -41,30 +40,6 @@ export function getClaudeContextWindowLimit(modelId?: string): number | undefine
   const normalizedId = modelId.toLowerCase();
   const known = AVAILABLE_CLAUDE_MODEL_ALIASES.find((entry) => entry.id === normalizedId);
   return known?.contextWindow;
-}
-
-/**
- * Claude's getContextUsage() often reports the extended 1M window even when
- * the user picked the 200k alias. Rebase those snapshots so the badge and
- * tooltip divide by the selected window, not the family's maximum.
- */
-export function alignContextUsageSnapshot(
-  snapshot: ContextUsageSnapshot,
-  modelId?: string
-): ContextUsageSnapshot {
-  const selected = getClaudeContextWindowLimit(modelId);
-  if (
-    selected !== CLAUDE_STANDARD_CONTEXT_WINDOW ||
-    snapshot.maxTokens !== CLAUDE_EXTENDED_CONTEXT_WINDOW
-  ) {
-    return snapshot;
-  }
-  const percentage = (snapshot.totalTokens / selected) * 100;
-  return {
-    totalTokens: snapshot.totalTokens,
-    maxTokens: selected,
-    percentage: Math.max(0, Math.min(100, percentage)),
-  };
 }
 
 // Claude Code resolves the `fable` alias to Fable 5.2; it has no `mythos` alias.

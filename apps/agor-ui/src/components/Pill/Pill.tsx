@@ -1,4 +1,3 @@
-import { alignContextUsageSnapshot } from '@agor/core/models';
 import type { ContextUsageSnapshot } from '@agor/core/types';
 import { type Session, shortId } from '@agor-live/client';
 // TODO: Move normalization to DB or daemon API
@@ -447,12 +446,7 @@ export const ContextWindowPill: React.FC<ContextWindowPillProps> = ({
   // own "Context XX% used" display (e.g. Codex applies a baseline subtraction
   // that does NOT equal raw `used / limit`). Fall back to the explicit
   // used/limit props when no snapshot is available.
-  const snapshot = taskMetadata?.normalized_sdk_response?.contextUsageSnapshot
-    ? alignContextUsageSnapshot(
-        taskMetadata.normalized_sdk_response.contextUsageSnapshot,
-        taskMetadata.model
-      )
-    : taskMetadata?.normalized_sdk_response?.contextUsageSnapshot;
+  const snapshot = taskMetadata?.normalized_sdk_response?.contextUsageSnapshot;
   const effectiveUsed = snapshot?.totalTokens ?? used;
   const effectiveLimit = snapshot?.maxTokens ?? limit;
   const hasLimit = effectiveLimit > 0;
