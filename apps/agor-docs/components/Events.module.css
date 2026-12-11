@@ -279,15 +279,102 @@
   font-weight: 600;
 }
 
-/* HubSpot renders its own form markup into this box; keep it on a light
- * panel so HubSpot's default form styles stay readable. */
+/* HubSpot's form, rendered with css: '' (no HubSpot stylesheet), so all of
+ * its look comes from here. Class names are HubSpot's v2 embed markup. */
 .registrationForm {
   position: relative;
   min-height: 240px;
-  padding: 16px;
-  border-radius: 16px;
-  background: #f7fbfa;
-  color: #0b1a17;
+}
+
+.registrationForm :global(.hs-form-field) {
+  margin-bottom: 16px;
+}
+
+.registrationForm :global(.hs-form-field > label) {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--landing-ink);
+  font-size: 0.95rem;
+  font-weight: 500;
+}
+
+.registrationForm :global(.hs-form-required) {
+  margin-left: 2px;
+  color: var(--landing-teal);
+}
+
+.registrationForm :global(.hs-field-desc) {
+  margin-bottom: 6px;
+  color: var(--landing-muted);
+  font-size: 0.85rem;
+}
+
+.registrationForm :global(.hs-input:not([type="checkbox"]):not([type="radio"])) {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--landing-ink);
+  font: inherit;
+}
+
+.registrationForm :global(.hs-input:focus) {
+  outline: 2px solid var(--landing-teal);
+  outline-offset: 1px;
+  border-color: transparent;
+}
+
+.registrationForm :global(.inputs-list) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.registrationForm :global(.hs-error-msgs) {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.registrationForm :global(.hs-error-msg),
+.registrationForm :global(.hs-main-font-element) {
+  color: #ff9b8f;
+  font-size: 0.85rem;
+}
+
+.registrationForm :global(.legal-consent-container),
+.registrationForm :global(.hs-richtext) {
+  color: var(--landing-muted);
+  font-size: 0.8rem;
+  line-height: 1.5;
+}
+
+.registrationForm :global(.hs-button) {
+  margin-top: 4px;
+  padding: 10px 22px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--landing-teal);
+  color: #04110e;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.registrationForm :global(.hs-button:hover) {
+  background: #5cf0d3;
+}
+
+.registrationForm :global(.hs-button:focus-visible) {
+  outline: 2px solid var(--landing-ink);
+  outline-offset: 3px;
+}
+
+.registrationForm :global(.submitted-message) {
+  color: var(--landing-ink);
+  line-height: 1.6;
 }
 
 .formLoading {
@@ -301,8 +388,8 @@
 .formSpinner {
   width: 28px;
   height: 28px;
-  border: 3px solid rgba(11, 26, 23, 0.15);
-  border-top-color: #2e9a92;
+  border: 3px solid rgba(255, 255, 255, 0.12);
+  border-top-color: var(--landing-teal);
   border-radius: 50%;
   animation: spin 0.9s linear infinite;
 }

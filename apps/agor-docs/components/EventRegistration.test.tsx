@@ -31,6 +31,8 @@ type CreateOptions = {
   portalId: string;
   formId: string;
   target: string;
+  css: string;
+  cssRequired: string;
   onFormReady: (form: unknown) => void;
   onFormSubmitted: (form: unknown) => void;
 };
@@ -104,11 +106,17 @@ describe('EventRegistration', () => {
       portalId: '246818610',
       formId: FORM_ID,
       target: '#event-registration-agor-office-hours-test',
+      css: '',
+      cssRequired: '',
     });
     expect(document.querySelector(options.target)).not.toBeNull();
 
-    const form = hiddenForm(['zoom_webinar_id', 'event_slug']);
+    window.history.replaceState(null, '', '/events/agor-office-hours-test');
+    const form = hiddenForm(['zoom_webinar_id', 'event_slug', 'source_page']);
     act(() => options.onFormReady(form));
+    expect((form.elements.namedItem('source_page') as HTMLInputElement).value).toBe(
+      '/events/agor-office-hours-test'
+    );
     expect((form.elements.namedItem('zoom_webinar_id') as HTMLInputElement).value).toBe(
       '12345678901'
     );
@@ -140,10 +148,37 @@ describe('EventRegistration', () => {
     expect(window.dataLayer).toEqual([
       {
         event: 'event_registration',
-        form_name: 'agor_event_registration',
+        form_name: 'Event registration - Agor Office Hours',
         event_slug: 'agor-office-hours-test',
       },
     ]);
+  });
+
+  it('creates the form once, however often it re-renders', async () => {
+    const EventRegistration = await loadEventRegistration(FORM_ID);
+    const { rerender } = render(<EventRegistration event={withWebinar} />);
+    rerender(<EventRegistration event={withWebinar} />);
+    rerender(<EventRegistration event={{ ...withWebinar }} />);
+    const create = await loadHubSpot();
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(document.querySelectorAll('[id^="event-registration-"]')).toHaveLength(1);
+  });
+
+  it('gives up on the spinner if the form never loads (e.g. an ad blocker)', async () => {
+    vi.useFakeTimers();
+    try {
+      const EventRegistration = await loadEventRegistration(FORM_ID);
+      const { FORM_LOAD_TIMEOUT_MS } = await import('./EventRegistration');
+      render(<EventRegistration event={withWebinar} />);
+      expect(screen.getByRole('status')).toBeTruthy();
+      act(() => vi.advanceTimersByTime(FORM_LOAD_TIMEOUT_MS));
+      expect(screen.queryByRole('status')).toBeNull();
+      expect(screen.getByRole('link', { name: 'contact us' }).getAttribute('href')).toBe(
+        '/contact'
+      );
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('falls back to a contact link if the HubSpot script fails', async () => {

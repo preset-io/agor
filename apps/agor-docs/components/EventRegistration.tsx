@@ -19,6 +19,9 @@ interface HubSpotFormOptions {
   portalId: string;
   formId: string;
   target: string;
+  /** '' turns off HubSpot's stylesheet; Events.module.css styles the form instead. */
+  css?: string;
+  cssRequired?: string;
   onFormReady?: (form: unknown) => void;
   onFormSubmitted?: (form: unknown) => void;
 }
@@ -33,6 +36,21 @@ const SCRIPT_ID = 'hs-forms-embed';
 
 /** GA4/GTM event for a completed registration. Never carries what was typed. */
 export const EVENT_REGISTERED_EVENT = 'event_registration';
+
+/**
+ * How long to wait for the form before giving up. Ad blockers commonly block
+ * HubSpot's script outright, and a spinner with no timeout would spin forever.
+ */
+export const FORM_LOAD_TIMEOUT_MS = 15_000;
+
+/**
+ * Per-event label for analytics, so registrations for different events can be
+ * told apart in reports (the form GUID is the same for all of them). Sent as a
+ * parameter: GA4 event names can't contain spaces or punctuation.
+ */
+export function registrationFormName(event: AgorEvent): string {
+  return `Event registration - ${event.title}`;
+}
 
 /**
  * HubSpot hands onFormReady a jQuery-wrapped form when the page has jQuery and
@@ -79,6 +97,18 @@ function loadFormsScript(): Promise<void> {
  * are filled from the event entry, so a HubSpot workflow can register the
  * contact into the right Zoom webinar.
  *
+ * Lessons carried over from preset.io's production HubSpot embed:
+ * - One form per mount: the target id is fixed for the component's lifetime
+ *   and `created` guards hbspt.forms.create against effect re-runs. Preset
+ *   once rebuilt the id on every render and got duplicate forms.
+ * - Track on onFormSubmitted (after the POST), never onFormSubmit (before
+ *   it): acting before the request is sent can cancel it.
+ * - The spinner gives up after FORM_LOAD_TIMEOUT_MS (ad blockers).
+ * - `source_page` is set explicitly; HubSpot's auto-detected page value is
+ *   unreliable in embeds.
+ * - This portal is in NA2: region 'na2' and the js-na2 embed script. Preset's
+ *   embed uses the default region, so don't copy that part.
+ *
  * Until both the shared form and the event's webinar exist, this renders a
  * "Registration opens soon" note instead of a form that would go nowhere.
  */
@@ -86,7 +116,9 @@ export function EventRegistration({ event }: { event: AgorEvent }) {
   const open = isRegistrationOpen(event, AGOR_EVENTS_FORM_ID);
   const created = useRef(false);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
-  const targetId = `event-registration-${event.slug}`;
+  // Fixed for the component's lifetime so a re-render can't target a new node.
+  const targetId = useRef(`event-registration-${event.slug}`).current;
+  const formName = registrationFormName(event);
   const { slug, zoomWebinarId } = event;
 
   useEffect(() => {
@@ -100,24 +132,39 @@ export function EventRegistration({ event }: { event: AgorEvent }) {
           portalId: HUBSPOT_PORTAL_ID,
           formId: AGOR_EVENTS_FORM_ID,
           target: `#${targetId}`,
+          css: '',
+          cssRequired: '',
           onFormReady: (form) => {
             const element = formElement(form);
             if (element) {
               setHiddenField(element, 'zoom_webinar_id', zoomWebinarId ?? '');
               setHiddenField(element, 'event_slug', slug);
+              setHiddenField(element, 'source_page', window.location.pathname);
             }
             setStatus('ready');
           },
           onFormSubmitted: () => {
             trackEvent(EVENT_REGISTERED_EVENT, {
-              form_name: 'agor_event_registration',
+              form_name: formName,
               event_slug: slug,
             });
           },
         });
       })
       .catch(() => setStatus('error'));
-  }, [open, targetId, slug, zoomWebinarId]);
+  }, [open, targetId, slug, zoomWebinarId, formName]);
+
+  // Give up on the spinner if the form never arrives. Kept apart from the
+  // create effect so strict mode's re-run can't drop the timer. A form that
+  // turns up late still replaces the error (onFormReady sets 'ready').
+  useEffect(() => {
+    if (!open || status !== 'loading') return;
+    const timer = window.setTimeout(
+      () => setStatus((current) => (current === 'loading' ? 'error' : current)),
+      FORM_LOAD_TIMEOUT_MS
+    );
+    return () => window.clearTimeout(timer);
+  }, [open, status]);
 
   if (!open) {
     return (
