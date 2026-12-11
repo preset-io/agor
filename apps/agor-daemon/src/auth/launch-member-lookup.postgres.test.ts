@@ -2,6 +2,7 @@
 
 import { type AgorConfig, resolveExternalLaunchSettings } from '@agor/core/config';
 import {
+  acquireTenantWriteGate,
   createDatabase,
   createTenantScopedDatabaseProxy,
   type Database,
@@ -209,6 +210,20 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)(
       const stored = await readTenant(dbB, tenantId, 'bri@example.com');
       expect(stored.users).toHaveLength(1);
       expect(stored.bindings).toHaveLength(1);
+    });
+
+    it('S-4: a write-gated workspace gains no account: projection_unavailable, nothing written', async () => {
+      const tenantId = `member-lookup-gated-${generateId()}`;
+      stubIssuer((requestTenant) => requestTenant);
+      await acquireTenantWriteGate(rawB, tenantId);
+
+      await expect(
+        provisioner(dbA)({ tenantId, email: 'bri@example.com', channelType: 'slack' })
+      ).resolves.toEqual({ outcome: 'unavailable', reason: 'projection_unavailable' });
+      expect(await readTenant(dbA, tenantId, 'bri@example.com')).toEqual({
+        users: [],
+        bindings: [],
+      });
     });
 
     it('IT-062: a provisioned user stays in its tenant and a cross-tenant assertion writes nothing', async () => {

@@ -122,6 +122,22 @@ describe('gateway member lookup throttle', () => {
     });
   });
 
+  it("S-6: other workspaces' traffic in the same minute never resets a workspace's ceiling", async () => {
+    const { provision, ask, setNow } = harness(notMember);
+    setNow(1_000);
+    for (let index = 0; index < 30; index += 1) await ask('t1', `member-${index}@example.com`);
+    const rateLimited = { outcome: 'unavailable', reason: 'rate_limited' };
+    await expect(ask('t1', 'late@example.com')).resolves.toEqual(rateLimited);
+
+    for (let index = 0; index < GATEWAY_MEMBER_LOOKUP_MAX_TRACKED; index += 1) {
+      await ask(`other-${index}`, 'x@example.com');
+    }
+    expect(provision).toHaveBeenCalledTimes(30 + GATEWAY_MEMBER_LOOKUP_MAX_TRACKED);
+
+    await expect(ask('t1', 'later@example.com')).resolves.toEqual(rateLimited);
+    expect(provision).toHaveBeenCalledTimes(30 + GATEWAY_MEMBER_LOOKUP_MAX_TRACKED);
+  });
+
   it('UT-016: screens non-email values and a missing workspace without a call', async () => {
     const { provision, ask } = harness(notMember);
     await expect(ask('t1', 'not-an-email')).resolves.toEqual({ outcome: 'not_member' });

@@ -338,6 +338,11 @@ describe('gateway member lookup provisioner', () => {
     ],
     ['200 with a non-JSON body', () => new Response('<html>', { status: 200 }), 'response_invalid'],
     ['200 {}', () => Response.json({}), 'response_invalid'],
+    [
+      '201 with a valid assertion',
+      () => Response.json({ assertion: lookupAssertion() }, { status: 201 }),
+      'issuer_unavailable',
+    ],
   ])('IT-024: %s is unavailable and writes nothing', async (_case, lookup, reason) => {
     stubIssuer({ lookup });
     const { ask } = services();
@@ -461,6 +466,34 @@ describe('gateway member lookup provisioner', () => {
     expect((await allBindings()).map((binding) => binding.subject)).toEqual(['user:cloud-other']);
   });
 
+  it.each<[string, Record<string, unknown>]>([
+    ['names another tenant', { tenant_id: 'tenant-b' }],
+    ['carries no tenant claim', { tenant_id: undefined }],
+  ])(
+    'S-1: in static tenancy an assertion that %s is tenant_mismatch and writes nothing',
+    async (_case, overrides) => {
+      const staticConfig = {
+        ...cloudConfig(),
+        multi_tenancy: { mode: 'static', static_tenant_id: 'tenant-a' },
+      } as AgorConfig;
+      stubIssuer({ lookup: () => Response.json({ assertion: lookupAssertion(overrides) }) });
+      const { ask } = services(staticConfig);
+      await expect(ask()).resolves.toEqual({ outcome: 'unavailable', reason: 'tenant_mismatch' });
+      expect(await allUsers()).toEqual([]);
+      expect(await allBindings()).toEqual([]);
+    }
+  );
+
+  it('S-1: in static tenancy an assertion for the static tenant provisions', async () => {
+    const staticConfig = {
+      ...cloudConfig(),
+      multi_tenancy: { mode: 'static', static_tenant_id: 'tenant-a' },
+    } as AgorConfig;
+    stubIssuer({ lookup: () => Response.json({ assertion: lookupAssertion() }) });
+    const { ask } = services(staticConfig);
+    await expect(ask()).resolves.toMatchObject({ outcome: 'provisioned' });
+  });
+
   describe('IT-029: one deadline over the issuer request and the key fetch', () => {
     const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
     const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'k1', use: 'sig', alg: 'RS256' };
@@ -559,6 +592,49 @@ describe('gateway member lookup provisioner', () => {
         expect(await allBindings()).toEqual([]);
       }
     );
+
+    it('S-7: a wall-clock step back while the request answers does not extend the deadline', async () => {
+      vi.useFakeTimers();
+      const assertion = rsaSign(claims({ purpose: 'member_lookup' }));
+      stubWithJwks({
+        lookup: async () => {
+          await new Promise((resolve) => setTimeout(resolve, 1_000));
+          vi.setSystemTime(Date.now() - 3_000);
+          return Response.json({ assertion });
+        },
+        jwks: stalled,
+      });
+      const { ask } = services(jwksConfig(10_000));
+      const state = track<LaunchMemberProvisionResult>(ask());
+      await expect(expectSettlesAt(state, 5_000)).resolves.toEqual({
+        outcome: 'unavailable',
+        reason: 'verification_key_unavailable',
+      });
+    });
+
+    it('S-10: a 200 whose body stalls until the deadline is issuer_unavailable', async () => {
+      vi.useFakeTimers();
+      stubWithJwks({
+        lookup: (init) =>
+          new Response(
+            new ReadableStream({
+              start(controller) {
+                init.signal?.addEventListener('abort', () =>
+                  controller.error(new DOMException('aborted', 'AbortError'))
+                );
+              },
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          ),
+        jwks: () => Response.json({ keys: [jwk] }),
+      });
+      const { ask } = services(jwksConfig(10_000));
+      const state = track<LaunchMemberProvisionResult>(ask());
+      await expect(expectSettlesAt(state, 5_000)).resolves.toEqual({
+        outcome: 'unavailable',
+        reason: 'issuer_unavailable',
+      });
+    });
 
     it('(d) a login with the same stalled key fetch still waits the full request_timeout_ms', async () => {
       vi.useFakeTimers();

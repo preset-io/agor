@@ -14,6 +14,7 @@ import {
 } from '@agor/core/config';
 import {
   and,
+  assertTenantWritable,
   eq,
   generateId,
   hash,
@@ -87,6 +88,7 @@ interface LaunchExchangeResponse {
 interface LaunchClaims extends JwtPayload {
   iss: string;
   sub: string;
+  tenant_id?: string;
   aud?: string | string[];
   email?: string;
   email_verified?: boolean;
@@ -1382,20 +1384,26 @@ async function requestMemberLookup(
     } catch {
       throw new LaunchMemberLookupFailure('issuer_unavailable');
     }
-    if (!response.ok) {
-      // Only the issuer's own refusal means "not a member"; any other answer is an outage.
-      const error = await response.json().then(
-        (json: unknown) => (json as { error?: unknown } | null)?.error,
-        () => undefined
-      );
-      if (response.status === 403 && error === LAUNCH_MEMBER_NOT_FOUND) return null;
+    if (response.status !== 200) {
+      // Only the issuer's own refusal means "not a member"; any other answer, including another 2xx, is an outage.
+      const error =
+        response.status === 403
+          ? await response.json().then(
+              (json: unknown) => (json as { error?: unknown } | null)?.error,
+              () => undefined
+            )
+          : undefined;
+      if (error === LAUNCH_MEMBER_NOT_FOUND) return null;
       throw new LaunchMemberLookupFailure('issuer_unavailable');
     }
     let json: unknown;
     try {
       json = await response.json();
     } catch {
-      throw new LaunchMemberLookupFailure('response_invalid');
+      // A body cut off by the deadline is a timeout, not a malformed answer.
+      throw new LaunchMemberLookupFailure(
+        controller.signal.aborted ? 'issuer_unavailable' : 'response_invalid'
+      );
     }
     const assertion = (json as { assertion?: unknown } | null)?.assertion;
     if (typeof assertion !== 'string' || !assertion) {
@@ -1418,8 +1426,9 @@ export function createLaunchMemberProvisioner(
   const deadlineMs = Math.min(settings.requestTimeoutMs, LAUNCH_MEMBER_LOOKUP_MAX_DEADLINE_MS);
 
   const provision: LaunchMemberProvisioner = async ({ tenantId, email, channelType }) => {
-    const startedAtMs = Date.now();
-    const remainingMs = () => Math.max(0, startedAtMs + deadlineMs - Date.now());
+    // Monotonic, so a wall-clock step cannot stretch the one deadline over the request and the key fetch.
+    const deadlineAt = performance.now() + deadlineMs;
+    const remainingMs = () => Math.max(0, deadlineAt - performance.now());
     try {
       const assertion = await requestMemberLookup(
         lookupUrl,
@@ -1431,7 +1440,7 @@ export function createLaunchMemberProvisioner(
           ...(settings.instanceId ? { instance_id: settings.instanceId } : {}),
         },
         settings,
-        deadlineMs
+        remainingMs()
       );
       if (assertion === null) return { outcome: 'not_member' };
 
@@ -1454,6 +1463,8 @@ export function createLaunchMemberProvisioner(
       if (normalizeLaunchEmail(claims.email) !== email) {
         throw new LaunchMemberLookupFailure('email_mismatch');
       }
+      // The signed tenant claim must name the asked workspace in every mode; a static resolver never reads it.
+      if (claims.tenant_id !== tenantId) throw new LaunchMemberLookupFailure('tenant_mismatch');
       let assertionTenant: string;
       try {
         assertionTenant = resolveTenantContext(multiTenancy, { authPayload: claims }).tenant_id;
@@ -1467,9 +1478,11 @@ export function createLaunchMemberProvisioner(
       let projected: { userId: UserID; authorizationChanged: boolean };
       try {
         projected = await options.serializeProjection(projectionKey, () =>
-          runWithTenantDatabaseTransaction(options.db, tenantId, (scopedDb) =>
-            projectLaunchUser(scopedDb, options, claims, 'provision')
-          )
+          runWithTenantDatabaseTransaction(options.db, tenantId, async (scopedDb) => {
+            // A write-gated workspace (re-home freeze) must not gain or change accounts.
+            await assertTenantWritable(scopedDb, tenantId);
+            return projectLaunchUser(scopedDb, options, claims, 'provision');
+          })
         );
       } catch (error) {
         // Projection rules refuse with NotAuthenticated; anything else is the database.

@@ -4056,7 +4056,14 @@ export class GatewayService {
     const local = await this.usersRepo.findByEmailForAlignment(email);
     if (local) return { status: 'matched', user: local };
     const lookup = this.memberLookup;
-    if (!lookup || !opts.allowLookup) return { status: 'unmatched', issuerRefused: false };
+    // Only the persisted channel config enables the issuer; an event's alignment bit alone stays local-only.
+    const persistedAlignment =
+      (channel.config as Record<string, unknown> | null)?.[
+        GATEWAY_USER_ALIGNMENT_CONFIG_KEYS[channelType]
+      ] === true;
+    if (!lookup || !opts.allowLookup || !persistedAlignment) {
+      return { status: 'unmatched', issuerRefused: false };
+    }
 
     // The workspace asked about is only ever the trusted current tenant; the channel row is a cross-check.
     const tenantId = getCurrentTenantId();
@@ -6417,6 +6424,8 @@ export class GatewayService {
     if (alignSlackUsers) {
       if (data.metadata?.slack_user_email && typeof data.metadata.slack_user_email === 'string') {
         const email = data.metadata.slack_user_email.toLowerCase().trim();
+        // The refusal names the email as Slack reported it; matching and the issuer use the normalized one.
+        const reportedEmail = data.metadata.slack_user_email.trim();
         // Reactions stay silent and never ask the issuer.
         const match = await this.matchAlignedEmail(channel, email, 'slack', {
           allowLookup: !isSlackReaction,
@@ -6439,7 +6448,7 @@ export class GatewayService {
               match.status === 'unavailable'
                 ? "Agor couldn't check your team membership just now, so your message wasn't processed. Send it again in a minute."
                 : match.issuerRefused
-                  ? `Agor couldn't match ${email} to an active member of this workspace's team. Ask a team admin to check your invitation and that this email is verified, then send your message again.`
+                  ? `Agor couldn't match ${reportedEmail} to an active member of this workspace's team. Ask a team admin to check your invitation and that this email is verified, then send your message again.`
                   : `User ${email} doesn't have an Agor account. Ask an admin to create an account with this email, or disable user alignment.`
             );
           }
