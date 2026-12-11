@@ -1,0 +1,159 @@
+// @vitest-environment jsdom
+import { act, cleanup, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AgorEvent } from '../lib/events';
+
+const FORM_ID = '00000000-1111-2222-3333-444444444444';
+
+const baseEvent: AgorEvent = {
+  slug: 'agor-office-hours-test',
+  title: 'Agor Office Hours',
+  shortDescription: 'Short.',
+  longDescription: 'Long.',
+  startsAt: '2027-01-15T13:00:00-08:00',
+  durationMinutes: 30,
+  location: 'Zoom (online)',
+};
+const withWebinar: AgorEvent = { ...baseEvent, zoomWebinarId: '12345678901' };
+
+/** EventRegistration reads AGOR_EVENTS_FORM_ID at import, so load it per test. */
+async function loadEventRegistration(formId: string) {
+  vi.resetModules();
+  vi.doMock('../lib/events', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('../lib/events')>()),
+    AGOR_EVENTS_FORM_ID: formId,
+  }));
+  return (await import('./EventRegistration')).EventRegistration;
+}
+
+type CreateOptions = {
+  region: string;
+  portalId: string;
+  formId: string;
+  target: string;
+  onFormReady: (form: unknown) => void;
+  onFormSubmitted: (form: unknown) => void;
+};
+
+/** Stands in for HubSpot's embed/v2.js finishing its load. */
+async function loadHubSpot() {
+  const create = vi.fn<(options: CreateOptions) => void>();
+  // The component always passes both callbacks; the cast lets tests call them directly.
+  window.hbspt = { forms: { create: (options) => create(options as CreateOptions) } };
+  const script = document.getElementById('hs-forms-embed');
+  await act(async () => {
+    script?.dispatchEvent(new Event('load'));
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+  });
+  return create;
+}
+
+function hiddenForm(fields: string[]) {
+  const form = document.createElement('form');
+  for (const name of fields) {
+    const input = document.createElement('input');
+    input.type = 'hidden';
+    input.name = name;
+    form.appendChild(input);
+  }
+  return form;
+}
+
+beforeEach(() => {
+  window.dataLayer = [];
+  delete window.hbspt;
+  document.getElementById('hs-forms-embed')?.remove();
+});
+
+afterEach(() => {
+  cleanup();
+  vi.doUnmock('../lib/events');
+});
+
+describe('EventRegistration', () => {
+  it('shows "Registration opens soon" while the shared form is not set up', async () => {
+    const EventRegistration = await loadEventRegistration('');
+    render(<EventRegistration event={withWebinar} />);
+    expect(screen.getByText('Registration opens soon')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'get in touch' }).getAttribute('href')).toBe(
+      '/contact'
+    );
+    expect(document.getElementById('hs-forms-embed')).toBeNull();
+  });
+
+  it('shows "Registration opens soon" while the event has no webinar', async () => {
+    const EventRegistration = await loadEventRegistration(FORM_ID);
+    render(<EventRegistration event={baseEvent} />);
+    expect(screen.getByText('Registration opens soon')).toBeTruthy();
+    expect(document.getElementById('hs-forms-embed')).toBeNull();
+  });
+
+  it('embeds the shared form and fills the hidden fields', async () => {
+    const EventRegistration = await loadEventRegistration(FORM_ID);
+    render(<EventRegistration event={withWebinar} />);
+
+    const script = document.getElementById('hs-forms-embed') as HTMLScriptElement;
+    expect(script.src).toBe('https://js-na2.hsforms.net/forms/embed/v2.js');
+    expect(screen.getByRole('status', { name: 'Loading registration form' })).toBeTruthy();
+
+    const create = await loadHubSpot();
+    expect(create).toHaveBeenCalledTimes(1);
+    const options = create.mock.calls[0][0];
+    expect(options).toMatchObject({
+      region: 'na2',
+      portalId: '246818610',
+      formId: FORM_ID,
+      target: '#event-registration-agor-office-hours-test',
+    });
+    expect(document.querySelector(options.target)).not.toBeNull();
+
+    const form = hiddenForm(['zoom_webinar_id', 'event_slug']);
+    act(() => options.onFormReady(form));
+    expect((form.elements.namedItem('zoom_webinar_id') as HTMLInputElement).value).toBe(
+      '12345678901'
+    );
+    expect((form.elements.namedItem('event_slug') as HTMLInputElement).value).toBe(
+      'agor-office-hours-test'
+    );
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('accepts a jQuery-wrapped form and tolerates missing hidden fields', async () => {
+    const EventRegistration = await loadEventRegistration(FORM_ID);
+    render(<EventRegistration event={withWebinar} />);
+    const options = (await loadHubSpot()).mock.calls[0][0];
+
+    const form = hiddenForm(['event_slug']);
+    expect(() => act(() => options.onFormReady({ 0: form, length: 1 }))).not.toThrow();
+    expect((form.elements.namedItem('event_slug') as HTMLInputElement).value).toBe(
+      'agor-office-hours-test'
+    );
+    expect(() => act(() => options.onFormReady(null))).not.toThrow();
+  });
+
+  it('reports a submission without anything the visitor typed', async () => {
+    const EventRegistration = await loadEventRegistration(FORM_ID);
+    render(<EventRegistration event={withWebinar} />);
+    const options = (await loadHubSpot()).mock.calls[0][0];
+
+    options.onFormSubmitted(hiddenForm([]));
+    expect(window.dataLayer).toEqual([
+      {
+        event: 'event_registration',
+        form_name: 'agor_event_registration',
+        event_slug: 'agor-office-hours-test',
+      },
+    ]);
+  });
+
+  it('falls back to a contact link if the HubSpot script fails', async () => {
+    const EventRegistration = await loadEventRegistration(FORM_ID);
+    render(<EventRegistration event={withWebinar} />);
+    await act(async () => {
+      document.getElementById('hs-forms-embed')?.dispatchEvent(new Event('error'));
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+    });
+    expect(screen.getByRole('alert').textContent).toContain("didn't load");
+    expect(screen.getByRole('link', { name: 'contact us' }).getAttribute('href')).toBe('/contact');
+  });
+});

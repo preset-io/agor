@@ -56,6 +56,17 @@ export default {
       layout: 'full',
     },
   },
+  // Live events (registry in lib/events.ts). /events is this page; each event
+  // is app/(docs)/events/[slug]/page.tsx. Hidden from the sidebar and rendered
+  // full-bleed like the contact page.
+  events: {
+    title: 'Events',
+    type: 'page',
+    display: 'hidden',
+    theme: {
+      layout: 'full',
+    },
+  },
   multiplayer: landingPageMeta,
   board: landingPageMeta,
   teammates: landingPageMeta,

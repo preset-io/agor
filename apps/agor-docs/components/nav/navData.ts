@@ -2,6 +2,7 @@ import {
   BookOpen,
   Bot,
   Braces,
+  CalendarDays,
   Cloud,
   Command,
   HelpCircle,
@@ -133,6 +134,12 @@ export const NAV_MENUS: NavMenu[] = [
             desc: 'Product news and engineering notes.',
             href: '/blog',
             icon: Newspaper,
+          },
+          {
+            label: 'Events',
+            desc: 'Live demos and Q&A with the team.',
+            href: '/events',
+            icon: CalendarDays,
           },
           {
             label: 'Talk to us',
