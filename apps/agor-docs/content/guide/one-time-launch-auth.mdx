@@ -409,10 +409,11 @@ tools.
 
 ## Gateway member lookup
 
-When `member_lookup_url` is set (and `enabled: true`), a message on a Slack
-channel with user alignment on, from a sender whose email matches no account in
-the workspace, makes the daemon ask the issuer whether that email belongs to a
-member. `AGOR_EXTERNAL_LAUNCH_MEMBER_LOOKUP_URL` overrides the file value. Unset,
+When `member_lookup_url` is set (and `enabled: true`), a message on a Slack,
+Microsoft Teams, GitHub or Shortcut channel with user alignment on, from a sender
+whose email matches no account in the workspace, makes the daemon ask the issuer
+whether that email belongs to a member. Each platform's messages are in
+[Message Gateway troubleshooting](/guide/message-gateway#unknown-senders-on-a-hosted-workspace). `AGOR_EXTERNAL_LAUNCH_MEMBER_LOOKUP_URL` overrides the file value. Unset,
 unknown senders are rejected as before and no request is made. The URL must be
 `http://` or `https://` without embedded credentials, or the daemon refuses to start:
 
@@ -447,7 +448,7 @@ configured.
   reject this purpose, and this path rejects theirs, so the three kinds can't be
   swapped.
 - A `403` with `{ "error": "member_not_found" }` is a refusal. The sender is told
-  that Agor couldn't match their email to an active member of the workspace's team.
+  that Agor couldn't match them to an active member of the workspace's team.
 - Anything else (a timeout, network error, redirect, any other status or error
   code, an unreadable body, an assertion that does not verify) means membership
   could not be checked. The sender is told to send the message again in a minute,

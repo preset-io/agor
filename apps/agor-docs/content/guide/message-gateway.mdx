@@ -20,7 +20,7 @@ A Message Gateway channel opens an external pathway (Slack DM, GitHub `@mention`
 
 Things working in your favor:
 
-- **Email-based user matching.** Inbound Slack messages are aligned to Agor users via the `users:read.email` scope; GitHub and Shortcut mentions are aligned via an explicit `user_map` or the sender's platform email. When a match exists, the spawned session is attributed to that real Agor user, so prompts run under their identity and audit trail, not as a generic bot. Unmatched senders are rejected (or surfaced to admins). A matched user also needs Collaborator access on the channel's target branch, plus file access under the filesystem sandbox or delegated execution. New boards, including teammate boards, give other members no branch access until the owner grants it in **Branch defaults**.
+- **Email-based user matching.** Inbound Slack messages are aligned to Agor users via the `users:read.email` scope; GitHub and Shortcut mentions are aligned via an explicit `user_map` or the sender's platform email. Teams messages are aligned the same way, by the sender's work email or a `user_map` entry. When a match exists, the spawned session is attributed to that real Agor user, so prompts run under their identity and audit trail, not as a generic bot. Unmatched senders are rejected (or surfaced to admins). When the daemon has a [member lookup](./one-time-launch-auth#gateway-member-lookup) configured, as hosted Workspaces do, a sender whose email has no account yet is checked against the team's members and, if they are an active member, gets an account and is handled as themselves. A matched user also needs Collaborator access on the channel's target branch, plus file access under the filesystem sandbox or delegated execution. New boards, including teammate boards, give other members no branch access until the owner grants it in **Branch defaults**.
 - **Encrypted credentials at rest.** Bot tokens, app tokens, and private keys are stored encrypted in the daemon database.
 - **Outbound-only transport.** Slack uses Socket Mode; Discord uses its Gateway connection; GitHub and Shortcut use API polling. None of these connectors require a public webhook URL.
 - **Per-channel agent config.** Permission modes, model, and MCP server attachments are scoped to the channel, not global.
@@ -1019,6 +1019,38 @@ authoritative mutation transaction.
   conversation addresses belong to the previous app registration, so answers to
   earlier messages are not delivered. Message the bot again in that chat or
   thread.
+
+### Unknown senders on a hosted Workspace
+
+When the daemon has a [member lookup](./one-time-launch-auth#gateway-member-lookup)
+configured, a Slack, Teams, GitHub or Shortcut sender whose email matches no
+account is checked against the team's members before being rejected. An active
+member with a verified email gets an account and their message is handled as
+them, with nothing extra posted. A `user_map` entry is only ever matched against
+existing accounts, reactions never trigger a check, and Discord, which has no
+email, uses `user_map` only. A new account still needs Collaborator access on the
+channel's target branch.
+
+When the check rejects the sender or can't be made, the message goes where that
+platform's "not linked" rejection goes: in the thread on Slack and Teams, as an
+edit of the bot's processing comment on GitHub (nothing is posted without one),
+and as an edit of the processing comment or a new comment on Shortcut.
+
+- **"Agor couldn't match … to an active member of this workspace's team."** The
+  team has no single active member with that verified email. Invite the email the
+  platform reports (the GitHub profile email, the Shortcut email, the Teams work
+  email), make sure the invitation is accepted and the email verified, or add a
+  `user_map` entry pointing at an existing account. The sender can then message
+  again; a refusal is remembered for up to a minute.
+- **"Agor couldn't check your team membership just now…"** The daemon could not get
+  a usable answer from the issuer, or the workspace reached its limit of 30 checks
+  a minute. Nothing was created. Look for the
+  `[gateway.member_lookup] outcome=unavailable` line in the daemon log: its
+  `reason` says what failed (see
+  [Gateway member lookup](./one-time-launch-auth#gateway-member-lookup)).
+- **"… isn't linked to an Agor user." or "doesn't have an Agor account."** No
+  check was made: the member lookup is not configured, the platform gave no email,
+  or only a `user_map` entry was tried. The existing fixes apply.
 
 ### General
 
