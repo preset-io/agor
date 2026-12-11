@@ -6408,9 +6408,9 @@ export class GatewayService {
             channel,
             data.thread_id,
             matched.status === 'unavailable'
-              ? "Agor couldn't check your team membership just now, so your message wasn't processed. Send it again in a minute."
+              ? "Couldn't check your team membership just now, so your message wasn't processed. Send it again in a minute."
               : matched.issuerRefused
-                ? "Agor couldn't match your Microsoft Teams account to an active member of this workspace's team. Ask a team admin to check your invitation and that your work email is verified, or to map your Teams account to your Agor user."
+                ? "Couldn't match your Microsoft Teams account to an active member of this workspace's team. Ask a team admin to check your invitation and that your work email is verified, or to map your Teams account to your Agor user."
                 : "Your Microsoft Teams account isn't linked to an Agor user. Ask an Agor admin to create an account with your work email, or to map your Teams account to your Agor user."
           );
         }
@@ -6446,9 +6446,9 @@ export class GatewayService {
               channel,
               data.thread_id,
               match.status === 'unavailable'
-                ? "Agor couldn't check your team membership just now, so your message wasn't processed. Send it again in a minute."
+                ? "Couldn't check your team membership just now, so your message wasn't processed. Send it again in a minute."
                 : match.issuerRefused
-                  ? `Agor couldn't match ${reportedEmail} to an active member of this workspace's team. Ask a team admin to check your invitation and that this email is verified, then send your message again.`
+                  ? `Couldn't match ${reportedEmail} to an active member of this workspace's team. Ask a team admin to check your invitation and that this email is verified, then send your message again.`
                   : `User ${email} doesn't have an Agor account. Ask an admin to create an account with this email, or disable user alignment.`
             );
           }
