@@ -41,6 +41,18 @@ describe('GetStartedLanding', () => {
     for (const a of links) expect(a.getAttribute('href')).toMatch(/^\/agent-roster(#[a-z-]+)?$/);
   });
 
+  it('answers what to have ready for the call, right after who should join', () => {
+    const { container } = render(<GetStartedLanding />);
+    const questions = Array.from(container.querySelectorAll('dt')).map((dt) => dt.textContent);
+    const index = questions.indexOf('What do I need ready for the call?');
+    expect(index).toBeGreaterThan(-1);
+    expect(questions[index - 1]).toBe('Who should join?');
+    const answer = container.querySelectorAll('dd')[index];
+    expect(answer?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+      'Administrative access to any systems involved in the workflow you want to work on, and a paid ChatGPT or Claude subscription.'
+    );
+  });
+
   it('uses no em dashes in its copy', () => {
     const { container } = render(<GetStartedLanding />);
     expect(container.textContent).not.toContain('—');
