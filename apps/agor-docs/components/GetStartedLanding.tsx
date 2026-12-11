@@ -133,8 +133,8 @@ export function GetStartedLanding() {
             <div>
               <dt>What do I need ready for the call?</dt>
               <dd>
-                Administrative systems access for any systems involved in the workflow you want to
-                work with and a paid ChatGPT or Claude subscription.
+                Administrative access to any systems involved in the workflow you want to work on,
+                and a paid ChatGPT or Claude subscription.
               </dd>
             </div>
             <div>

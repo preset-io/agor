@@ -49,7 +49,7 @@ describe('GetStartedLanding', () => {
     expect(questions[index - 1]).toBe('Who should join?');
     const answer = container.querySelectorAll('dd')[index];
     expect(answer?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
-      'Administrative systems access for any systems involved in the workflow you want to work with and a paid ChatGPT or Claude subscription.'
+      'Administrative access to any systems involved in the workflow you want to work on, and a paid ChatGPT or Claude subscription.'
     );
   });
 
