@@ -351,6 +351,47 @@
   line-height: 1.5;
 }
 
+/* Fields HubSpot has flagged invalid. */
+.registrationForm :global(.hs-input.invalid.error:not([type="checkbox"])) {
+  border-color: #ff9b8f;
+}
+
+/* Legal-consent block: HubSpot's rich text, then the checkbox. Spaced out so
+ * the checkbox doesn't sit on the paragraph above or touch its label. */
+.registrationForm :global(.legal-consent-container) {
+  margin: 4px 0 8px;
+}
+
+.registrationForm :global(.legal-consent-container .hs-richtext p) {
+  margin: 0 0 8px;
+}
+
+.registrationForm :global(.legal-consent-container .inputs-list) {
+  margin: 8px 0 14px;
+}
+
+.registrationForm :global(.hs-form-booleancheckbox-display) {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  color: var(--landing-ink);
+  font-size: 0.9rem;
+  line-height: 1.45;
+  cursor: pointer;
+}
+
+.registrationForm :global(.hs-form-booleancheckbox-display input[type="checkbox"]) {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  accent-color: var(--landing-teal);
+}
+
+.registrationForm :global(.hs_submit) {
+  margin-top: 20px;
+}
+
 .registrationForm :global(.hs-button) {
   margin-top: 4px;
   padding: 10px 22px;

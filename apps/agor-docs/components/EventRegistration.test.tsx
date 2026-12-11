@@ -95,6 +95,21 @@ describe('EventRegistration', () => {
     expect(window.hbspt).toBeUndefined();
   });
 
+  it('renders the form container for the real first event, now that both IDs are set', async () => {
+    vi.resetModules();
+    vi.doUnmock('../lib/events');
+    const events = await import('../lib/events');
+    const live = events.getEvent('agor-live-demo-jan-2027');
+    expect(live?.zoomWebinarId).toBe('83143876422');
+    if (!live) return;
+    expect(events.isRegistrationOpen(live, events.AGOR_EVENTS_FORM_ID)).toBe(true);
+    const { EventRegistration } = await import('./EventRegistration');
+    render(<EventRegistration event={live} />);
+    expect(screen.queryByText('Registration opens soon')).toBeNull();
+    expect(document.getElementById('event-registration-agor-live-demo-jan-2027')).not.toBeNull();
+    expect(document.getElementById('hs-forms-embed')).not.toBeNull();
+  });
+
   it('shows "Registration opens soon" while the event has no webinar', async () => {
     const EventRegistration = await loadEventRegistration(FORM_ID);
     render(<EventRegistration event={baseEvent} />);

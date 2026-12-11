@@ -66,7 +66,7 @@ export const AGOR_EVENTS: readonly AgorEvent[] = [
     startsAt: '2027-01-15T12:00:00-08:00',
     durationMinutes: 30,
     location: 'Zoom (online)',
-    // TODO: set the 11-digit Zoom webinar ID once the webinar is created.
+    zoomWebinarId: '83143876422',
   },
 ];
 
