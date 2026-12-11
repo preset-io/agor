@@ -61,6 +61,18 @@ function hiddenForm(fields: string[]) {
   return form;
 }
 
+/** The container HubSpot renders into for baseEvent's slug. */
+function target() {
+  return document.getElementById('event-registration-agor-live-demo-test') as HTMLDivElement;
+}
+
+/** A hidden-field form placed in the target, as HubSpot's embed would leave it. */
+function renderedForm(fields: string[]) {
+  const form = hiddenForm(fields);
+  target().appendChild(form);
+  return form;
+}
+
 beforeEach(() => {
   window.dataLayer = [];
   delete window.hbspt;
@@ -151,19 +163,80 @@ describe('EventRegistration', () => {
       'agor-live-demo-test'
     );
     expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(target().hidden).toBe(false);
   });
 
-  it('accepts a jQuery-wrapped form and tolerates missing hidden fields', async () => {
+  it('accepts a jQuery-wrapped form', async () => {
     const EventRegistration = await loadEventRegistration(FORM_ID);
     render(<EventRegistration event={withWebinar} />);
     const options = (await loadHubSpot()).mock.calls[0][0];
 
-    const form = hiddenForm(['event_slug']);
+    const form = renderedForm(['zoom_webinar_id', 'event_slug', 'source_page']);
     expect(() => act(() => options.onFormReady({ 0: form, length: 1 }))).not.toThrow();
-    expect((form.elements.namedItem('event_slug') as HTMLInputElement).value).toBe(
-      'agor-live-demo-test'
+    expect((form.elements.namedItem('zoom_webinar_id') as HTMLInputElement).value).toBe(
+      '12345678901'
     );
-    expect(() => act(() => options.onFormReady(null))).not.toThrow();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('still shows the form when event_slug or source_page is missing', async () => {
+    const EventRegistration = await loadEventRegistration(FORM_ID);
+    render(<EventRegistration event={withWebinar} />);
+    const options = (await loadHubSpot()).mock.calls[0][0];
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const form = renderedForm(['zoom_webinar_id']);
+      act(() => options.onFormReady(form));
+      expect((form.elements.namedItem('zoom_webinar_id') as HTMLInputElement).value).toBe(
+        '12345678901'
+      );
+      expect(form.isConnected).toBe(true);
+      expect(target().hidden).toBe(false);
+      expect(screen.queryByRole('status')).toBeNull();
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(consoleError).not.toHaveBeenCalled();
+    } finally {
+      consoleError.mockRestore();
+    }
+  });
+
+  it('takes the form down and shows the contact fallback when zoom_webinar_id is missing', async () => {
+    const EventRegistration = await loadEventRegistration(FORM_ID);
+    render(<EventRegistration event={withWebinar} />);
+    const options = (await loadHubSpot()).mock.calls[0][0];
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const form = renderedForm(['event_slug', 'source_page']);
+      act(() => options.onFormReady(form));
+      expect(form.isConnected).toBe(false);
+      expect(target().hidden).toBe(true);
+      expect(target().querySelector('form')).toBeNull();
+      expect(screen.queryByRole('status')).toBeNull();
+      expect(screen.getByRole('alert').textContent).toContain("didn't load");
+      expect(screen.getByRole('link', { name: 'contact us' }).getAttribute('href')).toBe(
+        '/contact'
+      );
+      expect(consoleError).toHaveBeenCalledTimes(1);
+      expect(String(consoleError.mock.calls[0][0])).toContain('zoom_webinar_id');
+      expect(window.dataLayer).toEqual([]);
+    } finally {
+      consoleError.mockRestore();
+    }
+  });
+
+  it('shows the contact fallback when HubSpot hands over no form at all', async () => {
+    const EventRegistration = await loadEventRegistration(FORM_ID);
+    render(<EventRegistration event={withWebinar} />);
+    const options = (await loadHubSpot()).mock.calls[0][0];
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      expect(() => act(() => options.onFormReady(null))).not.toThrow();
+      expect(screen.getByRole('alert')).toBeTruthy();
+      expect(target().hidden).toBe(true);
+    } finally {
+      consoleError.mockRestore();
+    }
   });
 
   it('reports a submission without anything the visitor typed', async () => {

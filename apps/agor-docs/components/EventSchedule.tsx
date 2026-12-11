@@ -123,7 +123,11 @@ export function EventLists({ renderedAt }: { renderedAt: number }) {
   );
 }
 
-/** The registration block on an event page, or a note once the event has started. */
+/**
+ * The registration block on an event page. Once the event starts, registration
+ * closes; the note says so rather than "ended", since the event may still be
+ * running.
+ */
 export function EventSignup({ event, renderedAt }: { event: AgorEvent; renderedAt: number }) {
   const now = useNow(renderedAt);
   const started = Date.parse(event.startsAt) <= now;
@@ -139,7 +143,7 @@ export function EventSignup({ event, renderedAt }: { event: AgorEvent; renderedA
 
   return (
     <div>
-      <h2 className={styles.signupTitle}>This event has ended</h2>
+      <h2 className={styles.signupTitle}>Registration is closed</h2>
       {event.videoUrl ? (
         <p>
           <a href={event.videoUrl} target="_blank" rel="noopener noreferrer">

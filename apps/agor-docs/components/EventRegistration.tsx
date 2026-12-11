@@ -34,6 +34,12 @@ declare global {
 
 const SCRIPT_ID = 'hs-forms-embed';
 
+/**
+ * The one hidden field the form can't work without: the HubSpot workflow reads
+ * it to pick the Zoom webinar. `event_slug` and `source_page` are optional.
+ */
+export const REQUIRED_HIDDEN_FIELD = 'zoom_webinar_id';
+
 /** GA4/GTM event for a completed registration. Never carries what was typed. */
 export const EVENT_REGISTERED_EVENT = 'event_registration';
 
@@ -64,7 +70,8 @@ function formElement(form: unknown): HTMLFormElement | null {
 
 /**
  * Fills a hidden field on the HubSpot form. A field missing from the form
- * (renamed or deleted in HubSpot) is skipped rather than breaking the embed.
+ * (renamed or deleted in HubSpot) is skipped here; onFormReady checks the
+ * required `zoom_webinar_id` separately before calling this.
  */
 function setHiddenField(form: HTMLFormElement, name: string, value: string) {
   const input = form.querySelector<HTMLInputElement>(`input[name="${name}"]`);
@@ -96,6 +103,11 @@ function loadFormsScript(): Promise<void> {
  * lib/events.ts). The form's hidden `zoom_webinar_id` and `event_slug` fields
  * are filled from the event entry, so a HubSpot workflow can register the
  * contact into the right Zoom webinar.
+ *
+ * `zoom_webinar_id` is required: if the rendered form doesn't have it (say it
+ * was renamed in HubSpot), the form is removed and the contact fallback shows
+ * instead, with a console.error naming the field. `event_slug` and
+ * `source_page` are optional and skipped silently when missing.
  *
  * Lessons carried over from preset.io's production HubSpot embed:
  * - One form per mount: the target id is fixed for the component's lifetime
@@ -135,12 +147,24 @@ export function EventRegistration({ event }: { event: AgorEvent }) {
           css: '',
           cssRequired: '',
           onFormReady: (form) => {
-            const element = formElement(form);
-            if (element) {
-              setHiddenField(element, 'zoom_webinar_id', zoomWebinarId ?? '');
-              setHiddenField(element, 'event_slug', slug);
-              setHiddenField(element, 'source_page', window.location.pathname);
+            const target = document.getElementById(targetId);
+            const element = formElement(form) ?? target?.querySelector('form') ?? null;
+            // The HubSpot workflow keys entirely off zoom_webinar_id. Without it
+            // a submission would never reach the webinar, so take the form down
+            // and show the contact fallback instead of a form that goes nowhere.
+            if (!element?.querySelector(`input[name="${REQUIRED_HIDDEN_FIELD}"]`)) {
+              console.error(
+                `Event registration: the HubSpot form has no "${REQUIRED_HIDDEN_FIELD}" field; hiding the form.`
+              );
+              element?.remove();
+              target?.replaceChildren();
+              setStatus('error');
+              return;
             }
+            setHiddenField(element, REQUIRED_HIDDEN_FIELD, zoomWebinarId ?? '');
+            // Optional: skipped silently if renamed or removed in HubSpot.
+            setHiddenField(element, 'event_slug', slug);
+            setHiddenField(element, 'source_page', window.location.pathname);
             setStatus('ready');
           },
           onFormSubmitted: () => {
@@ -191,7 +215,8 @@ export function EventRegistration({ event }: { event: AgorEvent }) {
           <Link href="/contact">contact us</Link> and we'll sign you up.
         </p>
       )}
-      <div id={targetId} />
+      {/* Hidden on error so a late or misconfigured form can't be submitted. */}
+      <div id={targetId} hidden={status === 'error'} />
     </div>
   );
 }
