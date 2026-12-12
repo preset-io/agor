@@ -72,6 +72,7 @@ import {
   UsersRepository,
 } from '@agor/core/db';
 import { BadRequest, Forbidden } from '@agor/core/feathers';
+import { escapePromptProvenanceSentinels } from '@agor/core/templates/prompt-provenance';
 import type {
   AgenticToolName,
   Branch,
@@ -1408,6 +1409,34 @@ export class SchedulerService {
       // Session ID and is safe across every recovering daemon.
       (session.session_id as TaskID);
     const existingInitialTask = existingTasks.find((task) => task.task_id === initialTaskId);
+    const renderedPrompt = stored?.rendered_prompt ?? input.fallbackPrompt;
+    if (
+      input.recovering &&
+      input.creator === undefined &&
+      existingInitialTask &&
+      !isTaskPendingDispatch(existingInitialTask)
+    ) {
+      // The original task already crossed admission. Background recovery has no
+      // prompt caller and only needs to finalize the occurrence.
+      if (
+        existingInitialTask.session_id !== session.session_id ||
+        existingInitialTask.created_by !== session.created_by ||
+        existingInitialTask.full_prompt !== escapePromptProvenanceSentinels(renderedPrompt).text
+      ) {
+        throw new ScheduledInitializationError(
+          'prompt_admission',
+          new Error('Scheduled initial task does not match its session and prompt')
+        );
+      }
+      this.logWorkEvent('info', 'occurrence_recovered', {
+        schedule_id: scheduleId,
+        session_id: session.session_id,
+        task_id: existingInitialTask.task_id,
+        task_status: existingInitialTask.status,
+      });
+      return existingInitialTask;
+    }
+
     let creator = input.creator;
     if (!creator && (!existingInitialTask || isTaskPendingDispatch(existingInitialTask))) {
       const recoveredCreator = await this.atInitializationStage('creator_load', () =>
@@ -1421,7 +1450,6 @@ export class SchedulerService {
       }
       creator = recoveredCreator;
     }
-    const renderedPrompt = stored?.rendered_prompt ?? input.fallbackPrompt;
     const snapshotMcpIds = stored?.schedule_config_snapshot?.mcp_server_ids;
     const effectiveMcpIds = snapshotMcpIds ?? input.fallbackMcpIds;
 
