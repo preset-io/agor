@@ -11,7 +11,13 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import type { MCPOAuthGrantBindingVersion, MCPServerID, UserID } from '@agor/core/types';
+import {
+  isMCPOAuthTokenEndpointAuthMethod,
+  type MCPOAuthGrantBindingVersion,
+  type MCPOAuthTokenEndpointAuthMethod,
+  type MCPServerID,
+  type UserID,
+} from '@agor/core/types';
 import { and, eq, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
 import type { Database } from '../client';
 import {
@@ -45,6 +51,11 @@ export interface UserMCPOAuthToken {
   oauth_refresh_token?: string;
   oauth_client_id?: string;
   oauth_client_secret?: string;
+  /**
+   * How the code exchange presented `oauth_client_secret`; refresh reuses it.
+   * Absent means HTTP Basic, including every grant stored before it was recorded.
+   */
+  oauth_token_endpoint_auth_method?: MCPOAuthTokenEndpointAuthMethod;
   grant_generation: number;
   grant_binding_version?: number;
   grant_binding_fingerprint?: string;
@@ -135,6 +146,12 @@ export interface SaveTokenInput {
   clientId?: string;
   /** If absent on update, the existing client_secret is kept. */
   clientSecret?: string;
+  /**
+   * How the code exchange presented `clientSecret` (the method name only).
+   * Written whenever client credentials are, so an absent value records HTTP
+   * Basic rather than keeping a method that belonged to the old credentials.
+   */
+  tokenEndpointAuthMethod?: MCPOAuthTokenEndpointAuthMethod;
   /**
    * Discovered endpoint retained for standalone/SQLite refresh. PostgreSQL
    * grants take this value only from the authoritative grant binding below.
@@ -232,6 +249,11 @@ async function rowToToken(
     oauth_refresh_token: await open(row.oauth_refresh_token, 'refresh-token', 'refresh'),
     oauth_client_id: await open(row.oauth_client_id, 'client-id', 'client-id'),
     oauth_client_secret: await open(row.oauth_client_secret, 'client-secret', 'client-secret'),
+    oauth_token_endpoint_auth_method: isMCPOAuthTokenEndpointAuthMethod(
+      raw.oauth_token_endpoint_auth_method
+    )
+      ? raw.oauth_token_endpoint_auth_method
+      : undefined,
     grant_generation: generation,
     grant_binding_version:
       raw.grant_binding_version == null ? undefined : Number(raw.grant_binding_version),
@@ -642,6 +664,7 @@ export class UserMCPOAuthTokenRepository {
             oauth_refresh_token: seal(input.refreshToken, 'refresh-token', 'refresh') ?? null,
             oauth_client_id: seal(input.clientId, 'client-id', 'client-id') ?? null,
             oauth_client_secret: seal(input.clientSecret, 'client-secret', 'client-secret') ?? null,
+            oauth_token_endpoint_auth_method: input.tokenEndpointAuthMethod ?? null,
             grant_generation: binding.generation,
             grant_binding_version: binding.version,
             grant_binding_fingerprint: binding.fingerprint,
@@ -676,6 +699,7 @@ export class UserMCPOAuthTokenRepository {
         oauth_client_secret:
           boundReplacement?.oauth_client_secret ??
           seal(input.clientSecret, 'client-secret', 'client-secret'),
+        oauth_token_endpoint_auth_method: input.tokenEndpointAuthMethod,
         grant_generation: generation,
         grant_binding_version: binding?.version,
         grant_binding_fingerprint: binding?.fingerprint,
@@ -751,6 +775,9 @@ export class UserMCPOAuthTokenRepository {
                           'client-secret'
                         ),
                       }
+                    : {}),
+                  ...(input.clientId != null || input.clientSecret != null
+                    ? { oauth_token_endpoint_auth_method: input.tokenEndpointAuthMethod ?? null }
                     : {}),
                   ...(input.tokenEndpoint != null
                     ? { oauth_token_endpoint: input.tokenEndpoint }

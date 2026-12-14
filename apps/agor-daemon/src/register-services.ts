@@ -308,10 +308,10 @@ import { MCPOAuthClientRegistrationAuthority } from './services/mcp-oauth-client
 import {
   catalogInstallDeclaresOAuth,
   catalogInstallRelayIssuer,
-  catalogTokenEndpointAuthMethod,
   logMCPOAuthCompatibilityPolicy,
   presentMCPOAuthEffectivePolicy,
   resolveMCPOAuthCompatibilityPolicy,
+  tokenEndpointAuthMethodForServer,
 } from './services/mcp-oauth-compatibility.js';
 import {
   gatewaySourceMatchesConnectClaims,
@@ -3719,10 +3719,13 @@ export async function registerMCPServices(
 
   /**
    * The flow context for the code exchange, with the token endpoint client
-   * authentication the saved server's catalog recipe declares. Never stored in
-   * the pending flow: refresh resolves the same value the same way.
+   * authentication {@link tokenEndpointAuthMethodForServer} resolves: a catalog
+   * install's recipe, otherwise the method oauth-start picked from the
+   * authorization server's metadata. The grant records the result for refresh.
    */
-  const pendingFlowExchangeContext = async (pendingFlow: PendingOAuthFlow) => {
+  const pendingFlowExchangeContext = async (
+    pendingFlow: PendingOAuthFlow
+  ): Promise<OAuthFlowContext> => {
     const serverId = pendingFlow.mcpServerId;
     if (!serverId) return pendingFlow.context;
     // A local flow carries the saved row it was started from, which
@@ -3734,10 +3737,9 @@ export async function registerMCPServices(
       (await runInOAuthTenantScope(db, tenantId, () =>
         new MCPServerRepository(db).findById(serverId as MCPServerID)
       ));
-    const method = await catalogTokenEndpointAuthMethod(server);
-    return method
-      ? { ...pendingFlow.context, tokenEndpointAuthMethod: method }
-      : pendingFlow.context;
+    const { tokenEndpointAuthMethod: selected, ...context } = pendingFlow.context;
+    const method = await tokenEndpointAuthMethodForServer(server, selected);
+    return method ? { ...context, tokenEndpointAuthMethod: method } : context;
   };
 
   const assertPendingFlowStillAuthorized = async (
@@ -3845,7 +3847,8 @@ export async function registerMCPServices(
   const persistOAuthTokenForPendingFlow = async (
     tokenResponse: OAuthTokenResponse,
     pendingFlow: PendingOAuthFlow,
-    logPrefix: string
+    logPrefix: string,
+    exchangeContext: Pick<OAuthFlowContext, 'tokenEndpointAuthMethod'>
   ): Promise<void> => {
     const durableRecord = pendingFlow.durableRecord;
     const durableGrantBindingVersion = durableRecord
@@ -3878,6 +3881,7 @@ export async function registerMCPServices(
           ...pendingFlow,
           clientId: pendingFlow.context.clientId,
           clientSecret: pendingFlow.context.clientSecret,
+          tokenEndpointAuthMethod: exchangeContext.tokenEndpointAuthMethod,
           tokenEndpoint: pendingFlow.context.tokenEndpoint,
           resourceUri: pendingFlow.context.resourceUri,
           ...(grantBinding ? { grantBinding } : {}),
@@ -4380,14 +4384,18 @@ export async function registerMCPServices(
       try {
         await assertPendingFlowStillAuthorized(pendingFlow);
         const { completeMCPOAuthFlow } = await import('@agor/core/tools/mcp/oauth-mcp-transport');
-        const tokenResponse = await completeMCPOAuthFlow(
-          await pendingFlowExchangeContext(pendingFlow),
-          code,
-          state,
-          { cacheToken: false, issuer }
-        );
+        const exchangeContext = await pendingFlowExchangeContext(pendingFlow);
+        const tokenResponse = await completeMCPOAuthFlow(exchangeContext, code, state, {
+          cacheToken: false,
+          issuer,
+        });
 
-        await persistOAuthTokenForPendingFlow(tokenResponse, pendingFlow, 'OAuth Callback');
+        await persistOAuthTokenForPendingFlow(
+          tokenResponse,
+          pendingFlow,
+          'OAuth Callback',
+          exchangeContext
+        );
         if (!pendingFlow.durableRecord) markLocalOAuthAttempt(pendingFlow, 'succeeded');
         await preserveCommittedOAuthResult(undefined, [
           {
@@ -6774,13 +6782,17 @@ export async function registerMCPServices(
         }
 
         await assertPendingFlowStillAuthorized(pendingFlow);
-        const tokenResponse = await completeMCPOAuthFlow(
-          await pendingFlowExchangeContext(pendingFlow),
-          code,
-          state,
-          { cacheToken: false, issuer }
+        const exchangeContext = await pendingFlowExchangeContext(pendingFlow);
+        const tokenResponse = await completeMCPOAuthFlow(exchangeContext, code, state, {
+          cacheToken: false,
+          issuer,
+        });
+        await persistOAuthTokenForPendingFlow(
+          tokenResponse,
+          pendingFlow,
+          'OAuth Complete',
+          exchangeContext
         );
-        await persistOAuthTokenForPendingFlow(tokenResponse, pendingFlow, 'OAuth Complete');
         const completedFlow = pendingFlow;
         const completedServerId = completedFlow.mcpServerId;
         const completedTenantId = completedFlow.tenantId ?? tenantIdFromParams(params);
@@ -7276,7 +7288,7 @@ export async function registerMCPServices(
                 userId: tokenUserId,
                 mcpServerId: serverId as MCPServerID,
                 validateGrant: refreshGrantValidator(tenantId, serverId as MCPServerID),
-                resolveTokenEndpointAuthMethod: catalogTokenEndpointAuthMethod,
+                resolveTokenEndpointAuthMethod: tokenEndpointAuthMethodForServer,
                 assertCurrent: mcpEgressAssertCurrent,
                 onInvalidClient: invalidateRegistrationOnInvalidClient(tenantId),
                 forceRefresh,
@@ -7421,7 +7433,7 @@ export async function registerMCPServices(
           mcpServerId: serverId as MCPServerID,
           observedRefreshVersion,
           validateGrant: refreshGrantValidator(tenantId, serverId as MCPServerID),
-          resolveTokenEndpointAuthMethod: catalogTokenEndpointAuthMethod,
+          resolveTokenEndpointAuthMethod: tokenEndpointAuthMethodForServer,
           onInvalidClient: invalidateRegistrationOnInvalidClient(tenantId),
         });
 
@@ -7933,7 +7945,7 @@ export async function registerMCPServices(
                 userId: lookupUserId,
                 mcpServerId: serverId as MCPServerID,
                 validateGrant: refreshGrantValidator(tenantId, serverId as MCPServerID),
-                resolveTokenEndpointAuthMethod: catalogTokenEndpointAuthMethod,
+                resolveTokenEndpointAuthMethod: tokenEndpointAuthMethodForServer,
                 assertCurrent: assertRequestAuthority,
                 onInvalidClient: invalidateRegistrationOnInvalidClient(tenantId),
                 resolveDns: ctx.mcpOutboundDnsLookup,

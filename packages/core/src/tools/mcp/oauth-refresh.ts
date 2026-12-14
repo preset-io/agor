@@ -347,13 +347,27 @@ export interface RefreshAndPersistDeps {
   /** Deterministic DNS seam used by pre-dispatch authority race tests. */
   resolveDns?: OutboundDnsLookup;
   /**
-   * Token endpoint client authentication for this server, read from the
-   * authoritative row. The daemon passes the catalog-recipe resolver it also
-   * uses for the code exchange, so both agree. Omitted means HTTP Basic.
+   * Token endpoint client authentication for this refresh, given the
+   * authoritative server row and the method the grant recorded at its code
+   * exchange. The daemon passes the same resolver it uses for the exchange
+   * (a catalog install's recipe decides; otherwise the recorded method), so
+   * both agree. Omitted, the recorded method is used. `undefined` means Basic.
    */
   resolveTokenEndpointAuthMethod?: (
-    server: MCPServer | null
+    server: MCPServer | null,
+    recorded: MCPOAuthTokenEndpointAuthMethod | undefined
   ) => Promise<MCPOAuthTokenEndpointAuthMethod | undefined>;
+}
+
+function resolveRefreshTokenEndpointAuthMethod(
+  deps: Pick<RefreshAndPersistDeps, 'resolveTokenEndpointAuthMethod'>,
+  server: MCPServer | null,
+  row: Pick<UserMCPOAuthToken, 'oauth_token_endpoint_auth_method'>
+): Promise<MCPOAuthTokenEndpointAuthMethod | undefined> {
+  const recorded = row.oauth_token_endpoint_auth_method;
+  return deps.resolveTokenEndpointAuthMethod
+    ? deps.resolveTokenEndpointAuthMethod(server, recorded)
+    : Promise.resolve(recorded);
 }
 
 function exactGrantMatches(
@@ -549,8 +563,10 @@ async function refreshPostgres(deps: RefreshAndPersistDeps): Promise<string> {
       if (!row.oauth_token_endpoint) throw new MissingTokenEndpointError();
       await tenantWork(deps, async (db) => {
         await assertGrantStillAuthorized(deps, row, db);
-        tokenEndpointAuthMethod = await deps.resolveTokenEndpointAuthMethod?.(
-          await new MCPServerRepository(db).findById(deps.mcpServerId)
+        tokenEndpointAuthMethod = await resolveRefreshTokenEndpointAuthMethod(
+          deps,
+          await new MCPServerRepository(db).findById(deps.mcpServerId),
+          row
         );
       });
     },
@@ -723,7 +739,11 @@ async function refreshStandalone(
       refreshToken: row.oauth_refresh_token,
       clientId,
       clientSecret: row.oauth_client_secret ?? server?.auth?.oauth_client_secret,
-      tokenEndpointAuthMethod: await deps.resolveTokenEndpointAuthMethod?.(server ?? null),
+      tokenEndpointAuthMethod: await resolveRefreshTokenEndpointAuthMethod(
+        deps,
+        server ?? null,
+        row
+      ),
       resourceUri: row.oauth_resource_uri,
       redirectUri: row.oauth_redirect_uri,
       allowLocalhostHttp: true,

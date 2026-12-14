@@ -399,6 +399,25 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)(
       expect(authorityB.openClaim(claimed.flow, context.state).context.relay).toBeUndefined();
     });
 
+    it('carries the discovered client auth method across daemons without a version bump', async () => {
+      const bound = await seed('client-auth');
+      const context = {
+        ...flowContext(crypto.randomUUID()),
+        tokenEndpointAuthMethod: 'client_secret_post' as const,
+      };
+      const attemptId = await startFlow(bound, context);
+      await resealMaterial(bound, attemptId, (material) => {
+        expect(material.version).toBe(3);
+        expect(material.tokenEndpointAuthMethod).toBe('client_secret_post');
+        return { ...material };
+      });
+      const claimed = await authorityB.claimForUser(bound.tenantId, bound.userId, context.state);
+      if (claimed.outcome !== 'claimed') throw new Error('Expected a callback claim');
+      expect(
+        authorityB.openClaim(claimed.flow, context.state).context.tokenEndpointAuthMethod
+      ).toBe('client_secret_post');
+    });
+
     it('still opens an in-flight version 2 envelope written by an older daemon', async () => {
       const bound = await seed('v2-inflight');
       const context = flowContext(crypto.randomUUID());
