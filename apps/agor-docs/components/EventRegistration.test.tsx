@@ -76,6 +76,7 @@ function renderedForm(fields: string[]) {
 beforeEach(() => {
   window.dataLayer = [];
   delete window.hbspt;
+  delete window.lintrk;
   document.getElementById('hs-forms-embed')?.remove();
 });
 
@@ -252,6 +253,18 @@ describe('EventRegistration', () => {
         event_slug: 'agor-live-demo-test',
       },
     ]);
+  });
+
+  it('reports a submission to LinkedIn when the Insight Tag is on the page', async () => {
+    const lintrk = vi.fn();
+    window.lintrk = lintrk;
+    const EventRegistration = await loadEventRegistration(FORM_ID);
+    render(<EventRegistration event={withWebinar} />);
+    const options = (await loadHubSpot()).mock.calls[0][0];
+
+    options.onFormSubmitted(hiddenForm([]));
+    expect(lintrk).toHaveBeenCalledTimes(1);
+    expect(lintrk).toHaveBeenCalledWith('track', { conversion_id: 33043722 });
   });
 
   it('creates the form once, however often it re-renders', async () => {

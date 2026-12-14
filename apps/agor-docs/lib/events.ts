@@ -24,6 +24,14 @@ export const HUBSPOT_FORMS_EMBED_SRC = 'https://js-na2.hsforms.net/forms/embed/v
  */
 export const AGOR_EVENTS_FORM_ID = '3bf20c00-283a-4e09-b4e2-6a2ed3ebd1a8';
 
+/**
+ * LinkedIn conversion "Agor Live Demo registration" (event-specific, category
+ * Register event) in Agor's LinkedIn ad account 557691219. Fired once per
+ * successful registration so LinkedIn ads can count registrants. Shared by all
+ * events, like the form above.
+ */
+export const LINKEDIN_EVENT_REGISTRATION_CONVERSION_ID = 33043722;
+
 /** Event times are shown in Pacific time, labelled "PT". */
 export const EVENT_TIME_ZONE = 'America/Los_Angeles';
 

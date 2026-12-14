@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
-import { trackEvent } from '../lib/analytics';
+import { trackEvent, trackLinkedInConversion } from '../lib/analytics';
 import {
   AGOR_EVENTS_FORM_ID,
   type AgorEvent,
@@ -10,6 +10,7 @@ import {
   HUBSPOT_PORTAL_ID,
   HUBSPOT_REGION,
   isRegistrationOpen,
+  LINKEDIN_EVENT_REGISTRATION_CONVERSION_ID,
 } from '../lib/events';
 import styles from './Events.module.css';
 
@@ -172,6 +173,8 @@ export function EventRegistration({ event }: { event: AgorEvent }) {
               form_name: formName,
               event_slug: slug,
             });
+            // Lets LinkedIn ads count registrants (there is no thank-you page).
+            trackLinkedInConversion(LINKEDIN_EVENT_REGISTRATION_CONVERSION_ID);
           },
         });
       })
