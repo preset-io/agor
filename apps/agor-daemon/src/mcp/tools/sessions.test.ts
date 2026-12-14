@@ -2267,8 +2267,9 @@ describe('agor_models_list', () => {
     expect(parsed.codex.note).toContain('omit modelConfig');
 
     const codexIds = parsed.codex.models.map((m: { id: string }) => m.id);
-    expect(parsed.codex.default).toBe('gpt-6.2-astra');
-    expect(codexIds.slice(0, 8)).toEqual([
+    expect(parsed.codex.default).toBe('gpt-6.3-astra');
+    expect(codexIds.slice(0, 9)).toEqual([
+      'gpt-6.3-astra',
       'gpt-6.2-astra',
       'gpt-6.2-sol',
       'gpt-6-astra',

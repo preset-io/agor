@@ -1,6 +1,6 @@
 {
   "name": "@agor-live/codex",
-  "version": "0.29.0",
+  "version": "0.29.1",
   "description": "Version-aligned codex agentic tool integration for Agor",
   "type": "module",
   "main": "./dist/index.js",
@@ -22,7 +22,7 @@
     "check:pack": "npm pack --dry-run"
   },
   "dependencies": {
-    "@openai/codex-sdk": "0.169.0"
+    "@openai/codex-sdk": "0.177.4"
   },
   "devDependencies": {
     "@types/node": "^24.6.0",
