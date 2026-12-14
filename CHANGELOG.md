@@ -39,7 +39,7 @@ Release preparation covers merged changes from `v0.29.0` (`4b8ded88`) through `2
 
 ### Features
 
-- **GPT-6.3 Astra is the new Codex default** — adds `gpt-6.3-astra` with its pricing and 1.05M API context limit, and uses it for new Codex sessions with no configured model. GPT-6.2 Astra and the older models stay selectable. The pinned Codex SDK and bundled CLI move to 0.177.4, because 0.169.0 rejects GPT-6.3 Astra under ChatGPT sign-in. Under ChatGPT sign-in, Codex uses a 272k default context window for it.
+- **GPT-6.3 Astra is the new Codex default** — adds `gpt-6.3-astra` with its pricing and 1.05M API context limit, and uses it for new Codex sessions with no configured model. GPT-6.2 Astra and the older models stay selectable. The pinned Codex SDK and bundled CLI move to 0.177.4, because 0.169.0 rejects GPT-6.3 Astra under ChatGPT sign-in. Under ChatGPT sign-in, Codex uses a 272k default context window for it. ([#3334](https://github.com/preset-io/agor/pull/3334))
 - **Prompt provenance shows as a compact line** — a prompt sent by another session or agent shows who sent it as a muted line above the message instead of the raw provenance block, which stays available in a collapsed section. ([#3152](https://github.com/preset-io/agor/pull/3152))
 
 ### Security
