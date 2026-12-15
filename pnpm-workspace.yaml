@@ -37,7 +37,7 @@ overrides:
   fast-uri: '>=3.1.4 <4'
   follow-redirects: '>=1.16.2 <2'
   handlebars: '>=4.7.10 <5'
-  hono: '>=4.12.34 <5'
+  hono: '>=4.13.23 <5'
   jws: '>=4.0.1 <5'
   # Keep the v4 schema/options used by config and browser consumers; v5 changes
   # empty-input and merge-key behavior. Include transitive YAML parsers in the fix.
