@@ -200,7 +200,7 @@ const LEGACY_TAB_ALIASES: Record<string, string> = {
 const normalizeInitialKey = (tab?: string): string => {
   if (!tab) return 'profile';
   if (isAgenticToolTab(tab)) return providerKeyFor(tab);
-  const key = LEGACY_TAB_ALIASES[tab] ?? tab;
+  const key = Object.hasOwn(LEGACY_TAB_ALIASES, tab) ? LEGACY_TAB_ALIASES[tab] : tab;
   if (key.startsWith(PROVIDER_KEY_PREFIX)) {
     return isAgenticToolTab(key.slice(PROVIDER_KEY_PREFIX.length)) ? key : 'profile';
   }

@@ -49,6 +49,7 @@ import {
   TaskRepository,
   TeamsConversationAddressRepository,
   TeamsMessageDeliveryRepository,
+  TenantAgenticToolSettingsRepository,
   type TenantScopeAwareDatabase,
   type TenantScopedDatabase,
   ThreadSessionMapRepository,
@@ -153,14 +154,17 @@ import type {
   UserID,
 } from '@agor/core/types';
 import {
+  canonicalTenantAgenticTool,
   compareDiscordSnowflakes,
   DEFAULT_DISCORD_CATCH_UP,
+  DEFAULT_PROVIDER_RESOLUTION_POLICY,
   DISCORD_NO_REPLY_SENTINEL,
   discordChannelInScope,
   discordResponseModeAdmits,
   discordSnowflakeTimestampMs,
   GATEWAY_USER_ALIGNMENT_CONFIG_KEYS,
   hasMinimumRole,
+  isAgenticToolName,
   isCanonicalUuidV7,
   isDiscordDirectMessagesEnabled,
   isDiscordNoReply,
@@ -178,7 +182,7 @@ import {
   withTeamsConfigDefaults,
 } from '@agor/core/types';
 import { assertExecutionHomeKeySatisfiesMode } from '@agor/core/unix';
-import { getMcpSlackRecoveryUrl, getSessionUrl } from '@agor/core/utils/url';
+import { getMcpSlackRecoveryUrl, getSessionUrl, getUserSettingsUrl } from '@agor/core/utils/url';
 import { gatewayAgenticConfigToInlineConfiguration } from '../utils/agentic-configuration-sources.js';
 import { requireActiveAgenticTool } from '../utils/agentic-tool-runtime.js';
 import { hasBranchPermission, sessionPromptDeniedMessage } from '../utils/branch-authorization.js';
@@ -222,6 +226,7 @@ import {
   teamsInboundAdmissionFence,
   verifiedHttpGatewayAuthority,
 } from './gateway-authority.js';
+import { missingAiAccessReply, noAccountSetupReply } from './gateway-setup-messages.js';
 import {
   issueMCPOAuthConnectLink,
   type MCPOAuthConnectLinkDeps,
@@ -1540,6 +1545,7 @@ export class GatewayService {
    */
   private db: TenantScopeAwareDatabase;
   private app: Application;
+  private toolSettingsRepo: TenantAgenticToolSettingsRepository;
 
   /** Active listeners keyed by immutable tenant + channel identity. */
   private activeListeners = new Map<string, GatewayConnector>();
@@ -1619,7 +1625,12 @@ export class GatewayService {
   private static GATEWAY_TASK_SOURCE_CACHE_MAX = 512;
   private static SLACK_STREAMED_MESSAGE_CACHE_MAX = 500;
 
-  constructor(db: TenantScopeAwareDatabase, app: Application) {
+  constructor(
+    db: TenantScopeAwareDatabase,
+    app: Application,
+    /** Opening the workspace creates the account (external launch), so an admin never does. */
+    private readonly accountsCreatedOnOpen = false
+  ) {
     // Long-lived listener orchestration carries tenant identity without
     // holding a transaction. Every repository field is therefore bound to a
     // short per-method tenant unit of work here; provider/process/network work
@@ -1641,6 +1652,7 @@ export class GatewayService {
     this.mcpServerRepo = this.data.repository(new MCPServerRepository(db));
     this.userTokenRepo = this.data.repository(new UserMCPOAuthTokenRepository(db));
     this.sessionMcpRepo = this.data.repository(new SessionMCPServerRepository(db));
+    this.toolSettingsRepo = this.data.repository(new TenantAgenticToolSettingsRepository(db));
     this.db = db;
     this.app = app;
     this.workIdentity = (
@@ -5728,6 +5740,51 @@ export class GatewayService {
     return `${text}\n\n${sessionReference}`;
   }
 
+  /** Why a turn failed, when the sender or an admin can fix it; otherwise the generic notice. */
+  private async failedTurnReply(channel: GatewayChannel, task: Task): Promise<string> {
+    try {
+      const messages = await this.messagesRepo.findByTaskId(task.task_id);
+      const tool = messages.find((m) => m.metadata?.error_kind === 'missing_credential')?.metadata
+        ?.tool;
+      if (isAgenticToolName(tool)) {
+        const settings = await this.toolSettingsRepo.find(canonicalTenantAgenticTool(tool));
+        const alignmentKey = (
+          GATEWAY_USER_ALIGNMENT_CONFIG_KEYS as Partial<Record<ChannelType, string>>
+        )[channel.channel_type as ChannelType];
+        return missingAiAccessReply({
+          tool,
+          policy: settings.resolution_policy ?? DEFAULT_PROVIDER_RESOLUTION_POLICY,
+          runsAsSender:
+            !!alignmentKey && (channel.config as Record<string, unknown>)[alignmentKey] === true,
+          settingsUrl: await this.userSettingsUrl(tool),
+        });
+      }
+    } catch (error) {
+      console.warn(
+        `[gateway] event=failed_turn_reason_unresolved tenant_id=${
+          getCurrentTenantId() ?? '<unknown>'
+        } task_id=${task.task_id} reason=${classifyGatewayReadFailure(error)}`
+      );
+    }
+    return this.formatTerminalGatewayReply(GATEWAY_FAILED_TURN_REPLY, task.session_id);
+  }
+
+  /** User Settings link for one tool, or null when no browser could open it. */
+  private async userSettingsUrl(tool: AgenticToolName): Promise<string | null> {
+    try {
+      const baseUrl = await getBaseUrl(this.db);
+      const url = baseUrl ? getUserSettingsUrl(tool, baseUrl) : null;
+      return isBrowserReachableUrl(url) ? url : null;
+    } catch (error) {
+      console.warn(
+        `[gateway] event=user_settings_link_unresolved tenant_id=${
+          getCurrentTenantId() ?? '<unknown>'
+        } reason=${classifyGatewayReadFailure(error)}`
+      );
+      return null;
+    }
+  }
+
   /** Commands are gateway control, never a prompt or a queued Task. */
   private async runChatCommand(
     channel: GatewayChannel,
@@ -6335,7 +6392,12 @@ export class GatewayService {
             this.sendSystemMessage(
               channel,
               data.thread_id,
-              `User ${email} doesn't have an Agor account. Ask an admin to create an account with this email, or disable user alignment.`
+              this.accountsCreatedOnOpen
+                ? noAccountSetupReply(
+                    email,
+                    await this.userSettingsUrl(channel.agentic_config?.agent ?? 'claude-code')
+                  )
+                : `User ${email} doesn't have an Agor account. Ask an admin to create an account with this email, or disable user alignment.`
             );
           }
           return {
@@ -8018,7 +8080,7 @@ export class GatewayService {
         await this.sendSystemMessage(
           channel,
           threadId,
-          await this.formatTerminalGatewayReply(GATEWAY_FAILED_TURN_REPLY, sessionId),
+          await this.failedTurnReply(channel, terminalTask),
           { requireAcknowledgement: true }
         );
         return true;
@@ -8062,10 +8124,7 @@ export class GatewayService {
         return false;
       try {
         const connector = getConnector(channel.channel_type as ChannelType, channel.config);
-        const finalMessage = await this.formatTerminalGatewayReply(
-          GATEWAY_FAILED_TURN_REPLY,
-          sessionId
-        );
+        const finalMessage = await this.failedTurnReply(channel, terminalTask);
         const { text, blocks } = normalizeOutbound(
           connector.formatMessage ? connector.formatMessage(finalMessage) : finalMessage
         );
@@ -9141,7 +9200,8 @@ export class GatewayService {
  */
 export function createGatewayService(
   db: TenantScopeAwareDatabase,
-  app: Application
+  app: Application,
+  accountsCreatedOnOpen = false
 ): GatewayService {
-  return new GatewayService(db, app);
+  return new GatewayService(db, app, accountsCreatedOnOpen);
 }

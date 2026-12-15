@@ -33,6 +33,10 @@ Every release-version bump PR must include its finalized changelog section; a ve
 
 ## Unreleased
 
+### Fixes
+
+- **Actionable gateway setup replies** — a Slack sender without an Agor account or a connected AI provider is now told what to do, with a link to the right User Settings page, instead of a dead-end error.
+
 ## 0.29.1 (2026-12-14)
 
 Release preparation covers merged changes from `v0.29.0` (`4b8ded88`) through `2cc339b9`, plus the Codex model and runtime update in this release: [compare merged changes](https://github.com/preset-io/agor/compare/v0.29.0...2cc339b95020f4d7d92e6a7b1fdae8050e9e7f8e). This entry does not imply publication or deployment.

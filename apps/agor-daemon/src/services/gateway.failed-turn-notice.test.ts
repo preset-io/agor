@@ -4,7 +4,7 @@ import { getCurrentTenantId, runWithTenantContext } from '@agor/core/db';
 import { getConnector } from '@agor/core/gateway';
 import type { Message, Task } from '@agor/core/types';
 import { TaskStatus } from '@agor/core/types';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GatewayService } from './gateway.js';
 
 vi.mock('@agor/core/gateway', async (importOriginal) => ({
@@ -295,6 +295,84 @@ describe('gateway failure notice in a Slack thread', () => {
     );
     await flush();
     expect(sendMessage).not.toHaveBeenCalled();
+  });
+});
+
+describe('failed turn without AI access', () => {
+  function missingCredential(
+    channelType: string,
+    config: Record<string, unknown>,
+    find: () => Promise<unknown> = async () => ({})
+  ) {
+    const task = failedTask({});
+    task.metadata!.gateway_task_source!.channel_type = channelType as never;
+    task.metadata!.gateway_reply_metadata = { processing_comment_id: 7 };
+    const harness = flushFor(task, channelType);
+    harness.rows.push({
+      message_id: 'm-2',
+      session_id: sessionId,
+      task_id: task.task_id,
+      role: 'system',
+      metadata: { error_kind: 'missing_credential', tool: 'codex' },
+    } as Message);
+    Object.assign(harness.service as unknown as Record<string, unknown>, {
+      toolSettingsRepo: { find },
+      channelRepo: {
+        findById: async () => ({
+          id: mapping.channel_id,
+          channel_type: channelType,
+          enabled: true,
+          config,
+        }),
+      },
+    });
+    return harness;
+  }
+  const sentText = (sendMessage: ReturnType<typeof vi.fn>) =>
+    (sendMessage.mock.calls[0]![0] as { text: string }).text;
+
+  beforeEach(() => vi.stubEnv('AGOR_BASE_URL', 'https://team.example.com'));
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.each([
+    ['slack', 'align_slack_users'],
+    ['github', 'align_github_users'],
+  ])('links an aligned %s sender to the settings of the tool that ran', async (type, key) => {
+    const { sendMessage, flush } = missingCredential(type, { [key]: true });
+    await flush();
+    expect(sendMessage).toHaveBeenCalledOnce();
+    expect(sentText(sendMessage)).toContain("you haven't connected an account yet");
+    expect(sentText(sendMessage)).toContain('https://team.example.com/ui/?user_settings=codex');
+  });
+
+  it('sends people to an admin when the channel runs as a fixed user', async () => {
+    const { sendMessage, flush } = missingCredential('slack', {});
+    await flush();
+    expect(sentText(sendMessage)).toContain('Ask a workspace admin to connect it');
+    expect(sentText(sendMessage)).not.toContain('user_settings');
+  });
+
+  it('sends people to an admin when only the workspace key is allowed', async () => {
+    const { sendMessage, flush } = missingCredential(
+      'slack',
+      { align_slack_users: true },
+      async () => ({ resolution_policy: 'tenant_required' })
+    );
+    await flush();
+    expect(sentText(sendMessage)).toContain("shared API key hasn't been added yet");
+  });
+
+  it('still delivers the generic notice when the reason cannot be read', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { sendMessage, flush } = missingCredential(
+      'slack',
+      { align_slack_users: true },
+      async () => {
+        throw new Error('database unavailable');
+      }
+    );
+    await flush();
+    expect(sentText(sendMessage)).toContain('the Agor session stopped with an error');
   });
 });
 
