@@ -33,7 +33,7 @@ describe('signed-out MCP OAuth return', () => {
         externalLaunchReturnHostParam="return_host"
       />
     );
-    const href = screen.getByRole('link', { name: 'Return to workspace' }).getAttribute('href')!;
+    const href = screen.getByRole('link', { name: 'Sign in' }).getAttribute('href')!;
     expect(new URL(href).searchParams.get('return_to')).toBe('/ui/connect/mcp/return');
     expect(href).not.toMatch(/state-signed-out|code-signed-out|%23|#/);
     login.unmount();

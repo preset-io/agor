@@ -14,7 +14,7 @@ const reply = (overrides: Partial<Parameters<typeof missingAiAccessReply>[0]> = 
 describe('noAccountSetupReply', () => {
   it('links to setup, or names the workspace when no link is reachable', () => {
     expect(noAccountSetupReply('ada@example.com', settingsUrl)).toBe(
-      `You need to open Agor once as ada@example.com before I can help you here. [Set up Agor](${settingsUrl}), then mention me again. If you can't get in, ask a workspace admin to invite you.`
+      `You need to open Agor once as ada@example.com before I can help you here. [Set up Agor](${settingsUrl}), then mention me again. If you can't get in, accept your invite email first, or ask a workspace admin to invite you.`
     );
     expect(noAccountSetupReply('ada@example.com', null)).toContain(
       'Open this workspace in your browser, then mention me again.'

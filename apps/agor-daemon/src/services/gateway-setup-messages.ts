@@ -4,7 +4,7 @@ import type { AgenticToolName, ProviderResolutionPolicy } from '@agor/core/types
 /** Reply for a sender without an account, where opening the workspace is what creates it. */
 export function noAccountSetupReply(email: string, setupUrl: string | null): string {
   const open = setupUrl ? `[Set up Agor](${setupUrl})` : 'Open this workspace in your browser';
-  return `You need to open Agor once as ${email} before I can help you here. ${open}, then mention me again. If you can't get in, ask a workspace admin to invite you.`;
+  return `You need to open Agor once as ${email} before I can help you here. ${open}, then mention me again. If you can't get in, accept your invite email first, or ask a workspace admin to invite you.`;
 }
 
 /** Reply for a turn that failed because no AI credential was available for the Session's tool. */
