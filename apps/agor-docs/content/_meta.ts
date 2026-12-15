@@ -33,6 +33,18 @@ export default {
       footer: false,
     },
   },
+  // Free setup-call offer (copy and on/off switch in lib/setupOffer.ts): the
+  // hero's "How it works" and the docs callouts link here, with the HubSpot
+  // scheduler inline. Hidden from the sidebar and rendered full-bleed like the
+  // homepage via `theme.layout: 'full'`.
+  'get-started-with-agor': {
+    title: 'Book a setup call',
+    type: 'page',
+    display: 'hidden',
+    theme: {
+      layout: 'full',
+    },
+  },
   // Contact / "Talk to us" landing page. A standalone destination that renders
   // the same HubSpot scheduler as "Book a demo" inline; hidden from the sidebar
   // and rendered full-bleed like the homepage via `theme.layout: 'full'`.

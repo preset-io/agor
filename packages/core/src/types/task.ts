@@ -4,6 +4,7 @@ import type { GatewayInboundEventID } from './gateway';
 import type { BranchID, MessageID, SessionID, TaskID, UserID } from './id';
 import type { PersistedMessageSource } from './message';
 import type { ReportPath, ReportTemplate } from './report';
+import type { PermissionMode } from './session';
 
 export const TaskStatus = {
   QUEUED: 'queued', // Task created but not yet running (waiting for executor to drain queue)
@@ -298,6 +299,27 @@ export interface TaskMetadata {
    */
   initial_message_id?: MessageID;
 
+  /** Set on a re-admission of a prompt whose launch lost its database connection. */
+  startup_retry?: { root_task_id: TaskID; attempt: number; previous_task_id?: TaskID };
+
+  /** Launch-catch verdict, written atomically with FAILED; never inferred from diagnostic text. */
+  startup_recovery?: {
+    status: 'pending' | 'readmitted' | 'abandoned';
+    /** Bounds suppression if this daemon exits during its process-local backoff. */
+    expires_at: string;
+    launch_options: { permissionMode?: PermissionMode; stream: boolean };
+  };
+
+  /** Per-turn options retained across queue draining. Absence means a legacy/default launch. */
+  launch_options?: { permissionMode?: PermissionMode; stream: boolean };
+
+  /** Provider acknowledgement for this failed turn, independent of transcript rows. */
+  gateway_failure_notice?: string;
+  /** Tenant-owned, expiring sender lease shared by all daemon instances. */
+  gateway_failure_notice_claim?: { token: string; expires_at: string };
+  /** Failed sends and interrupted claims are rediscovered by the gateway sweep. */
+  gateway_failure_notice_due_at?: string;
+
   /** Latest secret-free MCP recovery projection. Hints may be missed; this row is authoritative. */
   mcp_recovery?: import('./mcp').MCPRuntimeRecovery;
 
@@ -521,8 +543,9 @@ export interface Task {
    * Structured metadata for the task. Fields here are load-bearing for
    * auth, lineage, and UI styling — see the per-field comments. When a
    * QUEUED task transitions to RUNNING and a user-message row is written,
-   * `is_agor_callback` and `source` are copied onto the new message.metadata
-   * so the UI styling for callbacks survives the queue → run hop.
+   * `is_agor_callback`, `source`, and `prompt_provenance` are copied onto the
+   * new message.metadata so callback styling and prompt origin survive the
+   * queue → run hop.
    */
   metadata?: TaskMetadata;
 
@@ -573,6 +596,8 @@ export interface Task {
   // then projected again by the daemon before persistence/realtime.
   // Stored here so UI doesn't need SDK-specific normalization logic
   // Will be empty for legacy tasks (pre-normalization)
+  // Some tools record session running totals here, not this task's own usage;
+  // aggregate through `taskUsageTable` (`@agor/core/db`), never a plain SUM.
   normalized_sdk_response?: {
     tokenUsage: {
       inputTokens: number;

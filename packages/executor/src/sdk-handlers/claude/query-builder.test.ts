@@ -2,6 +2,7 @@ import type {
   BranchID,
   MCPRuntimeRefreshRequest,
   MCPRuntimeReprojection,
+  Session,
   SessionID,
   TaskID,
 } from '@agor/core/types';
@@ -1703,8 +1704,13 @@ describe('setupQuery - canUseTool registration', () => {
     expect(callArgs.options.permissionMode).toBe('bypassPermissions');
   });
 
-  it('registers canUseTool in default permission mode', async () => {
+  it('preserves explicit default and its permission hook when the Session is broader', async () => {
     const deps = createPermissionDeps();
+    vi.mocked(deps.sessionsRepo.findById).mockResolvedValue({
+      session_id: 'test-session' as SessionID,
+      branch_id: 'test-branch' as BranchID,
+      permission_config: { mode: 'bypassPermissions' },
+    } as Session);
 
     await setupQuery('test-session' as SessionID, 'test prompt', deps, {
       taskId: 'test-task' as TaskID,
@@ -1713,6 +1719,7 @@ describe('setupQuery - canUseTool registration', () => {
 
     const callArgs = claudeQuery.mock.calls[0][0];
     expect(callArgs.options.canUseTool).toBeTypeOf('function');
+    expect(callArgs.options.permissionMode).toBe('default');
   });
 
   it('does not register canUseTool when required deps are missing (no taskId)', async () => {

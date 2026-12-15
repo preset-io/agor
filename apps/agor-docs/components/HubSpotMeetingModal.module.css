@@ -128,3 +128,11 @@
     font-size: 1.25rem;
   }
 }
+
+/* One line under the title, above the calendar. */
+.intro {
+  margin: 0 2rem 1rem 0;
+  color: rgba(234, 255, 249, 0.78);
+  font-size: 0.98rem;
+  line-height: 1.5;
+}

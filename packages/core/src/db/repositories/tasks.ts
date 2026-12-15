@@ -74,8 +74,10 @@ import {
   type TaskInsert,
   type TaskRow,
   tasks,
+  threadSessionMap,
   users,
 } from '../schema';
+import { taskUsageTable } from '../task-usage';
 import { getCurrentTenantId } from '../tenant-context';
 import {
   AmbiguousIdError,
@@ -464,6 +466,80 @@ export class TaskRepository implements BaseRepository<Task, Partial<Task>> {
     );
   }
 
+  /** Claim every failed-turn notice on its Task, including launches with no transcript. */
+  async claimGatewayFailureNotice(id: TaskID, token: string, now?: Date): Promise<boolean> {
+    return this.mutateLockedTask(id, async (txDb, row, fullId) => {
+      const at = await this.mutationNow(txDb, fullId, now);
+      const metadata = row.data.metadata ?? {};
+      if (
+        (row.status !== TaskStatus.FAILED && row.status !== TaskStatus.TIMED_OUT) ||
+        metadata.gateway_failure_notice ||
+        (metadata.gateway_failure_notice_claim &&
+          Date.parse(metadata.gateway_failure_notice_claim.expires_at) > at.getTime())
+      )
+        return false;
+      const expires_at = new Date(at.getTime() + 5 * 60_000).toISOString();
+      await update(txDb, tasks)
+        .set({
+          data: {
+            ...row.data,
+            metadata: {
+              ...metadata,
+              gateway_failure_notice_claim: { token, expires_at },
+              gateway_failure_notice_due_at: expires_at,
+            },
+          },
+        })
+        .where(eq(tasks.task_id, fullId))
+        .run();
+      return true;
+    });
+  }
+
+  /** A stale sender cannot acknowledge or release a replacement sender's lease. */
+  async settleGatewayFailureNotice(
+    id: TaskID,
+    token: string,
+    delivered: boolean,
+    now?: Date
+  ): Promise<boolean> {
+    return this.mutateLockedTask(id, async (txDb, row, fullId) => {
+      const metadata = row.data.metadata ?? {};
+      if (metadata.gateway_failure_notice_claim?.token !== token) return false;
+      const at = (await this.mutationNow(txDb, fullId, now)).toISOString();
+      await update(txDb, tasks)
+        .set({
+          data: {
+            ...row.data,
+            metadata: {
+              ...metadata,
+              gateway_failure_notice_claim: undefined,
+              gateway_failure_notice: delivered ? at : undefined,
+              gateway_failure_notice_due_at: delivered ? undefined : at,
+            },
+          },
+        })
+        .where(eq(tasks.task_id, fullId))
+        .run();
+      return true;
+    });
+  }
+
+  /** Preserve a chat notice acknowledgement even when the Task has no transcript row. */
+  async recordGatewayFailureNotice(id: TaskID): Promise<void> {
+    await this.mutateLockedTask(id, async (txDb, row, fullId) => {
+      await update(txDb, tasks)
+        .set({
+          data: {
+            ...row.data,
+            metadata: { ...row.data.metadata, gateway_failure_notice: new Date().toISOString() },
+          },
+        })
+        .where(eq(tasks.task_id, fullId))
+        .run();
+    });
+  }
+
   /**
    * Resolve a mutation timestamp from PostgreSQL's clock. SQLite retains its
    * historical process-clock behavior, and callers may inject a clock for
@@ -786,20 +862,23 @@ export class TaskRepository implements BaseRepository<Task, Partial<Task>> {
     };
   }
 
-  /** Aggregate in SQL: no prompt, response or tool payload leaves the database. */
+  /**
+   * Aggregate in SQL: no prompt, response or tool payload leaves the database.
+   * Per-task usage comes from `taskUsageTable`, which undoes the session
+   * running totals some agentic tools record on each Task.
+   */
   async getSessionUsage(sessionId: SessionID): Promise<SessionUsageSummary> {
-    const sum = (path: string) =>
-      sql<number>`COALESCE(SUM(CAST(${jsonExtract(this.db, tasks.data, `normalized_sdk_response.${path}`)} AS DOUBLE PRECISION)), 0)`;
+    const usage = taskUsageTable(this.db, { sessionId });
+    const sum = (column: unknown) => sql<number>`COALESCE(SUM(${column}), 0)`;
     const row = await select(this.db, {
-      total: sum('tokenUsage.totalTokens'),
-      input: sum('tokenUsage.inputTokens'),
-      output: sum('tokenUsage.outputTokens'),
-      cacheRead: sum('tokenUsage.cacheReadTokens'),
-      cacheCreation: sum('tokenUsage.cacheCreationTokens'),
-      cost: sum('costUsd'),
+      total: sum(usage.usage_total_tokens),
+      input: sum(usage.usage_input_tokens),
+      output: sum(usage.usage_output_tokens),
+      cacheRead: sum(usage.usage_cache_read_tokens),
+      cacheCreation: sum(usage.usage_cache_creation_tokens),
+      cost: sum(usage.usage_cost_usd),
     })
-      .from(tasks)
-      .where(eq(tasks.session_id, sessionId))
+      .from(usage)
       .one();
     return {
       total: Number(row?.total ?? 0),
@@ -809,6 +888,16 @@ export class TaskRepository implements BaseRepository<Task, Partial<Task>> {
       cacheCreation: Number(row?.cacheCreation ?? 0),
       cost: Number(row?.cost ?? 0),
     };
+  }
+
+  /** Read one Task's delta without removing its earlier/fork baselines. */
+  async getTaskCost(taskId: TaskID, sessionId: SessionID): Promise<number> {
+    const usage = taskUsageTable(this.db, { sessionId });
+    const row = await select(this.db, { cost: usage.usage_cost_usd })
+      .from(usage)
+      .where(eq(usage.task_id, taskId))
+      .one();
+    return Number(row?.cost ?? 0);
   }
 
   /**
@@ -1043,6 +1132,64 @@ export class TaskRepository implements BaseRepository<Task, Partial<Task>> {
         error
       );
     }
+  }
+
+  /** Tenant-scoped, cursor-bounded repair of interrupted launches and due failure notices. */
+  async findTaskStartNoticePage(
+    options: { now?: Date; after?: TaskID; limit?: number } = {}
+  ): Promise<{ tasks: Task[]; nextTaskId?: TaskID }> {
+    const limit = options.limit ?? 50;
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100)
+      throw new RepositoryError('Task start notice limit must be between 1 and 100');
+    const field = (path: string) => jsonExtract(this.db, tasks.data, `metadata.${path}`);
+    const rows = await select(this.db)
+      .from(tasks)
+      .where(
+        and(
+          inArray(tasks.status, [TaskStatus.FAILED, TaskStatus.TIMED_OUT]),
+          // Turn-end delivery falls back to the Session mapping for UI/API
+          // prompts. Discovery must include that audience too; the gateway
+          // still resolves/revalidates the destination before sending, using
+          // Task provenance first when present (never falling back if stale).
+          or(
+            isNotNull(field('gateway_task_source')),
+            sql`EXISTS (
+              SELECT 1 FROM ${threadSessionMap}
+              WHERE ${threadSessionMap.session_id} = ${tasks.session_id}
+            )`
+          ),
+          isNull(field('gateway_failure_notice')),
+          or(
+            isNull(field('startup_recovery.status')),
+            ne(field('startup_recovery.status'), 'readmitted')
+          ),
+          or(
+            lte(field('gateway_failure_notice_due_at'), (options.now ?? new Date()).toISOString()),
+            and(
+              isNull(tasks.executor_connected_at),
+              or(
+                eq(field('startup_recovery.status'), 'abandoned'),
+                and(
+                  eq(field('startup_recovery.status'), 'pending'),
+                  lte(
+                    field('startup_recovery.expires_at'),
+                    (options.now ?? new Date()).toISOString()
+                  )
+                )
+              )
+            )
+          ),
+          options.after ? gt(tasks.task_id, options.after) : undefined
+        )
+      )
+      .orderBy(asc(tasks.task_id))
+      .limit(limit + 1)
+      .all();
+    const page = rows.slice(0, limit);
+    return {
+      tasks: page.map((row: TaskRow) => this.rowToTask(row)),
+      ...(rows.length > limit ? { nextTaskId: page.at(-1)!.task_id as TaskID } : {}),
+    };
   }
 
   /** One hard-bounded due-work batch backed by a tenant-aware partial index. */
@@ -2852,6 +2999,8 @@ export class TaskRepository implements BaseRepository<Task, Partial<Task>> {
      * Stable-ID producers retain their existing queue/reconciliation protocol.
      */
     dispatchIfIdle?: TaskLaunchFields;
+    /** Retry admission must still follow its failed parent at the Session fence. */
+    retryOfTaskId?: TaskID;
   }): Promise<Task> {
     if (
       input.dispatchIfIdle &&
@@ -2955,6 +3104,34 @@ export class TaskRepository implements BaseRepository<Task, Partial<Task>> {
               // that same Task into the durable queue rather than letting it
               // jump an already-admitted prompt or remain undiscoverable.
               existingCreated = existing;
+            }
+          }
+
+          if (input.retryOfTaskId) {
+            const parent = await select(txDb)
+              .from(tasks)
+              .where(
+                and(eq(tasks.task_id, input.retryOfTaskId), eq(tasks.session_id, input.session_id))
+              )
+              .one();
+            // Query Tasks rather than the Session projection: queued and dormant
+            // Tasks need not have reached that projection yet. Equal timestamps
+            // are conservatively treated as newer; a retry must never reorder a turn.
+            const newer =
+              parent &&
+              (await select(txDb, { task_id: tasks.task_id })
+                .from(tasks)
+                .where(
+                  and(
+                    eq(tasks.session_id, input.session_id),
+                    ne(tasks.task_id, input.retryOfTaskId),
+                    gte(tasks.created_at, parent.created_at)
+                  )
+                )
+                .limit(1)
+                .one());
+            if (!parent || parent.status !== TaskStatus.FAILED || newer) {
+              throw new RepositoryError('Cannot retry a prompt after a newer Task was admitted');
             }
           }
 

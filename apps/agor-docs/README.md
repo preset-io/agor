@@ -25,6 +25,20 @@ set `NEXT_PUBLIC_ANALYTICS_DEBUG=true`; use a test property or block collection 
 Google Analytics sends one explicit `page_view` for the initial URL and each client-side
 App Router navigation. Its automatic page view is disabled to prevent duplicates.
 
+It also gets these events, sent with `gtag` directly so they don't depend on Tag Manager
+(the container has no GA4 tags, so nothing counts twice). They share the GA4 property with
+console.agor.cloud.
+
+| Event                  | When                                 | Parameters                         |
+| ---------------------- | ------------------------------------ | ---------------------------------- |
+| `agor_cloud_cta_click` | an Agor Cloud CTA is clicked         | `source_page`, `cloud_cta_variant` |
+| `demo_scheduler_open`  | the "Book a demo" scheduler is shown | `form_name: agor_cloud_demo`       |
+| `demo_booked`          | a demo is booked in the scheduler    | `form_name: agor_cloud_demo`       |
+
+The booking listener is in `lib/hubspotTracking.ts`. It also keeps pushing
+`hubspot_meeting_booked` to `dataLayer` for Tag Manager's Google Ads trigger. Parameters
+never carry what the visitor typed.
+
 ### Cookie consent and trackers
 
 Every tracker runs behind the cookie banner (`components/CookieConsent.tsx`, logic in
@@ -62,15 +76,14 @@ That means **Google Ads changes need a matching code change** in `lib/consent.ts
   update its entry in `ADS_CONVERSIONS` (`send_to` is `AW-<account>/<label>`; the label is
   in the conversion action's Tag setup, or the Tag Manager tag). If it's triggered by a new
   event, call `adsConversionSnippet(...)` (inline scripts) or `gtag('event', 'conversion',
-{ send_to })` wherever that event is pushed to `dataLayer`. The two existing ones fire
-  from the HubSpot form and meeting listeners in `app/layout.tsx`.
+{ send_to })` wherever that event is pushed to `dataLayer`. The existing one fires
+  from the HubSpot meeting listener in `app/layout.tsx`.
 - **Remove a conversion action:** delete its entry and call.
 - **Switch Google Ads accounts:** update `ADS_ID`.
 
 The Tag Manager container is public, so you can confirm the IDs and labels it carries:
 `curl -s 'https://www.googletagmanager.com/gtm.js?id=GTM-WL3Q29NW' | grep -o 'AW-[0-9][0-9]*\|vtp_conversionLabel":"[^"]*'`.
-Sign-ups completed on console.agor.cloud (rather than the agor.live HubSpot form) don't
-reach Google Ads from this site; they're attributed through UTM parameters and HubSpot.
+Sign-ups happen on console.agor.cloud, so they don't reach Google Ads from this site; they're attributed through UTM parameters and HubSpot.
 
 The GitHub Pages deployment does not currently send a Content Security Policy. If one is
 added, it must allow the GA loader from `https://www.googletagmanager.com` and collection
@@ -79,10 +92,8 @@ HubSpot origins).
 
 ### Google Ads conversions for console sign-ups
 
-Most Cloud CTAs send visitors to `console.agor.cloud`, a different domain, so neither a
-`gclid`/`gbraid`/`wbraid` URL parameter nor GTM's HubSpot-form-submit trigger (which fires
-the conversion for the few sign-ups still completed through this site's own HubSpot form)
-ever reaches it. `CloudCtaLink` and `CloudInviteCTA` forward any Google Ads click id present
+Cloud CTAs send visitors to `console.agor.cloud`, a different domain, so a
+`gclid`/`gbraid`/`wbraid` URL parameter never reaches it on its own. `CloudCtaLink` and `CloudInviteCTA` forward any Google Ads click id present
 on the page a CTA is clicked from (`lib/cloudCta.ts#adClickIds`,
 `lib/cloudCtaAttribution.ts#onCloudCtaClick`) as a query parameter on the outgoing console
 link, alongside the existing HubSpot visitor token. The console records it first-touch in

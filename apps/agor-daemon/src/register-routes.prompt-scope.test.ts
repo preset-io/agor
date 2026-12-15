@@ -139,7 +139,7 @@ describe('prompt and widget transaction scopes', () => {
 
     expect(catchStart).toBeGreaterThan(0);
     expect(catchEnd).toBeGreaterThan(catchStart);
-    expect(spawnFailure).toContain("'Task',\n          failureParams");
+    expect(spawnFailure).toMatch(/'Task',\n\s+failureParams/);
     expect(spawnFailure).toContain('params: failureParams');
   });
 

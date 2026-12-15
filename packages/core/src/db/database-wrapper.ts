@@ -392,6 +392,25 @@ export async function lockRowForUpdate(
   // SQLite: no-op — implicit locking via transaction
 }
 
+/**
+ * Like {@link lockRowForUpdate}, but returns false instead of waiting when
+ * another transaction holds the row lock (PostgreSQL `SKIP LOCKED`). A missing
+ * row also returns false. SQLite always returns true.
+ */
+export async function tryLockRowForUpdate(
+  tx: Database,
+  db: Database,
+  table: SQLiteTable | PgTable,
+  where: SQL
+): Promise<boolean> {
+  if (!isPostgresDatabase(db)) return true;
+  // biome-ignore lint/suspicious/noExplicitAny: Transaction context requires type assertion for raw SQL execution
+  const result = await (tx as any).execute(
+    sql`SELECT 1 FROM ${table} WHERE ${where} FOR UPDATE SKIP LOCKED`
+  );
+  return rawRows(result).length > 0;
+}
+
 /** Normalize driver-specific raw-query rows without leaking array/result shapes. */
 export function rawRows<T extends Record<string, unknown> = Record<string, unknown>>(
   result: unknown

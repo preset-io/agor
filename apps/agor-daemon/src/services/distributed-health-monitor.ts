@@ -24,7 +24,12 @@ import {
 } from '@agor/core/db';
 import { isAllowedDynamicEnvironmentHealthUrl } from '@agor/core/environment/lifecycle-result';
 import type { Application } from '@agor/core/feathers';
-import type { Branch, BranchID, TenantID } from '@agor/core/types';
+import {
+  type Branch,
+  type BranchID,
+  hasActiveEnvironmentCommand,
+  type TenantID,
+} from '@agor/core/types';
 import { createPinnedFetch } from '@agor/core/utils/pinned-fetch';
 import { isPublicHttpUrl } from '@agor/core/utils/url';
 import { emitServiceEvent } from '../utils/emit-service-event.js';
@@ -378,6 +383,18 @@ export class DistributedHealthMonitor {
       return { claimed: 0, committed: 0, failed: 0 };
     }
     return runWithTenantContext(tenantId, async () => {
+      // Every replica scans every active branch, and most of them are owned or
+      // cooling down: skip those before loading the full branch. Unavailable
+      // rows and rows with a pending command still load, so command expiry
+      // keeps running.
+      const refusal = await runWithTenantDatabaseScope(this.db, tenantId, (scopedDb) =>
+        new EnvironmentHealthRepository(scopedDb).peekClaimRefusal(branchId, {
+          admitCommandAttempts: true,
+        })
+      );
+      if (refusal?.outcome === 'held' || refusal?.outcome === 'not_due') {
+        return { claimed: 0, committed: 0, failed: 0 };
+      }
       let branch = await runWithTenantDatabaseScope(this.db, tenantId, (scopedDb) =>
         new BranchRepository(scopedDb).findById(branchId)
       );
@@ -385,7 +402,7 @@ export class DistributedHealthMonitor {
         return { claimed: 0, committed: 0, failed: 0 };
       }
       if (
-        branch.environment_instance?.command_attempt &&
+        hasActiveEnvironmentCommand(branch.environment_instance) &&
         (await runWithTenantDatabaseScope(this.db, tenantId, (scopedDb) =>
           new EnvironmentCommandRepository(scopedDb).expire(branchId)
         ))

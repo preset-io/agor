@@ -105,7 +105,7 @@ it('does not clean on rejected claim, or claim success for lost completion', asy
     expect(await readFile(join(directory, 'cache'), 'utf8')).toBe('ignored');
     vi.mocked(fetch)
       .mockResolvedValueOnce(new Response('{"ok":true}', { status: 200 }))
-      .mockRejectedValueOnce(new Error('lost completion'));
+      .mockRejectedValue(new Error('lost completion'));
     expect(await handleBranchClean(request, {})).toMatchObject({
       error: { code: 'CLEANUP_REPORT_UNKNOWN' },
     });

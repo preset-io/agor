@@ -47,6 +47,7 @@ const MARKETING_PATHS = new Set([
   '/',
   '/cloud',
   '/contact',
+  '/get-started-with-agor',
   '/about',
   ...LANDING_PAGES.map((p) => p.href),
 ]);
@@ -407,6 +408,16 @@ export function IslandNav() {
             >
               <Search size={17} aria-hidden />
             </button>
+            <a
+              href={GITHUB_REPO_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={styles.iconButton}
+              aria-label="Agor on GitHub"
+              onClick={() => trackNav({ href: GITHUB_REPO_URL }, 'navbar')}
+            >
+              <GitHubIcon size={17} aria-hidden />
+            </a>
             <span className={styles.ctaSlot}>
               {/* Same HubSpot meeting scheduler as the hero's "Book a demo" and
                   the sign-up modal's "book a demo instead" view. */}

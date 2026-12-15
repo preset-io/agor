@@ -46,3 +46,10 @@ reference, checked on 2026-11-17. Standard per-million-token rates are $1 input,
 $0.05 cached input, $1.25 cache writes, and $5 output. Requests above 272k input
 tokens use 2x input and cache rates and 1.5x output; the estimator uses base rates
 for the same reason as Astra.
+
+The `gpt-6.3-astra` entry is supplemented from OpenAI's
+[GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra) model
+reference, checked on 2026-12-14. Standard per-million-token rates are $8 input,
+$0.40 cached input, $10 cache writes, and $40 output. Requests above 272k input
+tokens use $16 input, $0.80 cached input, $20 cache writes, and $60 output; the
+estimator uses base rates for the same reason as Astra.

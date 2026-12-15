@@ -3,7 +3,12 @@ import type { MessageSource, TaskMetadata } from '@agor/core/types';
 /** Internal prompt producers may request daemon-owned provenance fields. */
 export type InternalPromptTaskMetadataInput = Omit<
   Partial<TaskMetadata>,
-  'source' | 'initial_message_id' | 'completion_callback' | 'prompt_provenance'
+  | 'source'
+  | 'initial_message_id'
+  | 'completion_callback'
+  | 'prompt_provenance'
+  | 'startup_recovery'
+  | 'launch_options'
 >;
 
 /**
@@ -31,6 +36,8 @@ export function buildPromptTaskMetadata(
     initial_message_id: _discardedInitialMessageId,
     completion_callback: _discardedCallback,
     prompt_provenance: _discardedProvenance,
+    startup_recovery: _discardedRecovery,
+    launch_options: _discardedLaunchOptions,
     ...safeInput
   } = (input ?? {}) as Partial<TaskMetadata>;
   return {

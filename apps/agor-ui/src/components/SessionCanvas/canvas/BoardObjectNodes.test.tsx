@@ -7,11 +7,23 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConnectionProvider } from '../../../contexts/ConnectionContext';
 import { CommentNode, ZoneNode } from './BoardObjectNodes';
 
+const nodeToolbarRenderSpy = vi.hoisted(() => vi.fn());
 const zoneConfigModalRenderSpy = vi.hoisted(() => vi.fn());
 const { copySpy } = vi.hoisted(() => ({ copySpy: vi.fn(async (_text: string) => true) }));
 vi.mock('../../../utils/clipboard', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../utils/clipboard')>()),
   copyToClipboard: copySpy,
+}));
+
+// The real NodeToolbar portals into a mounted React Flow renderer, which these
+// isolated node renders lack; render it inline. Stacking is covered by
+// ZoneToolbar.stacking.browser.test.tsx.
+vi.mock('reactflow', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('reactflow')>()),
+  NodeToolbar: ({ isVisible, children }: { isVisible?: boolean; children?: ReactNode }) => {
+    nodeToolbarRenderSpy();
+    return isVisible ? children : null;
+  },
 }));
 
 vi.mock('./ZoneConfigModal', () => ({
@@ -84,6 +96,44 @@ async function openArrangeMenu() {
 }
 
 describe('ZoneNode compact toolbar', () => {
+  it.each(['free', 'row', 'column', 'grid'] as const)(
+    'keeps two-axis resize handles and the toolbar for a selected %s zone',
+    (layout) => {
+      const { container } = renderZone(vi.fn(), CONNECTED, { layout });
+
+      // Arranged zones used to expose only a right-edge width control.
+      expect(container.querySelectorAll('.react-flow__resize-control.handle')).toHaveLength(4);
+      expect(container.querySelectorAll('.react-flow__resize-control.line')).toHaveLength(4);
+      expect(screen.getByRole('toolbar', { name: 'Zone actions' })).toBeInTheDocument();
+    }
+  );
+
+  it.each(['free', 'row', 'column', 'grid'] as const)(
+    'hides resize handles for a read-only %s zone',
+    (layout) => {
+      const { container } = renderZone(vi.fn(), CONNECTED, { layout, canEdit: false });
+
+      expect(container.querySelectorAll('.react-flow__resize-control')).toHaveLength(0);
+      expect(screen.queryByRole('toolbar', { name: 'Zone actions' })).not.toBeInTheDocument();
+    }
+  );
+
+  it('does not mount NodeToolbar for an unselected zone', () => {
+    nodeToolbarRenderSpy.mockClear();
+    renderZone(vi.fn(), CONNECTED, { selected: false });
+
+    expect(nodeToolbarRenderSpy).not.toHaveBeenCalled();
+    expect(screen.queryByRole('toolbar', { name: 'Zone actions' })).not.toBeInTheDocument();
+  });
+
+  it('does not mount NodeToolbar for a read-only zone', () => {
+    nodeToolbarRenderSpy.mockClear();
+    renderZone(vi.fn(), CONNECTED, { canEdit: false });
+
+    expect(nodeToolbarRenderSpy).not.toHaveBeenCalled();
+    expect(screen.queryByRole('toolbar', { name: 'Zone actions' })).not.toBeInTheDocument();
+  });
+
   it('keeps common actions top-level and buries layer controls in More', () => {
     renderZone(vi.fn(), CONNECTED);
 

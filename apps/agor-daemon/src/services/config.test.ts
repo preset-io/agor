@@ -35,7 +35,10 @@ const dbMocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@agor/core/config', () => configMocks);
-vi.mock('@agor/core/db', () => dbMocks);
+vi.mock('@agor/core/db', async (original) => ({
+  ...(await original<typeof import('@agor/core/db')>()),
+  ...dbMocks,
+}));
 vi.mock('./credential-home-identity.js', () => homeMocks);
 
 import { BadRequest, Forbidden, NotAuthenticated } from '@agor/core/feathers';
@@ -63,6 +66,42 @@ describe('ConfigService.resolveApiKey', () => {
       source: 'user',
       useNativeAuth: false,
     });
+  });
+
+  it('retries only the Task authorization read before resolving an executor credential', async () => {
+    const service = new ConfigService({} as never);
+    const get = vi
+      .fn()
+      .mockRejectedValueOnce(
+        new Error('Failed query: select tasks', {
+          cause: Object.assign(new Error('closed'), { code: 'CONNECTION_CLOSED' }),
+        })
+      )
+      .mockResolvedValue({ created_by: 'creator-1', session_id: 'session-1' });
+    service.app = {
+      service: (name: string) =>
+        name === 'tasks' ? { get } : { get: async () => ({ agentic_tool: 'codex' }) },
+    } as never;
+    await expect(
+      service.resolveApiKey(
+        { taskId: 'task-1' as TaskID, keyName: 'OPENAI_API_KEY', tool: 'codex' },
+        {
+          provider: 'socketio',
+          user: { user_id: 'creator-1' },
+          authentication: {
+            strategy: 'jwt',
+            payload: {
+              type: 'executor-session',
+              purpose: 'executor-task',
+              task_id: 'task-1',
+              session_id: 'session-1',
+            },
+          },
+        } as never
+      )
+    ).resolves.toMatchObject({ source: 'user' });
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(configMocks.resolveApiKey).toHaveBeenCalledOnce();
   });
 
   it('includes the resolution policy in the resolve response', async () => {
