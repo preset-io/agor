@@ -14,7 +14,7 @@ overrides:
   # fixed in 4.1.0); match the version Agor's own git package resolves.
   '@google/gemini-cli-core>simple-git': 4.2.1
   '@github/copilot': '>=1.0.43 <2'
-  '@grpc/grpc-js': '>=1.14.4 <2'
+  '@grpc/grpc-js': '>=1.14.5 <2'
   '@modelcontextprotocol/sdk': '>=1.32.2 <2'
   '@xmldom/xmldom': '>=0.9.10 <1'
   ajv: '>=8.18.0 <9'
