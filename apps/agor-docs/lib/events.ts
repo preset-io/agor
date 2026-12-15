@@ -66,10 +66,11 @@ export const AGOR_EVENTS: readonly AgorEvent[] = [
   {
     slug: 'agor-live-demo-jan-2027',
     title: 'Agor Live Demo',
-    shortDescription: 'A live demo of Agor, with time for your questions at the end.',
+    shortDescription:
+      'A live demo of AI teammates doing real work for a team in Slack, with time for your questions.',
     longDescription: [
-      "We'll spend about 20 minutes showing Agor running: a shared board, agent sessions working on their own branches, and the AI teammates we use at Preset every day.",
-      "The last 10 minutes are for questions. Bring your own use cases and we'll talk them through. The demo is for anyone curious about Agor who wants to see it working before trying it themselves.",
+      "We'll start with AI teammates already at work in Slack, shared by a whole team, then show how they were set up and how to keep them useful over time.",
+      "Bring your own use cases and we'll talk them through, and stay on after we wrap if there's more to ask. This is for anyone curious about Agor who wants to see it working before trying it themselves.",
     ].join('\n\n'),
     startsAt: '2027-01-15T12:00:00-08:00',
     durationMinutes: 30,
