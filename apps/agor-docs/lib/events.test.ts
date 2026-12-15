@@ -213,8 +213,7 @@ describe('AGOR_EVENTS', () => {
 
   it("gives each event its own LinkedIn conversion, never another event's", () => {
     expect(getEvent('agor-live-demo-jan-2027')?.linkedInConversionId).toBe(33043722);
-    // Placeholder until the deep dive's own conversion exists: nothing fires.
-    expect(getEvent('agor-live-demo-deep-dive-jan-2027')?.linkedInConversionId).toBeUndefined();
+    expect(getEvent('agor-live-demo-deep-dive-jan-2027')?.linkedInConversionId).toBe(33110258);
     const ids = AGOR_EVENTS.flatMap((e) =>
       e.linkedInConversionId === undefined ? [] : [e.linkedInConversionId]
     );

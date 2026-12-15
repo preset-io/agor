@@ -99,10 +99,9 @@ export const AGOR_EVENTS: readonly AgorEvent[] = [
     durationMinutes: 45,
     location: 'Zoom (online)',
     zoomWebinarId: '89342390499',
-    // PLACEHOLDER: linkedInConversionId is deliberately unset until Anna sends
-    // this event's own conversion ID from LinkedIn Campaign Manager. Until then
-    // no LinkedIn conversion fires for this event. Do not reuse 33043722 (the
-    // January 15 conversion), or deep dive signups would count as that event's.
+    // "Agor Deep Dive Registration (1/22/27)". Its own conversion, never the
+    // January 15 one (33043722), so each event's signups are counted apart.
+    linkedInConversionId: 33110258,
   },
 ];
 
