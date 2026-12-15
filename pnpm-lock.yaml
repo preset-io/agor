@@ -56,7 +56,7 @@ overrides:
   smol-toml: '>=1.6.1 <2'
   engine.io: '>=6.6.13 <7'
   socket.io-parser: '>=4.2.7 <5'
-  systeminformation: '>=5.31.7 <6'
+  systeminformation: '>=5.33.16 <6'
   tar@<7.5.24: '>=7.5.24 <8'
   tar-fs@<2.1.6: '>=2.1.6 <3'
   tar-fs@>=3.0.0 <3.1.4: '>=3.1.4 <4'
@@ -10464,8 +10464,8 @@ packages:
     resolution: {integrity: sha512-ulAk51I9UVUyJgxlv9M6lFot2WP3e7t8Kz9+IS6D4rVba1tR9kON+Ey69f+1R4Q8cd45Lod6a4IcJIxnzGc/zA==}
     engines: {node: '>=18'}
 
-  systeminformation@5.33.1:
-    resolution: {integrity: sha512-DEN6ICHk3Tk0Uf/hrAHh7xlt7iL5CJFBtPZinA0H62DrGG/KPKqq/Nzj6lCXPS4Ay/sf/14zNnk9LpqKzBIc+w==}
+  systeminformation@5.33.34:
+    resolution: {integrity: sha512-BZiyKcaViToXdvv29HerUu0KMaT1oCv4Z4pX93W6ev3SRDvLEVYnVWVH7FIEb720lypG6fes7jElG1Wyfyk8QA==}
     engines: {node: '>=10.0.0'}
     os: [darwin, linux, win32, freebsd, openbsd, netbsd, sunos, android]
     hasBin: true
@@ -12947,7 +12947,7 @@ snapshots:
       simple-git: 4.2.1(supports-color@8.1.1)
       strip-ansi: 7.1.0
       strip-json-comments: 3.1.1
-      systeminformation: 5.33.1
+      systeminformation: 5.33.34
       tree-sitter-bash: 0.25.0
       undici: 7.30.5
       uuid: 13.0.0
@@ -22564,7 +22564,7 @@ snapshots:
 
   system-architecture@0.1.0: {}
 
-  systeminformation@5.33.1: {}
+  systeminformation@5.33.34: {}
 
   tabbable@6.5.0: {}
 

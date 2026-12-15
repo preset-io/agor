@@ -71,7 +71,7 @@ overrides:
   smol-toml: '>=1.6.1 <2'
   engine.io: '>=6.6.13 <7'
   socket.io-parser: '>=4.2.7 <5'
-  systeminformation: '>=5.31.7 <6'
+  systeminformation: '>=5.33.16 <6'
   # Stay on tar 7: 8 removes the stream API that node-gyp 8 (sqlite3 5's
   # source-build fallback) pipes Node headers into. No sqlite3 release accepts
   # tar 8 yet (sqlite3 6.0.1 pins node-gyp 12 -> tar 7).
