@@ -1,36 +1,28 @@
 import { trackProductEvent } from '../../utils/productAnalytics';
 /**
- * Tests for the 4-step OnboardingWizard (workspace [name + template gallery]
- * → llm → tools → done). The tools step is a browsable Catalog wall that only
- * opens the existing Catalog drawer; nothing is selected or stored.
+ * Tests for the teammate-first OnboardingWizard: workspace ("Teammate": name +
+ * look) → llm ("AI": connect and test a provider) → done ("Setting up", which
+ * runs completion automatically on entry).
  *
- * The wizard no longer clones a "framework" repo, auto-creates a branch/session,
- * or offers "continue without key" / codex-cli-auth / provider-combobox affordances
- * inline — that entire auto-provisioning subsystem was removed as part of the
- * redesign (see OnboardingWizard.tsx header comment + commit history). Repo /
- * branch / session creation is deferred to normal in-app flows: the wizard only
+ * The wizard never clones a repo or creates a branch/session itself: it only
  * ever calls onComplete with an empty branchId/sessionId and whatever boardId it
- * created or reused. Resource creation outside the board is deferred to the
- * app shell, so this file asserts those services are never requested.
+ * created or reused. Resource creation outside the board is deferred to the app
+ * shell, so this file asserts those services are never requested.
  *
- * Note on query style: this file intentionally avoids `getByRole('button', ...)`
- * / `queryByRole(...)` for interacting with buttons. The LLM and integrations
- * steps render `antd` `Tag` elements, and computing an accessible name for ANY
- * button while one is mounted walks into the Tag's stylesheet rule
- * (`border: var(--ant-line-width) ...`), which crashes jsdom's `cssstyle`
- * (5.3.2) — a pre-existing environment/library incompatibility (antd v6 default
- * `cssVar` theming + a jsdom `cssstyle` shorthand-parsing bug), not a bug in the
- * component. Plain text queries (`getByText(...).closest('button')`) sidestep
- * the accessible-name computation entirely and are used throughout instead.
+ * Note on query style: this file avoids `getByRole('button', ...)` for
+ * interacting with buttons. The AI step can render antd `Tag` elements (the
+ * BETA badge), and computing an accessible name for ANY button while one is
+ * mounted walks into the Tag's stylesheet rule, which crashes jsdom's
+ * `cssstyle` — an environment/library incompatibility, not a component bug.
+ * Plain text queries (`getByText(...).closest('button')`) sidestep the
+ * accessible-name computation entirely and are used throughout instead.
  */
 
-import type { MCPCatalogEntry } from '@agor/core/types';
 import type { AgorClient, Board, User } from '@agor-live/client';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import { EMPTY_MAPS } from '../../store/agorMaps';
 import { agorStore } from '../../store/agorStore';
-import { catalogEntry } from '../Marketplace/MCPCatalogModal.test-fixtures';
 import { OnboardingWizard } from './OnboardingWizard';
 
 vi.mock('../../utils/productAnalytics', () => ({ trackProductEvent: vi.fn() }));
@@ -43,13 +35,9 @@ vi.mock('@agor/core/ids/browser', () => ({
   generateId: () => TEST_BOARD_ID,
 }));
 
-vi.mock('../EmojiPickerInput/EmojiPickerInput', () => ({
-  EmojiPickerInput: ({ value, onChange }: { value: string; onChange: (value: string) => void }) => (
-    <button type="button" onClick={() => onChange(value)} aria-label="emoji picker">
-      {value}
-    </button>
-  ),
-}));
+const VALID_CLAUDE_KEY = `sk-ant-api03-${'x'.repeat(40)}`;
+/** The success beat holds "Connected" for ~700ms before moving on. */
+const AFTER_CONNECTED_BEAT = { timeout: 3000 };
 
 function makeUser(overrides: Partial<User> = {}): User {
   return {
@@ -76,15 +64,13 @@ function makeBoard(
 }
 
 // The wizard self-subscribes to boardById from the store (rather than receiving
-// it as a prop), so the harness seeds that slice into the store rather than
-// passing it through as a component prop.
+// it as a prop), so the harness seeds that slice into the store.
 function renderWizard(
   overrides: Partial<ComponentProps<typeof OnboardingWizard>> & {
     boardById?: Map<string, Board>;
-    catalog?: MCPCatalogEntry[];
   } = {}
 ) {
-  const { boardById, catalog = [], ...componentOverrides } = overrides;
+  const { boardById, ...componentOverrides } = overrides;
   agorStore.setState({
     ...EMPTY_MAPS,
     ...(boardById ? { boardById } : {}),
@@ -111,7 +97,7 @@ function renderWizard(
         on: vi.fn(),
         off: vi.fn(),
         get: vi.fn(async () => ({ state: 'no_auth' })),
-        find: vi.fn(async () => ({ data: name === 'mcp-catalog' ? catalog : [] })),
+        find: vi.fn(async () => ({ data: [] })),
       };
     }),
   };
@@ -133,21 +119,30 @@ function renderWizard(
   };
 }
 
-// Finds the ancestor <button> for a given piece of text and clicks it. Several
-// onboarding cards render the whole card (emoji/title/description) as one
-// clickable button, so `getByText` (which finds the innermost element holding
-// the exact text) + `closest('button')` is more robust than role-based
-// queries here — see the file-level note above for why role queries are
-// avoided entirely in this file.
-function pickCard(title: string) {
-  fireEvent.click(screen.getByText(title).closest('[role="button"]') as HTMLElement);
+/**
+ * The one <button> whose text matches. Names can also appear in headings and
+ * the example-job ticker (e.g. "Pip"), so only matches inside a button count.
+ */
+function buttonFor(text: string | RegExp) {
+  const buttons = screen
+    .getAllByText(text)
+    .map((el) => el.closest('button'))
+    .filter((button): button is HTMLButtonElement => !!button);
+  if (buttons.length !== 1) {
+    throw new Error(`Expected one <button> for text "${text}", found ${buttons.length}`);
+  }
+  return buttons[0];
+}
+
+/** The footer's primary action, whatever its current label. */
+function primaryButton() {
+  const button = document.querySelector<HTMLButtonElement>('.onb-footer .ant-btn-primary');
+  if (!button) throw new Error('No primary footer button');
+  return button;
 }
 
 function clickButton(text: string | RegExp) {
-  const el = screen.getByText(text);
-  const button = el.closest('button');
-  if (!button) throw new Error(`No ancestor <button> found for text "${text}"`);
-  fireEvent.click(button);
+  fireEvent.click(buttonFor(text));
 }
 
 async function findAndClickButton(text: string | RegExp) {
@@ -157,10 +152,58 @@ async function findAndClickButton(text: string | RegExp) {
   fireEvent.click(button);
 }
 
+/** The `<label>` item behind an antd Segmented option (provider or connection method). */
+function segmentItem(text: string) {
+  const item = screen.getByText(text).closest('label');
+  if (!item) throw new Error(`No Segmented option found for text "${text}"`);
+  return item;
+}
+
+/**
+ * Selection is read from antd's item class, not `input.checked`: in the test
+ * environment every Segmented gets the same radio `name`, so jsdom treats the
+ * provider and connection-method pickers as one radio group.
+ */
+function isSegmentSelected(text: string) {
+  return segmentItem(text).classList.contains('ant-segmented-item-selected');
+}
+
+function pickSegment(text: string) {
+  const input = segmentItem(text).querySelector('input');
+  if (!input) throw new Error(`No Segmented input for text "${text}"`);
+  fireEvent.click(input);
+}
+
+/** Secret inputs by aria-label; Segmented `<label>`s can share the visible words. */
+function secretInput(label: string) {
+  const input = document.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
+  if (!input) throw new Error(`No input labelled "${label}"`);
+  return input;
+}
+
+function lookButton(emoji: string) {
+  // Compare attributes directly: jsdom's selector engine mismatches some
+  // astral-plane emoji inside attribute selectors.
+  const button = Array.from(
+    document.querySelectorAll<HTMLElement>('[aria-label="Teammate look"] [role="radio"]')
+  ).find((el) => el.getAttribute('aria-label') === `Look ${emoji}`);
+  if (!button) throw new Error(`No look button for ${emoji}`);
+  return button;
+}
+
+async function connectClaudeKey(key = VALID_CLAUDE_KEY) {
+  await screen.findByText('Connect your AI');
+  fireEvent.change(secretInput('Anthropic API key'), { target: { value: key } });
+  clickButton('Connect and test');
+}
+
 describe('OnboardingWizard', () => {
-  it.each(['API key', 'Subscription token'] as const)(
+  it.each([
+    ['API key', 'Anthropic API key', 'ANTHROPIC_API_KEY'],
+    ['Subscription token', 'Subscription token', 'CLAUDE_CODE_OAUTH_TOKEN'],
+  ] as const)(
     'replaces an unavailable backend grant through explicit %s input',
-    async (method) => {
+    async (method, inputLabel, keyName) => {
       const onUpdateUser = vi.fn(async () => undefined);
       renderWizard({
         initialStep: 'llm',
@@ -172,23 +215,15 @@ describe('OnboardingWizard', () => {
         claudeOAuthCapability: { available: false, storage: null, reason: 'operator_disabled' },
         onUpdateUser,
       });
-      await findAndClickButton('Claude');
-      clickButton(method);
-      const key =
-        method === 'API key' ? `sk-ant-api03-${'x'.repeat(40)}` : 'synthetic-pasted-subscription';
-      const input = screen.getByLabelText(
-        method === 'API key' ? 'Anthropic API key' : 'Claude subscription token'
-      );
-      expect(screen.getByText(/^connect →/i).closest('button')).toBeDisabled();
-      fireEvent.change(input, { target: { value: key } });
-      clickButton(/^connect →/i);
+      await screen.findByText('Connect your AI');
+      pickSegment(method);
+      const key = method === 'API key' ? VALID_CLAUDE_KEY : 'synthetic-pasted-subscription';
+      expect(buttonFor('Connect and test')).toBeDisabled();
+      fireEvent.change(secretInput(inputLabel), { target: { value: key } });
+      clickButton('Connect and test');
       await waitFor(() =>
         expect(onUpdateUser).toHaveBeenCalledWith('user-1', {
-          agentic_tools: {
-            'claude-code': {
-              [method === 'API key' ? 'ANTHROPIC_API_KEY' : 'CLAUDE_CODE_OAUTH_TOKEN']: key,
-            },
-          },
+          agentic_tools: { 'claude-code': { [keyName]: key } },
         })
       );
     }
@@ -209,15 +244,23 @@ describe('OnboardingWizard', () => {
     ).toContain('@media (prefers-reduced-motion: reduce)');
   });
 
-  it('starts on the teammate step: there is no goals step', () => {
+  it('starts on the teammate step with a default name and look, and no Back or Set up later', () => {
     renderWizard();
 
-    expect(screen.getByText('Hi New, meet your teammate')).toBeInTheDocument();
-    expect(screen.queryByText(/what do you want to get done/i)).not.toBeInTheDocument();
-    expect(screen.getByRole('list', { name: 'Onboarding progress' })).toHaveTextContent(
-      'Step 1 of 4: Teammate. Current step.'
+    expect(screen.getByText('Hi New, meet Pip')).toBeInTheDocument();
+    expect(screen.getByLabelText('Teammate name')).toHaveValue('Pip');
+    expect(buttonFor('Pip')).toHaveAttribute('aria-pressed', 'true');
+    expect(lookButton('🦊')).toHaveAttribute('aria-checked', 'true');
+    expect(document.querySelectorAll('[aria-label="Teammate look"] [role="radio"]')).toHaveLength(
+      6
+    );
+    expect(screen.getByRole('list', { name: 'Setup progress' })).toHaveTextContent(
+      'Step 1 of 2: Teammate. Current step.'
     );
     expect(screen.queryByText('Back')).not.toBeInTheDocument();
+    expect(screen.queryByText('Set up later')).not.toBeInTheDocument();
+    expect(screen.queryByText(/template/i)).not.toBeInTheDocument();
+    expect(buttonFor('Continue')).toBeEnabled();
   });
 
   it('centers the modal so the footer stays on-screen on shorter viewports', () => {
@@ -225,115 +268,115 @@ describe('OnboardingWizard', () => {
     expect(document.querySelector('.ant-modal-centered')).toBeInTheDocument();
   });
 
-  it('requires a starting point: a name alone keeps Continue disabled, Start from scratch counts', async () => {
-    const onComplete = vi.fn();
-    renderWizard({ onComplete });
-    const continueButton = () => screen.getByText(/^continue/i).closest('button');
+  it('name chips set the name and look buttons pick exactly one look', () => {
+    renderWizard();
 
+    clickButton('Juniper');
+    expect(screen.getByLabelText('Teammate name')).toHaveValue('Juniper');
+    expect(screen.getByText('Hi New, meet Juniper')).toBeInTheDocument();
+    expect(buttonFor('Juniper')).toHaveAttribute('aria-pressed', 'true');
+    expect(buttonFor('Pip')).toHaveAttribute('aria-pressed', 'false');
+
+    fireEvent.click(lookButton('🐧'));
+    expect(lookButton('🐧')).toHaveAttribute('aria-checked', 'true');
+    expect(lookButton('🦊')).toHaveAttribute('aria-checked', 'false');
     expect(
-      document.querySelector('[aria-label="Teammate template"] [aria-pressed="true"]')
-    ).toBeNull();
-    expect(screen.queryByText('Recommended')).not.toBeInTheDocument();
+      document.querySelectorAll('[aria-label="Teammate look"] [aria-checked="true"]')
+    ).toHaveLength(1);
+
+    // A typed name that matches no chip leaves every chip unpressed.
+    fireEvent.change(screen.getByLabelText('Teammate name'), { target: { value: 'Ada' } });
+    for (const pick of ['Pip', 'Juniper', 'Nova']) {
+      expect(buttonFor(pick)).toHaveAttribute('aria-pressed', 'false');
+    }
+    expect(screen.getByText('Hi New, meet Ada')).toBeInTheDocument();
+  });
+
+  it('an empty name blocks Continue', () => {
+    renderWizard();
+
+    fireEvent.change(screen.getByLabelText('Teammate name'), { target: { value: '   ' } });
+    expect(buttonFor('Continue')).toBeDisabled();
+    // The heading falls back to the default rather than "meet ".
+    expect(screen.getByText('Hi New, meet Pip')).toBeInTheDocument();
+    clickButton('Continue');
+    expect(screen.queryByText('Connect your AI')).not.toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText('Teammate name'), { target: { value: 'Ada' } });
-    expect(continueButton()).toBeDisabled();
-    pickCard('Start from scratch');
-    expect(continueButton()).toBeEnabled();
-    clickButton(/^continue/i);
-    await findAndClickButton(/skip for now/i); // llm
-    clickButton(/^continue/i); // tools
-    clickButton(/meet ada/i);
-
-    // Scratch completes on the no-template path: framework default branch, no persona.
-    await waitFor(() =>
-      expect(onComplete).toHaveBeenCalledWith(
-        expect.objectContaining({
-          templateId: 'blank',
-          teammateEmoji: '✨',
-          sourceBranch: undefined,
-          sourceRemoteUrl: undefined,
-        }),
-        expect.objectContaining({ isCurrent: expect.any(Function) })
-      )
-    );
-    expect(onComplete.mock.calls[0][0]).not.toHaveProperty('goals');
+    expect(buttonFor('Continue')).toBeEnabled();
   });
 
-  it('resumes old saved progress without a template as nothing chosen', () => {
-    renderWizard({
-      user: makeUser({ preferences: { onboarding: { teammateDisplayName: 'Ada' } } }),
-    });
-    expect(screen.getByLabelText('Teammate name')).toHaveValue('Ada');
-    expect(
-      document.querySelector('[aria-label="Teammate template"] [aria-pressed="true"]')
-    ).toBeNull();
-    expect(screen.getByText(/^continue/i).closest('button')).toBeDisabled();
-  });
-
-  it('LLM step recommends only Claude and Codex (GPT), and lets the user switch selection', async () => {
+  it('AI step offers the four providers as a segmented picker with Claude preselected', async () => {
     renderWizard({ initialStep: 'llm' });
 
     expect(screen.getByText('Connect your AI')).toBeInTheDocument();
-    expect(screen.getByText('Claude')).toBeInTheDocument();
-    expect(screen.getByText('GPT')).toBeInTheDocument();
-    expect(screen.getByText('Gemini')).toBeInTheDocument();
-    expect(screen.getByText('Custom')).toBeInTheDocument();
-    expect(screen.getAllByText('Recommended')).toHaveLength(2);
-    for (const title of ['Claude', 'GPT']) {
-      expect(screen.getByText(title).closest('button')).toHaveTextContent('Recommended');
+    expect(document.querySelector('[aria-label="AI provider"]')).toBeInTheDocument();
+    for (const title of ['Claude', 'GPT', 'Gemini', 'Custom']) {
+      expect(segmentItem(title)).toBeInTheDocument();
     }
-    for (const title of ['Gemini', 'Custom']) {
-      expect(screen.getByText(title).closest('button')).not.toHaveTextContent('Recommended');
-    }
+    await waitFor(() => expect(isSegmentSelected('Claude')).toBe(true));
+    expect(
+      screen.getByText('Recommended. Use your Claude Pro or Max plan, or an API key.')
+    ).toBeInTheDocument();
+    expect(secretInput('Anthropic API key')).toBeInTheDocument();
+    expect(buttonFor('Connect and test')).toBeDisabled();
+    expect(screen.getByText('Set up later')).toBeInTheDocument();
 
-    // No key input until a provider is selected.
-    expect(screen.queryByLabelText(/API key/i)).not.toBeInTheDocument();
+    pickSegment('Gemini');
+    expect(isSegmentSelected('Gemini')).toBe(true);
+    expect(secretInput('Google API key')).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('AIzaSy…')).toBeInTheDocument();
+    // Single-method providers render no "Connect with" picker.
+    expect(screen.queryByText('Connect with')).not.toBeInTheDocument();
 
-    clickButton('GPT');
-    expect(screen.getByLabelText('OpenAI API key')).toBeInTheDocument();
+    pickSegment('GPT');
+    expect(screen.getByText('Connect with')).toBeInTheDocument();
+    pickSegment('API key');
+    expect(secretInput('OpenAI API key')).toBeInTheDocument();
     expect(screen.getByPlaceholderText('sk-proj-…')).toBeInTheDocument();
   });
 
-  it('validates the API key format for the selected provider before enabling Connect', async () => {
+  it('validates the API key format for the selected provider before enabling Connect and test', async () => {
     renderWizard({ initialStep: 'llm' });
+    await screen.findByText('Connect your AI');
 
-    clickButton('Claude');
-    const input = screen.getByLabelText('Anthropic API key');
-    fireEvent.change(input, { target: { value: 'not-a-real-key' } });
+    fireEvent.change(secretInput('Anthropic API key'), { target: { value: 'not-a-real-key' } });
 
-    const errorText = await screen.findByText(/Claude keys start with sk-ant-/i);
-    expect(errorText).toBeInTheDocument();
-    const connectButton = screen.getByText(/^connect →/i).closest('button');
-    expect(connectButton).toBeDisabled();
+    expect(await screen.findByText(/Claude keys start with sk-ant-/i)).toBeInTheDocument();
+    expect(primaryButton()).toBeDisabled();
   });
 
-  it('saves a valid Claude API key via onCheckAuth + onUpdateUser and advances to done', async () => {
+  it('tests and saves a valid Claude key, shows Connected, then moves on to setup by itself', async () => {
     const onUpdateUser = vi.fn(async () => undefined);
     const onCheckAuth = vi.fn(async () => ({
       status: 'authenticated' as const,
       authenticated: true,
       method: 'api-key' as const,
     }));
-    renderWizard({ initialStep: 'llm', onUpdateUser, onCheckAuth });
+    const onComplete = vi.fn();
+    renderWizard({ initialStep: 'llm', onUpdateUser, onCheckAuth, onComplete });
 
-    clickButton('Claude');
-    const validKey = `sk-ant-api03-${'x'.repeat(40)}`;
-    fireEvent.change(screen.getByLabelText('Anthropic API key'), {
-      target: { value: validKey },
-    });
-    clickButton(/^connect →/i);
+    await connectClaudeKey();
 
-    await waitFor(() => expect(onCheckAuth).toHaveBeenCalledWith('claude-code', validKey));
-    await waitFor(() => {
-      expect(onUpdateUser).toHaveBeenCalledWith(
-        'user-1',
-        expect.objectContaining({
-          agentic_tools: { 'claude-code': { ANTHROPIC_API_KEY: validKey } },
-        })
-      );
-    });
-    await findAndClickButton(/skip for now/i); // tools → done
-    expect(await screen.findByText('Your teammate is almost ready.')).toBeInTheDocument();
+    await waitFor(() => expect(onCheckAuth).toHaveBeenCalledWith('claude-code', VALID_CLAUDE_KEY));
+    await waitFor(() =>
+      expect(onUpdateUser).toHaveBeenCalledWith('user-1', {
+        agentic_tools: { 'claude-code': { ANTHROPIC_API_KEY: VALID_CLAUDE_KEY } },
+      })
+    );
+    // The success beat stays on the AI step before moving on.
+    expect(await screen.findByText('Connected. Pip is ready to work.')).toBeInTheDocument();
+    expect(screen.getByText('Connect your AI')).toBeInTheDocument();
+
+    expect(
+      await screen.findByText('Setting up Pip…', {}, AFTER_CONNECTED_BEAT)
+    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(onComplete).toHaveBeenCalledWith(
+        expect.objectContaining({ agent: 'claude-code' }),
+        expect.objectContaining({ isCurrent: expect.any(Function) })
+      )
+    );
   });
 
   it('proceeds to save on an unknown auth result (transient) rather than rejecting the key', async () => {
@@ -345,28 +388,24 @@ describe('OnboardingWizard', () => {
     }));
     renderWizard({ initialStep: 'llm', onUpdateUser, onCheckAuth });
 
-    clickButton('Claude');
-    const validKey = `sk-ant-api03-${'x'.repeat(40)}`;
-    fireEvent.change(screen.getByLabelText('Anthropic API key'), { target: { value: validKey } });
-    clickButton(/^connect →/i);
+    await connectClaudeKey();
 
-    // 'unknown' is not a definitive rejection: the key is still saved and we advance.
-    await waitFor(() => {
+    await waitFor(() =>
       expect(onUpdateUser).toHaveBeenCalledWith(
         'user-1',
         expect.objectContaining({
-          agentic_tools: { 'claude-code': { ANTHROPIC_API_KEY: validKey } },
+          agentic_tools: { 'claude-code': { ANTHROPIC_API_KEY: VALID_CLAUDE_KEY } },
         })
-      );
-    });
-    await findAndClickButton(/skip for now/i); // tools → done
-    expect(await screen.findByText('Your teammate is almost ready.')).toBeInTheDocument();
+      )
+    );
+    expect(
+      await screen.findByText('Setting up Pip…', {}, AFTER_CONNECTED_BEAT)
+    ).toBeInTheDocument();
   });
 
   it('shows a failed key save without the raw error, which can echo the key', async () => {
-    const validKey = `sk-ant-api03-${'x'.repeat(40)}`;
     const onUpdateUser = vi.fn(async () => {
-      throw new Error(`Invalid value ${validKey}`);
+      throw new Error(`Invalid value ${VALID_CLAUDE_KEY}`);
     });
     const onCheckAuth = vi.fn(async () => ({
       status: 'unknown' as const,
@@ -375,33 +414,101 @@ describe('OnboardingWizard', () => {
     }));
     renderWizard({ initialStep: 'llm', onUpdateUser, onCheckAuth });
 
-    clickButton('Claude');
-    fireEvent.change(screen.getByLabelText('Anthropic API key'), { target: { value: validKey } });
-    clickButton(/^connect →/i);
+    await connectClaudeKey();
 
     expect(await screen.findByText("Couldn't save the API key.")).toBeInTheDocument();
     expect(screen.queryByText('Details')).toBeNull();
-    expect(screen.queryByText(new RegExp(validKey))).toBeNull();
+    expect(screen.queryByText(new RegExp(VALID_CLAUDE_KEY))).toBeNull();
+    expect(buttonFor('Try again')).toBeEnabled();
+    expect(screen.queryByText('Connected. Pip is ready to work.')).not.toBeInTheDocument();
   });
 
-  it('blocks with the provider hint on a definitive unauthenticated result', async () => {
+  it('shows plain failure copy (never the provider hint) on a rejected key, then Try again re-tests', async () => {
     const onUpdateUser = vi.fn(async () => undefined);
+    const onCheckAuth = vi
+      .fn()
+      .mockResolvedValueOnce({
+        status: 'unauthenticated' as const,
+        authenticated: false,
+        method: 'api-key' as const,
+        hint: 'Key rejected by provider: 401 invalid x-api-key',
+      })
+      .mockResolvedValueOnce({
+        status: 'authenticated' as const,
+        authenticated: true,
+        method: 'api-key' as const,
+      });
+    renderWizard({ initialStep: 'llm', onUpdateUser, onCheckAuth });
+
+    await connectClaudeKey();
+
+    expect(
+      await screen.findByText("That key didn't work. Check it was copied in full and try again.")
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Key rejected by provider/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/401/)).not.toBeInTheDocument();
+    expect(onUpdateUser).not.toHaveBeenCalled();
+    expect(screen.queryByText('Connect and test')).not.toBeInTheDocument();
+
+    clickButton('Try again');
+    await waitFor(() => expect(onCheckAuth).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(onUpdateUser).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText('Connected. Pip is ready to work.')).toBeInTheDocument();
+  });
+
+  it.each([
+    [
+      'Claude with sign-in available',
+      'Claude',
+      true,
+      "That key didn't work. Check it was copied in full, or sign in with Claude instead.",
+    ],
+    [
+      'GPT',
+      'GPT',
+      false,
+      "That key didn't work. Check it was copied in full, or sign in with ChatGPT instead.",
+    ],
+  ] as const)(
+    'points a rejected %s key at the sign-in alternative',
+    async (_label, provider, allowOAuth, copy) => {
+      const onCheckAuth = vi.fn(async () => ({
+        status: 'unauthenticated' as const,
+        authenticated: false,
+        method: 'api-key' as const,
+      }));
+      renderWizard({ initialStep: 'llm', onCheckAuth, allowClaudeOAuthSignIn: allowOAuth });
+      await screen.findByText('Connect your AI');
+      if (provider === 'GPT') pickSegment('GPT');
+      pickSegment('API key');
+      const [label, key] =
+        provider === 'GPT'
+          ? ['OpenAI API key', `sk-proj-${'x'.repeat(40)}`]
+          : ['Anthropic API key', VALID_CLAUDE_KEY];
+      fireEvent.change(secretInput(label), { target: { value: key } });
+      clickButton('Connect and test');
+
+      expect(await screen.findByText(copy)).toBeInTheDocument();
+    }
+  );
+
+  it('describes a rejected subscription token in token terms', async () => {
     const onCheckAuth = vi.fn(async () => ({
       status: 'unauthenticated' as const,
       authenticated: false,
       method: 'api-key' as const,
-      hint: 'Key rejected by provider.',
     }));
-    renderWizard({ initialStep: 'llm', onUpdateUser, onCheckAuth });
+    renderWizard({ initialStep: 'llm', onCheckAuth });
+    await screen.findByText('Connect your AI');
+    pickSegment('Subscription token');
+    fireEvent.change(secretInput('Subscription token'), { target: { value: 'sk-ant-oat01-x' } });
+    clickButton('Connect and test');
 
-    clickButton('Claude');
-    fireEvent.change(screen.getByLabelText('Anthropic API key'), {
-      target: { value: `sk-ant-api03-${'x'.repeat(40)}` },
-    });
-    clickButton(/^connect →/i);
-
-    expect(await screen.findByText('Key rejected by provider.')).toBeInTheDocument();
-    expect(onUpdateUser).not.toHaveBeenCalled();
+    expect(
+      await screen.findByText(
+        "That token didn't work. Run claude setup-token again and paste the new token."
+      )
+    ).toBeInTheDocument();
   });
 
   it('does not save credentials after the authentication owner changes during verification', async () => {
@@ -427,18 +534,12 @@ describe('OnboardingWizard', () => {
       onUpdateUser,
     });
 
-    clickButton('Claude');
-    const validKey = `sk-ant-api03-${'x'.repeat(40)}`;
-    fireEvent.change(screen.getByLabelText('Anthropic API key'), { target: { value: validKey } });
-    clickButton(/^connect →/i);
-    await waitFor(() => expect(onCheckAuth).toHaveBeenCalledWith('claude-code', validKey));
+    await connectClaudeKey();
+    await waitFor(() => expect(onCheckAuth).toHaveBeenCalledWith('claude-code', VALID_CLAUDE_KEY));
+    expect(await screen.findByText('Checking that Pip can think…')).toBeInTheDocument();
 
     current = false;
-    resolveCheck({
-      status: 'authenticated' as const,
-      authenticated: true,
-      method: 'api-key' as const,
-    });
+    resolveCheck({ status: 'authenticated', authenticated: true, method: 'api-key' });
     await Promise.resolve();
 
     expect(onUpdateUser).not.toHaveBeenCalled();
@@ -447,38 +548,35 @@ describe('OnboardingWizard', () => {
   it('can save a Claude subscription token instead of an API key', async () => {
     const onUpdateUser = vi.fn(async () => undefined);
     renderWizard({ initialStep: 'llm', onUpdateUser });
+    await screen.findByText('Connect your AI');
 
-    clickButton('Claude');
-    clickButton('Subscription token');
+    pickSegment('Subscription token');
     expect(screen.getByText(/claude setup-token/)).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText('Claude subscription token'), {
-      target: { value: 'token-from-cli' },
-    });
-    clickButton(/^connect →/i);
+    fireEvent.change(secretInput('Subscription token'), { target: { value: 'token-from-cli' } });
+    clickButton('Connect and test');
 
-    await waitFor(() => {
+    await waitFor(() =>
       expect(onUpdateUser).toHaveBeenCalledWith(
         'user-1',
         expect.objectContaining({
           agentic_tools: { 'claude-code': { CLAUDE_CODE_OAUTH_TOKEN: 'token-from-cli' } },
         })
-      );
-    });
+      )
+    );
   });
 
-  it('hides Claude OAuth unless the daemon capability is explicitly enabled', () => {
+  it('hides Claude sign-in unless the daemon capability is explicitly enabled', async () => {
     const { client } = renderWizard({ initialStep: 'llm' });
+    await screen.findByText('Connect your AI');
 
-    clickButton('Claude');
-
-    expect(screen.queryByText('Sign in with Claude')).not.toBeInTheDocument();
-    expect(screen.getByText('API key')).toBeInTheDocument();
-    expect(screen.getByText('Subscription token')).toBeInTheDocument();
+    expect(screen.queryByText('Sign in')).not.toBeInTheDocument();
+    expect(isSegmentSelected('API key')).toBe(true);
+    expect(segmentItem('Subscription token')).toBeInTheDocument();
     expect(client.service).not.toHaveBeenCalledWith('claude-auth/oauth');
   });
 
-  it('offers the capability-gated Claude OAuth flow alongside both existing alternatives', async () => {
+  it('offers the capability-gated Claude sign-in first, alongside both existing alternatives', async () => {
     const create = vi.fn(async () => ({
       phase: 'awaiting_code',
       attemptId: 'attempt-1',
@@ -497,40 +595,38 @@ describe('OnboardingWizard', () => {
       allowClaudeOAuthSignIn: true,
     });
 
-    clickButton('Claude');
-    expect(screen.getByText('API key')).toBeInTheDocument();
-    expect(screen.getByText('Subscription token')).toBeInTheDocument();
-    const methodGroup = screen.getByRole('group', {
-      name: 'Claude authentication method',
-    });
-    expect(methodGroup.querySelector('button[aria-pressed="true"]')).toHaveTextContent('API key');
-    expect(methodGroup.querySelectorAll('button[aria-pressed]')).toHaveLength(3);
+    await screen.findByText('Connect your AI');
+    const methods = document.querySelector('[aria-label="Claude connection method"]');
+    expect(methods).toBeInTheDocument();
     expect(
-      screen.getByText('Encrypted at rest and not added to prompt transcripts or logs.')
-    ).toBeInTheDocument();
-    clickButton('Sign in with Claude');
+      Array.from(methods?.querySelectorAll('.ant-segmented-item-label') ?? []).map(
+        (item) => item.textContent
+      )
+    ).toEqual(['Sign in', 'API key', 'Subscription token']);
+    // Sign-in is the default way in when the deployment supports it.
+    expect(isSegmentSelected('Sign in')).toBe(true);
 
     await waitFor(() => expect(create).toHaveBeenCalledWith({}));
-    expect(methodGroup.querySelector('button[aria-pressed="true"]')).toHaveTextContent(
-      'Sign in with Claude'
-    );
     expect(
       screen.getByText(
         /stores the resulting refreshable login in your private per-user execution home/i
       )
     ).toBeInTheDocument();
-    expect(
-      screen.queryByText('Encrypted at rest and not added to prompt transcripts or logs.')
-    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/Stored encrypted/)).not.toBeInTheDocument();
     expect((await screen.findByText('Open the Claude sign-in page')).closest('a')).toHaveAttribute(
       'href',
       'https://claude.example/authorize'
     );
     expect(screen.getByLabelText('Claude authorization code')).toBeInTheDocument();
-    expect(screen.getByText(/^connect →/i).closest('button')).toBeDisabled();
+    expect(buttonFor('Continue')).toBeDisabled();
+
+    pickSegment('API key');
+    expect(
+      screen.getByText(/Stored encrypted\. Never added to transcripts or logs\./)
+    ).toBeInTheDocument();
   });
 
-  it('enables continuation only after Claude OAuth succeeds', async () => {
+  it('enables continuation only after Claude sign-in succeeds', async () => {
     const create = vi
       .fn()
       .mockResolvedValueOnce({
@@ -552,33 +648,28 @@ describe('OnboardingWizard', () => {
           : { create: vi.fn(), find: vi.fn(async () => ({ data: [] })), on: vi.fn(), off: vi.fn() }
       ),
     };
+    const onComplete = vi.fn(() => new Promise<void>(() => {}));
     renderWizard({
       initialStep: 'llm',
       client: client as never,
       allowClaudeOAuthSignIn: true,
+      onComplete,
     });
 
-    clickButton('Claude');
-    clickButton('Sign in with Claude');
     const codeInput = await screen.findByLabelText('Claude authorization code');
+    expect(buttonFor('Continue')).toBeDisabled();
     fireEvent.change(codeInput, { target: { value: 'CODE#STATE' } });
     fireEvent.keyDown(codeInput, { key: 'Enter', code: 'Enter' });
 
     await waitFor(() =>
-      expect(create).toHaveBeenLastCalledWith({
-        code: 'CODE#STATE',
-        attemptId: 'attempt-1',
-      })
+      expect(create).toHaveBeenLastCalledWith({ code: 'CODE#STATE', attemptId: 'attempt-1' })
     );
-    await waitFor(() => expect(screen.getByText(/^continue →/i).closest('button')).toBeEnabled());
-    clickButton(/^continue →/i);
-    expect(await screen.findByText('Pick your tools')).toBeInTheDocument();
-    expect(screen.queryByText('Your teammate is almost ready.')).not.toBeInTheDocument();
+    await waitFor(() => expect(buttonFor('Continue')).toBeEnabled());
+    clickButton('Continue');
+    expect(await screen.findByText('Setting up Pip…')).toBeInTheDocument();
     for (const service of ['repos', 'branches', 'sessions']) {
       expect(client.service).not.toHaveBeenCalledWith(service);
     }
-    await findAndClickButton(/skip for now/i);
-    expect(await screen.findByText('Your teammate is almost ready.')).toBeInTheDocument();
   });
 
   it('strips whitespace picked up from a wrapped terminal paste before saving a subscription token', async () => {
@@ -586,16 +677,15 @@ describe('OnboardingWizard', () => {
     // across lines; copying the wrapped output can carry an embedded newline.
     const onUpdateUser = vi.fn(async () => undefined);
     renderWizard({ initialStep: 'llm', onUpdateUser });
+    await screen.findByText('Connect your AI');
 
-    clickButton('Claude');
-    clickButton('Subscription token');
-
-    fireEvent.change(screen.getByLabelText('Claude subscription token'), {
+    pickSegment('Subscription token');
+    fireEvent.change(secretInput('Subscription token'), {
       target: { value: 'sk-ant-oat01-abc\n123-def456' },
     });
-    clickButton(/^connect →/i);
+    clickButton('Connect and test');
 
-    await waitFor(() => {
+    await waitFor(() =>
       expect(onUpdateUser).toHaveBeenCalledWith(
         'user-1',
         expect.objectContaining({
@@ -603,36 +693,44 @@ describe('OnboardingWizard', () => {
             'claude-code': { CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-abc123-def456' },
           },
         })
-      );
-    });
+      )
+    );
   });
 
-  it('shows a previously connected provider as verified and lets the user continue without re-entering a key', async () => {
+  it('shows a previously connected provider as connected and continues without re-entering a key', async () => {
     const onCheckAuth = vi.fn(async () => ({
       status: 'authenticated' as const,
       authenticated: true,
       method: 'api-key' as const,
     }));
     const onUpdateUser = vi.fn(async () => undefined);
+    const onComplete = vi.fn();
     renderWizard({
       initialStep: 'llm',
       onCheckAuth,
       onUpdateUser,
+      onComplete,
       user: makeUser({
         agentic_tools: { 'claude-code': { ANTHROPIC_API_KEY: true } },
       } as Partial<User>),
     });
 
-    // Pre-existing key auto-selects the provider and kicks off a background check.
+    // A stored key auto-selects the provider and kicks off a background check.
     await waitFor(() => expect(onCheckAuth).toHaveBeenCalledWith('claude-code'));
-    expect(await screen.findByText('Connected')).toBeInTheDocument();
+    expect(await screen.findByText('Connected. Pip is ready to work.')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Anthropic API key')).not.toBeInTheDocument();
 
-    clickButton(/^continue/i);
+    clickButton('Continue');
 
-    await findAndClickButton(/skip for now/i); // tools → done
-    expect(await screen.findByText('Your teammate is almost ready.')).toBeInTheDocument();
-    // Continuing with an already-verified key does not re-save it.
-    expect(onUpdateUser).not.toHaveBeenCalled();
+    expect(await screen.findByText('Setting up Pip…')).toBeInTheDocument();
+    await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(1));
+    expect(onComplete.mock.calls[0][0]).toMatchObject({ agent: 'claude-code' });
+    // Continuing with an already-verified key does not re-save it; the only
+    // user write is the completion progress record.
+    expect(onUpdateUser).not.toHaveBeenCalledWith(
+      'user-1',
+      expect.objectContaining({ agentic_tools: expect.anything() })
+    );
   });
 
   it.each([
@@ -663,14 +761,11 @@ describe('OnboardingWizard', () => {
         await new Promise<void>((resolve) => setTimeout(resolve, 0));
       });
       expect(onCheckAuth).not.toHaveBeenCalled();
-      expect(screen.queryByText('Connected')).not.toBeInTheDocument();
-      expect(screen.queryByText('Sign in with Claude')).not.toBeInTheDocument();
-      expect(screen.getByText('Connect →').closest('button')).toBeDisabled();
-
-      clickButton('Claude');
-      expect(screen.getByLabelText('Anthropic API key')).toBeInTheDocument();
-      expect(screen.getByText('Subscription token')).toBeInTheDocument();
-      expect(screen.getByText('Connect →').closest('button')).toBeDisabled();
+      expect(screen.queryByText('Connected. Pip is ready to work.')).not.toBeInTheDocument();
+      expect(screen.queryByText('Sign in')).not.toBeInTheDocument();
+      expect(secretInput('Anthropic API key')).toBeInTheDocument();
+      expect(segmentItem('Subscription token')).toBeInTheDocument();
+      expect(buttonFor('Connect and test')).toBeDisabled();
     }
   );
 
@@ -691,34 +786,112 @@ describe('OnboardingWizard', () => {
     });
 
     await waitFor(() => expect(onCheckAuth).toHaveBeenCalledWith('claude-code'));
-    expect(await screen.findByText('Connected')).toBeInTheDocument();
-    expect(screen.getByText(/^continue/i).closest('button')).toBeEnabled();
+    expect(await screen.findByText('Connected. Pip is ready to work.')).toBeInTheDocument();
+    expect(buttonFor('Continue')).toBeEnabled();
   });
 
-  it('workspace step advances to the LLM step WITHOUT creating a board (creation deferred to completion)', async () => {
+  it('Set up later on the AI step goes to setup and completes without an agent', async () => {
+    const onComplete = vi.fn();
+    const onUpdateUser = vi.fn(async () => undefined);
+    const { boardsService, client } = renderWizard({ onComplete, onUpdateUser });
+
+    clickButton('Continue'); // teammate → AI
+    expect(await screen.findByText('Connect your AI')).toBeInTheDocument();
+    // A highlighted provider with a half-typed key is not a connected agent.
+    fireEvent.change(secretInput('Anthropic API key'), { target: { value: 'sk-ant-' } });
+    clickButton('Set up later');
+
+    expect(await screen.findByText('Setting up Pip…')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(onComplete).toHaveBeenCalledWith(
+        {
+          branchId: '',
+          sessionId: '',
+          boardId: TEST_BOARD_ID,
+          path: 'teammate',
+          teammateName: 'Pip',
+          teammateEmoji: '🦊',
+          agent: null,
+        },
+        expect.objectContaining({ isCurrent: expect.any(Function) })
+      )
+    );
+    expect(boardsService.create).toHaveBeenCalledWith({
+      board_id: TEST_BOARD_ID,
+      name: 'Pip',
+      icon: '🦊',
+      tab_order: ['chat', 'board', 'files'],
+    });
+    expect(onUpdateUser).not.toHaveBeenCalledWith(
+      'user-1',
+      expect.objectContaining({ agentic_tools: expect.anything() })
+    );
+    for (const service of ['repos', 'branches', 'sessions']) {
+      expect(client.service).not.toHaveBeenCalledWith(service);
+    }
+  });
+
+  it('keeps a configured provider as the agent when the user picks Set up later', async () => {
+    const onComplete = vi.fn();
+    renderWizard({
+      initialStep: 'llm',
+      onComplete,
+      user: makeUser({
+        agentic_tools: { gemini: { GEMINI_API_KEY: true } },
+      } as Partial<User>),
+    });
+
+    await screen.findByText('Connect your AI');
+    await waitFor(() => expect(isSegmentSelected('Gemini')).toBe(true));
+    clickButton('Set up later');
+    await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(1));
+    expect(onComplete.mock.calls[0][0]).toMatchObject({ agent: 'gemini' });
+  });
+
+  it('starts completion automatically on entering setup, with no footer while it runs', async () => {
+    const onComplete = vi.fn(() => new Promise<void>(() => {}));
+    const { boardsService } = renderWizard({ onComplete, initialStep: 'done' });
+
+    expect(screen.getByText('Setting up Pip…')).toBeInTheDocument();
+    expect(screen.getByText('Primary teammate')).toBeInTheDocument();
+    await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(1));
+    expect(boardsService.create).toHaveBeenCalledTimes(1);
+    // No click is needed or offered: no Meet/Open/Back/Try again/Set up later.
+    expect(document.querySelector('.onb-footer')).toBeNull();
+    for (const text of [/^meet /i, /open my board/i, 'Back', 'Try again', 'Set up later']) {
+      expect(screen.queryByText(text)).not.toBeInTheDocument();
+    }
+    expect(screen.getByRole('list', { name: 'Setup progress' })).toHaveTextContent(
+      'Step 2 of 2: AI. Completed.'
+    );
+  });
+
+  it('workspace step advances to the AI step WITHOUT creating a board (creation deferred to completion)', async () => {
     const onUpdateUser = vi.fn(async () => undefined);
     const { boardsService } = renderWizard({ initialStep: 'workspace', onUpdateUser });
 
-    expect(screen.getByText('Hi New, meet your teammate')).toBeInTheDocument();
-    // The teammate name is empty by default — the user names their teammate.
     fireEvent.change(screen.getByLabelText('Teammate name'), { target: { value: 'Rusty' } });
-    pickCard('Researcher');
+    clickButton('Continue');
 
-    clickButton(/^continue →/i);
-
-    // Step 2 no longer creates a board (that's deferred to completion so an
-    // abandoned run never leaves an orphan board) — Continue just advances.
+    // Naming never creates a board (an abandoned run must not leave an orphan).
     expect(await screen.findByText('Connect your AI')).toBeInTheDocument();
+    expect(
+      screen.getByText('Rusty needs an AI to think with. We check it works before you go on.')
+    ).toBeInTheDocument();
     expect(boardsService.create).not.toHaveBeenCalled();
     expect(onUpdateUser).not.toHaveBeenCalled();
   });
 
-  it('surfaces a board-creation failure at COMPLETION as an inline error on the final step', async () => {
+  it('surfaces a board-creation failure at completion in plain words with Back and Try again', async () => {
     const user = makeUser();
     const boardsService = {
-      create: vi.fn(async () => {
-        throw new Error('slug already exists');
-      }),
+      create: vi
+        .fn()
+        .mockRejectedValueOnce(new Error('slug already exists'))
+        .mockImplementation(async (data: { board_id: string }) => ({
+          ...data,
+          created_by: user.user_id,
+        })),
     };
     const client = {
       io: { on: vi.fn(), off: vi.fn() },
@@ -733,20 +906,46 @@ describe('OnboardingWizard', () => {
         };
       }),
     };
+    const onComplete = vi.fn();
 
-    renderWizard({ initialStep: 'workspace', client: client as never });
+    renderWizard({ initialStep: 'workspace', client: client as never, onComplete });
 
     fireEvent.change(screen.getByLabelText('Teammate name'), { target: { value: 'Rusty' } });
-    pickCard('Start from scratch');
-    clickButton(/^continue →/i); // workspace → llm (no board yet)
-    await findAndClickButton(/skip for now/i); // llm → tools
-    await findAndClickButton(/skip for now/i); // tools → done
-    // The board is created only now, at completion; its rejection surfaces as an
-    // inline Alert on the final step and the wizard stays there so the user retries.
-    clickButton(/meet rusty/i);
+    clickButton('Continue'); // teammate → AI (no board yet)
+    await findAndClickButton('Set up later'); // AI → setting up (auto-completes)
 
-    expect(await screen.findByText('slug already exists')).toBeInTheDocument();
-    expect(screen.getByText('Rusty needs one more try.')).toBeInTheDocument();
+    expect(await screen.findByText('Rusty needs one more try')).toBeInTheDocument();
+    expect(screen.getByText('slug already exists')).toBeInTheDocument();
+    expect(
+      screen.getByText('Nothing was lost. Try again, or close this and finish later.')
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Chat in Slack')).not.toBeInTheDocument();
+    expect(buttonFor('Back')).toBeEnabled();
+    expect(onComplete).not.toHaveBeenCalled();
+
+    clickButton('Try again');
+    await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(1));
+    expect(onComplete.mock.calls[0][0]).toMatchObject({ teammateName: 'Rusty' });
+  });
+
+  it('Back from a failed setup returns to the AI step, and re-entering setup runs again', async () => {
+    const onComplete = vi
+      .fn<NonNullable<ComponentProps<typeof OnboardingWizard>['onComplete']>>()
+      .mockRejectedValueOnce(new Error('Preference write failed'))
+      .mockResolvedValueOnce(undefined);
+    const { boardsService } = renderWizard({ onComplete });
+
+    clickButton('Continue');
+    await findAndClickButton('Set up later');
+    expect(await screen.findByText('Pip needs one more try')).toBeInTheDocument();
+
+    clickButton('Back');
+    expect(await screen.findByText('Connect your AI')).toBeInTheDocument();
+    clickButton('Set up later');
+
+    await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(2));
+    expect(boardsService.create).toHaveBeenCalledTimes(1);
+    expect(onComplete.mock.calls[1][0].boardId).toBe(TEST_BOARD_ID);
   });
 
   it('discovers a board committed before an ambiguous create response failed', async () => {
@@ -774,7 +973,6 @@ describe('OnboardingWizard', () => {
     const onComplete = vi.fn();
 
     renderWizard({ client: client as never, initialStep: 'done', onComplete });
-    clickButton(/open my board/i);
 
     await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(1));
     expect(boardsService.create).toHaveBeenCalledTimes(1);
@@ -822,7 +1020,6 @@ describe('OnboardingWizard', () => {
       onComplete,
     });
 
-    clickButton(/open my board/i);
     await waitFor(() => expect(usersService.get).toHaveBeenCalledTimes(1));
     current = false;
     resolveUser(makeUser());
@@ -849,7 +1046,6 @@ describe('OnboardingWizard', () => {
       onComplete,
     });
 
-    clickButton(/open my board/i);
     await waitFor(() => expect(onUpdateUser).toHaveBeenCalledTimes(1));
     current = false;
     resolveUpdate();
@@ -861,12 +1057,12 @@ describe('OnboardingWizard', () => {
   it('does not revive an invalidated operation after reopening for the same auth owner', async () => {
     const oldOwner = { userId: 'user-1', authenticationGeneration: 4, activationGeneration: 1 };
     let currentOwner: typeof oldOwner | null = oldOwner;
-    let resolveUser!: (user: User) => void;
+    const userReads: ((user: User) => void)[] = [];
     const usersService = {
       get: vi.fn(
         () =>
           new Promise<User>((resolve) => {
-            resolveUser = resolve;
+            userReads.push(resolve);
           })
       ),
     };
@@ -896,12 +1092,12 @@ describe('OnboardingWizard', () => {
       onComplete,
     });
 
-    clickButton(/open my board/i);
     await waitFor(() => expect(usersService.get).toHaveBeenCalledTimes(1));
 
     // Eligibility loss invalidates the old operation. Reopening without a new
     // login still receives a fresh activation generation, so the old retained
-    // promise must never become current again.
+    // promise must never become current again. (The remounted wizard starts its
+    // own attempt, whose read is left pending here.)
     currentOwner = null;
     const reopenedOwner = { ...oldOwner, activationGeneration: 2 };
     currentOwner = reopenedOwner;
@@ -913,116 +1109,17 @@ describe('OnboardingWizard', () => {
       />
     );
 
-    resolveUser(makeUser());
+    userReads[0](makeUser());
     await Promise.resolve();
 
     expect(onUpdateUser).not.toHaveBeenCalled();
     expect(onComplete).not.toHaveBeenCalled();
   });
 
-  it('workspace step renders the template gallery below the name field', () => {
-    renderWizard({ initialStep: 'workspace' });
-
-    const nameField = screen.getByLabelText('Teammate name');
-    expect(
-      screen.getByText('Pick the one closest to what you need. You can shape them as you chat.')
-    ).toBeInTheDocument();
-    expect(screen.queryByText('Or start from a template')).not.toBeInTheDocument();
-    const templateCard = screen.getByText('Competitive analyst');
-    expect(screen.getByText('Personal assistant')).toBeInTheDocument();
-    expect(screen.getByText('Start from scratch')).toBeInTheDocument();
-    // One even grid with a description line per card; no category chips.
-    expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument();
-    expect(
-      screen.getByText("Tracks rivals' pricing, launches and moves for you.")
-    ).toBeInTheDocument();
-    // The gallery sits after the name field.
-    expect(
-      nameField.compareDocumentPosition(templateCard) & Node.DOCUMENT_POSITION_FOLLOWING
-    ).toBeTruthy();
-  });
-
-  it('renders step 2 as two regions: a non-scrolling header and a separate overflow scroll region holding the card grid', () => {
-    // Structural (jsdom) replacement for the old real-browser overlap test. The
-    // cards live in their OWN overflow-y:auto container, a separate sibling from
-    // the header block — so a card can never paint over the pinned header in ANY
-    // browser (the guarantee is the DOM structure, not sticky/z-index).
-    renderWizard({ initialStep: 'workspace' });
-
-    const grid = screen.getByRole('group', { name: 'Teammate template' });
-    const scrollRegion = grid.parentElement as HTMLElement;
-    expect(scrollRegion.getAttribute('style') ?? '').toContain('overflow-y: auto');
-
-    // The step title and the name field are the fixed header — neither lives
-    // inside the scrolling card region.
-    expect(scrollRegion.contains(screen.getByText('Hi New, meet your teammate'))).toBe(false);
-    expect(scrollRegion.contains(screen.getByLabelText('Teammate name'))).toBe(false);
-
-    // The step container itself does not scroll — step 2 delegates all scrolling
-    // to the inner card region, so the header physically can't be overlapped.
-    const stepContainer = document.querySelector('.onb-step') as HTMLElement;
-    expect(stepContainer.getAttribute('style') ?? '').toContain('overflow: hidden');
-  });
-
-  it('workspace step sets the avatar from a chosen template and flows its source branch on completion', async () => {
-    const onComplete = vi.fn();
-    renderWizard({ onComplete, initialStep: 'workspace' });
-
-    fireEvent.change(screen.getByLabelText('Teammate name'), { target: { value: 'Rusty' } });
-    // Picking a template sets the default avatar (emoji) but never the name.
-    // Gallery cards are role="button" divs, not buttons — click the card directly.
-    const legalCard = screen.getByText('Legal analyst').closest('[role="button"]');
-    fireEvent.click(legalCard as HTMLElement);
-    expect(screen.getByLabelText('Teammate name')).toHaveValue('Rusty');
-
-    clickButton(/^continue →/i); // workspace → llm
-    await findAndClickButton(/skip for now/i); // llm → tools
-    await findAndClickButton(/skip for now/i); // tools → done
-    clickButton(/meet rusty/i); // named teammate → verb-first primary CTA
-
-    // Board creation now precedes onComplete (both at completion), so await it.
-    await waitFor(() =>
-      expect(onComplete).toHaveBeenCalledWith(
-        expect.objectContaining({
-          teammateName: 'Rusty',
-          teammateEmoji: '⚖️',
-          sourceBranch: 'template/legal-analyst',
-          sourceRemoteUrl: 'https://github.com/preset-io/agor-teammate.git',
-          templateId: 'legal-analyst',
-        }),
-        expect.objectContaining({ isCurrent: expect.any(Function) })
-      )
-    );
-  });
-
-  it('treats workspace Skip as authoritative after typing a name and choosing a template', async () => {
-    const onComplete = vi.fn();
-    renderWizard({ onComplete, initialStep: 'workspace' });
-
-    fireEvent.change(screen.getByLabelText('Teammate name'), { target: { value: 'Rusty' } });
-    fireEvent.click(screen.getByText('Legal analyst').closest('[role="button"]') as HTMLElement);
-    clickButton(/skip for now/i);
-    await findAndClickButton(/skip for now/i); // llm → tools
-    await findAndClickButton(/skip for now/i); // tools → done
-    clickButton(/open my board/i);
-
-    await waitFor(() =>
-      expect(onComplete).toHaveBeenCalledWith(
-        expect.objectContaining({
-          teammateName: undefined,
-          teammateEmoji: '🤖',
-          sourceBranch: undefined,
-          templateId: null,
-        }),
-        expect.objectContaining({ isCurrent: expect.any(Function) })
-      )
-    );
-  });
-
   it('creates a NEW board only at completion, even when the user already has one (never reuses it)', async () => {
-    // The user already has a board (mainBoardId + hydrated store). Per the 1:1
-    // teammate↔board convention, onboarding must STILL create a fresh board named
-    // after the teammate and never reuse/join the existing one — and only at the end.
+    // Per the 1:1 teammate↔board convention, onboarding must STILL create a
+    // fresh board named after the teammate and never reuse the existing one —
+    // and only at the end.
     const boardById = new Map<string, Board>([['board-existing', makeBoard()]]);
     const { boardsService } = renderWizard({
       initialStep: 'workspace',
@@ -1030,86 +1127,42 @@ describe('OnboardingWizard', () => {
       user: makeUser({ preferences: { mainBoardId: 'board-existing' } } as Partial<User>),
     });
 
-    // Helper copy promises a fresh board made at the end — never "join your existing board".
-    expect(screen.queryByText(/join your existing board/i)).not.toBeInTheDocument();
-    expect(screen.getByText(/get their own board/i)).toBeInTheDocument();
-
     fireEvent.change(screen.getByLabelText('Teammate name'), { target: { value: 'Rusty' } });
-    pickCard('Start from scratch');
-    clickButton(/^continue →/i); // workspace → llm: still NO board created
+    fireEvent.click(lookButton('🦉'));
+    clickButton('Continue'); // teammate → AI: still NO board created
     expect(await screen.findByText('Connect your AI')).toBeInTheDocument();
     expect(boardsService.create).not.toHaveBeenCalled();
 
-    await findAndClickButton(/skip for now/i); // llm → tools
-    await findAndClickButton(/skip for now/i); // tools → done
-    clickButton(/meet rusty/i); // completion → create the brand-new board now
+    clickButton('Set up later'); // AI → setting up: create the brand-new board now
 
-    await waitFor(() => {
+    await waitFor(() =>
       expect(boardsService.create).toHaveBeenCalledWith({
         board_id: TEST_BOARD_ID,
         name: 'Rusty',
-        icon: '✨',
-        // The teammate's board opens on Chat.
+        icon: '🦉',
+        // The teammate's board opens with the conversation alone.
         tab_order: ['chat', 'board', 'files'],
-      });
-    });
-  });
-
-  it('keeps a template when its selected card is clicked again', async () => {
-    const onComplete = vi.fn();
-    renderWizard({ onComplete });
-
-    await screen.findByText('Hi New, meet your teammate');
-    fireEvent.change(screen.getByLabelText('Teammate name'), { target: { value: 'Rusty' } });
-    const researcher = () =>
-      screen.getByText('Researcher').closest('[role="button"]') as HTMLElement;
-    fireEvent.click(researcher());
-    fireEvent.click(researcher()); // select-only: no deselect
-    expect(researcher()).toHaveAttribute('aria-pressed', 'true');
-    clickButton(/^continue →/i);
-    await findAndClickButton(/skip for now/i); // llm → tools
-    // A named teammate gets the picks in its first prompt.
-    expect(
-      await screen.findByText('Pick the tools you use. Your teammate will help you connect them.')
-    ).toBeInTheDocument();
-    await findAndClickButton(/skip for now/i); // tools → done
-    clickButton(/meet rusty/i);
-
-    await waitFor(() =>
-      expect(onComplete).toHaveBeenCalledWith(
-        expect.objectContaining({ templateId: 'researcher', teammateEmoji: '🔎' }),
-        expect.anything()
-      )
+      })
     );
   });
 
-  it('completes the full flow and calls onComplete with the created board', async () => {
+  it('completes the full flow and calls onComplete with exactly the teammate fields', async () => {
     const onComplete = vi.fn();
     const { client } = renderWizard({ onComplete });
 
-    // workspace — name the teammate (the board is created later, at completion)
-    expect(await screen.findByText('Hi New, meet your teammate')).toBeInTheDocument();
+    // Teammate — name + look (the board is created later, at completion).
     fireEvent.change(screen.getByLabelText('Teammate name'), { target: { value: 'Rusty' } });
-    pickCard('Start from scratch');
-    clickButton(/^continue →/i);
+    fireEvent.click(lookButton('🐙'));
+    clickButton('Continue');
 
-    // llm
-    await findAndClickButton('Claude');
-    const validKey = `sk-ant-api03-${'x'.repeat(40)}`;
-    fireEvent.change(screen.getByLabelText('Anthropic API key'), {
-      target: { value: validKey },
-    });
-    clickButton(/^connect →/i);
+    // AI — connect and test Claude.
+    await connectClaudeKey();
+    expect(await screen.findByText('Connected. Rusty is ready to work.')).toBeInTheDocument();
 
-    // tools — curate step skipped, then the teammate-centric done hero.
-    await findAndClickButton(/skip for now/i); // tools → done
-    expect(await screen.findByText('Rusty is almost ready.')).toBeInTheDocument();
-    clickButton(/meet rusty/i);
-
-    // The wizard creates the board now (at completion) and emits the teammate
-    // naming details + selected agent so the app shell can seed the first AI
-    // teammate on it. Start from scratch → framework default branch (sourceBranch undefined).
-    // Board creation precedes onComplete, so await it.
+    // Setting up — runs by itself.
+    expect(
+      await screen.findByText('Setting up Rusty…', {}, AFTER_CONNECTED_BEAT)
+    ).toBeInTheDocument();
     await waitFor(() =>
       expect(onComplete).toHaveBeenCalledWith(
         {
@@ -1118,119 +1171,22 @@ describe('OnboardingWizard', () => {
           boardId: TEST_BOARD_ID,
           path: 'teammate',
           teammateName: 'Rusty',
-          teammateEmoji: '✨',
-          sourceBranch: undefined,
-          sourceRemoteUrl: undefined,
-          templateId: 'blank',
+          teammateEmoji: '🐙',
           agent: 'claude-code',
-          requestedTools: [],
         },
         expect.objectContaining({ isCurrent: expect.any(Function) })
       )
     );
-    // The teammate branch/session is created by the app shell on completion, not
-    // by the wizard — it never requests those provisioning services.
+    const result = onComplete.mock.calls[0][0];
+    for (const removed of ['templateId', 'requestedTools', 'sourceBranch', 'sourceRemoteUrl']) {
+      expect(result).not.toHaveProperty(removed);
+    }
     for (const service of ['repos', 'branches', 'sessions']) {
       expect(client.service).not.toHaveBeenCalledWith(service);
     }
   });
 
-  it('done step heroes the named teammate with a role pill + adaptive headline and NO recap line (template picked)', async () => {
-    renderWizard();
-
-    // workspace — name + template (Product manager → role pill + its avatar emoji)
-    expect(await screen.findByText('Hi New, meet your teammate')).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('Teammate name'), { target: { value: 'Rusty' } });
-    const templateCard = screen.getByText('Product manager').closest('[role="button"]');
-    fireEvent.click(templateCard as HTMLElement);
-    clickButton(/^continue →/i);
-
-    // llm — connect Claude
-    await findAndClickButton('Claude');
-    const validKey = `sk-ant-api03-${'x'.repeat(40)}`;
-    fireEvent.change(screen.getByLabelText('Anthropic API key'), {
-      target: { value: validKey },
-    });
-    clickButton(/^connect →/i);
-
-    // tools — curate step skipped, then the teammate-centric done hero: name heroes
-    // the headline, the template is the role pill, and one warm subline — nothing else.
-    await findAndClickButton(/skip for now/i); // tools → done
-    expect(await screen.findByText('Rusty is almost ready.')).toBeInTheDocument();
-    expect(screen.getByText('Product manager')).toBeInTheDocument(); // role pill
-    expect(
-      screen.getByText("Next, we'll set up Rusty's board and open your first chat.")
-    ).toBeInTheDocument();
-    // The single primary action is verb-first + named into the first session.
-    expect(screen.getByText(/^meet rusty →$/i)).toBeInTheDocument();
-    // The recap line is GONE: the provider is not echoed on the success screen
-    // (only the hero avatar, headline, subcopy, role pill, CTA).
-    expect(screen.queryByText('Claude')).not.toBeInTheDocument();
-    // The old dominating checklist + "What we set up" caption are gone.
-    expect(screen.queryByText('What we set up')).not.toBeInTheDocument();
-    expect(screen.queryByText(/open my board/i)).not.toBeInTheDocument();
-  });
-
-  it('done step shows a warm generic success when the teammate was left unnamed (no checklist)', async () => {
-    renderWizard();
-
-    expect(await screen.findByText('Hi New, meet your teammate')).toBeInTheDocument();
-    clickButton(/skip for now/i); // workspace — no name, no template
-    expect(await screen.findByText('Connect your AI')).toBeInTheDocument();
-    clickButton(/skip for now/i); // llm
-    await findAndClickButton(/skip for now/i); // tools
-
-    // No teammate to hero → the warm generic headline + board-open subcopy, and the
-    // old skip-hint checklist is gone entirely.
-    expect(await screen.findByText('Your teammate is almost ready.')).toBeInTheDocument();
-    expect(screen.getByText("Next, we'll set up your board.")).toBeInTheDocument();
-    expect(screen.queryByText('What we set up')).not.toBeInTheDocument();
-    expect(screen.queryByText(/Skipped —/)).not.toBeInTheDocument();
-    expect(screen.getByText(/open my board/i)).toBeInTheDocument(); // unnamed → generic CTA
-  });
-
-  it('lets the user skip every step without any confirmation dialog', async () => {
-    const onComplete = vi.fn();
-    renderWizard({ onComplete });
-
-    expect(await screen.findByText('Hi New, meet your teammate')).toBeInTheDocument();
-    clickButton(/skip for now/i);
-
-    expect(await screen.findByText('Connect your AI')).toBeInTheDocument();
-    clickButton(/skip for now/i);
-
-    expect(await screen.findByText('Pick your tools')).toBeInTheDocument();
-    clickButton(/skip for now/i);
-
-    expect(await screen.findByText('Your teammate is almost ready.')).toBeInTheDocument();
-    // Final step is not skippable.
-    expect(screen.queryByText(/skip for now/i)).not.toBeInTheDocument();
-
-    clickButton(/open my board/i);
-    // Skipping the workspace step leaves the teammate unnamed — no teammateName
-    // is emitted, so the app shell skips teammate creation. A board is still
-    // always created (with a generic default name) so the user lands on one.
-    await waitFor(() =>
-      expect(onComplete).toHaveBeenCalledWith(
-        {
-          branchId: '',
-          sessionId: '',
-          boardId: TEST_BOARD_ID,
-          path: 'teammate',
-          teammateName: undefined,
-          teammateEmoji: '🤖',
-          sourceBranch: undefined,
-          sourceRemoteUrl: undefined,
-          templateId: null,
-          agent: null,
-          requestedTools: [],
-        },
-        expect.objectContaining({ isCurrent: expect.any(Function) })
-      )
-    );
-  });
-
-  it('shows a loading state on the final step while onComplete is in flight', async () => {
+  it('shows setup tips outside any live region while onComplete is in flight', async () => {
     // onComplete stays pending until we resolve it — mirrors the app shell
     // creating the teammate + navigating before the modal closes.
     let resolveComplete: () => void = () => {};
@@ -1242,24 +1198,14 @@ describe('OnboardingWizard', () => {
     );
     renderWizard({ onComplete, initialStep: 'done' });
 
-    expect(screen.getByText('Your teammate is almost ready.')).toBeInTheDocument();
-    expect(screen.queryByText('Chat in Slack')).not.toBeInTheDocument();
-    clickButton(/open my board/i);
-
-    // Loading affordance is visible and the button is disabled while pending.
-    expect(await screen.findByText('Setting up…')).toBeInTheDocument();
-    expect(screen.getByText('Setting up…').closest('button')).toBeDisabled();
-    expect(screen.getByText('Setting up your board…')).toBeInTheDocument();
-    // Setup tips fill the wait, outside any live region.
+    expect(await screen.findByText('Setting up Pip…')).toBeInTheDocument();
+    await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(1));
     const tip = screen.getByText('Chat in Slack');
     expect(tip.closest('[aria-live]')).toBeNull();
     expect(
-      screen.getByText(
-        'Connect a Slack channel and give your team Collaborator access to your teammate so they can ask for help right there. Under the filesystem sandbox or delegated execution, they also need file access.'
-      )
+      screen.getByText('Add Pip to a Slack channel so your team can ask there.')
     ).toBeInTheDocument();
 
-    // Resolving completion lets the flow finish (parent closes the modal).
     resolveComplete();
     await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(1));
   });
@@ -1274,72 +1220,69 @@ describe('OnboardingWizard', () => {
     );
     renderWizard({
       onComplete,
-      // A saved Start from scratch pick comes back as that pick, so Continue is available.
-      user: makeUser({
-        preferences: { onboarding: { teammateDisplayName: 'Ada', teammateTemplateId: 'blank' } },
-      }),
+      user: makeUser({ preferences: { onboarding: { teammateDisplayName: 'Ada' } } }),
     });
-    expect(screen.getByText('Start from scratch').closest('[role="button"]')).toHaveAttribute(
-      'aria-pressed',
-      'true'
-    );
-    clickButton(/^continue/i); // workspace
-    await findAndClickButton(/skip for now/i); // llm
-    clickButton(/^continue/i); // tools
-    expect(screen.getByText('Ada is almost ready.')).toBeInTheDocument();
-    expect(
-      screen.getByText("Next, we'll set up Ada's board and open your first chat.")
-    ).toBeInTheDocument();
-    clickButton(/meet ada/i);
+    expect(screen.getByLabelText('Teammate name')).toHaveValue('Ada');
+    clickButton('Continue');
+    await findAndClickButton('Set up later');
 
     expect(await screen.findByText('Setting up Ada…')).toBeInTheDocument();
     expect(
-      screen.getByText(
-        'Ask for a dashboard, a prototype or a report. Ada builds it as an artifact on your board.'
-      )
+      screen.getByText('Ada saves notes and decisions and picks up where you left off.')
     ).toBeInTheDocument();
+    await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(1));
 
     rejectComplete(new Error('workspace failed'));
     expect(await screen.findByText('workspace failed')).toBeInTheDocument();
-    expect(screen.getByText('Ada needs one more try.')).toBeInTheDocument();
+    expect(screen.getByText('Ada needs one more try')).toBeInTheDocument();
     expect(screen.queryByText('Chat in Slack')).not.toBeInTheDocument();
   });
 
   it('welcomes the user by first name, with a fallback when there is none', () => {
     const named = renderWizard({ user: makeUser({ name: 'Kasia Kowalska' }) });
-    expect(screen.getByText('Hi Kasia, meet your teammate')).toBeInTheDocument();
+    expect(screen.getByText('Hi Kasia, meet Pip')).toBeInTheDocument();
     expect(
-      screen.getByText(
-        'Your teammate is your AI helper. They work with you and your team, and remember how you like things done.'
-      )
+      screen.getByText('Name and look are just for you and your team. You can change both later.')
     ).toBeInTheDocument();
-    expect(screen.getByText("They'll get their own board when you finish.")).toBeInTheDocument();
-    expect(screen.getByText('Pick a starting point')).toBeInTheDocument();
     named.unmount();
 
     renderWizard({ user: makeUser({ name: '' }) });
-    expect(screen.getByText('Hi there, meet your teammate')).toBeInTheDocument();
+    expect(screen.getByText('Hi there, meet Pip')).toBeInTheDocument();
   });
 
-  it('single-flights a double final click and creates/writes each resource once', async () => {
-    const onComplete = vi.fn(async () => undefined);
-    const { boardsService, usersService, props } = renderWizard({
+  it('single-flights automatic completion and a double Try again, writing each resource once', async () => {
+    const onComplete = vi
+      .fn<NonNullable<ComponentProps<typeof OnboardingWizard>['onComplete']>>()
+      .mockRejectedValueOnce(new Error('first attempt failed'))
+      .mockResolvedValue(undefined);
+    const { boardsService, usersService, props, rerender } = renderWizard({
       onComplete,
       initialStep: 'done',
     });
-    const finalButton = screen.getByText(/open my board/i).closest('button')!;
+    // Rerenders while the automatic attempt runs must not start another one.
+    rerender(<OnboardingWizard {...props} />);
 
-    // Same-turn duplicate delivery bypasses a React disabled-state-only guard.
-    fireEvent.click(finalButton);
-    fireEvent.click(finalButton);
-
-    await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText('first attempt failed')).toBeInTheDocument();
+    expect(onComplete).toHaveBeenCalledTimes(1);
     expect(boardsService.create).toHaveBeenCalledTimes(1);
     expect(usersService.get).toHaveBeenCalledTimes(1);
     expect(props.onUpdateUser).toHaveBeenCalledTimes(1);
     expect(vi.mocked(props.onUpdateUser).mock.invocationCallOrder[0]).toBeLessThan(
       boardsService.create.mock.invocationCallOrder[0]
     );
+
+    // Same-turn duplicate delivery bypasses a React disabled-state-only guard.
+    const retry = buttonFor('Try again');
+    fireEvent.click(retry);
+    fireEvent.click(retry);
+
+    await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    });
+    expect(onComplete).toHaveBeenCalledTimes(2);
+    // The board was confirmed on the first attempt; a retry never recreates it.
+    expect(boardsService.create).toHaveBeenCalledTimes(1);
   });
 
   it('does not offer retry after the slow warning until provisioning settles', async () => {
@@ -1357,19 +1300,19 @@ describe('OnboardingWizard', () => {
       completionSlowThresholdMs: 20,
     });
 
-    clickButton(/open my board/i);
     await waitFor(() =>
-      expect(screen.getByText(/setup is taking longer than expected/i)).toBeVisible()
+      expect(screen.getByText(/This is taking longer than usual/i)).toBeInTheDocument()
     );
     expect(onComplete).toHaveBeenCalledTimes(1);
     expect(onComplete.mock.calls[0][1].isCurrent()).toBe(true);
-    expect(screen.queryByText(/^try again →$/i)).not.toBeInTheDocument();
-    expect(screen.getByText(/^still finishing…$/i).closest('button')).toBeDisabled();
+    expect(screen.queryByText('Try again')).not.toBeInTheDocument();
+    expect(screen.queryByText('Back')).not.toBeInTheDocument();
 
     rejectFirst(new Error('Provisioning eventually failed'));
-    expect(await screen.findByText('Provisioning eventually failed')).toBeVisible();
+    expect(await screen.findByText('Provisioning eventually failed')).toBeInTheDocument();
+    expect(screen.queryByText(/This is taking longer than usual/i)).not.toBeInTheDocument();
 
-    clickButton(/^try again →$/i);
+    clickButton('Try again');
     await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(2));
     expect(boardsService.create).toHaveBeenCalledTimes(1);
     expect(onComplete.mock.calls[1][1].isCurrent()).toBe(true);
@@ -1377,19 +1320,26 @@ describe('OnboardingWizard', () => {
 
   it('persists the candidate id before create and retries a failed progress write without an orphan', async () => {
     const onComplete = vi.fn(async () => undefined);
-    const { boardsService, props } = renderWizard({ onComplete, initialStep: 'done' });
-    vi.mocked(props.onUpdateUser).mockRejectedValueOnce(new Error('Progress write failed'));
+    const onUpdateUser = vi
+      .fn<ComponentProps<typeof OnboardingWizard>['onUpdateUser']>()
+      .mockRejectedValueOnce(new Error('Progress write failed'))
+      .mockResolvedValue(undefined);
+    const { boardsService } = renderWizard({ onComplete, onUpdateUser, initialStep: 'done' });
 
-    clickButton(/open my board/i);
     expect(await screen.findByText('Progress write failed')).toBeInTheDocument();
     expect(boardsService.create).not.toHaveBeenCalled();
 
-    clickButton(/^try again →$/i);
+    clickButton('Try again');
     await waitFor(() => expect(onComplete).toHaveBeenCalledOnce());
     expect(boardsService.create).toHaveBeenCalledOnce();
     expect(boardsService.create).toHaveBeenCalledWith(
       expect.objectContaining({ board_id: TEST_BOARD_ID })
     );
+    expect(onUpdateUser).toHaveBeenLastCalledWith('user-1', {
+      preferences: {
+        onboarding: expect.objectContaining({ path: 'teammate', boardId: TEST_BOARD_ID }),
+      },
+    });
   });
 
   it('reuses the board when completion fails and the user retries', async () => {
@@ -1399,11 +1349,10 @@ describe('OnboardingWizard', () => {
       .mockResolvedValueOnce(undefined);
     const { boardsService } = renderWizard({ onComplete, initialStep: 'done' });
 
-    clickButton(/open my board/i);
-    expect(await screen.findByText('Setup needs one more try.')).toBeInTheDocument();
+    expect(await screen.findByText('Pip needs one more try')).toBeInTheDocument();
     expect(screen.getByText('Preference write failed')).toBeInTheDocument();
 
-    clickButton(/^try again →$/i);
+    clickButton('Try again');
     await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(2));
     expect(boardsService.create).toHaveBeenCalledTimes(1);
     expect(onComplete.mock.calls[1][0].boardId).toBe(TEST_BOARD_ID);
@@ -1417,20 +1366,25 @@ describe('OnboardingWizard', () => {
           boardId: TEST_BOARD_ID,
           deferredAt: '2026-08-29T12:00:00.000Z',
           teammateDisplayName: 'Rusty',
-          teammateEmoji: '⚖️',
-          teammateTemplateId: 'legal-analyst',
+          teammateEmoji: '🐝',
         },
       },
     });
     const { boardsService } = renderWizard({ onComplete, user });
 
-    expect(await screen.findByText('Rusty is almost ready.')).toBeInTheDocument();
-    clickButton(/meet rusty/i);
-
+    // A saved candidate board resumes straight into setup, which runs by itself.
+    expect(await screen.findByText('Setting up Rusty…')).toBeInTheDocument();
     await waitFor(() => expect(onComplete).toHaveBeenCalledOnce());
     expect(boardsService.create).toHaveBeenCalledOnce();
-    expect(boardsService.create).toHaveBeenCalledWith(
-      expect.objectContaining({ board_id: TEST_BOARD_ID })
+    expect(boardsService.create).toHaveBeenCalledWith({
+      board_id: TEST_BOARD_ID,
+      name: 'Rusty',
+      icon: '🐝',
+      tab_order: ['chat', 'board', 'files'],
+    });
+    expect(onComplete).toHaveBeenCalledWith(
+      expect.objectContaining({ teammateName: 'Rusty', teammateEmoji: '🐝' }),
+      expect.anything()
     );
   });
 
@@ -1442,77 +1396,34 @@ describe('OnboardingWizard', () => {
         preferences: {
           onboarding: {
             teammateDisplayName: 'Rusty',
-            teammateEmoji: '⚖️',
-            teammateTemplateId: 'legal-analyst',
+            teammateEmoji: '🐝',
           },
         },
       }),
     });
-    expect(screen.getByDisplayValue('Rusty')).toBeInTheDocument();
-    expect(screen.getByText('Legal analyst').closest('[role="button"]')).toHaveAttribute(
-      'aria-pressed',
-      'true'
-    );
+    expect(screen.getByLabelText('Teammate name')).toHaveValue('Rusty');
+    expect(lookButton('🐝')).toHaveAttribute('aria-checked', 'true');
     expect(boardsService.create).not.toHaveBeenCalled();
-    clickButton(/continue/i);
-    clickButton(/skip for now/i); // AI
-    clickButton(/skip for now/i); // Tools
-    clickButton(/meet rusty/i);
+
+    clickButton('Continue');
+    await findAndClickButton('Set up later');
     await waitFor(() => expect(onComplete).toHaveBeenCalledOnce());
     expect(onComplete).toHaveBeenCalledWith(
-      expect.objectContaining({
-        teammateName: 'Rusty',
-        teammateEmoji: '⚖️',
-        templateId: 'legal-analyst',
-      }),
+      expect.objectContaining({ teammateName: 'Rusty', teammateEmoji: '🐝' }),
       expect.anything()
     );
   });
 
   it('resumes an incomplete setup from its saved, still-visible board', async () => {
     const onComplete = vi.fn();
-    const resumedBoard = makeBoard({ board_id: 'board-resume', name: 'Rusty', icon: '⚖️' });
+    const resumedBoard = makeBoard({ board_id: 'board-resume', name: 'Rusty', icon: '🐝' });
     const user = makeUser({
       preferences: {
         onboarding: {
           boardId: 'board-resume',
           teammateDisplayName: 'Rusty',
-          teammateEmoji: '⚖️',
-          teammateTemplateId: 'legal-analyst',
-        },
-      },
-    });
-    const { boardsService } = renderWizard({
-      onComplete,
-      user,
-      boardById: new Map([[resumedBoard.board_id, resumedBoard]]),
-    });
-
-    expect(await screen.findByText('Rusty is almost ready.')).toBeInTheDocument();
-    clickButton(/meet rusty/i);
-
-    await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(1));
-    expect(boardsService.create).not.toHaveBeenCalled();
-    expect(onComplete).toHaveBeenCalledWith(
-      expect.objectContaining({
-        boardId: 'board-resume',
-        teammateName: 'Rusty',
-        templateId: 'legal-analyst',
-        sourceBranch: 'template/legal-analyst',
-        sourceRemoteUrl: 'https://github.com/preset-io/agor-teammate.git',
-      }),
-      expect.objectContaining({ isCurrent: expect.any(Function) })
-    );
-  });
-
-  it('blocks a resumed setup with a stale template instead of silently using the default branch', async () => {
-    const onComplete = vi.fn();
-    const resumedBoard = makeBoard({ board_id: 'board-resume', name: 'Rusty', icon: '⚖️' });
-    const user = makeUser({
-      preferences: {
-        onboarding: {
-          boardId: 'board-resume',
-          teammateDisplayName: 'Rusty',
+          teammateEmoji: '🐝',
+          // A legacy template id from the old gallery is ignored, not an error.
           teammateTemplateId: 'removed-template',
         },
       },
@@ -1523,129 +1434,73 @@ describe('OnboardingWizard', () => {
       boardById: new Map([[resumedBoard.board_id, resumedBoard]]),
     });
 
-    expect(
-      await screen.findByText(
-        'Saved teammate template "removed-template" is no longer available. Go back and choose another template.'
-      )
-    ).toBeInTheDocument();
-    clickButton(/^try again →$/i);
-
-    expect(onComplete).not.toHaveBeenCalled();
-    expect(boardsService.create).not.toHaveBeenCalled();
-    expect(screen.getByText(/removed-template.*no longer available/i)).toBeInTheDocument();
-
-    // Recovery clears the derived validation error immediately rather than
-    // leaving a stale copy in the independent board-creation error state.
-    clickButton('Back'); // done → tools
-    await screen.findByText('Pick your tools');
-    clickButton('Back'); // tools → llm
-    await screen.findByText('Connect your AI');
-    clickButton('Back'); // llm → workspace
-    await screen.findByText('Hi New, meet your teammate');
-    fireEvent.click(
-      screen.getByText('Start from scratch').closest('[role="button"]') as HTMLElement
-    );
-    clickButton(/^continue →$/i);
-    await screen.findByText('Connect your AI');
-    clickButton(/skip for now/i); // llm → tools
-    await screen.findByText('Pick your tools');
-    clickButton(/skip for now/i); // tools → done
-
-    expect(await screen.findByText('Rusty is almost ready.')).toBeInTheDocument();
-    expect(screen.queryByText(/removed-template.*no longer available/i)).not.toBeInTheDocument();
-    clickButton(/meet rusty/i);
+    expect(await screen.findByText('Setting up Rusty…')).toBeInTheDocument();
     await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(1));
+    expect(boardsService.create).not.toHaveBeenCalled();
     expect(onComplete).toHaveBeenCalledWith(
-      expect.objectContaining({
+      {
+        branchId: '',
+        sessionId: '',
         boardId: 'board-resume',
-        templateId: 'blank',
-        sourceBranch: undefined,
-        sourceRemoteUrl: undefined,
-      }),
+        path: 'teammate',
+        teammateName: 'Rusty',
+        teammateEmoji: '🐝',
+        // Resuming skips the AI step; with no credential there is no agent.
+        agent: null,
+      },
       expect.objectContaining({ isCurrent: expect.any(Function) })
     );
   });
 
-  it.each([false, true])(
-    'can skip a removed saved template and complete without a teammate (saved board: %s)',
-    async (hasBoard) => {
-      const onComplete = vi.fn();
-      const board = makeBoard({ board_id: TEST_BOARD_ID });
-      const { boardsService } = renderWizard({
-        onComplete,
-        boardById: hasBoard ? new Map([[board.board_id, board]]) : undefined,
-        user: makeUser({
-          preferences: {
-            onboarding: {
-              ...(hasBoard ? { boardId: board.board_id } : {}),
-              teammateDisplayName: 'Rusty',
-              teammateTemplateId: 'removed-template',
-            },
-          },
-        }),
-      });
-      if (hasBoard) {
-        expect(
-          await screen.findByText(/removed-template.*no longer available/i)
-        ).toBeInTheDocument();
-        clickButton('Back'); // done → tools
-        clickButton('Back'); // tools → llm
-        clickButton('Back'); // llm → workspace
-      }
-      expect(screen.getByDisplayValue('Rusty')).toBeInTheDocument();
-      clickButton(/skip for now/i); // workspace → llm
-      clickButton(/skip for now/i); // llm → tools
-      clickButton(/skip for now/i); // tools → done
-      expect(screen.queryByText(/removed-template.*no longer available/i)).not.toBeInTheDocument();
-      clickButton(/open my board/i);
-      await waitFor(() => expect(onComplete).toHaveBeenCalledOnce());
-      expect(onComplete).toHaveBeenCalledWith(
-        expect.objectContaining({
-          boardId: TEST_BOARD_ID,
-          teammateName: undefined,
-          templateId: null,
-          sourceBranch: undefined,
-        }),
-        expect.anything()
-      );
-      expect(boardsService.create).toHaveBeenCalledTimes(hasBoard ? 0 : 1);
-    }
-  );
+  it('falls back to the saved board icon when a resumed setup has no saved look', async () => {
+    const onComplete = vi.fn();
+    const resumedBoard = makeBoard({ board_id: 'board-resume', name: 'Rusty', icon: '🐧' });
+    renderWizard({
+      onComplete,
+      user: makeUser({
+        preferences: { onboarding: { boardId: 'board-resume', teammateDisplayName: 'Rusty' } },
+      }),
+      boardById: new Map([[resumedBoard.board_id, resumedBoard]]),
+    });
+
+    await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(1));
+    expect(onComplete.mock.calls[0][0]).toMatchObject({ teammateEmoji: '🐧' });
+  });
 
   it('exposes progress semantics and moves focus to the new step heading', async () => {
     renderWizard({ initialStep: 'llm' });
 
-    const progress = screen.getByRole('list', { name: 'Onboarding progress' });
-    expect(progress).toHaveTextContent('Step 2 of 4: AI. Current step.');
+    const progress = screen.getByRole('list', { name: 'Setup progress' });
+    expect(progress).toHaveTextContent('Step 1 of 2: Teammate. Completed.');
+    expect(progress).toHaveTextContent('Step 2 of 2: AI. Current step.');
     expect(progress.querySelector('[aria-current="step"]')).toBeInTheDocument();
     await waitFor(() => expect(screen.getByText('Connect your AI')).toHaveFocus());
 
     clickButton('Back');
-    const heading = await screen.findByText('Hi New, meet your teammate');
+    const heading = await screen.findByText('Hi New, meet Pip');
     await waitFor(() => expect(heading).toHaveFocus());
 
-    const scroller = screen.getByRole('group', { name: 'Teammate template' })
-      .parentElement as HTMLElement;
-    scroller.scrollTop = 40;
-    fireEvent.scroll(scroller);
-    expect(document.activeElement?.closest('[aria-hidden="true"]')).toBeNull();
+    clickButton('Continue');
+    const aiHeading = await screen.findByText('Connect your AI');
+    await waitFor(() => expect(aiHeading).toHaveFocus());
+
+    clickButton('Set up later');
+    const setupHeading = await screen.findByText('Setting up Pip…');
+    await waitFor(() => expect(setupHeading).toHaveFocus());
   });
 
   it('Back navigates to the previous step and preserves prior selections', async () => {
     renderWizard();
 
     fireEvent.change(screen.getByLabelText('Teammate name'), { target: { value: 'Rusty' } });
-    fireEvent.click(screen.getByText('Legal analyst').closest('[role="button"]') as HTMLElement);
-    clickButton(/^continue/i);
+    fireEvent.click(lookButton('🌿'));
+    clickButton('Continue');
     expect(await screen.findByText('Connect your AI')).toBeInTheDocument();
 
     clickButton('Back');
-    expect(await screen.findByText('Hi New, meet your teammate')).toBeInTheDocument();
-    expect(screen.getByDisplayValue('Rusty')).toBeInTheDocument();
-    expect(screen.getByText('Legal analyst').closest('[role="button"]')).toHaveAttribute(
-      'aria-pressed',
-      'true'
-    );
+    expect(await screen.findByText('Hi New, meet Rusty')).toBeInTheDocument();
+    expect(screen.getByLabelText('Teammate name')).toHaveValue('Rusty');
+    expect(lookButton('🌿')).toHaveAttribute('aria-checked', 'true');
   });
 
   it('lets the user dismiss with X or Escape, including from the final step', async () => {
@@ -1659,8 +1514,15 @@ describe('OnboardingWizard', () => {
 
     final.unmount();
     renderWizard({ onDismiss });
+    fireEvent.change(screen.getByLabelText('Teammate name'), { target: { value: 'Rusty' } });
+    fireEvent.click(lookButton('🐙'));
     fireEvent.keyDown(document, { key: 'Escape', code: 'Escape' });
     await waitFor(() => expect(onDismiss).toHaveBeenCalledTimes(2));
+    // Dismissal keeps the name and look so a later resume restores them.
+    expect(onDismiss).toHaveBeenLastCalledWith({
+      teammateDisplayName: 'Rusty',
+      teammateEmoji: '🐙',
+    });
   });
 
   it('lets the user dismiss a hung final provisioning attempt and retires it', async () => {
@@ -1670,7 +1532,6 @@ describe('OnboardingWizard', () => {
     >;
     renderWizard({ onDismiss, onComplete, initialStep: 'done' });
 
-    clickButton(/open my board/i);
     await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(1));
     const attempt = vi.mocked(onComplete).mock.calls[0][1];
     const close = document.querySelector('button[aria-label="Close"]');
@@ -1681,47 +1542,11 @@ describe('OnboardingWizard', () => {
     expect(onDismiss).toHaveBeenCalledWith(expect.objectContaining({ boardId: TEST_BOARD_ID }));
     expect(attempt.isCurrent()).toBe(false);
   });
-
-  it('tools step: picked tiles survive Back and Next and reach completion', async () => {
-    const onComplete = vi.fn();
-    renderWizard({
-      onComplete,
-      initialStep: 'tools',
-      catalog: [
-        { ...catalogEntry, name: 'com.notion/mcp', title: 'Notion' },
-        { ...catalogEntry, name: 'app.linear/linear', title: 'Linear' },
-      ],
-    });
-
-    expect(screen.getByText('Pick your tools')).toBeInTheDocument();
-    // No teammate named yet, so the copy says picks need one; they are kept either way.
-    expect(
-      screen.getByText(
-        "Pick the tools you use. Name your teammate in step 1 and they'll help you connect them."
-      )
-    ).toBeInTheDocument();
-    const notion = () => screen.getByText('Notion').closest('button') as HTMLButtonElement;
-    await screen.findByText('Notion');
-    fireEvent.click(notion());
-    expect(notion()).toHaveAttribute('aria-pressed', 'true');
-
-    clickButton('Back'); // → AI
-    await findAndClickButton(/skip for now/i); // AI → tools
-    await screen.findByText('Notion');
-    expect(notion()).toHaveAttribute('aria-pressed', 'true');
-
-    clickButton(/^continue →/i);
-    clickButton(/open my board/i);
-    await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(1));
-    expect(onComplete.mock.calls[0][0]).toMatchObject({
-      requestedTools: [{ name: 'Notion', catalogEntryName: 'com.notion/mcp' }],
-    });
-  });
 });
 
 describe('Codex ChatGPT login import', () => {
   // Client harness whose codex-auth/import service is controllable per test.
-  function renderWithCodexImport(create: ReturnType<typeof vi.fn>) {
+  function renderWithCodexImport(create: ReturnType<typeof vi.fn>, onComplete = vi.fn()) {
     const boardsService = {
       create: vi.fn(async () => ({ board_id: TEST_BOARD_ID, created_by: 'user-1' })),
     };
@@ -1730,28 +1555,38 @@ describe('Codex ChatGPT login import', () => {
       service: vi.fn((name: string) =>
         name === 'boards'
           ? boardsService
-          : name === 'codex-auth/import'
-            ? { create }
-            : {
-                on: vi.fn(),
-                off: vi.fn(),
-                get: vi.fn(async () => ({ state: 'no_auth' })),
-                find: vi.fn(async () => ({ data: [] })),
-              }
+          : name === 'users'
+            ? { get: vi.fn(async () => makeUser()) }
+            : name === 'codex-auth/import'
+              ? { create }
+              : {
+                  on: vi.fn(),
+                  off: vi.fn(),
+                  get: vi.fn(async () => ({ state: 'no_auth' })),
+                  find: vi.fn(async () => ({ phase: 'idle' })),
+                  create: vi.fn(async () => ({ phase: 'idle' })),
+                }
       ),
     };
-    const rendered = renderWizard({ initialStep: 'llm', client: client as never });
+    const rendered = renderWizard({ initialStep: 'llm', client: client as never, onComplete });
     return { ...rendered, importCreate: create };
   }
 
-  it('offers an auth-method toggle for GPT and reveals the paste flow with inline help', async () => {
-    renderWizard({ initialStep: 'llm' });
+  function openImportPane() {
+    pickSegment('GPT');
+    pickSegment('auth.json');
+  }
 
-    clickButton('GPT');
-    expect(screen.getByText('Sign in with ChatGPT')).toBeInTheDocument();
-    expect(screen.getByText('Import auth.json')).toBeInTheDocument();
+  it('offers a connection-method toggle for GPT and reveals the paste flow with inline help', async () => {
+    renderWithCodexImport(vi.fn());
+    await screen.findByText('Connect your AI');
 
-    clickButton('Import auth.json');
+    pickSegment('GPT');
+    expect(isSegmentSelected('Sign in')).toBe(true);
+    expect(segmentItem('API key')).toBeInTheDocument();
+    expect(segmentItem('auth.json')).toBeInTheDocument();
+
+    pickSegment('auth.json');
     expect(screen.getByLabelText('Codex auth.json contents')).toBeInTheDocument();
     // Inline help: where the file lives, how to print it, and the overwrite caveat.
     expect(screen.getByText(/cat ~\/\.codex\/auth\.json/)).toBeInTheDocument();
@@ -1761,14 +1596,16 @@ describe('Codex ChatGPT login import', () => {
     expect(screen.getByText(/one login for the whole server/i)).toBeInTheDocument();
     // No API-key format validation applies to a pasted file.
     expect(screen.queryByText(/OpenAI keys start with/i)).not.toBeInTheDocument();
+    expect(buttonFor('Continue')).toBeDisabled();
   });
 
-  it('submits the pasted auth.json to the daemon and advances on success', async () => {
+  it('submits the pasted auth.json to the daemon and moves straight to setup on success', async () => {
     const create = vi.fn(async () => ({ status: 'authenticated', authMode: 'chatgpt' }));
-    const { importCreate } = renderWithCodexImport(create);
+    const onComplete = vi.fn();
+    const { importCreate } = renderWithCodexImport(create, onComplete);
+    await screen.findByText('Connect your AI');
 
-    clickButton('GPT');
-    clickButton('Import auth.json');
+    openImportPane();
     const pasted = JSON.stringify({ OPENAI_API_KEY: null, tokens: { refresh_token: 'r' } });
     fireEvent.change(screen.getByLabelText('Codex auth.json contents'), {
       target: { value: pasted },
@@ -1777,18 +1614,19 @@ describe('Codex ChatGPT login import', () => {
     clickButton('Import login');
 
     await waitFor(() => expect(importCreate).toHaveBeenCalledWith({ authJson: pasted }));
-    await findAndClickButton(/skip for now/i); // tools → done
-    expect(await screen.findByText('Your teammate is almost ready.')).toBeInTheDocument();
+    expect(await screen.findByText('Setting up Pip…')).toBeInTheDocument();
+    await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(1));
+    expect(onComplete.mock.calls[0][0]).toMatchObject({ agent: 'codex' });
   });
 
-  it('shows the daemon rejection message and stays on the LLM step', async () => {
+  it('shows the daemon rejection message and stays on the AI step', async () => {
     const create = vi.fn(async () => {
       throw new Error('This file has no ChatGPT login tokens and no API key.');
     });
     renderWithCodexImport(create);
+    await screen.findByText('Connect your AI');
 
-    clickButton('GPT');
-    clickButton('Import auth.json');
+    openImportPane();
     fireEvent.change(screen.getByLabelText('Codex auth.json contents'), {
       target: { value: '{"tokens":{}}' },
     });
@@ -1798,17 +1636,17 @@ describe('Codex ChatGPT login import', () => {
       await screen.findByText(/This file has no ChatGPT login tokens and no API key\./)
     ).toBeInTheDocument();
     expect(screen.getByText('Connect your AI')).toBeInTheDocument();
-    expect(screen.queryByText('Hi New, meet your teammate')).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Setting up/)).not.toBeInTheDocument();
   });
 
-  it('switching auth methods clears the pasted value and error state', async () => {
+  it('switching connection methods clears the pasted value and error state', async () => {
     const create = vi.fn(async () => {
       throw new Error('This file has no ChatGPT login tokens and no API key.');
     });
     renderWithCodexImport(create);
+    await screen.findByText('Connect your AI');
 
-    clickButton('GPT');
-    clickButton('Import auth.json');
+    openImportPane();
     fireEvent.change(screen.getByLabelText('Codex auth.json contents'), {
       target: { value: '{"a":1}' },
     });
@@ -1817,16 +1655,15 @@ describe('Codex ChatGPT login import', () => {
       await screen.findByText(/This file has no ChatGPT login tokens and no API key\./)
     ).toBeInTheDocument();
 
-    clickButton('API key');
-    const keyInput = screen.getByLabelText('OpenAI API key') as HTMLInputElement;
-    expect(keyInput.value).toBe('');
+    pickSegment('API key');
+    expect(secretInput('OpenAI API key').value).toBe('');
     // A stale rejection from the paste attempt must not linger on the API-key pane.
     expect(
       screen.queryByText(/This file has no ChatGPT login tokens and no API key\./)
     ).not.toBeInTheDocument();
   });
 
-  it('describes a broken ChatGPT login in subscription terms, not API-key terms', async () => {
+  it('describes a broken ChatGPT login in sign-in terms, not API-key terms', async () => {
     // Stored method is subscription but the server-side auth.json is gone
     // (wipe / `codex logout`) — the probe reports unauthenticated.
     const onCheckAuth = vi.fn(async () => ({
@@ -1840,14 +1677,15 @@ describe('Codex ChatGPT login import', () => {
       onCheckAuth,
     });
 
-    expect(await screen.findByText('Login not found')).toBeInTheDocument();
-    expect(screen.queryByText('Key not working')).not.toBeInTheDocument();
-
-    clickButton('GPT');
     expect(
-      await screen.findByText(/Codex login no longer found on this server/i)
+      await screen.findByText(
+        "We can't find your ChatGPT sign-in on this server. Sign in again or use another way."
+      )
     ).toBeInTheDocument();
-    expect(screen.queryByText(/Key stored but not working/)).not.toBeInTheDocument();
+    expect(isSegmentSelected('GPT')).toBe(true);
+    expect(
+      screen.queryByText('Your saved key stopped working. Connect again below.')
+    ).not.toBeInTheDocument();
   });
 
   it('keeps a successfully registered subscription usable when later verification is unknown', async () => {
@@ -1862,8 +1700,8 @@ describe('Codex ChatGPT login import', () => {
       onCheckAuth,
     });
 
-    expect(await screen.findByText('Connected')).toBeInTheDocument();
-    expect(screen.getByText('Continue →')).toBeInTheDocument();
+    expect(await screen.findByText('Connected. Pip is ready to work.')).toBeInTheDocument();
+    expect(buttonFor('Continue')).toBeEnabled();
     expect(screen.queryByText('Checking…')).not.toBeInTheDocument();
   });
 });
@@ -1873,6 +1711,7 @@ describe('Codex ChatGPT device sign-in', () => {
   function renderWithDeviceService(overrides: {
     create?: ReturnType<typeof vi.fn>;
     find?: ReturnType<typeof vi.fn>;
+    onComplete?: ComponentProps<typeof OnboardingWizard>['onComplete'];
   }) {
     const create =
       overrides.create ??
@@ -1883,40 +1722,53 @@ describe('Codex ChatGPT device sign-in', () => {
         expiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
       }));
     const find = overrides.find ?? vi.fn(async () => ({ phase: 'idle' }));
+    const boardsService = {
+      create: vi.fn(async () => ({ board_id: TEST_BOARD_ID, created_by: 'user-1' })),
+    };
     const client = {
       io: { on: vi.fn(), off: vi.fn() },
       service: vi.fn((name: string) =>
         name === 'codex-auth/device'
           ? { create, find }
-          : {
-              create: vi.fn(),
-              find: vi.fn(async () => ({ data: [] })),
-              on: vi.fn(),
-              off: vi.fn(),
-              get: vi.fn(async () => ({ state: 'no_auth' })),
-            }
+          : name === 'boards'
+            ? boardsService
+            : name === 'users'
+              ? { get: vi.fn(async () => makeUser()) }
+              : {
+                  create: vi.fn(),
+                  find: vi.fn(async () => ({ data: [] })),
+                  on: vi.fn(),
+                  off: vi.fn(),
+                  get: vi.fn(async () => ({ state: 'no_auth' })),
+                }
       ),
     };
-    const rendered = renderWizard({ initialStep: 'llm', client: client as never });
+    const rendered = renderWizard({
+      initialStep: 'llm',
+      client: client as never,
+      onComplete: overrides.onComplete ?? vi.fn(),
+    });
     return { ...rendered, deviceCreate: create, deviceFind: find };
   }
 
-  function openDevicePane() {
-    clickButton('GPT');
-    clickButton('Sign in with ChatGPT');
+  /** Sign-in is GPT's default connection method, so picking GPT opens it. */
+  async function openDevicePane() {
+    await screen.findByText('Connect your AI');
+    pickSegment('GPT');
+    expect(isSegmentSelected('Sign in')).toBe(true);
   }
 
   it('requests a code on selection and shows it with the verification link and expiry', async () => {
     const { deviceCreate } = renderWithDeviceService({});
-    openDevicePane();
+    await openDevicePane();
 
     await waitFor(() => expect(deviceCreate).toHaveBeenCalledTimes(1));
     expect(await screen.findByText('ABCD-1234')).toBeInTheDocument();
     expect(screen.getByText(/auth\.openai\.com\/codex\/device/)).toBeInTheDocument();
     expect(screen.getByText(/waiting for approval/i)).toBeInTheDocument();
     expect(screen.getByText(/code expires in/i)).toBeInTheDocument();
-    // Approval has not happened — Connect stays disabled.
-    expect(screen.getByText(/^connect →/i).closest('button')).toBeDisabled();
+    // Approval has not happened — Continue stays disabled.
+    expect(buttonFor('Continue')).toBeDisabled();
   });
 
   it('advances once the daemon reports success', async () => {
@@ -1925,8 +1777,9 @@ describe('Codex ChatGPT device sign-in', () => {
       planType: 'pro',
       hint: 'Signed in with ChatGPT (pro plan).',
     });
-    renderWithDeviceService({ find });
-    openDevicePane();
+    const onComplete = vi.fn();
+    renderWithDeviceService({ find, onComplete });
+    await openDevicePane();
 
     // The 2s status poll flips the pane to success.
     expect(
@@ -1934,11 +1787,11 @@ describe('Codex ChatGPT device sign-in', () => {
     ).toBeInTheDocument();
 
     // The pane reports success to the parent via effect — enablement lands a tick later.
-    await waitFor(() => expect(screen.getByText(/^connect →/i).closest('button')).toBeEnabled());
-    const connect = screen.getByText(/^connect →/i).closest('button');
-    fireEvent.click(connect as HTMLButtonElement);
-    await findAndClickButton(/skip for now/i); // tools → done
-    expect(await screen.findByText('Your teammate is almost ready.')).toBeInTheDocument();
+    await waitFor(() => expect(buttonFor('Continue')).toBeEnabled());
+    clickButton('Continue');
+    expect(await screen.findByText('Setting up Pip…')).toBeInTheDocument();
+    await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(1));
+    expect(onComplete.mock.calls[0][0]).toMatchObject({ agent: 'codex' });
   });
 
   it('treats a gated account as a first-class state with working fallbacks', async () => {
@@ -1947,7 +1800,7 @@ describe('Codex ChatGPT device sign-in', () => {
       hint: 'Your ChatGPT account does not allow device-code sign-in.',
     }));
     renderWithDeviceService({ create });
-    openDevicePane();
+    await openDevicePane();
 
     expect(
       await screen.findByText(/device sign-in is turned off for this chatgpt account/i)
@@ -1956,6 +1809,7 @@ describe('Codex ChatGPT device sign-in', () => {
 
     clickButton('Paste a login file');
     expect(screen.getByLabelText('Codex auth.json contents')).toBeInTheDocument();
+    expect(isSegmentSelected('auth.json')).toBe(true);
   });
 
   it('offers a fresh code after expiry', async () => {
@@ -1972,7 +1826,7 @@ describe('Codex ChatGPT device sign-in', () => {
         expiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
       });
     renderWithDeviceService({ create });
-    openDevicePane();
+    await openDevicePane();
 
     expect(await screen.findByText(/code expired/i)).toBeInTheDocument();
     await findAndClickButton(/get a new code/i);
@@ -1988,7 +1842,7 @@ describe('Codex ChatGPT device sign-in', () => {
     }));
     const create = vi.fn();
     renderWithDeviceService({ create, find });
-    openDevicePane();
+    await openDevicePane();
 
     expect(await screen.findByText('KEEP-0001')).toBeInTheDocument();
     // The adopted attempt's expiry drives the countdown just like a fresh one.
@@ -2000,7 +1854,7 @@ describe('Codex ChatGPT device sign-in', () => {
 describe('onboarding analytics boundaries', () => {
   beforeEach(() => vi.mocked(trackProductEvent).mockClear());
 
-  it('records skips and settled steps, not rerenders or selection content', async () => {
+  it('records the AI skip and settled steps, not rerenders or selection content', async () => {
     const { props, rerender } = renderWizard();
     await waitFor(() =>
       expect(trackProductEvent).toHaveBeenCalledWith('user-1', {
@@ -2010,14 +1864,21 @@ describe('onboarding analytics boundaries', () => {
       })
     );
     rerender(<OnboardingWizard {...props} />);
-    for (const step of ['workspace', 'llm', 'tools']) {
-      await findAndClickButton(/skip for now/i);
+    fireEvent.change(screen.getByLabelText('Teammate name'), { target: { value: 'Secret Name' } });
+    clickButton('Continue');
+    await waitFor(() =>
       expect(trackProductEvent).toHaveBeenCalledWith('user-1', {
         event: 'onboarding.step',
-        step,
-        action: 'skipped',
-      });
-    }
+        step: 'llm',
+        action: 'viewed',
+      })
+    );
+    await findAndClickButton('Set up later');
+    expect(trackProductEvent).toHaveBeenCalledWith('user-1', {
+      event: 'onboarding.step',
+      step: 'llm',
+      action: 'skipped',
+    });
     await waitFor(() =>
       expect(trackProductEvent).toHaveBeenCalledWith('user-1', {
         event: 'onboarding.step',
@@ -2025,11 +1886,23 @@ describe('onboarding analytics boundaries', () => {
         action: 'viewed',
       })
     );
+    await waitFor(() =>
+      expect(trackProductEvent).toHaveBeenCalledWith('user-1', {
+        event: 'onboarding.step',
+        step: 'done',
+        action: 'completion_started',
+      })
+    );
     const events = vi.mocked(trackProductEvent).mock.calls.map(([, event]) => event);
     expect(events.filter((event) => 'action' in event && event.action === 'started')).toHaveLength(
       1
     );
+    // Continue on the teammate step is not a skip.
+    expect(events.filter((event) => 'action' in event && event.action === 'skipped')).toHaveLength(
+      1
+    );
     expect(events.some((event) => 'action' in event && event.action === 'completed')).toBe(false);
+    expect(JSON.stringify(events)).not.toContain('Secret Name');
     for (const event of events)
       expect(Object.keys(event).sort()).toEqual(['action', 'event', 'step']);
   });
@@ -2040,7 +1913,6 @@ describe('onboarding analytics boundaries', () => {
       .mockRejectedValueOnce(new Error('private provider details'))
       .mockResolvedValueOnce(undefined);
     renderWizard({ initialStep: 'done', onComplete });
-    await findAndClickButton(/open my board/i);
     await waitFor(() =>
       expect(trackProductEvent).toHaveBeenCalledWith('user-1', {
         event: 'onboarding.step',
@@ -2048,7 +1920,7 @@ describe('onboarding analytics boundaries', () => {
         action: 'completion_failed',
       })
     );
-    await findAndClickButton(/^try again →$/i);
+    await findAndClickButton('Try again');
     await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(2));
     const events = vi.mocked(trackProductEvent).mock.calls.map(([, event]) => event);
     expect(

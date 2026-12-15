@@ -267,7 +267,7 @@ export type TeammateGalleryCardId = TeammateTemplateId | typeof BLANK_TEMPLATE_I
 
 /** Every card shown in the gallery: the blank starter, then all templates. */
 export const TEAMMATE_GALLERY_CARDS = [BLANK_TEMPLATE, ...TEAMMATE_TEMPLATES] as const;
-export type TeammateGalleryCard = (typeof TEAMMATE_GALLERY_CARDS)[number];
+type TeammateGalleryCard = (typeof TEAMMATE_GALLERY_CARDS)[number];
 
 export function getTeammateTemplate(id?: string | null): TeammateGalleryCard | undefined {
   return id ? TEAMMATE_GALLERY_CARDS.find((template) => template.id === id) : undefined;

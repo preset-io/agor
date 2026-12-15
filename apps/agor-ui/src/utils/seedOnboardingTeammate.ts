@@ -2,6 +2,7 @@ import type { AgenticToolName, AgorClient, Branch, Repo, Session, UserID } from 
 import { getTeammateConfig } from '@agor-live/client';
 import type { NewSessionConfig, SessionCreationResult } from '../domain/sessionCreation';
 import { stagePromptDraftSeed } from './promptDrafts';
+import { slugify } from './repoSlug';
 import { startTeammateBootstrapSession } from './startTeammateBootstrapSession';
 import {
   buildTeammateBootstrapPrompt,
@@ -198,6 +199,9 @@ export async function seedOnboardingTeammate(input: SeedOnboardingTeammateInput)
         (await createTeammateBranch(
           {
             displayName: teammateName,
+            // Setup suggests the same few names to everyone, so key the
+            // workspace to this user: a teammate's "Pip" must not collide.
+            branchName: `private-${slugify(teammateName)}-${input.expectedUserId.replace(/-/g, '').slice(-4)}`,
             emoji: input.teammateEmoji,
             repoId: input.frameworkRepo.repo_id,
             repo: input.frameworkRepo,
