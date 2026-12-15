@@ -34,7 +34,7 @@ overrides:
   # getFeed; no 3.x fix exists. 4 is ESM-only, which Node >=22.12 can require().
   domutils@<4.1.0: '>=4.1.0 <5'
   express-rate-limit: '>=8.2.2 <9'
-  fast-uri: '>=3.1.4 <4'
+  fast-uri: '>=3.1.9 <4'
   follow-redirects: '>=1.16.2 <2'
   handlebars: '>=4.7.10 <5'
   hono: '>=4.12.34 <5'
