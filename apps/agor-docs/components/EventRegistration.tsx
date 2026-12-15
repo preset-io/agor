@@ -10,7 +10,6 @@ import {
   HUBSPOT_PORTAL_ID,
   HUBSPOT_REGION,
   isRegistrationOpen,
-  LINKEDIN_EVENT_REGISTRATION_CONVERSION_ID,
 } from '../lib/events';
 import styles from './Events.module.css';
 
@@ -132,7 +131,7 @@ export function EventRegistration({ event }: { event: AgorEvent }) {
   // Fixed for the component's lifetime so a re-render can't target a new node.
   const targetId = useRef(`event-registration-${event.slug}`).current;
   const formName = registrationFormName(event);
-  const { slug, zoomWebinarId } = event;
+  const { slug, zoomWebinarId, linkedInConversionId } = event;
 
   useEffect(() => {
     // Strict mode runs effects twice in development; create the form once.
@@ -174,12 +173,13 @@ export function EventRegistration({ event }: { event: AgorEvent }) {
               event_slug: slug,
             });
             // Lets LinkedIn ads count registrants (there is no thank-you page).
-            trackLinkedInConversion(LINKEDIN_EVENT_REGISTRATION_CONVERSION_ID);
+            // Per event; an event without its own conversion reports nothing.
+            if (linkedInConversionId) trackLinkedInConversion(linkedInConversionId);
           },
         });
       })
       .catch(() => setStatus('error'));
-  }, [open, targetId, slug, zoomWebinarId, formName]);
+  }, [open, targetId, slug, zoomWebinarId, linkedInConversionId, formName]);
 
   // Give up on the spinner if the form never arrives. Kept apart from the
   // create effect so strict mode's re-run can't drop the timer. A form that

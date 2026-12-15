@@ -14,7 +14,11 @@ const baseEvent: AgorEvent = {
   durationMinutes: 30,
   location: 'Zoom (online)',
 };
-const withWebinar: AgorEvent = { ...baseEvent, zoomWebinarId: '12345678901' };
+const withWebinar: AgorEvent = {
+  ...baseEvent,
+  zoomWebinarId: '12345678901',
+  linkedInConversionId: 33043722,
+};
 
 /** EventRegistration reads AGOR_EVENTS_FORM_ID at import, so load it per test. */
 async function loadEventRegistration(formId: string) {
@@ -265,6 +269,31 @@ describe('EventRegistration', () => {
     options.onFormSubmitted(hiddenForm([]));
     expect(lintrk).toHaveBeenCalledTimes(1);
     expect(lintrk).toHaveBeenCalledWith('track', { conversion_id: 33043722 });
+  });
+
+  it("fires the event's own LinkedIn conversion", async () => {
+    const lintrk = vi.fn();
+    window.lintrk = lintrk;
+    const EventRegistration = await loadEventRegistration(FORM_ID);
+    render(<EventRegistration event={{ ...withWebinar, linkedInConversionId: 44444444 }} />);
+    const options = (await loadHubSpot()).mock.calls[0][0];
+
+    options.onFormSubmitted(hiddenForm([]));
+    expect(lintrk).toHaveBeenCalledTimes(1);
+    expect(lintrk).toHaveBeenCalledWith('track', { conversion_id: 44444444 });
+  });
+
+  it('fires no LinkedIn conversion for an event without one, but still reports to GA4', async () => {
+    const lintrk = vi.fn();
+    window.lintrk = lintrk;
+    const EventRegistration = await loadEventRegistration(FORM_ID);
+    const { linkedInConversionId: _omit, ...noConversion } = withWebinar;
+    render(<EventRegistration event={noConversion} />);
+    const options = (await loadHubSpot()).mock.calls[0][0];
+
+    options.onFormSubmitted(hiddenForm([]));
+    expect(lintrk).not.toHaveBeenCalled();
+    expect(window.dataLayer).toHaveLength(1);
   });
 
   it('creates the form once, however often it re-renders', async () => {

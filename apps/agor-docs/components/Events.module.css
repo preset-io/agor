@@ -167,6 +167,20 @@
   line-height: 1.62;
 }
 
+/* Bulleted list in an event's long description; matches .paragraph. */
+.descriptionList {
+  margin: 10px 0 0;
+  padding-left: 1.3em;
+  list-style: disc;
+  color: var(--landing-muted);
+  font-size: 1.05rem;
+  line-height: 1.62;
+}
+
+.descriptionList li + li {
+  margin-top: 6px;
+}
+
 .landingShell .cta {
   display: inline-block;
   margin-top: 20px;
