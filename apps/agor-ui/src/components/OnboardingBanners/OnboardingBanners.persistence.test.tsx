@@ -74,7 +74,7 @@ describe('OnboardingBanners browser-local opt-outs', () => {
     fireEvent.click(
       await screen.findByRole('button', { name: "Don't remind me about Claude Code" })
     );
-    await waitFor(() => expect(screen.queryByText(/Claude Code isn't connected/)).toBeNull());
+    await waitFor(() => expect(screen.queryByText(/No AI connected yet/)).toBeNull());
     first.unmount();
 
     vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 2 * 86_400_000);
@@ -83,7 +83,7 @@ describe('OnboardingBanners browser-local opt-outs', () => {
     const second = render(<OnboardingBanners {...props} />);
     await act(async () => {});
     expect(onCheckAuth).toHaveBeenCalledTimes(1);
-    expect(screen.queryByText(/Claude Code isn't connected/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/No AI connected yet/)).not.toBeInTheDocument();
     second.unmount();
   });
 
@@ -95,10 +95,10 @@ describe('OnboardingBanners browser-local opt-outs', () => {
       await screen.findByRole('button', { name: /Don't remind me about Claude Code/ })
     );
     rerender(<OnboardingBanners {...props} user={null} />);
-    expect(screen.queryByText(/isn't connected/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/No AI connected yet/)).not.toBeInTheDocument();
 
     rerender(<OnboardingBanners {...props} user={onboardedUser('user-2')} />);
-    expect(await screen.findByText(/Claude Code isn't connected/)).toBeVisible();
+    expect(await screen.findByText(/No AI connected yet/)).toBeVisible();
   });
 
   it('keeps a dismissed warning hidden when an unrelated tool credential is saved', async () => {
@@ -145,7 +145,7 @@ describe('OnboardingBanners browser-local opt-outs', () => {
   it('syncs cross-tab dismissal and starts a fresh probe before showing a cleared reminder', async () => {
     const onCheckAuth = vi.fn(async () => result('unauthenticated'));
     render(<OnboardingBanners {...baseProps({ onCheckAuth })} />);
-    await screen.findByText(/Claude Code isn't connected/);
+    await screen.findByText(/No AI connected yet/);
     const key = `agor:onboarding:v3:${'user-1'}:claude-code:dismissed`;
     window.localStorage.setItem(key, 'true');
     act(() =>
@@ -358,9 +358,12 @@ describe('OnboardingBanners browser-local opt-outs', () => {
         primary_agentic_tool: scope === 'tool' ? 'codex' : 'claude-code',
       });
       view.rerender(<OnboardingBanners {...props} user={nextUser} />);
-      expect(await screen.findByRole('status')).toHaveTextContent(
-        scope === 'tool' ? "Codex isn't connected" : "Claude Code isn't connected"
-      );
+      expect(await screen.findByRole('status')).toHaveTextContent(/No AI connected yet/);
+      expect(
+        screen.getByRole('button', {
+          name: `Connect AI: open ${scope === 'tool' ? 'Codex' : 'Claude Code'} settings`,
+        })
+      ).toBeVisible();
       view.rerender(<OnboardingBanners {...props} />);
       expect(screen.queryByRole('status')).toBeNull();
     }

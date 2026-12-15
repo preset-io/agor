@@ -286,8 +286,12 @@ function OwnedOnboardingBanners({
   );
   const needsAdmin = remediationTarget === 'workspace-admin';
   const personalOverride = credentialOwner === 'tenant' && remediationTarget === 'user';
-  const message =
-    decision === BannerDecision.NoAi
+  // Fresh setup without an AI: speak for the teammate, not the tool.
+  const teammateBlocked = decision === BannerDecision.NoAi && !needsAdmin && !personalOverride;
+  const teammateName = user.preferences?.onboarding?.teammateDisplayName?.trim();
+  const message = teammateBlocked
+    ? `No AI connected yet. ${teammateName || 'Your teammate'} can't start work until you connect one.`
+    : decision === BannerDecision.NoAi
       ? `${displayName} isn't connected.`
       : `${displayName} rejected the ${credentialOwner === 'tenant' ? (personalOverride ? 'workspace fallback' : 'workspace-managed') : 'configured'} credential.`;
   const guidance = needsAdmin
@@ -297,13 +301,13 @@ function OwnedOnboardingBanners({
       : '';
   const actionLabel = personalOverride
     ? 'Add personal credential'
-    : decision === BannerDecision.NoAi
-      ? 'Open settings'
+    : teammateBlocked
+      ? 'Connect AI'
       : 'Review settings';
   const actionName = personalOverride
     ? `Add personal ${displayName} credential`
-    : decision === BannerDecision.NoAi
-      ? `Open ${displayName} settings`
+    : teammateBlocked
+      ? `Connect AI: open ${displayName} settings`
       : `Review ${displayName} settings`;
   return (
     <ReminderBanner

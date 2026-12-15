@@ -764,13 +764,8 @@ function AppContent() {
       boardId: result.boardId,
       teammateName: result.teammateName,
       teammateEmoji: result.teammateEmoji,
-      sourceBranch: result.sourceBranch,
-      sourceRemoteUrl: result.sourceRemoteUrl,
       agent: bootstrapAgent,
       startInitialTurn: result.agent != null,
-      // Template persona for the first-session opener.
-      templateId: result.templateId,
-      requestedTools: result.requestedTools,
       user: {
         name: currentUser.name,
         email: currentUser.email,
@@ -783,8 +778,8 @@ function AppContent() {
       sessionById: agorStore.getState().sessionById,
       existingBranchId: retainedSeed?.branchId || result.branchId || undefined,
       existingSessionId: retainedSeed?.sessionId || result.sessionId || undefined,
-      onCreateBranch: (repoId, data) =>
-        isCurrentUser() ? handleCreateBranch(repoId, data) : Promise.resolve(null),
+      onCreateBranch: (repoId, data, options) =>
+        isCurrentUser() ? handleCreateBranch(repoId, data, options) : Promise.resolve(null),
       onUpdateBranch: (branchId, updates) => {
         if (!isCurrentUser()) return;
         return handleUpdateBranch(branchId, updates as BranchUpdate, { silent: true });

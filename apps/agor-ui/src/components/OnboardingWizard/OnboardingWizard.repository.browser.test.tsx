@@ -7,12 +7,9 @@ import { agorStore } from '../../store/agorStore';
 import { repositorySetupMessage } from '../../utils/repositorySetupMessage';
 import { OnboardingWizard } from './OnboardingWizard';
 
-vi.mock('../EmojiPickerInput/EmojiPickerInput', () => ({
-  EmojiPickerInput: () => <span>🙂</span>,
-}));
 afterEach(cleanup);
 
-it('shows prefetch status inline and keeps required setup failure retryable without duplicating the board', async () => {
+it('keeps an automatic setup failure retryable without duplicating the board, then shows prefetch status inline', async () => {
   agorStore.setState({ ...EMPTY_MAPS });
   const user = {
     user_id: 'synthetic-member',
@@ -50,18 +47,20 @@ it('shows prefetch status inline and keeps required setup failure retryable with
       />
     </ConfigProvider>
   );
-  await waitFor(() =>
-    expect(screen.getByText('Your teammate workspace needs setup')).toBeVisible()
-  );
-  expect(document.querySelector('.ant-message')).toBeNull();
-  fireEvent.click(screen.getByText(/meet helper/i).closest('button')!);
+  // Setting up starts by itself on entry; the failure stays inline and retryable.
   await waitFor(() => expect(screen.getByText(failure)).toBeVisible());
+  expect(screen.getByText('Helper needs one more try')).toBeVisible();
   expect(screen.getByRole('dialog')).toBeVisible();
   expect(document.querySelector('.ant-message')).toBeNull();
-  const retry = screen.getByText(/^try again →$/i).closest('button')!;
+  const retry = screen.getByText(/^try again$/i).closest('button')!;
   expect(retry).toBeEnabled();
   fireEvent.click(retry);
   await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(2));
   expect(boards.create).toHaveBeenCalledTimes(1);
   expect(onComplete.mock.calls[1][0].boardId).toBe(onComplete.mock.calls[0][0].boardId);
+  // Once nothing is running and nothing failed, the prefetch status shows inline.
+  await waitFor(() =>
+    expect(screen.getByText('Your teammate workspace needs setup')).toBeVisible()
+  );
+  expect(document.querySelector('.ant-message')).toBeNull();
 });

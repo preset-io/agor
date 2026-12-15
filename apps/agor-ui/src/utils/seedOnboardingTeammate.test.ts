@@ -96,6 +96,22 @@ describe('seedOnboardingTeammate', () => {
     );
   });
 
+  it('keys the teammate workspace to the user so two people can both keep a suggested name', async () => {
+    createTeammateBranchMock.mockResolvedValue({ branch_id: 'branch-1' } as Branch);
+    startTeammateBootstrapSessionMock.mockResolvedValue(completeInitialization);
+    const names: unknown[] = [];
+    for (const userId of [
+      '01a27ae2-e907-76c8-b5e1-f6e769dde51c',
+      '01a27ae5-2cd4-74ef-a3e3-23544d62818f',
+    ]) {
+      createTeammateBranchMock.mockClear();
+      const { input } = setup({ teammateName: 'Pip', expectedUserId: userId as UserID });
+      await seedOnboardingTeammate(input);
+      names.push(createTeammateBranchMock.mock.calls[0]?.[0].branchName);
+    }
+    expect(names).toEqual(['private-pip-e51c', 'private-pip-818f']);
+  });
+
   it('does not stage the starter after the authenticated owner changes during session creation', async () => {
     createTeammateBranchMock.mockResolvedValue({ branch_id: 'branch-1' } as Branch);
     let current = true;
