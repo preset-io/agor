@@ -359,7 +359,7 @@ describe('failed turn without AI access', () => {
       async () => ({ resolution_policy: 'tenant_required' })
     );
     await flush();
-    expect(sentText(sendMessage)).toContain("shared API key hasn't been added yet");
+    expect(sentText(sendMessage)).toContain("isn't connected for this workspace yet");
   });
 
   it('still delivers the generic notice when the reason cannot be read', async () => {

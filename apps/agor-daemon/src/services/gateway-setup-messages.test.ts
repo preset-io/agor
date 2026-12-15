@@ -39,7 +39,7 @@ describe('missingAiAccessReply', () => {
   });
 
   it.each([
-    ['only workspace keys are allowed', { policy: 'tenant_required' }, 'shared API key'],
+    ['only workspace keys are allowed', { policy: 'tenant_required' }, 'for this workspace'],
     ['the channel runs as a fixed user', { runsAsSender: false }, 'for this channel'],
   ] as const)('sends the sender to an admin when %s', (_name, overrides, text) => {
     const message = reply(overrides);

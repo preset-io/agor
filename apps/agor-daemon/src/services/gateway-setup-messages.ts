@@ -17,7 +17,7 @@ export function missingAiAccessReply(options: {
 }): string {
   const toolName = AGENTIC_TOOL_DISPLAY_NAMES[options.tool];
   if (options.policy === 'tenant_required') {
-    return `I run on ${toolName}, and this workspace's shared API key hasn't been added yet. Ask a workspace admin to add it, then mention me again.`;
+    return `I run on ${toolName}, and it isn't connected for this workspace yet. Ask a workspace admin to connect it, then mention me again.`;
   }
   if (!options.runsAsSender) {
     return `I run on ${toolName}, and it isn't connected for this channel yet. Ask a workspace admin to connect it, then mention me again.`;
