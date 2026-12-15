@@ -23,15 +23,12 @@ describe('noAccountSetupReply', () => {
 });
 
 describe('missingAiAccessReply', () => {
-  it('asks the sender to connect the tool and mentions the shared key alternative', () => {
+  it('asks the sender to connect the tool', () => {
     expect(reply()).toBe(
-      `I run on Codex, and you haven't connected an account yet. [Connect Codex](${settingsUrl}), then mention me again. An admin can also add a shared API key for everyone.`
+      `I run on Codex, and you haven't connected an account yet. [Connect Codex](${settingsUrl}), then mention me again.`
     );
     expect(reply({ policy: 'tenant_preferred' })).toBe(reply());
-  });
-
-  it('never offers a shared key the workspace would not use', () => {
-    expect(reply({ policy: 'user_required' })).not.toContain('shared API key');
+    expect(reply({ policy: 'user_required' })).toBe(reply());
   });
 
   it('gives the settings path when no link is reachable', () => {

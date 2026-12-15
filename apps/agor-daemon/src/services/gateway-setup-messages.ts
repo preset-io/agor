@@ -25,9 +25,5 @@ export function missingAiAccessReply(options: {
   const connect = options.settingsUrl
     ? `[Connect ${toolName}](${options.settingsUrl})`
     : `Connect it in Agor under User Settings → AI Providers → ${toolName}`;
-  const shared =
-    options.policy === 'user_required'
-      ? ''
-      : ' An admin can also add a shared API key for everyone.';
-  return `I run on ${toolName}, and you haven't connected an account yet. ${connect}, then mention me again.${shared}`;
+  return `I run on ${toolName}, and you haven't connected an account yet. ${connect}, then mention me again.`;
 }
