@@ -48,7 +48,7 @@ overrides:
   picomatch: '>=4.0.4 <5'
   proxy-addr: '>=2.0.8 <3'
   protobufjs@<7.6.5: '>=7.6.5 <8'
-  qs: '>=6.14.2 <7'
+  qs: '>=6.16.2 <7'
   rollup: 4.63.4
   shell-quote: '>=1.11.0 <2'
   next>sharp: '>=0.35.4 <0.36'
@@ -9647,8 +9647,8 @@ packages:
     resolution: {integrity: sha512-bHVXmnkYnMVSbsD+pJGt8fmGZLaVYOAieVnJcDxtLIVTMq0s5RfYdzN4xVlFoBQ3T06/sPkXxca3VLVfaqLxzg==}
     engines: {node: '>=18'}
 
-  qs@6.15.3:
-    resolution: {integrity: sha512-O9gl3zCl5h5blw1KGUzQKhA5oUXSl8rwUIM5o0S3nCXMliSvy5Dzx7/DJcI+SwgICv+IneSZwhBh1oSyEHA71A==}
+  qs@6.17.2:
+    resolution: {integrity: sha512-bvpC1/FAyCs9N4zOou5SfKHfyzEnDadNuspMmBKFU7enxU6Mx2DMtDhXavBs2G3SC1SpyDhJkOk5InIIMMEksw==}
     engines: {node: '>=0.6'}
 
   queue-microtask@1.2.3:
@@ -12640,7 +12640,7 @@ snapshots:
       '@feathersjs/errors': 5.0.54
       '@feathersjs/feathers': 5.0.54
       '@types/superagent': 8.1.11
-      qs: 6.15.3
+      qs: 6.17.2
 
   '@feathersjs/schema@5.0.54(typescript@6.0.3)':
     dependencies:
@@ -16968,7 +16968,7 @@ snapshots:
       http-errors: 2.0.1
       iconv-lite: 0.4.24
       on-finished: 2.4.1
-      qs: 6.15.3
+      qs: 6.17.2
       raw-body: 2.5.3
       type-is: 1.6.18
       unpipe: 1.0.0
@@ -16983,7 +16983,7 @@ snapshots:
       http-errors: 2.0.1
       iconv-lite: 0.7.3
       on-finished: 2.4.1
-      qs: 6.15.3
+      qs: 6.17.2
       raw-body: 3.0.2
       type-is: 2.1.0
     transitivePeerDependencies:
@@ -18386,7 +18386,7 @@ snapshots:
       parseurl: 1.3.3
       path-to-regexp: 0.1.13
       proxy-addr: 2.0.8
-      qs: 6.15.3
+      qs: 6.17.2
       range-parser: 1.2.1
       safe-buffer: 5.2.1
       send: 0.19.2(supports-color@8.1.1)
@@ -18421,7 +18421,7 @@ snapshots:
       once: 1.4.0
       parseurl: 1.3.3
       proxy-addr: 2.0.8
-      qs: 6.15.3
+      qs: 6.17.2
       range-parser: 1.2.1
       router: 2.2.0(supports-color@8.1.1)
       send: 1.2.1(supports-color@8.1.1)
@@ -18873,7 +18873,7 @@ snapshots:
       extend: 3.0.2
       gaxios: 6.7.1(encoding@0.1.13)(supports-color@8.1.1)
       google-auth-library: 9.15.1(encoding@0.1.13)(supports-color@8.1.1)
-      qs: 6.15.3
+      qs: 6.17.2
       url-template: 2.0.8
       uuid: 9.0.1
     transitivePeerDependencies:
@@ -21397,7 +21397,7 @@ snapshots:
       - supports-color
       - utf-8-validate
 
-  qs@6.15.3:
+  qs@6.17.2:
     dependencies:
       es-define-property: 1.0.1
       side-channel: 1.1.1
