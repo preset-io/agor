@@ -1541,7 +1541,8 @@ export const App: React.FC<AppProps> = ({
               style={{
                 position: 'relative',
                 width: leftPanelCollapsed ? '0px' : '4px',
-                background: token.colorBorderSecondary,
+                // The layout colour, so the gap between the cards is the handle.
+                background: token.colorBgLayout,
                 cursor: leftPanelCollapsed ? 'default' : 'col-resize',
                 transition: 'background 0.2s',
                 pointerEvents: leftPanelCollapsed ? 'none' : 'auto',
@@ -1560,7 +1561,7 @@ export const App: React.FC<AppProps> = ({
               onMouseLeave={(e) => {
                 if (!leftPanelCollapsed) {
                   (e.currentTarget as unknown as HTMLDivElement).style.background =
-                    token.colorBorderSecondary;
+                    token.colorBgLayout;
                 }
               }}
             />

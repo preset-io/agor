@@ -23,7 +23,15 @@ const TeammatePanelRailComponent: React.FC<TeammatePanelRailProps> = ({
   const { token } = theme.useToken();
   const teammateLabel = teammateName ?? 'Teammate';
   return (
-    <nav aria-label="Teammate panel, collapsed" style={{ height: '100%' }}>
+    <nav
+      aria-label="Teammate panel, collapsed"
+      style={{
+        height: '100%',
+        padding: token.paddingXS,
+        paddingInlineEnd: 0,
+        background: token.colorBgLayout,
+      }}
+    >
       <Flex
         vertical
         align="center"
@@ -33,7 +41,8 @@ const TeammatePanelRailComponent: React.FC<TeammatePanelRailProps> = ({
           width: '100%',
           paddingTop: token.paddingSM,
           background: token.colorBgContainer,
-          borderRight: `1px solid ${token.colorBorderSecondary}`,
+          borderRadius: token.borderRadiusLG,
+          border: `${token.lineWidth}px ${token.lineType} ${token.colorBorderSecondary}`,
         }}
       >
         <Tooltip title={teammateLabel} placement="right">

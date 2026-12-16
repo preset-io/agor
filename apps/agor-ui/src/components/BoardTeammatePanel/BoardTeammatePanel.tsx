@@ -345,6 +345,7 @@ const BoardTeammatePanelComponent: React.FC<BoardTeammatePanelProps> = ({
       });
   }, [branchById, primaryTeammateBranch, primaryTeammateInaccessible, repoById]);
   const [selectedTeammateId, setSelectedTeammateId] = useState<string | undefined>();
+  const [assignOpen, setAssignOpen] = useState(false);
   const [assigningTeammate, setAssigningTeammate] = useState(false);
 
   useEffect(() => {
@@ -430,6 +431,39 @@ const BoardTeammatePanelComponent: React.FC<BoardTeammatePanelProps> = ({
         <Skeleton active paragraph={{ rows: 4 }} title={false} />
       </Space>
     </div>
+  );
+
+  const assignControls = (
+    <Space orientation="vertical" size={12} style={{ width: '100%' }}>
+      <Typography.Text strong>
+        {canCreateTeammate ? 'Or assign an existing teammate' : 'Assign an existing teammate'}
+      </Typography.Text>
+      <Select
+        showSearch
+        aria-label="Select a teammate"
+        placeholder="Select a teammate"
+        value={selectedTeammateId}
+        onChange={setSelectedTeammateId}
+        options={teammateOptions}
+        optionFilterProp="searchText"
+        disabled={assigningTeammate || teammateOptions.length === 0}
+        loading={!teammatesLoaded}
+        style={{ width: '100%' }}
+      />
+      {teammateOptions.length === 0 && teammatesLoaded && (
+        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+          No existing teammates are available to assign.
+        </Typography.Text>
+      )}
+      <Button
+        type={canCreateTeammate ? 'default' : 'primary'}
+        onClick={handleAssignTeammate}
+        loading={assigningTeammate}
+        disabled={!selectedTeammateId || !board || !client}
+      >
+        Assign
+      </Button>
+    </Space>
   );
 
   const teammateContent = (() => {
@@ -657,38 +691,7 @@ const BoardTeammatePanelComponent: React.FC<BoardTeammatePanelProps> = ({
             </Button>
           )}
         </Empty>
-        {canEditBoard && (!canCreateTeammate || teammateOptions.length > 0) && (
-          <Space orientation="vertical" size={12} style={{ width: '100%' }}>
-            <Typography.Text strong>
-              {canCreateTeammate ? 'Or assign an existing teammate' : 'Assign an existing teammate'}
-            </Typography.Text>
-            <Select
-              showSearch
-              aria-label="Select a teammate"
-              placeholder="Select a teammate"
-              value={selectedTeammateId}
-              onChange={setSelectedTeammateId}
-              options={teammateOptions}
-              optionFilterProp="searchText"
-              disabled={assigningTeammate || teammateOptions.length === 0}
-              loading={!teammatesLoaded}
-              style={{ width: '100%' }}
-            />
-            {teammateOptions.length === 0 && teammatesLoaded && (
-              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                No existing teammates are available to assign.
-              </Typography.Text>
-            )}
-            <Button
-              type={canCreateTeammate ? 'default' : 'primary'}
-              onClick={handleAssignTeammate}
-              loading={assigningTeammate}
-              disabled={!selectedTeammateId || !board || !client}
-            >
-              Assign
-            </Button>
-          </Space>
-        )}
+        {canEditBoard && (!canCreateTeammate || teammateOptions.length > 0) && assignControls}
       </div>
     );
   })();
@@ -696,53 +699,85 @@ const BoardTeammatePanelComponent: React.FC<BoardTeammatePanelProps> = ({
   if (variant === 'rail') {
     const showsTeammate = !!primaryTeammateBranch && !primaryTeammateInaccessible;
     return (
+      // A card on the layout colour, like the conversation and the work pane.
       <div
         style={{
           height: '100%',
-          display: 'flex',
-          flexDirection: 'column',
-          background: token.colorBgContainer,
-          borderRight: `1px solid ${token.colorBorderSecondary}`,
-          overflow: 'hidden',
+          padding: token.paddingXS,
+          paddingInlineEnd: 0,
+          background: token.colorBgLayout,
         }}
       >
-        {showsTeammate ? (
-          <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>{teammateContent}</div>
-        ) : (
-          <>
-            <Flex
-              align="center"
-              justify="space-between"
-              style={{ padding: `${token.paddingSM}px ${token.padding}px 0`, flexShrink: 0 }}
-            >
-              <Typography.Text strong>Sessions</Typography.Text>
-              {onCollapse && (
-                <Tooltip title="Collapse panel">
-                  <Button
-                    type="text"
-                    size="small"
-                    aria-label="Collapse panel"
-                    icon={<LeftOutlined />}
-                    onClick={onCollapse}
+        <div
+          style={{
+            height: '100%',
+            display: 'flex',
+            flexDirection: 'column',
+            background: token.colorBgContainer,
+            borderRadius: token.borderRadiusLG,
+            border: `${token.lineWidth}px ${token.lineType} ${token.colorBorderSecondary}`,
+            overflow: 'hidden',
+          }}
+        >
+          {showsTeammate ? (
+            <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>{teammateContent}</div>
+          ) : (
+            <>
+              <Flex
+                align="center"
+                justify="space-between"
+                style={{ padding: `${token.paddingSM}px ${token.padding}px 0`, flexShrink: 0 }}
+              >
+                <Typography.Text strong>Sessions</Typography.Text>
+                {onCollapse && (
+                  <Tooltip title="Collapse panel">
+                    <Button
+                      type="text"
+                      size="small"
+                      aria-label="Collapse panel"
+                      icon={<LeftOutlined />}
+                      onClick={onCollapse}
+                    />
+                  </Tooltip>
+                )}
+              </Flex>
+              <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
+                {/* One line here; creating a teammate is the conversation column's call to action. */}
+                {board && boardReady && !primaryTeammateInaccessible && (
+                  <div style={{ padding: `${token.paddingXS}px ${token.padding}px` }}>
+                    <Flex align="center" justify="space-between" gap={token.marginXS} wrap>
+                      <Typography.Text type="secondary">No teammate on this board</Typography.Text>
+                      {canEditBoard && (
+                        <Button
+                          type="link"
+                          size="small"
+                          style={{ paddingInline: 0 }}
+                          aria-expanded={assignOpen}
+                          onClick={() => setAssignOpen((open) => !open)}
+                        >
+                          Assign a teammate
+                        </Button>
+                      )}
+                    </Flex>
+                    {assignOpen && canEditBoard && (
+                      <div style={{ marginTop: token.marginXS }}>{assignControls}</div>
+                    )}
+                  </div>
+                )}
+                {board && boardReady && sessionDetailsHydrated && (
+                  <BoardSessionList
+                    board={board}
+                    currentBoardId={board.board_id}
+                    branchById={branchById}
+                    repoById={repoById}
+                    sessionsByBranch={sessionsByBranch}
+                    onSessionClick={onSessionClick}
                   />
-                </Tooltip>
-              )}
-            </Flex>
-            <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
-              {!primaryTeammateInaccessible && teammateContent}
-              {board && boardReady && sessionDetailsHydrated && (
-                <BoardSessionList
-                  board={board}
-                  currentBoardId={board.board_id}
-                  branchById={branchById}
-                  repoById={repoById}
-                  sessionsByBranch={sessionsByBranch}
-                  onSessionClick={onSessionClick}
-                />
-              )}
-            </div>
-          </>
-        )}
+                )}
+              </div>
+            </>
+          )}
+        </div>
       </div>
     );
   }
