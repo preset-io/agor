@@ -31,7 +31,18 @@ import {
   CloseOutlined,
   LoadingOutlined,
 } from '@ant-design/icons';
-import { Alert, Button, Input, Modal, Segmented, Spin, Tooltip, Typography, theme } from 'antd';
+import {
+  Alert,
+  Button,
+  ConfigProvider,
+  Input,
+  Modal,
+  Segmented,
+  Spin,
+  Tooltip,
+  Typography,
+  theme,
+} from 'antd';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { VISUALLY_HIDDEN_STYLE } from '@/utils/accessibility';
 import { sanitizeSecretValue } from '@/utils/sanitizeSecret';
@@ -190,7 +201,8 @@ const LLM_OPTIONS: LlmOption[] = [
     id: 'custom',
     agent: 'opencode',
     provider: '',
-    title: openCodeOnboarding.title,
+    // Named for what it is, as in the prototype; other surfaces keep the integration's label.
+    title: 'OpenCode',
     caption: openCodeOnboarding.description,
     placeholder: 'https://…',
     keyLink: null,
@@ -435,6 +447,25 @@ const MODAL_BG = [
   'radial-gradient(circle at 90% 95%, rgba(46,154,146,0.32) 0%, transparent 50%)',
   'radial-gradient(circle at 0% 60%, rgba(79,109,245,0.16) 0%, transparent 45%)',
 ].join(', ');
+const GLASS_BORDER = '1px solid rgba(255,255,255,0.12)';
+// The provider bar: bordered segments, the pick a lighter glass.
+const PROVIDER_SEGMENTS = {
+  trackBg: 'rgba(255,255,255,0.03)',
+  itemSelectedBg: 'rgba(255,255,255,0.12)',
+  itemSelectedColor: '#fff',
+  itemColor: 'rgba(255,255,255,0.72)',
+  itemHoverColor: '#fff',
+  itemHoverBg: 'rgba(255,255,255,0.06)',
+};
+// "Connect with": small pills, the pick in teal.
+const METHOD_PILLS = {
+  trackBg: 'rgba(255,255,255,0.03)',
+  itemSelectedBg: 'rgba(46,154,146,0.28)',
+  itemSelectedColor: '#fff',
+  itemColor: 'rgba(255,255,255,0.72)',
+  itemHoverColor: '#fff',
+  itemHoverBg: 'rgba(255,255,255,0.06)',
+};
 // Inset glass box that holds the chosen provider's sign-in or key form.
 const METHOD_BOX_BG = 'rgba(0,0,0,0.22)';
 const METHOD_BOX_BORDER = '1px solid rgba(255,255,255,0.12)';
@@ -1399,7 +1430,7 @@ export function OnboardingWizard({
       );
     }
     if (typeof llmError === 'string') {
-      return <Alert type="error" title={llmError} showIcon style={{ fontSize: 13 }} />;
+      return <Alert type="error" title={llmError} showIcon={false} style={{ fontSize: 13 }} />;
     }
     if (llmError) return <ActionErrorNotice error={llmError} />;
     return null;
@@ -1429,34 +1460,37 @@ export function OnboardingWizard({
           {displayName} needs an AI to think with. We check it works before you go on.
         </Paragraph>
 
-        <Segmented
-          block
-          aria-label="AI provider"
-          value={option.agent}
-          onChange={(value) => {
-            const agent = value as AgenticToolName;
-            setSelectedAgent(agent);
-            setApiKey('');
-            setAuthMethod(defaultAuthMethod(agent, allowClaudeOAuthSignIn));
-            setLlmError(null);
-          }}
-          options={LLM_OPTIONS.map((o) => ({
-            value: o.agent,
-            label: (
-              <span
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  padding: '4px 0',
-                }}
-              >
-                <ToolIcon tool={o.agent} size={16} />
-                {o.title}
-              </span>
-            ),
-          }))}
-        />
+        <ConfigProvider theme={{ components: { Segmented: PROVIDER_SEGMENTS } }}>
+          <Segmented
+            block
+            aria-label="AI provider"
+            value={option.agent}
+            onChange={(value) => {
+              const agent = value as AgenticToolName;
+              setSelectedAgent(agent);
+              setApiKey('');
+              setAuthMethod(defaultAuthMethod(agent, allowClaudeOAuthSignIn));
+              setLlmError(null);
+            }}
+            options={LLM_OPTIONS.map((o) => ({
+              value: o.agent,
+              label: (
+                <span
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    padding: '4px 0',
+                  }}
+                >
+                  <ToolIcon tool={o.agent} size={16} />
+                  {o.title}
+                </span>
+              ),
+            }))}
+            style={{ border: GLASS_BORDER, padding: 3 }}
+          />
+        </ConfigProvider>
         <Text
           style={{
             display: 'block',
@@ -1500,20 +1534,21 @@ export function OnboardingWizard({
                 >
                   Connect with
                 </Text>
-                <Segmented
-                  block
-                  size="small"
-                  className="onb-auth-methods"
-                  aria-label={`${option.title} connection method`}
-                  value={effectiveAuthMethod}
-                  onChange={(value) => {
-                    setAuthMethod(value as AuthMethod);
-                    setApiKey('');
-                    setLlmError(null);
-                  }}
-                  options={methodOptions.map((m) => ({ value: m.value, label: m.label }))}
-                  style={{ marginBottom: 14 }}
-                />
+                <ConfigProvider theme={{ components: { Segmented: METHOD_PILLS } }}>
+                  <Segmented
+                    size="small"
+                    className="onb-auth-methods"
+                    aria-label={`${option.title} connection method`}
+                    value={effectiveAuthMethod}
+                    onChange={(value) => {
+                      setAuthMethod(value as AuthMethod);
+                      setApiKey('');
+                      setLlmError(null);
+                    }}
+                    options={methodOptions.map((m) => ({ value: m.value, label: m.label }))}
+                    style={{ marginBottom: 14, border: GLASS_BORDER, padding: 3 }}
+                  />
+                </ConfigProvider>
               </>
             )}
 

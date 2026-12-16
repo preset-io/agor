@@ -334,7 +334,7 @@ describe('OnboardingWizard', () => {
 
     expect(screen.getByText('Connect your AI')).toBeInTheDocument();
     expect(document.querySelector('[aria-label="AI provider"]')).toBeInTheDocument();
-    for (const title of ['Claude', 'GPT', 'Gemini', 'Custom']) {
+    for (const title of ['Claude', 'GPT', 'Gemini', 'OpenCode']) {
       expect(segmentItem(title)).toBeInTheDocument();
     }
     await waitFor(() => expect(isSegmentSelected('Claude')).toBe(true));

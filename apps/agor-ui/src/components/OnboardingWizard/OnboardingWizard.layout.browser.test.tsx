@@ -247,7 +247,7 @@ describe('OnboardingWizard layout (real browser)', () => {
       'Claude',
       'GPT',
       'Gemini',
-      'Custom',
+      'OpenCode',
     ]);
     const rects = items.map((item) => item.getBoundingClientRect());
     expect(new Set(rects.map((rect) => Math.round(rect.top))).size).toBe(1);
