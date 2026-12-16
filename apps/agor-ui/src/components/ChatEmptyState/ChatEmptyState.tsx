@@ -252,12 +252,14 @@ export const ChatEmptyState: React.FC<ChatEmptyStateProps> = ({
               )}
             </Flex>
           )}
-          <ComposeSendButtons
-            branch={teammate}
-            submitting={compose.submitting}
-            disabled={busy}
-            onSend={send}
-          />
+          <Flex gap={token.marginXS}>
+            <ComposeSendButtons
+              branch={teammate}
+              submitting={compose.submitting}
+              disabled={busy}
+              onSend={send}
+            />
+          </Flex>
         </Flex>
       </Flex>
       {!needsAi && (
