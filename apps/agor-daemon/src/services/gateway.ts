@@ -157,7 +157,6 @@ import {
   canonicalTenantAgenticTool,
   compareDiscordSnowflakes,
   DEFAULT_DISCORD_CATCH_UP,
-  DEFAULT_PROVIDER_RESOLUTION_POLICY,
   DISCORD_NO_REPLY_SENTINEL,
   discordChannelInScope,
   discordResponseModeAdmits,
@@ -5743,17 +5742,19 @@ export class GatewayService {
   /** Why a turn failed, when the sender or an admin can fix it; otherwise the generic notice. */
   private async failedTurnReply(channel: GatewayChannel, task: Task): Promise<string> {
     try {
-      const messages = await this.messagesRepo.findByTaskId(task.task_id);
+      // A prompt sent from Agor ran as that person, so "you" would address the wrong reader here.
+      const messages = task.metadata?.gateway_task_source
+        ? await this.messagesRepo.findByTaskId(task.task_id)
+        : [];
       const tool = messages.find((m) => m.metadata?.error_kind === 'missing_credential')?.metadata
         ?.tool;
       if (isAgenticToolName(tool)) {
-        const settings = await this.toolSettingsRepo.find(canonicalTenantAgenticTool(tool));
         const alignmentKey = (
           GATEWAY_USER_ALIGNMENT_CONFIG_KEYS as Partial<Record<ChannelType, string>>
         )[channel.channel_type as ChannelType];
         return missingAiAccessReply({
           tool,
-          policy: settings.resolution_policy ?? DEFAULT_PROVIDER_RESOLUTION_POLICY,
+          policy: await this.toolSettingsRepo.resolutionPolicy(canonicalTenantAgenticTool(tool)),
           runsAsSender:
             !!alignmentKey && (channel.config as Record<string, unknown>)[alignmentKey] === true,
           settingsUrl: await this.userSettingsUrl(tool),

@@ -302,7 +302,7 @@ describe('failed turn without AI access', () => {
   function missingCredential(
     channelType: string,
     config: Record<string, unknown>,
-    find: () => Promise<unknown> = async () => ({})
+    resolutionPolicy: () => Promise<unknown> = async () => 'user_preferred'
   ) {
     const task = failedTask({});
     task.metadata!.gateway_task_source!.channel_type = channelType as never;
@@ -316,7 +316,12 @@ describe('failed turn without AI access', () => {
       metadata: { error_kind: 'missing_credential', tool: 'codex' },
     } as Message);
     Object.assign(harness.service as unknown as Record<string, unknown>, {
-      toolSettingsRepo: { find },
+      toolSettingsRepo: { resolutionPolicy },
+      // Teams sends through a stored address, covered by its own tests.
+      sendTeamsSystemMessage: async (_channel: unknown, threadId: string, text: string) => {
+        await (harness.sendMessage as (message: unknown) => Promise<unknown>)({ threadId, text });
+        return 'sent';
+      },
       channelRepo: {
         findById: async () => ({
           id: mapping.channel_id,
@@ -326,7 +331,7 @@ describe('failed turn without AI access', () => {
         }),
       },
     });
-    return harness;
+    return { ...harness, task };
   }
   const sentText = (sendMessage: ReturnType<typeof vi.fn>) =>
     (sendMessage.mock.calls[0]![0] as { text: string }).text;
@@ -336,10 +341,18 @@ describe('failed turn without AI access', () => {
 
   it.each([
     ['slack', 'align_slack_users'],
+    ['discord', 'align_discord_users'],
+    ['teams', 'align_teams_users'],
     ['github', 'align_github_users'],
+    ['shortcut', 'align_shortcut_users'],
   ])('links an aligned %s sender to the settings of the tool that ran', async (type, key) => {
-    const { sendMessage, flush } = missingCredential(type, { [key]: true });
+    const policyTenants: Array<string | undefined> = [];
+    const { sendMessage, flush } = missingCredential(type, { [key]: true }, async () => {
+      policyTenants.push(getCurrentTenantId());
+      return 'user_preferred';
+    });
     await flush();
+    expect(policyTenants).toEqual(['tenant-slack']);
     expect(sendMessage).toHaveBeenCalledOnce();
     expect(sentText(sendMessage)).toContain("you haven't connected an account yet");
     expect(sentText(sendMessage)).toContain('https://team.example.com/ui/?user_settings=codex');
@@ -356,11 +369,26 @@ describe('failed turn without AI access', () => {
     const { sendMessage, flush } = missingCredential(
       'slack',
       { align_slack_users: true },
-      async () => ({ resolution_policy: 'tenant_required' })
+      async () => 'tenant_required'
     );
     await flush();
     expect(sentText(sendMessage)).toContain("isn't connected for this workspace yet");
   });
+
+  it.each([{ align_slack_users: true }, {}])(
+    'keeps the generic notice when the prompt came from Agor, not the thread (%o)',
+    async (config) => {
+      const { sendMessage, flush, task, service } = missingCredential('slack', config);
+      task.metadata = {};
+      Object.assign(service as unknown as Record<string, unknown>, {
+        threadMapRepo: {
+          findBySessionAmbiguityAware: async () => ({ mapping, ambiguous: false }),
+        },
+      });
+      await flush();
+      expect(sentText(sendMessage)).toContain('the Agor session stopped with an error');
+    }
+  );
 
   it('still delivers the generic notice when the reason cannot be read', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
