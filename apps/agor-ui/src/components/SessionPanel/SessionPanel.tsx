@@ -1043,6 +1043,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
     stableFooterHandlers,
     token.borderRadius,
     composerPlaceholder,
+    inChat,
   ]);
 
   // When there's no session, render nothing (panel is collapsed to zero).
