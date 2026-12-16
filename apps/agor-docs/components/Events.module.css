@@ -109,6 +109,12 @@
   list-style: none;
 }
 
+.speakers li {
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 10px;
+}
+
 .cardList {
   display: grid;
   gap: 20px;
@@ -261,12 +267,6 @@
 
 .signupTitle {
   margin-top: 0;
-}
-
-.speakers li {
-  display: flex;
-  flex-direction: column;
-  margin-bottom: 10px;
 }
 
 .speakerName {
