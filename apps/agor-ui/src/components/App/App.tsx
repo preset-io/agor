@@ -81,7 +81,12 @@ import { AppHeader } from '../AppHeader';
 import type { BoardTeammatePanelTab } from '../BoardTeammatePanel';
 import { BoardTeammatePanel, TeammatePanelRail } from '../BoardTeammatePanel';
 import { useBoardTeammatePanelData } from '../BoardTeammatePanel/useBoardTeammatePanelData';
-import { BoardViewArea, CANVAS_MIN_SIZE_PERCENT, type ExtraPaneTab } from '../BoardViewArea';
+import {
+  BoardViewArea,
+  CANVAS_MIN_SIZE_PERCENT,
+  type ExtraPaneTab,
+  leftPanelAutoRail,
+} from '../BoardViewArea';
 import { BoardCommentsView } from '../BoardViewArea/BoardCommentsView';
 import { BranchModal, type BranchModalTab } from '../BranchModal';
 import type { BranchUpdate } from '../BranchModal/tabs/GeneralTab';
@@ -598,8 +603,29 @@ export const App: React.FC<AppProps> = ({
     if (activeUrlTarget) setActiveUrlTarget(null);
   }, [activeUrlTarget, currentBoardId, hasExplicitEntityTarget, isRootHomePath, selectedSessionId]);
 
+  // A choice the person made (collapse, expand) wins. Without one, a board's
+  // left panel goes to icons while the work is expanded, or when the
+  // conversation could not keep 360px beside the open pane.
+  const [leftPanelManual, setLeftPanelManual] = useUserLocalStorage<boolean>(
+    user?.user_id,
+    'left-panel:manual',
+    false
+  );
+  const [workExpanded] = useUserLocalStorage<boolean>(user?.user_id, 'work-pane:expanded', false);
+  const leftPanelPx =
+    (clampPercent(commentsPanelSize, leftPanelMinSize, LEFT_PANEL_MAX_SIZE_PERCENT) *
+      viewportWidth) /
+    100;
+  const leftPanelAutoCollapsed =
+    boardView.ready &&
+    leftPanelAutoRail({
+      paneOpen: boardView.view !== 'chat',
+      expanded: workExpanded,
+      viewportWidth,
+      leftPanelWidth: leftPanelPx,
+    });
   const leftPanelCollapsed =
-    commentsPanelCollapsed ||
+    (boardView.ready && !leftPanelManual ? leftPanelAutoCollapsed : commentsPanelCollapsed) ||
     suppressLeftPanel ||
     isHomeSurface ||
     isLeavingHomeSurface ||
@@ -821,8 +847,9 @@ export const App: React.FC<AppProps> = ({
     (state: { collapsed: boolean; activeTab: BoardTeammatePanelTab }) => {
       setLeftPanelTab(state.activeTab);
       setCommentsPanelCollapsed(state.collapsed);
+      setLeftPanelManual(true);
     },
-    [setCommentsPanelCollapsed]
+    [setCommentsPanelCollapsed, setLeftPanelManual]
   );
 
   const handleToggleBoardPanel = useCallback(() => {
@@ -1255,7 +1282,10 @@ export const App: React.FC<AppProps> = ({
   const handleTeammateSendComment = useStableCallback((content: string) =>
     onSendComment?.(currentBoardId || '', content)
   );
-  const handleTeammateCollapse = useStableCallback(() => setCommentsPanelCollapsed(true));
+  const handleTeammateCollapse = useStableCallback(() => {
+    setCommentsPanelCollapsed(true);
+    setLeftPanelManual(true);
+  });
 
   // Identity-stable branch actions for EventStreamPanel (previously an inline
   // object literal whose identity flipped on every shell render).

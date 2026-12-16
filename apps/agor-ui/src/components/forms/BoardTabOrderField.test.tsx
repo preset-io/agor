@@ -35,8 +35,10 @@ describe('BoardTabOrderField', () => {
     // By label: role queries compute styles, which jsdom cannot for antd buttons.
     const button = (name: string, action: string) =>
       within(row(name)).getByLabelText(action) as HTMLButtonElement;
+    // Files is a tab too, so it is last.
     expect(button('Board', 'Move up').disabled).toBe(true);
-    expect(button('Chat', 'Move down').disabled).toBe(true);
+    expect(button('Chat', 'Move down').disabled).toBe(false);
+    expect(button('Files', 'Move down').disabled).toBe(true);
     fireEvent.click(button('Chat', 'Move up'));
     expect(onChange).toHaveBeenCalledWith(['chat', 'board', 'files']);
   });

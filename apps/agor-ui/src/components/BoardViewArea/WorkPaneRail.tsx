@@ -21,7 +21,7 @@ export const WORK_PANE_RAIL_WIDTH = 48;
 interface WorkPaneRailProps {
   /** What changed since the pane closed, by rail item, with a line for the tooltip. */
   news: Partial<Record<WorkPaneRailKey, string>>;
-  /** Preview shows only while something is open in the pane. */
+  /** Preview is greyed out while nothing is open in the pane. */
   hasPreview: boolean;
   onOpen: (key: WorkPaneRailKey) => void;
 }
@@ -48,8 +48,10 @@ export const WorkPaneRail: React.FC<WorkPaneRailProps> = ({ news, hasPreview, on
           border: `${token.lineWidth}px ${token.lineType} ${token.colorBorderSecondary}`,
         }}
       >
-        {RAIL_ITEMS.filter((item) => item.key !== 'preview' || hasPreview).map((item) => {
+        {RAIL_ITEMS.map((item) => {
           const news_ = news[item.key];
+          // aria-disabled rather than `disabled`: the button keeps its tooltip and focus.
+          const unavailable = item.key === 'preview' && !hasPreview;
           return (
             <Tooltip
               key={item.key}
@@ -61,6 +63,8 @@ export const WorkPaneRail: React.FC<WorkPaneRailProps> = ({ news, hasPreview, on
                     <br />
                     {news_}
                   </>
+                ) : unavailable ? (
+                  'Preview: nothing open yet'
                 ) : (
                   item.label
                 )
@@ -70,8 +74,16 @@ export const WorkPaneRail: React.FC<WorkPaneRailProps> = ({ news, hasPreview, on
                 <Button
                   type="text"
                   aria-label={news_ ? `${item.label}, ${news_}` : item.label}
+                  aria-disabled={unavailable || undefined}
                   icon={item.icon}
-                  onClick={() => onOpen(item.key)}
+                  style={
+                    unavailable
+                      ? { color: token.colorTextDisabled, cursor: 'not-allowed' }
+                      : undefined
+                  }
+                  onClick={() => {
+                    if (!unavailable) onOpen(item.key);
+                  }}
                 />
               </Badge>
             </Tooltip>

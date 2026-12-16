@@ -7,7 +7,7 @@ import { useBoardViewContext } from '../../contexts/BoardViewContext';
 import type { BoardViewShell } from '../../hooks/useBoardViewShell';
 import { userStorageKey } from '../../hooks/useUserLocalStorage';
 import type { PaneView } from '../../utils/boardViews';
-import { BoardViewArea, type ExtraPaneTab } from './BoardViewArea';
+import { BoardViewArea, type ExtraPaneTab, leftPanelAutoRail } from './BoardViewArea';
 
 const width = vi.hoisted(() => ({ px: 1400 }));
 vi.mock('../../hooks/useElementWidth', () => ({ useElementWidth: () => width.px }));
@@ -136,12 +136,19 @@ describe('BoardViewArea with nothing open', () => {
     expect((conversation().firstElementChild as HTMLElement).style.maxWidth).toBe('720px');
     const closed = rail();
     expect(closed).not.toBeNull();
-    // Preview joins them once something is open.
-    for (const name of ['Board', 'Files', 'Sessions']) {
+    for (const name of ['Board', 'Files', 'Preview', 'Sessions']) {
       expect(
         within(closed as HTMLElement).getByRole('button', { name, hidden: true })
       ).toBeTruthy();
     }
+    // Nothing is open yet: Preview is greyed and does nothing.
+    const preview = within(closed as HTMLElement).getByRole('button', {
+      name: 'Preview',
+      hidden: true,
+    });
+    expect(preview.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(preview);
+    expect(work().style.display).toBe('none');
   });
 
   it('opens the pane on Board from the rail, beside a 420px conversation', () => {
@@ -245,6 +252,13 @@ describe('BoardViewArea conversation width', () => {
     expect(screen.queryByRole('button', { name: 'Show the whole conversation' })).toBeNull();
   });
 
+  it('shrinks the conversation toward 360 before anything else gives way', () => {
+    width.px = 800;
+    render(<Harness initialView="board" />);
+    // 800 less the gutters and the pane's 400 leaves 376.
+    expect(conversation().style.width).toBe('376px');
+  });
+
   it('expands by itself when the window has no room for both', () => {
     width.px = 700;
     render(<Harness initialView="board" />);
@@ -274,5 +288,18 @@ describe('BoardViewArea pane header', () => {
     expect(
       screen.getByRole('tab', { name: 'Comments', hidden: true }).getAttribute('aria-selected')
     ).toBe('true');
+  });
+});
+
+describe('leftPanelAutoRail', () => {
+  const base = { paneOpen: true, expanded: false, viewportWidth: 1440, leftPanelWidth: 260 };
+  it('keeps the panel open while the conversation fits beside the pane', () => {
+    expect(leftPanelAutoRail(base)).toBe(false);
+    expect(leftPanelAutoRail({ ...base, paneOpen: false, viewportWidth: 900 })).toBe(false);
+  });
+  it('goes to icons when expanded, or when the conversation would drop under 360', () => {
+    expect(leftPanelAutoRail({ ...base, expanded: true })).toBe(true);
+    // 1000 - 260 - 24 - 400 = 316
+    expect(leftPanelAutoRail({ ...base, viewportWidth: 1000 })).toBe(true);
   });
 });

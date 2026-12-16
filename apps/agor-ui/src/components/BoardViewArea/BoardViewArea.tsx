@@ -52,6 +52,29 @@ export const CHAT_STRIP_WIDTH_PX = 272;
 export const CHAT_READING_WIDTH_PX = 720;
 // Narrower than the conversation plus this, the open pane takes the width and the conversation is a strip.
 export const PANE_MIN_WIDTH_PX = 400;
+// The card padding and the gap between the conversation and the pane.
+const BOARD_GUTTERS_PX = 24;
+
+/** What the conversation may use beside the open pane in `width`. */
+export const chatRoomBesidePane = (width: number) => width - BOARD_GUTTERS_PX - PANE_MIN_WIDTH_PX;
+
+/**
+ * Whether a board's left panel goes to icons by itself: while the work is
+ * expanded, or when the conversation could not keep 360px beside the open
+ * pane with the panel open. A choice the person made is applied by the caller.
+ */
+export const leftPanelAutoRail = ({
+  paneOpen,
+  expanded,
+  viewportWidth,
+  leftPanelWidth,
+}: {
+  paneOpen: boolean;
+  expanded: boolean;
+  viewportWidth: number;
+  leftPanelWidth: number;
+}) =>
+  paneOpen && (expanded || chatRoomBesidePane(viewportWidth - leftPanelWidth) < CHAT_MIN_WIDTH_PX);
 const CHAT_KEY_STEP_PX = 16;
 const NO_EXTRA_TABS: ExtraPaneTab[] = [];
 // Stable: useUserLocalStorage re-reads storage whenever its initial value changes identity.
@@ -182,9 +205,16 @@ const BoardWorkLayout: React.FC<BoardViewAreaProps & { board: Board }> = ({
 
   const areaRef = useRef<HTMLDivElement>(null);
   const areaWidth = useElementWidth(areaRef);
-  const narrow = areaWidth > 0 && areaWidth < clampChatWidth(keptChatWidth) + PANE_MIN_WIDTH_PX;
+  // Short of room the conversation shrinks first, to 360; App then takes the
+  // left panel to icons; still short, the work expands by itself.
+  const room = chatRoomBesidePane(areaWidth);
+  const narrow = areaWidth > 0 && room < CHAT_MIN_WIDTH_PX;
   const expanded = paneOpen && (expandedPick || narrow);
-  const chatWidth = expanded ? CHAT_STRIP_WIDTH_PX : clampChatWidth(keptChatWidth);
+  const chatWidth = expanded
+    ? CHAT_STRIP_WIDTH_PX
+    : areaWidth > 0
+      ? Math.max(CHAT_MIN_WIDTH_PX, Math.min(clampChatWidth(keptChatWidth), room))
+      : clampChatWidth(keptChatWidth);
 
   const openPane = (tab: FixedPaneTab = lastFixedRef.current, persist = true) => {
     setClosedByUser(false);
