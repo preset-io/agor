@@ -420,6 +420,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
   // teammate by name. Null on Home and phones.
   const boardView = useBoardViewContext();
   const inChat = !!boardView?.view;
+  const readingWidth = boardView?.readingWidth ?? undefined;
   // Where Close and Escape in the preview return focus after "Branch details".
   const moreActionsButtonRef = React.useRef<HTMLButtonElement>(null);
   const composerPlaceholder =
@@ -1767,7 +1768,11 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
               <Flex align="center" gap={token.marginXXS} wrap>
                 <Badge status={needsAi ? 'warning' : getStatusColor()} />
                 <Typography.Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
-                  {needsAi ? 'Needs AI' : describeSessionStatus(session).label}
+                  {needsAi
+                    ? 'Needs AI'
+                    : inChat && session.status === SessionStatus.IDLE
+                      ? 'Ready'
+                      : describeSessionStatus(session).label}
                 </Typography.Text>
                 {session.created_by && session.created_by !== currentUserId && (
                   <>
@@ -2003,6 +2008,9 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
             // If chrome + composer cannot fit on a short viewport, scroll the
             // body rather than crushing the transcript and queue to slivers.
             minHeight: queuedTasks.length > 0 ? 360 : 0,
+            width: '100%',
+            maxWidth: readingWidth,
+            marginInline: 'auto',
             display: boardView?.strip ? 'none' : 'flex',
             flexDirection: 'column',
             overflow: 'hidden',
@@ -2039,7 +2047,24 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
         </div>
 
         {/* Footer is unavailable for historical sessions whose runtime was removed. */}
-        {sessionFooter}
+        {inChat ? (
+          // The composer as a rounded card, as in the prototype; Agor's composer features stay.
+          <div
+            style={{
+              width: `calc(100% - ${token.paddingSM * 2}px)`,
+              maxWidth: readingWidth,
+              margin: `0 auto ${token.paddingSM}px`,
+              border: `${token.lineWidth}px ${token.lineType} ${token.colorBorderSecondary}`,
+              borderRadius: token.borderRadiusLG,
+              overflow: 'hidden',
+              flexShrink: 0,
+            }}
+          >
+            {sessionFooter}
+          </div>
+        ) : (
+          sessionFooter
+        )}
 
         <Modal
           title="Reopen without confirmed cleanup?"

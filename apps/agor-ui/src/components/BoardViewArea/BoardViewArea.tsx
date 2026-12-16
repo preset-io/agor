@@ -283,6 +283,7 @@ const BoardWorkLayout: React.FC<BoardViewAreaProps & { board: Board }> = ({
       closePreview,
       openConversation,
       strip: expanded ? { onShowAll: showWholeConversation } : null,
+      readingWidth: paneOpen ? null : CHAT_READING_WIDTH_PX,
     }),
     [
       view,
@@ -293,6 +294,7 @@ const BoardWorkLayout: React.FC<BoardViewAreaProps & { board: Board }> = ({
       openConversation,
       expanded,
       showWholeConversation,
+      paneOpen,
     ]
   );
 
@@ -399,7 +401,6 @@ const BoardWorkLayout: React.FC<BoardViewAreaProps & { board: Board }> = ({
           <div
             style={{
               width: '100%',
-              maxWidth: paneOpen ? undefined : CHAT_READING_WIDTH_PX,
               height: '100%',
               minWidth: 0,
             }}

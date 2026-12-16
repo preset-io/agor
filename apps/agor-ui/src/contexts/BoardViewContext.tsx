@@ -27,6 +27,8 @@ export interface BoardViewContextValue {
   openConversation: (sessionId: string) => void;
   /** Set while the work is expanded: the conversation shows as a strip with this way back. */
   strip?: { onShowAll: () => void } | null;
+  /** With the pane closed, the thread and composer keep this reading width under a full-width header. */
+  readingWidth?: number | null;
 }
 
 export const BoardViewContext = createContext<BoardViewContextValue | null>(null);

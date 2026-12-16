@@ -49,7 +49,7 @@ function Conversation() {
   }, []);
   return (
     <div>
-      <textarea aria-label="Message" />
+      <textarea aria-label="Message" data-reading-width={boardView?.readingWidth ?? ''} />
       {boardView?.strip && (
         <button type="button" onClick={boardView.strip.onShowAll}>
           Show the whole conversation
@@ -133,7 +133,10 @@ describe('BoardViewArea with nothing open', () => {
   it('centers the conversation at reading width and shows the closed pane as a rail', () => {
     render(<Harness />);
     expect(work().style.display).toBe('none');
-    expect((conversation().firstElementChild as HTMLElement).style.maxWidth).toBe('720px');
+    // The thread and composer read at 720px under a full-width header.
+    expect(
+      screen.getByRole('textbox', { name: 'Message', hidden: true }).dataset.readingWidth
+    ).toBe('720');
     const closed = rail();
     expect(closed).not.toBeNull();
     for (const name of ['Board', 'Files', 'Preview', 'Sessions']) {
