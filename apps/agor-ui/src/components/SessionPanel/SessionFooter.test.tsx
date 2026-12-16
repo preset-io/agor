@@ -273,6 +273,21 @@ describe('composer circle', () => {
   });
 });
 
+describe('send blocked until an AI is connected', () => {
+  it('keeps the text, holds Send, and offers Choose AI instead of the model chip', () => {
+    const onSendPrompt = vi.fn();
+    const onChooseAi = vi.fn();
+    renderFooter({ hasInput: true, onSendPrompt, sendBlocked: { onChooseAi } });
+    expect(screen.getByTestId('prompt-input')).toBeInTheDocument();
+    expect(circle()).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(circle());
+    expect(onSendPrompt).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('model-chip')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Choose AI' }));
+    expect(onChooseAi).toHaveBeenCalledOnce();
+  });
+});
+
 describe('composer row type', () => {
   it('sets the model and permission chips at 12px; open chips switch to the full text colour', async () => {
     renderFooter({ permissionMode: 'plan' });

@@ -141,6 +141,11 @@ export interface SessionFooterProps {
   onModelConfigCommit: (config: ModelConfig) => void;
   onOpenSessionSettings?: (sessionId: string) => void;
   onSendPrompt: () => void;
+  /**
+   * No AI is connected yet: typing still works, Send waits, and the model chip
+   * becomes a "Choose AI" button. Not a general disabled state.
+   */
+  sendBlocked?: { onChooseAi?: () => void };
   onStop: () => void;
   onFork: () => void;
   onBtwSend: () => void;
@@ -224,6 +229,7 @@ const SessionFooterInner: React.FC<SessionFooterProps> = ({
   onModelConfigCommit,
   onOpenSessionSettings,
   onSendPrompt,
+  sendBlocked,
   onStop,
   onFork,
   onBtwSend,
@@ -332,7 +338,8 @@ const SessionFooterInner: React.FC<SessionFooterProps> = ({
   const forkDisabled = connectionDisabled || composerAttachmentsPresent;
   const btwForkDisabled = connectionDisabled || !hasInput || composerAttachmentsPresent;
   const spawnDisabled = connectionDisabled || isRunning || composerAttachmentsPresent;
-  const sendDisabled = connectionDisabled || composerAttachmentUploading || !hasInput;
+  const sendDisabled =
+    connectionDisabled || composerAttachmentUploading || !hasInput || !!sendBlocked;
 
   const stopTooltip = connectionDisabled
     ? LOST_CONNECTION_TOOLTIP
@@ -364,6 +371,8 @@ const SessionFooterInner: React.FC<SessionFooterProps> = ({
       LOST_CONNECTION_TOOLTIP
     ) : composerAttachmentUploading ? (
       composerUploadTooltip
+    ) : sendBlocked ? (
+      'Connect an AI to send'
     ) : circleState === 'queue' ? (
       'Queue message (runs after the current turn)'
     ) : (
@@ -1447,7 +1456,16 @@ const SessionFooterInner: React.FC<SessionFooterProps> = ({
     setOpenMenu(open ? menu : null);
   };
 
-  const modelChip = (
+  const modelChip = sendBlocked ? (
+    <Button
+      type="text"
+      onClick={sendBlocked.onChooseAi}
+      style={chipStyle}
+      data-testid="choose-ai-chip"
+    >
+      Choose AI
+    </Button>
+  ) : (
     <ComposerMenu
       above={cardRef}
       sheet={isMobile}

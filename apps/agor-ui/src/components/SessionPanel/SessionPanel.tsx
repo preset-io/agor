@@ -1157,6 +1157,8 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
   };
 
   const handleSendPrompt = async () => {
+    // No AI yet: the draft stays until one is connected.
+    if (needsAi) return;
     const sendStartComposerIdentity = composerSessionIdentityRef.current;
     if (
       composerSendInFlightRef.current === sendStartComposerIdentity ||
@@ -1613,16 +1615,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
     onCodexPermissionChange: handleCodexPermissionChange,
   };
 
-  const sessionFooter = needsAi ? (
-    <div style={{ padding: token.paddingSM, flexShrink: 0 }}>
-      <Input.TextArea
-        disabled
-        aria-label="Message"
-        placeholder="Connect an AI to start"
-        autoSize={{ minRows: 2, maxRows: 2 }}
-      />
-    </div>
-  ) : activeSession ? (
+  const sessionFooter = activeSession ? (
     <SessionFooter
       session={activeSession}
       currentUserId={currentUserId}
@@ -1657,6 +1650,11 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
       onModelConfigCommit={stableFooterHandlers.onModelConfigCommit}
       onOpenSessionSettings={onOpenSettings}
       onSendPrompt={stableFooterHandlers.onSendPrompt}
+      sendBlocked={
+        needsAi && session
+          ? { onChooseAi: onConnectAi && (() => onConnectAi(session.session_id)) }
+          : undefined
+      }
       onStop={stableFooterHandlers.onStop}
       onFork={stableFooterHandlers.onFork}
       onBtwSend={stableFooterHandlers.onBtwSend}
