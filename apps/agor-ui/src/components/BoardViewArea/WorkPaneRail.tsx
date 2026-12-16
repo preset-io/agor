@@ -43,7 +43,9 @@ export const WorkPaneRail: React.FC<WorkPaneRailProps> = ({ news, hasPreview, on
           height: '100%',
           paddingTop: token.paddingSM,
           background: token.colorBgContainer,
-          borderLeft: `1px solid ${token.colorBorderSecondary}`,
+          marginInlineStart: token.marginXS,
+          borderRadius: token.borderRadiusLG,
+          border: `${token.lineWidth}px ${token.lineType} ${token.colorBorderSecondary}`,
         }}
       >
         {RAIL_ITEMS.filter((item) => item.key !== 'preview' || hasPreview).map((item) => {

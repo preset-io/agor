@@ -328,6 +328,12 @@ const BoardWorkLayout: React.FC<BoardViewAreaProps & { board: Board }> = ({
   const dragRef = useRef<{ startX: number; startWidth: number } | null>(null);
   const resizable = paneOpen && !expanded;
 
+  const card: React.CSSProperties = {
+    borderRadius: token.borderRadiusLG,
+    border: `${token.lineWidth}px ${token.lineType} ${token.colorBorderSecondary}`,
+    overflow: 'hidden',
+  };
+
   const layer = (shown: boolean): React.CSSProperties => ({
     position: 'absolute',
     inset: 0,
@@ -336,7 +342,17 @@ const BoardWorkLayout: React.FC<BoardViewAreaProps & { board: Board }> = ({
 
   return (
     <BoardViewContext.Provider value={context}>
-      <div ref={areaRef} style={{ display: 'flex', height: '100%', minWidth: 0 }}>
+      <div
+        ref={areaRef}
+        style={{
+          display: 'flex',
+          height: '100%',
+          minWidth: 0,
+          // Cards on the layout background, as in the prototype.
+          padding: token.paddingXS,
+          background: token.colorBgLayout,
+        }}
+      >
         <section
           aria-label="Conversation"
           style={{
@@ -347,6 +363,7 @@ const BoardWorkLayout: React.FC<BoardViewAreaProps & { board: Board }> = ({
             display: 'flex',
             justifyContent: 'center',
             background: token.colorBgContainer,
+            ...card,
           }}
         >
           <div
@@ -396,10 +413,10 @@ const BoardWorkLayout: React.FC<BoardViewAreaProps & { board: Board }> = ({
               dragRef.current = null;
             }}
             style={{
-              width: 4,
+              width: token.paddingXS,
               flexShrink: 0,
               cursor: resizable ? 'col-resize' : 'default',
-              background: token.colorBorderSecondary,
+              background: 'transparent',
               touchAction: 'none',
             }}
           />
@@ -414,6 +431,7 @@ const BoardWorkLayout: React.FC<BoardViewAreaProps & { board: Board }> = ({
             minWidth: 0,
             height: '100%',
             background: token.colorBgContainer,
+            ...card,
           }}
         >
           <BoardViewTabs
