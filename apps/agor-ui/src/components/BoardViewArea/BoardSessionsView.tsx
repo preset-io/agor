@@ -15,7 +15,14 @@ export const BoardSessionsView: React.FC<{
   const branchById = useAgorStore(selectBranchById);
   const repoById = useAgorStore(selectRepoById);
   return (
-    <div style={{ height: '100%', overflow: 'auto', padding: token.paddingSM }}>
+    // The list's own toolbar padding puts the search 16px under the pane's divider.
+    <div
+      style={{
+        height: '100%',
+        overflow: 'auto',
+        padding: `0 ${token.paddingSM}px ${token.paddingSM}px`,
+      }}
+    >
       <BoardSessionList
         board={board}
         currentBoardId={board.board_id}

@@ -88,9 +88,12 @@ export const BoardFiles: React.FC<BoardFilesProps> = ({
   const root = useElementSize(rootRef);
   const compact = mobile || (root.width > 0 && root.width < BOARD_FILES_COMPACT_WIDTH);
   const padding = mobile ? 0 : token.paddingSM;
+  // The search row sits 16px under the pane's divider, like the rail's and Sessions' first rows
+  // (top padding + the card's border + the toolbar's own padding).
+  const paddingTop = mobile ? 0 : token.padding - token.lineWidth - token.paddingXS;
   const listHeight = Math.max(
     ROW_HEIGHT_ESTIMATE * 3,
-    root.height - 2 * padding - (toolbarRef.current?.offsetHeight ?? 49) - 2
+    root.height - padding - paddingTop - (toolbarRef.current?.offsetHeight ?? 49) - 2
   );
 
   const board = useAgorStore(useMemo(() => makeBoardSelector(boardId), [boardId]));
@@ -253,6 +256,7 @@ export const BoardFiles: React.FC<BoardFilesProps> = ({
         height: '100%',
         overflow: 'hidden',
         padding,
+        paddingTop,
         background: mobile ? token.colorBgContainer : token.colorBgLayout,
       }}
     >

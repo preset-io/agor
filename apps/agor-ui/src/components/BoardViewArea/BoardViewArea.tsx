@@ -389,8 +389,10 @@ const BoardWorkLayout: React.FC<BoardViewAreaProps & { board: Board }> = ({
           display: 'flex',
           height: '100%',
           minWidth: 0,
-          // Cards on the layout background, as in the prototype.
+          // Cards on the layout background, as in the prototype. The left side is
+          // 4px: with the left panel's 4px resize handle the gap is 8px, like chat to pane.
           padding: token.paddingXS,
+          paddingInlineStart: token.paddingXXS,
           background: token.colorBgLayout,
         }}
       >
