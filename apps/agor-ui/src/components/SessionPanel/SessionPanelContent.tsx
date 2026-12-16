@@ -1,5 +1,5 @@
 import type { AgorClient, Branch, Session, SpawnConfig, Task } from '@agor-live/client';
-import { getTeammateConfig, isTeammate, SessionStatus, sessionPath } from '@agor-live/client';
+import { getTeammateConfig, isTeammate, sessionPath } from '@agor-live/client';
 import {
   CopyOutlined,
   DeleteOutlined,
@@ -17,7 +17,8 @@ import { copyToClipboard } from '../../utils/clipboard';
 import { formatActionError } from '../../utils/connectionErrors';
 import { useThemedMessage } from '../../utils/message';
 import { canSessionStartTurn } from '../../utils/sessionTurn';
-import { isTeammateIntroSession } from '../../utils/teammateIntro';
+import { buildTeammateBootstrapPrompt } from '../../utils/teammateBootstrapPrompt';
+import { isTeammateIntroSession, isTeammateSetupTask } from '../../utils/teammateIntro';
 import { teammateLabel } from '../../utils/teammateLabels';
 import { BranchHeaderPill } from '../BranchHeaderPill';
 import { BranchMetadataRow } from '../BranchMetadataRow';
@@ -30,6 +31,8 @@ import { SessionConversationLayout } from './SessionConversationLayout';
 export interface SessionPanelContentProps {
   /** A teammate set up without an AI: its intro says it needs one and offers no jobs. */
   needsAi?: boolean;
+  /** A new teammate's hidden setup turns: running or failed, and whether the person has sent anything. */
+  introState?: { setup: 'running' | 'failed' | null; hasUserTurns: boolean } | null;
   client: AgorClient | null;
   session: Session;
   branch?: Branch | null;
@@ -68,6 +71,7 @@ export const SessionPanelContent = React.memo<SessionPanelContentProps>(
     isOpen,
     showBranchStrip = true,
     needsAi = false,
+    introState = null,
   }) => {
     const { token } = theme.useToken();
     const isMobileShell = useIsMobileViewport();
@@ -114,12 +118,24 @@ export const SessionPanelContent = React.memo<SessionPanelContentProps>(
     // product writes the teammate's first messages and offers first jobs until
     // the person hands one over.
     const introSession = !!branch && isTeammate(branch) && isTeammateIntroSession(session);
-    const setupTaskId = introSession ? session.tasks?.[0] : undefined;
-    const hiddenTaskIds = React.useMemo(
-      () => (setupTaskId ? new Set<string>([setupTaskId]) : undefined),
-      [setupTaskId]
-    );
-    const firstName = getSignedInUserRow(userById, currentUserId)?.name?.split(' ')[0];
+    const signedInUser = getSignedInUserRow(userById, currentUserId);
+    const firstName = signedInUser?.name?.split(' ')[0];
+    // Try again after a failed setup turn: the same silent setup prompt, hidden like the first.
+    const retrySetup =
+      introSession && branch && onSendPrompt
+        ? () =>
+            void onSendPrompt(
+              session.session_id,
+              buildTeammateBootstrapPrompt({
+                displayName: teammateLabel(branch),
+                emoji: getTeammateConfig(branch)?.emoji,
+                userName: signedInUser?.name,
+                userEmail: signedInUser?.email,
+                localHome: getTeammateConfig(branch)?.localHome,
+                silent: true,
+              })
+            )
+        : undefined;
     const intro =
       introSession && branch ? (
         <TeammateIntro
@@ -127,10 +143,11 @@ export const SessionPanelContent = React.memo<SessionPanelContentProps>(
           emoji={getTeammateConfig(branch)?.emoji}
           userFirstName={firstName}
           aiConnected={!needsAi}
-          // Only the setup turn exists and it runs: the teammate is already working.
-          working={session.status === SessionStatus.RUNNING && (session.tasks?.length ?? 0) <= 1}
+          // The hidden setup turn runs: the teammate is already working.
+          working={introState?.setup === 'running'}
+          onRetrySetup={introState?.setup === 'failed' ? retrySetup : undefined}
           onPickJob={
-            (session.tasks?.length ?? 0) <= 1 && onSendPrompt
+            !introState?.hasUserTurns && onSendPrompt
               ? (prompt) => void onSendPrompt(session.session_id, prompt)
               : undefined
           }
@@ -360,7 +377,7 @@ export const SessionPanelContent = React.memo<SessionPanelContentProps>(
               onOpenAgenticToolSettings={onOpenAgenticToolSettings}
               canStartTurn={canSessionStartTurn(session, queuedTasks.length)}
               intro={intro}
-              hiddenTaskIds={hiddenTaskIds}
+              hideTask={introSession ? isTeammateSetupTask : undefined}
               floatingScrollControls={!showBranchStrip}
             />
           </SessionWorkProvider>

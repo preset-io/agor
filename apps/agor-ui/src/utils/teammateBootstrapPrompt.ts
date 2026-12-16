@@ -55,9 +55,13 @@ export function buildTeammateFirstSessionTitle({
   return `${emoji ? `${emoji} ` : ''}${displayName} — first session`;
 }
 
+/** The setup prompt's first line; a turn that starts with it is a teammate's setup turn. */
+export const TEAMMATE_SETUP_PROMPT_HEADER =
+  '### First-session onboarding instructions for Agor AI teammate';
+
 function formatTeammateBootstrapPrompt(context: TeammateBootstrapPromptContext): string {
   const lines = [
-    '### First-session onboarding instructions for Agor AI teammate',
+    TEAMMATE_SETUP_PROMPT_HEADER,
     '',
     'Context:',
     `- AI teammate: ${context.teammate.displayName} ${context.teammate.emoji}`,

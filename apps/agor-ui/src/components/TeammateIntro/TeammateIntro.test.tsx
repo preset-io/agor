@@ -1,6 +1,11 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { isTeammateIntroSession, teammateIntroContext } from '../../utils/teammateIntro';
+import { buildTeammateBootstrapPrompt } from '../../utils/teammateBootstrapPrompt';
+import {
+  isTeammateIntroSession,
+  isTeammateSetupTask,
+  teammateIntroContext,
+} from '../../utils/teammateIntro';
 import { TeammateIntro } from './TeammateIntro';
 
 afterEach(cleanup);
@@ -52,6 +57,20 @@ describe('TeammateIntro', () => {
       )
     ).toBeInTheDocument();
     expect(screen.queryByText(/A few things to know/)).toBeNull();
+  });
+
+  it('says plainly when setup failed and offers Try again', () => {
+    const onRetrySetup = vi.fn();
+    render(<TeammateIntro name="Pip" aiConnected onRetrySetup={onRetrySetup} />);
+    expect(screen.getByText("Pip couldn't finish setting up.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(onRetrySetup).toHaveBeenCalled();
+  });
+
+  it('recognises setup turns, first or retried, by the setup prompt', () => {
+    const setup = buildTeammateBootstrapPrompt({ displayName: 'Pip', silent: true });
+    expect(isTeammateSetupTask({ full_prompt: setup })).toBe(true);
+    expect(isTeammateSetupTask({ full_prompt: 'Write my Monday update' })).toBe(false);
   });
 
   it('marks only intro sessions', () => {

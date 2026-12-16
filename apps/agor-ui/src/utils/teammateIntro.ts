@@ -1,4 +1,5 @@
-import type { Session } from '@agor-live/client';
+import type { Session, Task } from '@agor-live/client';
+import { TEAMMATE_SETUP_PROMPT_HEADER } from './teammateBootstrapPrompt';
 
 /**
  * Set in a teammate's first session's `custom_context` when onboarding creates
@@ -62,3 +63,7 @@ export function clearPendingTeammateSetup(ownerId: string, sessionId: string) {
     // nothing to clear
   }
 }
+
+/** A teammate's setup turn (the first one, or a retry): never shown in the transcript. */
+export const isTeammateSetupTask = (task: Pick<Task, 'full_prompt'>) =>
+  typeof task.full_prompt === 'string' && task.full_prompt.startsWith(TEAMMATE_SETUP_PROMPT_HEADER);

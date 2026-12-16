@@ -20,6 +20,8 @@ interface TeammateIntroProps {
   onPickJob?: (prompt: string) => void;
   /** The teammate's hidden setup turn is running: a "Working…" line under the messages. */
   working?: boolean;
+  /** The hidden setup turn failed: a plain line and Try again instead of a raw failed timer. */
+  onRetrySetup?: () => void;
 }
 
 /** One message from the teammate: its emoji beside the text. */
@@ -73,6 +75,7 @@ export const TeammateIntro: React.FC<TeammateIntroProps> = ({
   aiConnected,
   onPickJob,
   working,
+  onRetrySetup,
 }) => {
   const { token } = theme.useToken();
   const hey = userFirstName ? `Hey ${userFirstName}` : 'Hey';
@@ -147,6 +150,16 @@ export const TeammateIntro: React.FC<TeammateIntroProps> = ({
         </Flex>
       )}
       {working && <WorkingLine emoji={emoji} />}
+      {onRetrySetup && (
+        <TeammateMessage emoji={emoji}>
+          <Flex align="center" gap={token.marginSM} wrap>
+            <Typography.Text type="secondary">{name} couldn't finish setting up.</Typography.Text>
+            <Button size="small" onClick={onRetrySetup}>
+              Try again
+            </Button>
+          </Flex>
+        </TeammateMessage>
+      )}
     </Flex>
   );
 };

@@ -18,6 +18,7 @@ import type {
   Message,
   PermissionScope,
   SessionID,
+  Task,
 } from '@agor-live/client';
 import { LEAN_TRANSCRIPT_TASK_WINDOW, shortId, TaskStatus } from '@agor-live/client';
 import {
@@ -130,6 +131,8 @@ export interface ConversationViewProps {
   intro?: React.ReactNode;
   /** Turns the transcript never shows, such as a teammate's setup prompt. */
   hiddenTaskIds?: ReadonlySet<string>;
+  /** Hides turns by their content (a teammate's setup turns, retries included). */
+  hideTask?: (task: Task) => boolean;
   /**
    * Scroll to top / bottom as small buttons over the transcript, shown only when
    * scrolled away, instead of a strip above it (the caller drops the strip).
@@ -183,6 +186,7 @@ const ConversationViewInner = React.memo<ConversationViewProps>(
     emptyStateMessage = 'No messages yet. Send a prompt to start the conversation.',
     intro,
     hiddenTaskIds,
+    hideTask,
     floatingScrollControls = false,
     isActive = true,
     genealogy,
@@ -317,9 +321,9 @@ const ConversationViewInner = React.memo<ConversationViewProps>(
     const tasks = useMemo(
       () =>
         (reactiveTasks || []).filter(
-          (t) => t.status !== TaskStatus.QUEUED && !hiddenTaskIds?.has(t.task_id)
+          (t) => t.status !== TaskStatus.QUEUED && !hiddenTaskIds?.has(t.task_id) && !hideTask?.(t)
         ),
-      [reactiveTasks, hiddenTaskIds]
+      [reactiveTasks, hiddenTaskIds, hideTask]
     );
 
     const allStreamingMessages =

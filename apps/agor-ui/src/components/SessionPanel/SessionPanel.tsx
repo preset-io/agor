@@ -95,7 +95,11 @@ import {
 } from '../../utils/promptDrafts';
 import { describeSessionStatus } from '../../utils/sessionStatus';
 import { getSessionDisplayTitle, getSessionTitleStyles } from '../../utils/sessionTitle';
-import { isTeammateIntroSession, readPendingTeammateSetup } from '../../utils/teammateIntro';
+import {
+  isTeammateIntroSession,
+  isTeammateSetupTask,
+  readPendingTeammateSetup,
+} from '../../utils/teammateIntro';
 import { teammateLabel } from '../../utils/teammateLabels';
 import { AgentSelectionGrid } from '../AgentSelectionGrid/AgentSelectionGrid';
 import { AutocompleteTextarea } from '../AutocompleteTextarea';
@@ -762,7 +766,37 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
     );
   }, [latestContextWindow, token.colorSuccessBg, token.colorWarningBg, token.colorErrorBg]);
 
+  // A teammate's hidden setup turns: never on the footer's timer; their state shows in the intro.
+  const introSession =
+    !!session && !!branch && isTeammate(branch) && isTeammateIntroSession(session);
+  const introState = React.useMemo(() => {
+    if (!introSession) return null;
+    const setup = tasks.filter(isTeammateSetupTask);
+    const latest = setup.at(-1);
+    const running =
+      !!latest &&
+      (
+        [
+          TaskStatus.QUEUED,
+          TaskStatus.DISPATCHING,
+          TaskStatus.RUNNING,
+          TaskStatus.STOPPING,
+          TaskStatus.AWAITING_PERMISSION,
+          TaskStatus.AWAITING_INPUT,
+        ] as string[]
+      ).includes(latest.status);
+    return {
+      setup: running ? 'running' : latest?.status === TaskStatus.FAILED ? 'failed' : null,
+      hasUserTurns: tasks.length > setup.length,
+    } as const;
+  }, [introSession, tasks]);
+  const visibleTasks = React.useMemo(
+    () => (introSession ? tasks.filter((task) => !isTeammateSetupTask(task)) : tasks),
+    [introSession, tasks]
+  );
+
   const footerTimerTask = React.useMemo(() => {
+    const tasks = visibleTasks;
     if (tasks.length === 0) return null;
 
     for (let index = tasks.length - 1; index >= 0; index -= 1) {
@@ -779,7 +813,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
     }
 
     return tasks[tasks.length - 1];
-  }, [tasks]);
+  }, [visibleTasks]);
 
   // Update permission mode when session changes
   React.useEffect(() => {
@@ -2057,6 +2091,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
             isOpen={open}
             showBranchStrip={!inChat}
             needsAi={needsAi}
+            introState={introState}
           />
         </div>
 
