@@ -25,6 +25,7 @@ import {
   buildTeammateFirstSessionTitle,
 } from '../utils/teammateBootstrapPrompt';
 import { boardHasNoActiveBranches, createTeammateBranch } from '../utils/teammateCreation';
+import { teammateIntroContext } from '../utils/teammateIntro';
 
 type Position = { x: number; y: number };
 
@@ -224,7 +225,10 @@ export function useCreateFlows(options: UseCreateFlowsOptions): UseCreateFlowsRe
         userEmail: currentUser?.email,
         templateId: result.templateId,
         localHome: getTeammateConfig(branch)?.localHome,
+        silent: true,
       }),
+      // A hidden setup turn under the product-written intro, as in onboarding.
+      customContext: teammateIntroContext(),
       modelConfig: result.modelConfig,
       effort: result.effort,
       mcpServerIds: result.mcpServerIds,

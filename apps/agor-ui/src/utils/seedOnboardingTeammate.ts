@@ -288,6 +288,7 @@ export async function seedOnboardingTeammate(input: SeedOnboardingTeammateInput)
       templateId: input.templateId,
       requestedTools: input.requestedTools,
       localHome: getTeammateConfig(branch)?.localHome,
+      silent: true,
     });
     const initialization = await startTeammateBootstrapSession({
       client: input.client,

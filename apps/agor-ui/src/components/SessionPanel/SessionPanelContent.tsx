@@ -1,5 +1,5 @@
 import type { AgorClient, Branch, Session, SpawnConfig, Task } from '@agor-live/client';
-import { getTeammateConfig, isTeammate, sessionPath } from '@agor-live/client';
+import { getTeammateConfig, isTeammate, SessionStatus, sessionPath } from '@agor-live/client';
 import {
   CopyOutlined,
   DeleteOutlined,
@@ -124,6 +124,8 @@ export const SessionPanelContent = React.memo<SessionPanelContentProps>(
           emoji={getTeammateConfig(branch)?.emoji}
           userFirstName={firstName}
           aiConnected
+          // Only the setup turn exists and it runs: the teammate is already working.
+          working={session.status === SessionStatus.RUNNING && (session.tasks?.length ?? 0) <= 1}
           onPickJob={
             (session.tasks?.length ?? 0) <= 1 && onSendPrompt
               ? (prompt) => void onSendPrompt(session.session_id, prompt)

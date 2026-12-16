@@ -32,6 +32,13 @@ describe('TeammateIntro', () => {
     );
   });
 
+  it('shows the teammate working while its setup turn runs', () => {
+    const { rerender } = render(<TeammateIntro name="Pip" aiConnected working />);
+    expect(screen.getByRole('status')).toHaveTextContent('Working…');
+    rerender(<TeammateIntro name="Pip" aiConnected working={false} />);
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
   it('offers no jobs once one is handed over', () => {
     render(<TeammateIntro name="Pip" aiConnected />);
     expect(screen.queryByRole('button')).toBeNull();

@@ -144,3 +144,16 @@ it('keeps useful work and Knowledge first, with backup deferred only for marked 
   expect(local).toContain('Never publicly push, fork, or PR');
   expect(buildTeammateBootstrapPrompt(input)).not.toContain('not privately backed up');
 });
+
+describe('buildTeammateBootstrapPrompt for a hidden setup turn', () => {
+  it('sets up silently', () => {
+    const prompt = buildTeammateBootstrapPrompt({
+      displayName: 'Pip',
+      userName: 'Kasia',
+      silent: true,
+    });
+    expect(prompt).toContain('do not greet, do not ask the user anything');
+    expect(prompt).not.toContain('Open the first session well');
+    expect(prompt).not.toContain('ask exactly one specific question');
+  });
+});

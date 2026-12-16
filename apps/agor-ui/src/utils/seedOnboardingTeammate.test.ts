@@ -296,7 +296,9 @@ describe('seedOnboardingTeammate', () => {
     const sessionArg = startTeammateBootstrapSessionMock.mock.calls[0][0];
     const initialPrompt = (sessionArg.sessionConfig as { initialPrompt: string }).initialPrompt;
     expect(initialPrompt).toContain('- Created from the Legal analyst template.');
-    expect(initialPrompt).toMatch(/Open as yourself: one warm line/);
+    // Onboarding's setup turn is hidden: the teammate sets up without greeting or asking.
+    expect(initialPrompt).toMatch(/This turn is not shown to the user/);
+    expect(initialPrompt).not.toMatch(/Open as yourself/);
   });
 
   it('creates a prompt-only template on the default branch with its remit in the prompt', async () => {

@@ -21,6 +21,11 @@ export interface TeammateBootstrapPromptInput {
   templateId?: string | null;
   /** Tools picked in onboarding; the first session offers to help connect them. */
   requestedTools?: readonly RequestedCatalogTool[] | null;
+  /**
+   * The turn is hidden: the product already introduced the teammate and asked
+   * for a first job, so the teammate sets up without a word to the user.
+   */
+  silent?: boolean;
 }
 
 export interface TeammateBootstrapPromptContext {
@@ -39,6 +44,7 @@ export interface TeammateBootstrapPromptContext {
   /** Prompt-only template's remit (no starter branch carries its playbook). */
   templateRemit?: string;
   requestedTools?: readonly RequestedCatalogTool[];
+  silent?: boolean;
   firstSession: true;
 }
 
@@ -85,6 +91,24 @@ function formatTeammateBootstrapPrompt(context: TeammateBootstrapPromptContext):
   }
 
   lines.push('');
+  if (context.silent) {
+    lines.push(
+      'Read ONBOARDING.md if it exists; otherwise, read BOOTSTRAP.md. Do the setup they describe using the supplied context and live Agor state.'
+    );
+    lines.push('');
+    lines.push(
+      'This turn is not shown to the user. Agor has already introduced you and asked what to take off their plate; their answer arrives as the next message. Set up silently: do not greet, do not ask the user anything, and do not wait for input in this turn. Questions belong in the real conversation. End with one short line noting you are ready.'
+    );
+    lines.push(
+      'Keep memory, decisions, and docs in Agor Knowledge. Never publicly push, fork, or PR personal teammate state.'
+    );
+    if (context.localHome) {
+      lines.push(
+        'This is an independent local home without origin, not privately backed up. Commit locally; do not change the registered framework repository.'
+      );
+    }
+    return lines.join('\n');
+  }
   lines.push(
     'Read ONBOARDING.md if it exists; otherwise, read BOOTSTRAP.md. Then respond to the user using the supplied context and live Agor state.'
   );
@@ -138,6 +162,7 @@ export function buildTeammateBootstrapPromptContext({
   templateId,
   requestedTools,
   localHome,
+  silent,
 }: TeammateBootstrapPromptInput): TeammateBootstrapPromptContext {
   const normalizedUserName = userName?.trim();
   const normalizedUserEmail = userEmail?.trim();
@@ -165,6 +190,7 @@ export function buildTeammateBootstrapPromptContext({
     ...(templateRemit ? { templateRemit } : {}),
     ...(requestedTools?.length ? { requestedTools } : {}),
     ...(localHome ? { localHome: true } : {}),
+    ...(silent ? { silent: true } : {}),
     firstSession: true,
   };
 }

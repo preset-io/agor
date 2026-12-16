@@ -1,6 +1,7 @@
 import { Button, Flex, Typography, theme } from 'antd';
 import type React from 'react';
 import { TEAMMATE_INTRO_JOBS } from '../../utils/teammateIntro';
+import './TeammateIntro.css';
 
 const FACTS = [
   { icon: '💻', text: "I work on my own computer, so I keep going while you're away." },
@@ -17,6 +18,8 @@ interface TeammateIntroProps {
   aiConnected: boolean;
   /** Offered until the person hands over a first job. */
   onPickJob?: (prompt: string) => void;
+  /** The teammate's hidden setup turn is running: a "Working…" line under the messages. */
+  working?: boolean;
 }
 
 /** One message from the teammate: its emoji beside the text. */
@@ -37,6 +40,28 @@ const TeammateMessage: React.FC<{ emoji?: string; children: React.ReactNode }> =
   );
 };
 
+/** The shimmering "Working…" line, as a teammate message without text. */
+export const WorkingLine: React.FC<{ emoji?: string }> = ({ emoji }) => {
+  const { token } = theme.useToken();
+  return (
+    <TeammateMessage emoji={emoji}>
+      <span
+        role="status"
+        className="agor-shim"
+        style={
+          {
+            fontSize: token.fontSize,
+            '--agor-shim-base': token.colorTextTertiary,
+            '--agor-shim-peak': token.colorText,
+          } as React.CSSProperties
+        }
+      >
+        Working…
+      </span>
+    </TeammateMessage>
+  );
+};
+
 /**
  * A new teammate's first messages, written into the product so they show at
  * once while the teammate sets itself up underneath.
@@ -47,6 +72,7 @@ export const TeammateIntro: React.FC<TeammateIntroProps> = ({
   userFirstName,
   aiConnected,
   onPickJob,
+  working,
 }) => {
   const { token } = theme.useToken();
   const hey = userFirstName ? `Hey ${userFirstName}` : 'Hey';
@@ -108,6 +134,7 @@ export const TeammateIntro: React.FC<TeammateIntroProps> = ({
           ))}
         </Flex>
       )}
+      {working && <WorkingLine emoji={emoji} />}
     </Flex>
   );
 };
