@@ -1,5 +1,7 @@
 import { type AgorClient, type Session, TaskStatus } from '@agor-live/client';
 import { useMemo } from 'react';
+import { useBoardViewContext } from '../../contexts/BoardViewContext';
+import { boardFilePreviewTarget } from '../../hooks/useBoardPreview';
 import { assignWorkToTasks, useSessionWork } from '../../hooks/useSessionWork';
 import { useSharedReactiveSession } from '../../hooks/useSharedReactiveSession';
 import { SessionWorkContext, type SessionWorkValue } from './WorkCard';
@@ -18,7 +20,20 @@ export const SessionWorkProvider: React.FC<{
   active: boolean;
   children: React.ReactNode;
 }> = ({ client, session, boardId, branchId, active, children }) => {
-  const items = useSessionWork(client, session, boardId);
+  // New work opens in the pane by itself while this conversation is on screen
+  // (or waits behind a dot when the person closed the pane).
+  const boardView = useBoardViewContext();
+  const items = useSessionWork(
+    client,
+    session,
+    boardId,
+    active && boardView
+      ? (fresh) => {
+          const newest = [...fresh].sort((a, b) => a.created_at.localeCompare(b.created_at)).at(-1);
+          if (newest) boardView.openPreview(boardFilePreviewTarget(newest), { auto: true });
+        }
+      : undefined
+  );
   const { state } = useSharedReactiveSession(client, session.session_id, {
     enabled: active,
     reactiveOptions: { taskHydration: 'lean' },

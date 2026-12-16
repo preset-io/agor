@@ -20,10 +20,16 @@ const REFRESH_DEBOUNCE_MS = 1000;
 export function useSessionWork(
   client: AgorClient | null,
   session: Pick<Session, 'session_id' | 'status'>,
-  boardId: string | null | undefined
+  boardId: string | null | undefined,
+  /** Work that appeared after the first read: a turn just made it. */
+  onNewWork?: (items: BoardFileItem[]) => void
 ): BoardFileItem[] {
   const [state, setState] = useState<{ key: string; items: BoardFileItem[] } | null>(null);
   const key = `${boardId}:${session.session_id}`;
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const onNewWorkRef = useRef(onNewWork);
+  onNewWorkRef.current = onNewWork;
   const [reloads, setReloads] = useState(0);
 
   // A finished turn may have made something.
@@ -45,7 +51,15 @@ export function useSessionWork(
       include_archived: true,
     })
       .then((page) => {
-        if (!cancelled) setState({ key, items: page.data });
+        if (cancelled) return;
+        const previous = stateRef.current;
+        setState({ key, items: page.data });
+        if (previous?.key !== key) return;
+        const known = new Set(previous.items.map((item) => `${item.kind}:${item.id}`));
+        const fresh = page.data.filter(
+          (item) => !item.archived && !known.has(`${item.kind}:${item.id}`)
+        );
+        if (fresh.length > 0) onNewWorkRef.current?.(fresh);
       })
       .catch(() => {
         // Cards are extra; a failed read leaves the transcript as it was.
