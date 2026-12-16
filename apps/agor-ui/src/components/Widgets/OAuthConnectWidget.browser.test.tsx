@@ -152,7 +152,7 @@ describe('OAuthConnectWidget in a real browser', () => {
     const disclosure = screen.getByTestId('oauth-widget-disclosure');
     expect(disclosure.getBoundingClientRect().height).toBeGreaterThan(0);
 
-    for (const name of ['Connect', 'Not now']) {
+    for (const name of ['Connect', 'Skip']) {
       const button = screen.getByRole('button', { name });
       const rect = button.getBoundingClientRect();
       expect(rect.height).toBeGreaterThan(0);
