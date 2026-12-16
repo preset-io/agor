@@ -1,6 +1,12 @@
-import type { AgorClient, Branch, User } from '@agor-live/client';
+import type {
+  AgenticToolName,
+  AgorClient,
+  Branch,
+  TenantAgenticToolName,
+  User,
+} from '@agor-live/client';
 import { PlusOutlined } from '@ant-design/icons';
-import { Button, Empty, Flex, Input, Spin, Typography, theme } from 'antd';
+import { Button, Empty, Flex, Input, Select, Spin, Typography, theme } from 'antd';
 import type { TextAreaRef } from 'antd/es/input/TextArea';
 import { useRef, useState } from 'react';
 import { useConnectionState } from '../../contexts/ConnectionContext';
@@ -8,8 +14,7 @@ import type { NewSessionConfig, SessionCreationResult } from '../../domain/sessi
 import { useIsTouchInput } from '../../hooks/useCanHover';
 import { agorStore, useAgorStore } from '../../store/agorStore';
 import { isComposerSendKey } from '../../utils/composerKeys';
-import { firstNameOf } from '../../utils/firstName';
-import { NEW_USER_PROMPTS } from '../../utils/starterPrompts';
+import { TEAMMATE_INTRO_JOBS } from '../../utils/teammateIntro';
 import { DEFAULT_TEAMMATE_EMOJI, teammateEmoji, teammateLabel } from '../../utils/teammateLabels';
 import { buildNewSessionConfig } from '../AgenticToolConfigurationPicker/newSessionConfig';
 import { AVAILABLE_AGENTS } from '../AgentSelectionGrid';
@@ -58,6 +63,15 @@ export const ChatEmptyState: React.FC<ChatEmptyStateProps> = ({
   const settingsHydrated = useAgorStore((s) => s.agenticToolSettingsHydrated);
   const inputRef = useRef<TextAreaRef>(null);
   const [prompt, setPrompt] = useState('');
+  // The tool this conversation starts on: the person's saved default until they pick one.
+  const toolSettings = useAgorStore((s) => s.agenticToolSettingsByName);
+  const enabledAgents = AVAILABLE_AGENTS.filter(
+    (agent) => toolSettings.get(agent.id as TenantAgenticToolName)?.enabled !== false
+  );
+  const defaultTool = resolveAvailableUserAgenticTool(currentUser, toolSettings, AVAILABLE_AGENTS);
+  const [pickedTool, setPickedTool] = useState<AgenticToolName | null>(null);
+  const tool =
+    pickedTool && enabledAgents.some((agent) => agent.id === pickedTool) ? pickedTool : defaultTool;
   const sentPromptRef = useRef<string | null>(null);
   const disabled = !onCreateSession;
 
@@ -73,11 +87,7 @@ export const ChatEmptyState: React.FC<ChatEmptyStateProps> = ({
       sentPromptRef.current = prompt;
       return buildNewSessionConfig({
         user: currentUser,
-        tool: resolveAvailableUserAgenticTool(
-          currentUser,
-          agorStore.getState().agenticToolSettingsByName,
-          AVAILABLE_AGENTS
-        ),
+        tool,
         branch,
         initialPrompt: prompt.trim(),
       });
@@ -109,7 +119,7 @@ export const ChatEmptyState: React.FC<ChatEmptyStateProps> = ({
           <Typography.Text type="secondary">
             {teammateInaccessible
               ? "This board's teammate isn't available. It may have been deleted, or you may not have access."
-              : "This board doesn't have a primary teammate yet."}
+              : 'What can I help with? This board needs a teammate first.'}
           </Typography.Text>
         }
       >
@@ -138,7 +148,7 @@ export const ChatEmptyState: React.FC<ChatEmptyStateProps> = ({
           {teammateEmoji(teammate) ?? DEFAULT_TEAMMATE_EMOJI}
         </span>
         <Typography.Title level={3} style={{ margin: 0, textAlign: 'center' }}>
-          Hi {firstNameOf(currentUser)}, I’m {name}
+          What should {name} do?
         </Typography.Title>
       </Flex>
       <Flex
@@ -167,7 +177,19 @@ export const ChatEmptyState: React.FC<ChatEmptyStateProps> = ({
           aria-label={`Message ${name}`}
           style={{ fontSize: token.fontSizeLG }}
         />
-        <Flex justify="flex-end" gap={token.marginXS}>
+        <Flex justify="space-between" align="center" gap={token.marginXS}>
+          {/* A small borderless select: the AI this first conversation runs on. */}
+          <Select
+            size="small"
+            variant="borderless"
+            aria-label="AI to use"
+            value={tool}
+            onChange={(value) => setPickedTool(value as AgenticToolName)}
+            options={enabledAgents.map((agent) => ({ value: agent.id, label: agent.name }))}
+            disabled={disabled || enabledAgents.length < 2}
+            popupMatchSelectWidth={false}
+            style={{ minWidth: 0 }}
+          />
           <ComposeSendButtons
             branch={teammate}
             submitting={compose.submitting}
@@ -177,18 +199,19 @@ export const ChatEmptyState: React.FC<ChatEmptyStateProps> = ({
         </Flex>
       </Flex>
       <Flex justify="center" gap={token.marginXS} wrap>
-        {NEW_USER_PROMPTS.map((suggestion) => (
+        {/* The landing's first jobs: a pick fills the message, ready to send or edit. */}
+        {TEAMMATE_INTRO_JOBS.map((job) => (
           <Button
-            key={suggestion.label}
+            key={job.key}
             shape="round"
             size="small"
             disabled={disabled}
             onClick={() => {
-              setPrompt(suggestion.label);
+              setPrompt(job.prompt);
               focusInput();
             }}
           >
-            {suggestion.label}
+            {job.label}
           </Button>
         ))}
       </Flex>
