@@ -2099,16 +2099,16 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
         {/* Footer is unavailable for historical sessions whose runtime was removed. */}
         {inChat ? (
           // The chat column's composer: 16-24px from the column's sides, at most the
-          // thread's reading width. The footer's own -24px margins and 8px padding net
-          // -16px a side, so the wrapper adds 16px back.
+          // thread's reading width. The panel body pads 24px a side and the footer's -24px
+          // margins and 8px padding cancel it to 8px, so the wrapper adds the rest.
           <div
             style={{
               width: '100%',
               maxWidth: readingWidth
-                ? `calc(${readingWidth}px + 2 * ${CHAT_COMPOSER_SIDE})`
+                ? `calc(${readingWidth}px + 2 * ${CHAT_COMPOSER_SIDE} - 48px)`
                 : undefined,
               marginInline: 'auto',
-              paddingInline: `calc(${CHAT_COMPOSER_SIDE} + 16px)`,
+              paddingInline: `calc(${CHAT_COMPOSER_SIDE} - 8px)`,
               boxSizing: 'border-box',
               flexShrink: 0,
             }}
