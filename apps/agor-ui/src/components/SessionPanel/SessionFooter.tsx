@@ -67,7 +67,6 @@ import { MOBILE_TOUCH_TARGET } from '../../utils/deviceDetection';
 import { useThemedMessage } from '../../utils/message';
 import { CompactNotice } from '../CompactNotice';
 import { EFFORT_OPTIONS } from '../EffortSelector';
-import { glassSurfaceStyle } from '../GlassSurface/glassStyles';
 import { summarizeSessionMcpServers } from '../MCPServer/mcp-session-summary';
 import type { ModelConfig } from '../ModelSelector';
 import { ModelSelector } from '../ModelSelector';
@@ -81,6 +80,7 @@ import {
 import { getModelChipLabel } from '../Pill/modelDisplay';
 import { ContextWindowPopoverContent } from '../Pill/Pill';
 import { TimerDetails, useElapsedDuration } from '../Pill/TimerPill';
+import { ComposerCard } from './ComposerCard';
 import {
   ComposerMenu,
   ComposerMenuBack,
@@ -249,7 +249,6 @@ const SessionFooterInner: React.FC<SessionFooterProps> = ({
   const cardRef = React.useRef<HTMLDivElement>(null);
   const cardWidth = useElementWidth(cardRef);
   const narrow = !isMobile && cardWidth > 0 && cardWidth < NARROW_COMPOSER_WIDTH;
-  const [cardFocused, setCardFocused] = React.useState(false);
   const [textFocused, setTextFocused] = React.useState(false);
   // On phones the tab bar hides while the text has focus; the composer then owns the bottom inset.
   // Only the text field counts: a tapped button must not shift the row mid-tap.
@@ -1680,51 +1679,12 @@ const SessionFooterInner: React.FC<SessionFooterProps> = ({
         onFilesDrop={onFilesDrop}
         radius={token.borderRadius * 2}
       >
-        <div
+        <ComposerCard
           ref={cardRef}
-          data-testid="composer-card"
-          onFocus={(event) => {
-            setCardFocused(true);
-            setTextFocused(event.target instanceof HTMLTextAreaElement);
-          }}
-          onBlur={(event) => {
-            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
-              setCardFocused(false);
-              setTextFocused(false);
-            }
-          }}
-          style={{
-            ...glassSurfaceStyle(token, 0.7),
-            display: 'flex',
-            flexDirection: 'column',
-            gap: token.sizeXXS,
-            borderRadius: token.borderRadius * 2,
-            borderWidth: token.lineWidth,
-            borderStyle: token.lineType,
-            borderColor: cardFocused ? token.colorPrimary : token.colorBorder,
-            boxShadow: cardFocused
-              ? `0 0 0 ${token.controlOutlineWidth}px ${token.controlOutline}`
-              : undefined,
-            padding: `${token.paddingXXS + 2}px ${token.paddingXXS + 2}px ${token.paddingXXS + 2}px ${token.paddingSM}px`,
-            transition: reducedMotion ? undefined : `border-color ${token.motionDurationFast}`,
-          }}
-        >
-          <Flex vertical gap={token.sizeXS} style={{ minWidth: 0 }}>
-            {promptInputSlot}
-          </Flex>
-          {/* The row reads as secondary to the prompt: 12px, secondary text, full text on hover. */}
-          <ConfigProvider
-            theme={{
-              components: {
-                Button: {
-                  textTextColor: token.colorTextSecondary,
-                  textTextHoverColor: token.colorText,
-                  textTextActiveColor: token.colorText,
-                },
-              },
-            }}
-          >
-            <Flex align="center" gap={token.sizeXXS} style={{ minWidth: 0 }}>
+          onTextFocusChange={setTextFocused}
+          input={promptInputSlot}
+          row={
+            <>
               {plusButton}
               {pinnedRow}
               {modelChip}
@@ -1839,9 +1799,9 @@ const SessionFooterInner: React.FC<SessionFooterProps> = ({
                   </Tooltip>
                 </ConfigProvider>
               </Badge>
-            </Flex>
-          </ConfigProvider>
-        </div>
+            </>
+          }
+        />
       </SessionComposerDropZone>
     </div>
   );
