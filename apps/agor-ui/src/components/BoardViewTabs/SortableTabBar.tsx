@@ -1,4 +1,3 @@
-import type { BoardView } from '@agor-live/client';
 import { DndContext, PointerSensor, useSensor, useSensors } from '@dnd-kit/core';
 import { horizontalListSortingStrategy, SortableContext, useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
@@ -13,14 +12,14 @@ type TabNode = React.ReactElement<React.HTMLAttributes<HTMLElement> & { ref?: Re
 export interface SortableTabBarProps {
   tabBarProps: RenderTabBarArgs[0];
   DefaultTabBar: RenderTabBarArgs[1];
-  views: BoardView[];
+  keys: string[];
   /** The editor wrapping (menu, Alt + arrows), shared with the plain bar shown while this loads. */
   wrapNode: (node: React.ReactElement) => React.ReactElement;
   /** Drops outside this element cancel. */
   regionRef: RefObject<HTMLElement | null>;
-  onDragStart: (view: BoardView) => void;
+  onDragStart: (key: string) => void;
   /** `over` is null when the drop was cancelled or landed outside the row. */
-  onDragEnd: (view: BoardView, over: BoardView | null) => void;
+  onDragEnd: (key: string, over: string | null) => void;
   onDragCancel: () => void;
 }
 
@@ -49,13 +48,13 @@ const SortableTabNode: React.FC<{ node: TabNode; wrapNode: SortableTabBarProps['
 };
 
 /**
- * The editors' tab bar with drag to reorder. Loaded on demand, so viewers and
- * the first paint never load dnd-kit.
+ * The work pane's tab bar with drag to reorder. Loaded on demand, so the first
+ * paint never loads dnd-kit.
  */
 const SortableTabBar: React.FC<SortableTabBarProps> = ({
   tabBarProps,
   DefaultTabBar,
-  views,
+  keys,
   wrapNode,
   regionRef,
   onDragStart,
@@ -67,13 +66,11 @@ const SortableTabBar: React.FC<SortableTabBarProps> = ({
     <DndContext
       sensors={sensors}
       collisionDetection={closestCenterWithin(regionRef)}
-      onDragStart={({ active }) => onDragStart(active.id as BoardView)}
-      onDragEnd={({ active, over }) =>
-        onDragEnd(active.id as BoardView, (over?.id as BoardView | undefined) ?? null)
-      }
+      onDragStart={({ active }) => onDragStart(String(active.id))}
+      onDragEnd={({ active, over }) => onDragEnd(String(active.id), over ? String(over.id) : null)}
       onDragCancel={onDragCancel}
     >
-      <SortableContext items={views} strategy={horizontalListSortingStrategy}>
+      <SortableContext items={keys} strategy={horizontalListSortingStrategy}>
         <DefaultTabBar {...tabBarProps}>
           {(node) => <SortableTabNode key={node.key} node={node as TabNode} wrapNode={wrapNode} />}
         </DefaultTabBar>

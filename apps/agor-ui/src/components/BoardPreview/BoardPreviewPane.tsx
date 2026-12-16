@@ -1,12 +1,5 @@
 import { type AgorClient, isTeammate, type User } from '@agor-live/client';
-import {
-  AimOutlined,
-  BranchesOutlined,
-  CloseOutlined,
-  FullscreenExitOutlined,
-  FullscreenOutlined,
-  MessageOutlined,
-} from '@ant-design/icons';
+import { AimOutlined, BranchesOutlined, CloseOutlined, MessageOutlined } from '@ant-design/icons';
 import { Button, Flex, Skeleton, Tooltip, Typography, theme } from 'antd';
 import { forwardRef, lazy, Suspense, useMemo } from 'react';
 import { useBoardViewContext } from '../../contexts/BoardViewContext';
@@ -103,9 +96,6 @@ interface BoardPreviewPaneProps {
   user: User | null | undefined;
   /** The conversation on screen, marked as current in the item's conversations. */
   currentSessionId?: string | null;
-  fullScreen: boolean;
-  /** Absent when the window is too narrow for a split: the preview stays full screen. */
-  onToggleFullScreen?: () => void;
   /** Branches pan with the id alone; artifacts say so. */
   onShowOnBoard: (id: string, kind?: 'artifact') => void;
   onClose: () => void;
@@ -118,16 +108,7 @@ interface BoardPreviewPaneProps {
  */
 export const BoardPreviewPane = forwardRef<HTMLElement, BoardPreviewPaneProps>(
   function BoardPreviewPane(
-    {
-      target,
-      client,
-      user,
-      currentSessionId,
-      fullScreen,
-      onToggleFullScreen,
-      onShowOnBoard,
-      onClose,
-    },
+    { target, client, user, currentSessionId, onShowOnBoard, onClose },
     ref
   ) {
     const { token } = theme.useToken();
@@ -136,15 +117,15 @@ export const BoardPreviewPane = forwardRef<HTMLElement, BoardPreviewPaneProps>(
       user,
       currentSessionId,
     });
-    // "Open conversation" for items from a conversation that Chat is not already showing.
+    // "Open conversation" for items from a conversation the conversation column is not showing.
     const boardView = useBoardViewContext();
-    const conversationShown = boardView?.view === 'chat' && sourceSessionId === currentSessionId;
+    const conversationShown = sourceSessionId === currentSessionId;
     const openConversation =
       boardView && sourceSessionId && !conversationShown
         ? () => boardView.openConversation(sourceSessionId)
         : undefined;
 
-    const hasActions = !!onToggleFullScreen || !!openConversation || !!boardItem;
+    const hasActions = !!openConversation || !!boardItem;
 
     return (
       <section
@@ -202,15 +183,6 @@ export const BoardPreviewPane = forwardRef<HTMLElement, BoardPreviewPaneProps>(
           {/* On their own row, so the title keeps the width and the labels stay. */}
           {hasActions && (
             <Flex gap={token.marginXS} wrap>
-              {onToggleFullScreen && (
-                <Button
-                  size="small"
-                  icon={fullScreen ? <FullscreenExitOutlined /> : <FullscreenOutlined />}
-                  onClick={onToggleFullScreen}
-                >
-                  {fullScreen ? 'Exit full screen' : 'Open full screen'}
-                </Button>
-              )}
               {openConversation && (
                 <Button size="small" icon={<MessageOutlined />} onClick={openConversation}>
                   Open conversation

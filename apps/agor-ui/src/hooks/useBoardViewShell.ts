@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { useRecenterMap, useRegisterBoardView } from '../contexts/CanvasNavigationContext';
 import { agorStore } from '../store/agorStore';
-import { availableBoardViews } from '../utils/boardViews';
+import { type PaneView, paneViewOrder } from '../utils/boardViews';
 import { teammateLabel } from '../utils/teammateLabels';
 import { resolveBoardFromUrlPure } from '../utils/urlResolution';
 import { useBoardTabOrder } from './useBoardTabOrder';
@@ -15,10 +15,10 @@ import type { ActiveUrlTarget } from './useUrlState';
 const HIGHLIGHT_MS = 6000;
 
 /**
- * The board tabs' controller for the desktop shell: which tab is on screen,
- * the shared tab order, when the canvas mounts, and Show on board. Deliberate
- * recenters elsewhere ("go to card") reach it through CanvasNavigationContext.
- * The preview pane lives in BoardViewArea, so resizing it re-renders only that.
+ * The work pane's controller for the desktop shell: which fixed tab is on
+ * screen or whether the pane is closed (`chat`), when the canvas mounts, and
+ * Show on board. Deliberate recenters elsewhere ("go to card") reach it through
+ * CanvasNavigationContext. Items open in the pane live in BoardViewArea.
  */
 export function useBoardViewShell({
   client,
@@ -39,22 +39,22 @@ export function useBoardViewShell({
   urlNamesBoard: boolean;
   activeUrlTarget: ActiveUrlTarget | null;
 }) {
-  // The row shows once the board is known.
+  // The pane shows once the board is known.
   const ready = onBoardSurface && !!board;
   const canManage = useCanManageBoard(client, board, user);
-  const { order, setOrder } = useBoardTabOrder(client, board);
-  const shownViews = useMemo(() => availableBoardViews(order), [order]);
-  const { view, pick, visit } = useBoardView({
+  const { order } = useBoardTabOrder(client, board);
+  // The board's order decides where people land the first time: Chat first
+  // lands with the pane closed. Sessions is a pane tab after the stored ones.
+  const paneOrder = useMemo(() => paneViewOrder(order), [order]);
+  const { view, pick, visit } = useBoardView<PaneView>({
     userId: user?.user_id,
     boardId: ready ? boardId : null,
-    order: shownViews,
+    order: paneOrder,
+    fallback: 'board',
   });
+  /** The pane is closed: the conversation has the width. */
   const isChat = ready && view === 'chat';
   const isFiles = ready && view === 'files';
-  // Files lays over the layout it was opened from, which stays as it was: the
-  // canvas collapses in Chat, expands in Board, and is left alone in Files.
-  const [chatLayout, setChatLayout] = useState(isChat);
-  if (!isFiles && chatLayout !== isChat) setChatLayout(isChat);
 
   // A branch or artifact link shows Board for that visit, set in the render the
   // target arrives in so Chat never flashes. The link's recenter then finds Board shown.
@@ -104,7 +104,7 @@ export function useBoardViewShell({
       : undefined;
     const place = teammate ? `${teammateLabel(teammate)}’s board` : 'this board';
     recenterMap(id, { boardId: card.board_id ?? boardId });
-    setHighlight({ kind, id, text: `${name} is here on ${place}. Switch back to Chat anytime.` });
+    setHighlight({ kind, id, text: `${name} is here on ${place}.` });
   });
   const clearHighlight = useStableCallback(() => setHighlight(null));
   useEffect(() => {
@@ -128,13 +128,10 @@ export function useBoardViewShell({
     view,
     isChat,
     isFiles,
-    /** The canvas is collapsed: Chat, or Files opened from Chat. */
-    chatLayout,
-    order,
+    /** Board, Files and Sessions in the board's order, after `chat` when it lands closed. */
+    paneOrder,
     pick,
     visit,
-    /** Absent for people who cannot edit the board. */
-    reorder: canManage ? setOrder : undefined,
     canManage,
     canvasMounted,
     highlightTip,

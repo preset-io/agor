@@ -1,139 +1,88 @@
-import type { BoardView } from '@agor-live/client';
-import { CheckCircleFilled, HolderOutlined } from '@ant-design/icons';
-import { Dropdown, Flex, Tabs, type TabsProps, Tooltip, theme } from 'antd';
-import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { DownOutlined } from '@ant-design/icons';
+import { Button, Dropdown, Tabs, type TabsProps, Tooltip, Typography, theme } from 'antd';
+import React, { lazy, Suspense, useRef, useState } from 'react';
 import { VISUALLY_HIDDEN_STYLE } from '../../utils/accessibility';
-import {
-  availableBoardViews,
-  BOARD_VIEW_ICONS,
-  BOARD_VIEW_LABELS,
-  boardViewMoveForKey,
-  moveBoardView,
-} from '../../utils/boardViews';
+import { boardViewMoveForKey, movePaneTab, splitPaneTabs } from '../../utils/boardViews';
 import type { SortableTabBarProps } from './SortableTabBar';
 
 const SortableTabBar = lazy(() => import('./SortableTabBar'));
 
-export const BOARD_VIEW_TABS_HEIGHT = 36;
-const DRAG_HINT = 'The first tab is where this board opens for everyone.';
-const AFTER_MOVE_TIP_MS = 6000;
-const opensOnText = (view: BoardView) =>
-  `This board now opens on ${BOARD_VIEW_LABELS[view]} for everyone.`;
+export const BOARD_VIEW_TABS_HEIGHT = 44;
+const ITEM_TAB_MAX_WIDTH = 160;
+const DRAG_HINT = 'Drop to place it here. Agor remembers your order.';
 
-interface BoardViewTabsProps {
-  /** The board's full tab order; only the shown views are drawn. */
-  order: BoardView[];
-  view: BoardView;
-  onPick: (view: BoardView) => void;
-  /** Editors only. Viewers get plain tabs: no grip, tooltip, menu or drag. */
-  onReorder?: (order: BoardView[]) => void;
+export interface PaneTab {
+  key: string;
+  label: string;
+  /** Items (drafts, files, apps) close; Board, Files and Sessions always stay. */
+  closable: boolean;
 }
 
-/** An editor's tab label: the hover grip, and the hint, drag or after-move tooltip. */
-const EditableTabLabel: React.FC<{
-  view: BoardView;
-  showGrip: boolean;
-  /** Some tab is being dragged; this one when `dragged`. */
-  dragging: boolean;
-  dragged: boolean;
-  /** Says where the board now opens, after this tab became the first one. */
-  showFirstTabTip: boolean;
-}> = ({ view, showGrip, dragging, dragged, showFirstTabTip }) => {
-  const { token } = theme.useToken();
-  const label = (
-    <span>
-      {BOARD_VIEW_LABELS[view]}
-      <HolderOutlined
-        aria-hidden
-        style={{
-          fontSize: 12,
-          color: token.colorTextQuaternary,
-          marginInlineStart: token.marginXXS,
-          visibility: showGrip ? 'visible' : 'hidden',
-        }}
-      />
-    </span>
-  );
-  if (showFirstTabTip || dragged) {
-    return (
-      <Tooltip
-        open
-        placement={dragged ? 'bottom' : 'bottomLeft'}
-        title={
-          dragged ? (
-            DRAG_HINT
-          ) : (
-            <Flex align="center" gap={token.marginXS}>
-              <CheckCircleFilled style={{ color: token.colorSuccess }} />
-              <span>{opensOnText(view)}</span>
-            </Flex>
-          )
-        }
-      >
-        {label}
-      </Tooltip>
-    );
-  }
-  return (
-    <Tooltip
-      title={dragging ? undefined : 'Drag to reorder. Alt + arrow keys also move it.'}
-      mouseEnterDelay={0.5}
-    >
-      {label}
-    </Tooltip>
-  );
-};
+interface BoardViewTabsProps {
+  /** Every tab, in the person's order. */
+  tabs: PaneTab[];
+  activeKey: string;
+  onPick: (key: string) => void;
+  onClose: (key: string) => void;
+  /** The whole new order. */
+  onReorder: (order: string[]) => void;
+  /** The pane's own controls, after the tabs. */
+  extra?: React.ReactNode;
+}
 
-export const BoardViewTabs: React.FC<BoardViewTabsProps> = ({ order, view, onPick, onReorder }) => {
+/**
+ * The work pane's tab row: Board, Files and Sessions, then the items open in
+ * the pane, which close. Text only. Up to six show; the rest are in More.
+ * Drag, the context menu or Alt + arrow keys move a tab; the order is the person's own.
+ */
+export const BoardViewTabs: React.FC<BoardViewTabsProps> = ({
+  tabs,
+  activeKey,
+  onPick,
+  onClose,
+  onReorder,
+  extra,
+}) => {
   const { token } = theme.useToken();
   const rowRef = useRef<HTMLDivElement>(null);
-  const shown = availableBoardViews(order);
-  const [hovered, setHovered] = useState<BoardView | null>(null);
-  const [dragging, setDragging] = useState<BoardView | null>(null);
-  const [firstTabTip, setFirstTabTip] = useState<BoardView | null>(null);
+  const order = tabs.map((tab) => tab.key);
+  const byKey = new Map(tabs.map((tab) => [tab.key, tab]));
+  const { visible, more } = splitPaneTabs(order, activeKey);
+  const [dragging, setDragging] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!firstTabTip) return;
-    const timer = window.setTimeout(() => setFirstTabTip(null), AFTER_MOVE_TIP_MS);
-    return () => window.clearTimeout(timer);
-  }, [firstTabTip]);
+  const focusTab = (key: string) =>
+    rowRef.current
+      ?.querySelector<HTMLElement>(`[data-node-key="${CSS.escape(key)}"] [role="tab"]`)
+      ?.focus();
 
-  const focusTab = (key: BoardView) =>
-    rowRef.current?.querySelector<HTMLElement>(`[data-node-key="${key}"] [role="tab"]`)?.focus();
-
-  const move = (moved: BoardView, delta: number) => {
-    if (!onReorder) return;
-    const next = moveBoardView(order, moved, delta);
-    const nextFirst = availableBoardViews(next)[0];
-    onReorder(next);
-    setFirstTabTip(nextFirst !== shown[0] ? nextFirst : null);
+  const move = (moved: string, to: string | number) => {
+    onReorder(movePaneTab(order, moved, to));
     // Keyed nodes move in the DOM, which can drop focus; keep it on the moved tab.
     requestAnimationFrame(() => focusTab(moved));
   };
 
   // The pointer is released over the dragged tab; that click is not a pick.
   const justDraggedRef = useRef(false);
-  const handleDragEnd = (moved: BoardView, over: BoardView | null) => {
+  const handleDragEnd = (moved: string, over: string | null) => {
     setDragging(null);
     justDraggedRef.current = true;
     window.setTimeout(() => {
       justDraggedRef.current = false;
     }, 0);
-    if (over && over !== moved) move(moved, shown.indexOf(over) - shown.indexOf(moved));
+    if (over && over !== moved) move(moved, over);
   };
 
   // The whole tab node carries the Move menu, so the keyboard's context-menu key
   // on the focused tab opens it too. Alt + arrows run in the capture phase: before
   // rc-tabs' arrow navigation, and stopping the browser's Alt + Left "back".
   const wrapNode: SortableTabBarProps['wrapNode'] = (node) => {
-    const key = node.key as BoardView;
-    const index = shown.indexOf(key);
+    const key = String(node.key);
+    const index = order.indexOf(key);
+    const tab = byKey.get(key);
     return (
       <Dropdown
         key={key}
         trigger={['contextMenu']}
-        // Focus the menu so the keyboard can use it, opened by the context-menu key.
-        // Closing it returns focus to the tab, unless the person clicked elsewhere.
         autoFocus
         onOpenChange={(open) => {
           const active = document.activeElement;
@@ -147,15 +96,16 @@ export const BoardViewTabs: React.FC<BoardViewTabsProps> = ({ order, view, onPic
             {
               key: 'right',
               label: 'Move right',
-              disabled: index >= shown.length - 1,
+              disabled: index >= order.length - 1,
               onClick: () => move(key, 1),
             },
+            ...(tab?.closable
+              ? [{ key: 'close', label: 'Close', onClick: () => onClose(key) }]
+              : []),
           ],
         }}
       >
         {React.cloneElement(node as React.ReactElement<React.HTMLAttributes<HTMLElement>>, {
-          onMouseEnter: () => setHovered(key),
-          onMouseLeave: () => setHovered(null),
           onKeyDownCapture: (event: React.KeyboardEvent<HTMLElement>) => {
             const delta = boardViewMoveForKey(event);
             if (!delta) return;
@@ -168,42 +118,57 @@ export const BoardViewTabs: React.FC<BoardViewTabsProps> = ({ order, view, onPic
     );
   };
 
-  const items: TabsProps['items'] = shown.map((key) => ({
-    key,
-    icon: BOARD_VIEW_ICONS[key],
-    label: onReorder ? (
-      <EditableTabLabel
-        view={key}
-        showGrip={hovered === key && !dragging}
-        dragging={!!dragging}
-        dragged={dragging === key}
-        showFirstTabTip={firstTabTip === key}
-      />
-    ) : (
-      BOARD_VIEW_LABELS[key]
-    ),
-  }));
+  const items: TabsProps['items'] = visible.map((key) => {
+    const tab = byKey.get(key);
+    const label = tab?.label ?? key;
+    return {
+      key,
+      closable: !!tab?.closable,
+      label:
+        dragging === key ? (
+          <Tooltip open placement="bottom" title={DRAG_HINT}>
+            <span>{label}</span>
+          </Tooltip>
+        ) : tab?.closable ? (
+          <Typography.Text
+            ellipsis={{ tooltip: label }}
+            style={{ maxWidth: ITEM_TAB_MAX_WIDTH, color: 'inherit' }}
+          >
+            {label}
+          </Typography.Text>
+        ) : (
+          label
+        ),
+    };
+  });
 
-  // Editors get the menu and keys at once; drag arrives with the lazily loaded bar.
-  const renderTabBar: TabsProps['renderTabBar'] = onReorder
-    ? (tabBarProps, DefaultTabBar) => (
-        <Suspense fallback={<DefaultTabBar {...tabBarProps}>{wrapNode}</DefaultTabBar>}>
-          <SortableTabBar
-            tabBarProps={tabBarProps}
-            DefaultTabBar={DefaultTabBar}
-            views={shown}
-            wrapNode={wrapNode}
-            regionRef={rowRef}
-            onDragStart={(dragged) => {
-              setDragging(dragged);
-              setFirstTabTip(null);
-            }}
-            onDragEnd={handleDragEnd}
-            onDragCancel={() => setDragging(null)}
-          />
-        </Suspense>
-      )
-    : undefined;
+  const moreMenu = more.length > 0 && (
+    <Dropdown
+      menu={{
+        items: more.map((key) => ({ key, label: byKey.get(key)?.label ?? key })),
+        onClick: ({ key }) => onPick(key),
+      }}
+    >
+      <Button type="text" size="small">
+        More <DownOutlined />
+      </Button>
+    </Dropdown>
+  );
+
+  const renderTabBar: TabsProps['renderTabBar'] = (tabBarProps, DefaultTabBar) => (
+    <Suspense fallback={<DefaultTabBar {...tabBarProps}>{wrapNode}</DefaultTabBar>}>
+      <SortableTabBar
+        tabBarProps={tabBarProps}
+        DefaultTabBar={DefaultTabBar}
+        keys={visible}
+        wrapNode={wrapNode}
+        regionRef={rowRef}
+        onDragStart={setDragging}
+        onDragEnd={handleDragEnd}
+        onDragCancel={() => setDragging(null)}
+      />
+    </Suspense>
+  );
 
   return (
     <div
@@ -215,18 +180,35 @@ export const BoardViewTabs: React.FC<BoardViewTabsProps> = ({ order, view, onPic
       }}
     >
       <Tabs
+        type="editable-card"
+        hideAdd
         size="small"
-        activeKey={view}
+        activeKey={activeKey}
         onChange={(key) => {
-          if (!justDraggedRef.current) onPick(key as BoardView);
+          if (!justDraggedRef.current) onPick(key);
+        }}
+        onEdit={(key, action) => {
+          if (action === 'remove' && typeof key === 'string') onClose(key);
         }}
         items={items}
         renderTabBar={renderTabBar}
-        tabBarStyle={{ height: BOARD_VIEW_TABS_HEIGHT, margin: 0, paddingInline: token.paddingSM }}
+        tabBarExtraContent={{
+          right: (
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: token.marginXXS }}>
+              {moreMenu}
+              {extra}
+            </span>
+          ),
+        }}
+        tabBarStyle={{
+          height: BOARD_VIEW_TABS_HEIGHT,
+          margin: 0,
+          paddingInline: token.paddingXS,
+          alignItems: 'center',
+        }}
       />
-      {/* The after-move tooltip is not announced; this says the same for screen readers. */}
       <span role="status" aria-live="polite" style={VISUALLY_HIDDEN_STYLE}>
-        {firstTabTip ? opensOnText(firstTabTip) : ''}
+        {dragging ? DRAG_HINT : ''}
       </span>
     </div>
   );

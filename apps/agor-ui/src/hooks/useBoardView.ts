@@ -1,10 +1,9 @@
-import type { BoardView } from '@agor-live/client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useUserLocalStorage } from './useUserLocalStorage';
 
-interface BoardViewVisit {
+interface BoardViewVisit<V extends string> {
   boardId: string;
-  view: BoardView;
+  view: V;
 }
 
 /**
@@ -15,22 +14,25 @@ interface BoardViewVisit {
  * `order` is the board's shown tab order; its first tab is where people land
  * the first time, or when their picked tab is no longer shown.
  */
-export function useBoardView({
+export function useBoardView<V extends string>({
   userId,
   boardId,
   order,
+  fallback,
 }: {
   userId: string | null | undefined;
   boardId: string | null;
-  order: readonly BoardView[];
+  order: readonly V[];
+  /** Shown when the order is empty. */
+  fallback: V;
 }) {
-  const [picked, setPicked] = useUserLocalStorage<BoardView | null>(
+  const [picked, setPicked] = useUserLocalStorage<V | null>(
     boardId ? userId : null,
     `board-view:${boardId}`,
     null
   );
 
-  const [visit, setVisit] = useState<BoardViewVisit | null>(null);
+  const [visit, setVisit] = useState<BoardViewVisit<V> | null>(null);
   const pickedShown = !!picked && order.includes(picked);
   const landingRef = useRef({ pickedShown, first: order[0] });
   landingRef.current = { pickedShown, first: order[0] };
@@ -50,10 +52,10 @@ export function useBoardView({
     (visitView && order.includes(visitView) ? visitView : null) ??
     (pickedShown ? picked : null) ??
     order[0] ??
-    'board';
+    fallback;
 
   const pick = useCallback(
-    (next: BoardView) => {
+    (next: V) => {
       setVisit(null);
       setPicked(next);
     },
@@ -62,7 +64,7 @@ export function useBoardView({
 
   /** Shows `next` for this visit only. `forBoardId` is the board being opened, if not this one. */
   const visit_ = useCallback(
-    (next: BoardView, forBoardId?: string | null) => {
+    (next: V, forBoardId?: string | null) => {
       const target = forBoardId ?? boardId;
       if (target) setVisit({ boardId: target, view: next });
     },

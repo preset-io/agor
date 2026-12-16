@@ -47,49 +47,89 @@ export function isPreviewing(target: BoardPreviewTarget | null | undefined, item
   return kind === item.kind && id === item.id;
 }
 
-export interface BoardPreviewState {
-  target: BoardPreviewTarget;
-  fullScreen: boolean;
-}
+/** The tab key for an item, `<kind>:<id>`; one tab per item. */
+export const previewTabKey = (target: BoardPreviewTarget) =>
+  `${target.kind}:${target.kind === 'upload' ? target.ref : target.id}`;
 
 export interface OpenPreviewOptions {
   /** Where focus returns on close. Defaults to the element focused at open time. */
   returnFocus?: HTMLElement | null;
+  /** Opened by new work, not by the person: focus stays where it is. */
+  auto?: boolean;
+  /** Adds the tab without showing it. */
+  keepActive?: boolean;
+}
+
+interface BoardPreviewTabs {
+  boardId: string;
+  items: BoardPreviewTarget[];
+  /** The item on screen; null while a fixed tab (Board, Files, Sessions) shows. */
+  activeKey: string | null;
 }
 
 /**
- * The preview beside the main area: one item at a time, kept per board and
- * dropped when the board changes. Not persisted. Opening another item swaps it
- * in place. `returnFocusRef` holds whatever opened it, for the pane to return
- * focus to on close.
+ * The items open as tabs in the work pane, kept per board and dropped when the
+ * board changes. Not persisted. Opening an item that is already open brings
+ * its tab forward with the new target. `returnFocusRef` holds whatever opened
+ * the last item, for focus to return to on close.
  */
 export function useBoardPreview(boardId: string) {
-  const [state, setState] = useState<(BoardPreviewState & { boardId: string }) | null>(null);
-  // Hidden in the render the board changes in, and dropped, so going back does not bring it back.
+  const [state, setState] = useState<BoardPreviewTabs | null>(null);
+  // Dropped in the render the board changes in, so going back does not bring them back.
   if (state && state.boardId !== boardId) setState(null);
-  const preview = state && state.boardId === boardId ? state : null;
+  const tabs = state && state.boardId === boardId ? state : null;
+  const items = tabs?.items ?? EMPTY;
+  const activeKey = tabs?.activeKey ?? null;
+  const active = activeKey
+    ? (items.find((item) => previewTabKey(item) === activeKey) ?? null)
+    : null;
   const returnFocusRef = useRef<HTMLElement | null>(null);
 
   const openPreview = useStableCallback(
     (target: BoardPreviewTarget, options: OpenPreviewOptions = {}) => {
       const focused = document.activeElement;
-      returnFocusRef.current =
-        options.returnFocus ??
-        (focused instanceof HTMLElement && focused !== document.body ? focused : null);
-      setState((prev) => ({
-        boardId,
-        target,
-        // A swap keeps the pane as it is.
-        fullScreen: prev?.boardId === boardId ? prev.fullScreen : false,
-      }));
+      returnFocusRef.current = options.auto
+        ? null
+        : (options.returnFocus ??
+          (focused instanceof HTMLElement && focused !== document.body ? focused : null));
+      const key = previewTabKey(target);
+      setState((prev) => {
+        const current = prev?.boardId === boardId ? prev.items : [];
+        const exists = current.some((item) => previewTabKey(item) === key);
+        return {
+          boardId,
+          items: exists
+            ? current.map((item) => (previewTabKey(item) === key ? target : item))
+            : [...current, target],
+          activeKey: options.keepActive && prev?.boardId === boardId ? prev.activeKey : key,
+        };
+      });
     }
   );
 
-  const closePreview = useStableCallback(() => setState(null));
-
-  const setPreviewFullScreen = useStableCallback((fullScreen: boolean) => {
-    setState((prev) => (prev && prev.fullScreen !== fullScreen ? { ...prev, fullScreen } : prev));
+  /** Closes one item, the one on screen by default; closing the one on screen shows the fixed tab under it. */
+  const closePreview = useStableCallback((key?: string) => {
+    setState((prev) => {
+      if (!prev || prev.boardId !== boardId) return prev;
+      const closing = key ?? prev.activeKey;
+      if (!closing) return prev;
+      const index = prev.items.findIndex((item) => previewTabKey(item) === closing);
+      if (index < 0) return prev;
+      const items = prev.items.filter((_, i) => i !== index);
+      return { boardId, items, activeKey: prev.activeKey === closing ? null : prev.activeKey };
+    });
   });
 
-  return { preview, returnFocusRef, openPreview, closePreview, setPreviewFullScreen };
+  /** Shows an open item, or null for the fixed tab under it. */
+  const activatePreview = useStableCallback((key: string | null) => {
+    setState((prev) =>
+      prev && prev.boardId === boardId && prev.activeKey !== key
+        ? { ...prev, activeKey: key }
+        : prev
+    );
+  });
+
+  return { items, active, activeKey, returnFocusRef, openPreview, closePreview, activatePreview };
 }
+
+const EMPTY: BoardPreviewTarget[] = [];

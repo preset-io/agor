@@ -65,8 +65,6 @@ export const WorkCard = memo(function WorkCard({
       return;
     }
     boardView.openPreview(boardFilePreviewTarget(item));
-    // Board has no preview pane: a document opens beside this conversation in Chat.
-    if (onBoard) boardView.openConversation(sessionId);
   };
 
   const action = showsOnBoard ? (
@@ -144,7 +142,8 @@ export const TaskWorkCards: React.FC<{ taskId: string }> = ({ taskId }) => {
   const branch = useAgorStore(useMemo(() => makeBranchSelector(work?.branchId), [work?.branchId]));
   if (!work) return null;
   const items = work.byTask.get(taskId) ?? [];
-  const stripHidden = view === 'chat' || view === null;
+  // Beside a board's work pane (any view) and on phones (null); Home's panel has the strip.
+  const stripHidden = view !== undefined;
   const app = stripHidden && taskId === work.latestTaskId ? appWorkItem(branch) : null;
   if (items.length === 0 && !app) return null;
   return (

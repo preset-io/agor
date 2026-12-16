@@ -551,8 +551,6 @@ export const App: React.FC<AppProps> = ({
     urlNamesBoard: !!routeParams.boardParam || hasExplicitEntityTarget,
     activeUrlTarget,
   });
-  const isChat = boardView.isChat;
-  const isFiles = boardView.isFiles;
   const wasHomeSurfaceRef = useRef(isHomeSurface);
   const isLeavingHomeSurface = wasHomeSurfaceRef.current && !isHomeSurface;
   const [homeExitSidePanelDeferred, setHomeExitSidePanelDeferred] = useState(false);
@@ -968,21 +966,19 @@ export const App: React.FC<AppProps> = ({
   const handleQuickStartSession = useCallback(
     (branchId: string) => {
       if (effectiveSelectedSessionId) {
-        // A branch link would show the Board tab; Chat keeps the picker in the conversation area.
-        if (isChat) navigation.goToBoard(currentBoardId);
+        // A branch link would show the Board tab; on a board the picker stays in the conversation column.
+        if (boardView.ready) navigation.goToBoard(currentBoardId);
         else navigation.goToBranch(branchId);
       }
       setPendingToolChoiceBranchId(branchId);
     },
-    [currentBoardId, effectiveSelectedSessionId, isChat, navigation]
+    [boardView.ready, currentBoardId, effectiveSelectedSessionId, navigation]
   );
 
   const handleSessionClick = useStableCallback((sessionId: string) => {
     // Stable, reading the store and the tab at call time, so socket churn and tab
     // switches keep its identity (it flows into SessionCanvas → initialNodes deps).
     clearOpenedSessionFlags(client, sessionId);
-    // Files has no session panel: the conversation shows in Chat, even the one already open.
-    if (isFiles) boardView.visit('chat');
 
     // Route through URL nav so deep links / back-forward / cross-board
     // recenter all funnel through the same pipe. setSelectedSessionId
@@ -1035,7 +1031,8 @@ export const App: React.FC<AppProps> = ({
   }, [handleSessionClick, selectedSessionTabId, sessionTabIds]);
 
   useChatOpensSelectedTab({
-    active: isChat && !pendingToolChoiceBranchId,
+    // On a board the conversation column always shows one, unless the event stream has it.
+    active: boardView.ready && !pendingToolChoiceBranchId && eventStreamPanelCollapsed,
     board: currentBoard,
     tabIds: sessionTabIds,
     selectedTabId: selectedSessionTabId,
@@ -1273,7 +1270,6 @@ export const App: React.FC<AppProps> = ({
   const handleTeammatesBack = useStableCallback(() => navigation.goBack());
   const handleEventStreamClick = useStableCallback(() => {
     // The event stream lives in the Board tab's right panel.
-    if (boardView.ready && boardView.view !== 'board') boardView.visit('board');
     // If a session is open, close it and reveal the event stream; otherwise
     // toggle the event stream panel.
     if (effectiveSelectedSessionId) {
@@ -1462,6 +1458,7 @@ export const App: React.FC<AppProps> = ({
                 shell={boardView}
                 client={client}
                 user={user}
+                board={currentBoard}
                 currentSessionId={effectiveSelectedSessionId}
                 sessionPanel={{
                   size: sessionPanelSizeWithinContent,
@@ -1521,7 +1518,7 @@ export const App: React.FC<AppProps> = ({
                         activeUrlTargetArtifactId={
                           activeUrlTargetArtifactId ?? boardView.highlightArtifactId
                         }
-                        hidden={isChat || isFiles}
+                        hidden={boardView.view !== 'board'}
                         highlightTip={boardView.highlightTip}
                         onDismissHighlightTip={boardView.clearHighlight}
                         availableAgents={availableAgents}
@@ -1545,36 +1542,39 @@ export const App: React.FC<AppProps> = ({
                         onCommentSelect={handleCommentSelect}
                       />
                     ) : null}
-                    {!isHomeSurface && !sessionPanelTargetOpen && sessionTabIds.length > 0 && (
-                      <div
-                        style={{
-                          position: 'absolute',
-                          top: token.marginSM,
-                          right: token.marginSM,
-                          zIndex: 10,
-                        }}
-                      >
-                        <OpenSessionsButton
-                          ids={sessionTabIds}
-                          tooltip="Show sessions"
-                          icon={<DoubleLeftOutlined />}
-                          onClick={handleShowSessionTabs}
-                        />
-                      </div>
-                    )}
+                    {!isHomeSurface &&
+                      !boardView.ready &&
+                      !sessionPanelTargetOpen &&
+                      sessionTabIds.length > 0 && (
+                        <div
+                          style={{
+                            position: 'absolute',
+                            top: token.marginSM,
+                            right: token.marginSM,
+                            zIndex: 10,
+                          }}
+                        >
+                          <OpenSessionsButton
+                            ids={sessionTabIds}
+                            tooltip="Show sessions"
+                            icon={<DoubleLeftOutlined />}
+                            onClick={handleShowSessionTabs}
+                          />
+                        </div>
+                      )}
                   </>
                 }
                 conversation={
                   effectiveSelectedSessionId ? (
                     <Flex vertical style={{ height: '100%' }}>
-                      {hasSessionTabs && (
+                      {hasSessionTabs && !boardView.ready && (
                         <SessionTabs
                           ids={sessionTabIds}
                           selectedId={effectiveSelectedSessionId}
                           onSelect={handleSessionClick}
                           onClose={closeSessionTab}
                           onCloseOthers={closeOtherSessionTabs}
-                          onHide={isChat ? undefined : handleCloseSessionPanel}
+                          onHide={boardView.ready ? undefined : handleCloseSessionPanel}
                         />
                       )}
                       <div style={{ flex: 1, minHeight: 0 }}>
@@ -1609,7 +1609,7 @@ export const App: React.FC<AppProps> = ({
                         setPendingToolChoiceBranchId(null);
                       }}
                     />
-                  ) : isChat ? (
+                  ) : boardView.ready && eventStreamPanelCollapsed ? (
                     <ChatEmptyState
                       client={client}
                       currentUser={user}
