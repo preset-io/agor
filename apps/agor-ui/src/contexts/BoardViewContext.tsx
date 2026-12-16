@@ -25,6 +25,8 @@ export interface BoardViewContextValue {
   closePreview: () => void;
   /** Switches the conversation column to this conversation. */
   openConversation: (sessionId: string) => void;
+  /** Set while the work is expanded: the conversation shows as a strip with this way back. */
+  strip?: { onShowAll: () => void } | null;
 }
 
 export const BoardViewContext = createContext<BoardViewContextValue | null>(null);

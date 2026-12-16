@@ -18,7 +18,7 @@ import type {
   UpdateUserInput,
   User,
 } from '@agor-live/client';
-import { hasMinimumRole, ROLES } from '@agor-live/client';
+import { getTeammateConfig, hasMinimumRole, ROLES } from '@agor-live/client';
 import { DoubleLeftOutlined } from '@ant-design/icons';
 import { Flex, Layout, theme, Upload } from 'antd';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -74,6 +74,7 @@ import { useThemedMessage } from '../../utils/message';
 import type { OnboardingReopenMode } from '../../utils/onboardingLifecycle';
 import { getShellSurfacePath, hasExplicitEntityRouteTarget } from '../../utils/routeTargets';
 import { clearOpenedSessionFlags } from '../../utils/sessionAttention';
+import { teammateLabel } from '../../utils/teammateLabels';
 import { isTeammatesRoute } from '../../utils/uiRoutes';
 import { getUserDefaultConfigurationSource } from '../AgenticToolConfigurationPicker/useAgenticConfigurationSources';
 import { AppHeader } from '../AppHeader';
@@ -1454,12 +1455,19 @@ export const App: React.FC<AppProps> = ({
                 leftPanelRailVisible && (
                   <TeammatePanelRail
                     onSelectTab={handleSelectTeammatePanelTab}
-                    unreadCommentsCount={unreadCommentsCount}
-                    hasUserMentions={hasUserMentions}
+                    teammateEmoji={
+                      primaryTeammateBranch
+                        ? getTeammateConfig(primaryTeammateBranch)?.emoji
+                        : undefined
+                    }
+                    teammateName={
+                      primaryTeammateBranch ? teammateLabel(primaryTeammateBranch) : undefined
+                    }
                   />
                 )
               ) : (
                 <BoardTeammatePanel
+                  variant="rail"
                   client={client}
                   board={currentBoard || null}
                   activeTab={leftPanelTab}

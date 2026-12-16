@@ -7,11 +7,12 @@ import type {
   SpawnConfig,
 } from '@agor-live/client';
 import { getTeammateConfig, hasMinimumRole, isTeammate, ROLES } from '@agor-live/client';
-import { LeftOutlined, PlusOutlined, RobotOutlined } from '@ant-design/icons';
+import { LeftOutlined, PlusOutlined, RobotOutlined, SettingOutlined } from '@ant-design/icons';
 import {
   Badge,
   Button,
   Empty,
+  Flex,
   Select,
   Skeleton,
   Space,
@@ -49,6 +50,7 @@ import { CommentsPanel } from '../CommentsPanel';
 import { CompactNotice } from '../CompactNotice';
 import { MarkdownRenderer } from '../MarkdownRenderer';
 import { BoardPartitionError } from '../SessionCanvas/BoardPartitionStatus';
+import { TeammateChecklist } from './TeammateChecklist';
 
 type TeammateLookup =
   | { status: 'loading' }
@@ -126,6 +128,13 @@ export type BoardTeammatePanelTab =
 
 interface BoardTeammatePanelProps {
   board: Board | null;
+  /**
+   * `rail`: the desktop board's left rail, no tabs: the teammate (header with
+   * settings and collapse, its checklist, its sessions with search), or the
+   * board's sessions when it has no teammate. Sessions, files and comments for
+   * the whole board live in the work pane. `tabs` (default) is the phone panel.
+   */
+  variant?: 'tabs' | 'rail';
   /** Content of a "Board" tab after Teammate (the mobile board view). */
   boardTab?: React.ReactNode;
   showBranchesTab?: boolean;
@@ -182,6 +191,7 @@ const BoardTeammatePanelComponent: React.FC<BoardTeammatePanelProps> = ({
   boardTab,
   showBranchesTab = true,
   touch = false,
+  variant = 'tabs',
   activeTab: controlledActiveTab,
   onTabChange,
   primaryTeammateBranch: storedTeammateBranch,
@@ -494,6 +504,32 @@ const BoardTeammatePanelComponent: React.FC<BoardTeammatePanelProps> = ({
                   Primary teammate
                 </Typography.Text>
               </div>
+              {variant === 'rail' && (
+                <Flex style={{ marginInlineStart: 'auto', flexShrink: 0 }}>
+                  {onOpenSettings && (
+                    <Tooltip title="Teammate settings">
+                      <Button
+                        type="text"
+                        size="small"
+                        aria-label="Teammate settings"
+                        icon={<SettingOutlined />}
+                        onClick={() => onOpenSettings(primaryTeammateBranch.branch_id)}
+                      />
+                    </Tooltip>
+                  )}
+                  {onCollapse && (
+                    <Tooltip title="Collapse panel">
+                      <Button
+                        type="text"
+                        size="small"
+                        aria-label="Collapse panel"
+                        icon={<LeftOutlined />}
+                        onClick={onCollapse}
+                      />
+                    </Tooltip>
+                  )}
+                </Flex>
+              )}
             </div>
 
             <BranchFilesystemRecovery
@@ -525,6 +561,15 @@ const BoardTeammatePanelComponent: React.FC<BoardTeammatePanelProps> = ({
             )}
           </div>
 
+          {variant === 'rail' && (
+            <div style={{ flexShrink: 0, marginTop: token.marginSM }}>
+              <TeammateChecklist
+                teammate={primaryTeammateBranch}
+                sessions={teammateSessions}
+                userId={currentUserId}
+              />
+            </div>
+          )}
           {sessionDetailsHydrated ? (
             <BranchSessionSections
               branch={primaryTeammateBranch}
@@ -647,6 +692,60 @@ const BoardTeammatePanelComponent: React.FC<BoardTeammatePanelProps> = ({
       </div>
     );
   })();
+
+  if (variant === 'rail') {
+    const showsTeammate = !!primaryTeammateBranch && !primaryTeammateInaccessible;
+    return (
+      <div
+        style={{
+          height: '100%',
+          display: 'flex',
+          flexDirection: 'column',
+          background: token.colorBgContainer,
+          borderRight: `1px solid ${token.colorBorderSecondary}`,
+          overflow: 'hidden',
+        }}
+      >
+        {showsTeammate ? (
+          <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>{teammateContent}</div>
+        ) : (
+          <>
+            <Flex
+              align="center"
+              justify="space-between"
+              style={{ padding: `${token.paddingSM}px ${token.padding}px 0`, flexShrink: 0 }}
+            >
+              <Typography.Text strong>Sessions</Typography.Text>
+              {onCollapse && (
+                <Tooltip title="Collapse panel">
+                  <Button
+                    type="text"
+                    size="small"
+                    aria-label="Collapse panel"
+                    icon={<LeftOutlined />}
+                    onClick={onCollapse}
+                  />
+                </Tooltip>
+              )}
+            </Flex>
+            <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
+              {!primaryTeammateInaccessible && teammateContent}
+              {board && boardReady && sessionDetailsHydrated && (
+                <BoardSessionList
+                  board={board}
+                  currentBoardId={board.board_id}
+                  branchById={branchById}
+                  repoById={repoById}
+                  sessionsByBranch={sessionsByBranch}
+                  onSessionClick={onSessionClick}
+                />
+              )}
+            </div>
+          </>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div

@@ -116,6 +116,7 @@ import { SessionAttachmentsDropdown } from './SessionAttachmentsDropdown';
 import { SessionAttachmentTray } from './SessionAttachmentTray';
 import { SessionComposerDropZone } from './SessionComposerDropZone';
 import { SessionFooter } from './SessionFooter';
+import { SessionLastReply } from './SessionLastReply';
 import { SessionPanelContent } from './SessionPanelContent';
 import { buildSpawnPromptContext } from './spawn-prompt-context';
 import {
@@ -1942,6 +1943,15 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
             </div>
           </div>
         )}
+        {boardView?.strip && (
+          <SessionLastReply
+            client={client}
+            sessionId={session.session_id}
+            author={branch && isTeammate(branch) ? teammateLabel(branch) : undefined}
+            onShowAll={boardView.strip.onShowAll}
+          />
+        )}
+        {/* Hidden, not unmounted, in the strip: scroll and drafts survive Expand. */}
         <div
           ref={conversationRef}
           style={{
@@ -1949,7 +1959,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
             // If chrome + composer cannot fit on a short viewport, scroll the
             // body rather than crushing the transcript and queue to slivers.
             minHeight: queuedTasks.length > 0 ? 360 : 0,
-            display: 'flex',
+            display: boardView?.strip ? 'none' : 'flex',
             flexDirection: 'column',
             overflow: 'hidden',
           }}

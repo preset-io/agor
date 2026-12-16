@@ -234,6 +234,12 @@ const BoardWorkLayout: React.FC<BoardViewAreaProps & { board: Board }> = ({
 
   const closePreview = useStableCallback(() => closeItem());
 
+  // From the strip: give the conversation its width back, or close the pane when there is no room for both.
+  const showWholeConversation = useStableCallback(() => {
+    if (narrow) closePane();
+    else setExpanded(false);
+  });
+
   const openConversation = useStableCallback((sessionId: string) => {
     onSessionClick?.(sessionId);
   });
@@ -246,8 +252,18 @@ const BoardWorkLayout: React.FC<BoardViewAreaProps & { board: Board }> = ({
       openPreview,
       closePreview,
       openConversation,
+      strip: expanded ? { onShowAll: showWholeConversation } : null,
     }),
-    [view, showOnBoard, activeItem, openPreview, closePreview, openConversation]
+    [
+      view,
+      showOnBoard,
+      activeItem,
+      openPreview,
+      closePreview,
+      openConversation,
+      expanded,
+      showWholeConversation,
+    ]
   );
 
   // Show on board, a branch link or "go to card" pick Board: an item on screen gives way.

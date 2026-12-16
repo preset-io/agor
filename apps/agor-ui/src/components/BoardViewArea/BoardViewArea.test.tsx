@@ -7,7 +7,7 @@ import { useBoardViewContext } from '../../contexts/BoardViewContext';
 import type { BoardViewShell } from '../../hooks/useBoardViewShell';
 import { userStorageKey } from '../../hooks/useUserLocalStorage';
 import type { PaneView } from '../../utils/boardViews';
-import { BoardViewArea } from './BoardViewArea';
+import { BoardViewArea, type ExtraPaneTab } from './BoardViewArea';
 
 const width = vi.hoisted(() => ({ px: 1400 }));
 vi.mock('../../hooks/useElementWidth', () => ({ useElementWidth: () => width.px }));
@@ -50,6 +50,11 @@ function Conversation() {
   return (
     <div>
       <textarea aria-label="Message" />
+      {boardView?.strip && (
+        <button type="button" onClick={boardView.strip.onShowAll}>
+          Show the whole conversation
+        </button>
+      )}
       <button type="button" onClick={() => boardView?.openPreview({ ...target })}>
         Branch details
       </button>
@@ -66,10 +71,12 @@ const board = { board_id: 'board-1' } as Board;
 /** A shell whose pick and visit really move the view, as useBoardView does. */
 function Harness({
   initialView = 'chat',
-  eventStream,
+  extraTabs,
+  comments,
 }: {
   initialView?: PaneView;
-  eventStream?: { node: React.ReactNode; onClose: () => void };
+  extraTabs?: ExtraPaneTab[];
+  comments?: { unread: number; mentioned: boolean; onOpen: () => void };
 }) {
   const [view, setView] = useState<PaneView>(initialView);
   const shell = {
@@ -99,7 +106,8 @@ function Harness({
         canvas={<div>Canvas</div>}
         conversation={<Conversation />}
         sessionPanel={{ size: 50, minSize: 20, maxSize: 80 }}
-        eventStream={eventStream}
+        extraTabs={extraTabs}
+        comments={comments}
       />
     </AppActionsProvider>
   );
@@ -179,7 +187,12 @@ describe('BoardViewArea work pane tabs', () => {
 
   it('shows the event stream as a tab that closes', () => {
     const onClose = vi.fn();
-    render(<Harness initialView="board" eventStream={{ node: <div>Events list</div>, onClose }} />);
+    render(
+      <Harness
+        initialView="board"
+        extraTabs={[{ key: 'events', label: 'Events', node: <div>Events list</div>, onClose }]}
+      />
+    );
     expect(screen.getByRole('tab', { name: 'Events' }).getAttribute('aria-selected')).toBe('true');
     expect(screen.getByText('Events list')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /remove/i }));
@@ -227,8 +240,9 @@ describe('BoardViewArea conversation width', () => {
     click('Expand the work');
     expect(conversation().style.width).toBe('272px');
     expect(screen.getByRole('textbox', { name: 'Message' })).toBeTruthy();
-    click('Shrink the work');
+    click('Show the whole conversation');
     expect(conversation().style.width).toBe('420px');
+    expect(screen.queryByRole('button', { name: 'Show the whole conversation' })).toBeNull();
   });
 
   it('expands by itself when the window has no room for both', () => {
@@ -236,5 +250,29 @@ describe('BoardViewArea conversation width', () => {
     render(<Harness initialView="board" />);
     act(() => {});
     expect(conversation().style.width).toBe('272px');
+  });
+});
+
+describe('BoardViewArea pane header', () => {
+  it('opens comments from the header and shows the unread count', () => {
+    const onOpen = vi.fn();
+    render(<Harness initialView="board" comments={{ unread: 2, mentioned: false, onOpen }} />);
+    click('Comments, 2 unread');
+    expect(onOpen).toHaveBeenCalled();
+  });
+
+  it('shows a tab again when it is asked for while open', () => {
+    const tabs = (reveal: number): ExtraPaneTab[] => [
+      { key: 'comments', label: 'Comments', node: <div>Thread</div>, onClose: vi.fn(), reveal },
+    ];
+    const { rerender } = render(<Harness initialView="board" extraTabs={tabs(1)} />);
+    fireEvent.click(screen.getByRole('tab', { name: 'Files', hidden: true }));
+    expect(
+      screen.getByRole('tab', { name: 'Comments', hidden: true }).getAttribute('aria-selected')
+    ).toBe('false');
+    rerender(<Harness initialView="board" extraTabs={tabs(2)} />);
+    expect(
+      screen.getByRole('tab', { name: 'Comments', hidden: true }).getAttribute('aria-selected')
+    ).toBe('true');
   });
 });
