@@ -112,6 +112,7 @@ import { getUrlDisplayLabel } from '../Pill/url-helpers';
 import { TeammateNeedsAiBanner } from '../TeammateIntro';
 import { ToolIcon } from '../ToolIcon';
 import { UserIdentityAvatar } from '../UserIdentityAvatar';
+import { CHAT_COMPOSER_SIDE } from './ComposerCard';
 import {
   BlockingAttachmentError,
   buildPromptWithAttachments,
@@ -2097,9 +2098,20 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
 
         {/* Footer is unavailable for historical sessions whose runtime was removed. */}
         {inChat ? (
-          // Beside a board's pane the composer keeps the thread's reading width.
+          // The chat column's composer: 16-24px from the column's sides, at most the
+          // thread's reading width. The footer's own -24px margins and 8px padding net
+          // -16px a side, so the wrapper adds 16px back.
           <div
-            style={{ width: '100%', maxWidth: readingWidth, marginInline: 'auto', flexShrink: 0 }}
+            style={{
+              width: '100%',
+              maxWidth: readingWidth
+                ? `calc(${readingWidth}px + 2 * ${CHAT_COMPOSER_SIDE})`
+                : undefined,
+              marginInline: 'auto',
+              paddingInline: `calc(${CHAT_COMPOSER_SIDE} + 16px)`,
+              boxSizing: 'border-box',
+              flexShrink: 0,
+            }}
           >
             {sessionFooter}
           </div>

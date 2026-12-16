@@ -3,6 +3,9 @@ import React from 'react';
 import { usePrefersReducedMotion } from '../../hooks/usePrefersReducedMotion';
 import { glassSurfaceStyle } from '../GlassSurface/glassStyles';
 
+/** Side room around the chat column's composer: 16px when narrow, 24px from about 480px. */
+export const CHAT_COMPOSER_SIDE = 'clamp(16px, 5%, 24px)';
+
 interface ComposerCardProps {
   /** The text field. */
   input: React.ReactNode;

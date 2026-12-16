@@ -37,7 +37,7 @@ import { resolveAvailableUserAgenticTool } from '../AgentSelectionGrid/available
 import { type AiConnectOptions, AiConnectPanel } from '../AiConnect/AiConnectPanel';
 import { type ModelConfig, ModelSelector } from '../ModelSelector';
 import { type ComposeSendMode, usePrimaryAssistantSend } from '../PrimaryAssistantCompose';
-import { ComposerCard } from '../SessionPanel/ComposerCard';
+import { CHAT_COMPOSER_SIDE, ComposerCard } from '../SessionPanel/ComposerCard';
 import { ComposerMenu } from '../SessionPanel/ComposerMenu';
 import { type AiConnection, useAiConnections } from './useAiConnections';
 
@@ -108,14 +108,15 @@ export const ChatEmptyState: React.FC<ChatEmptyStateProps> = ({
   const [pickedTool, setPickedTool] = useState<AgenticToolName | null>(null);
   // Picked, else the saved tool unless it is known not to work, else the first that does.
   const usable = (id: string) => connectedHere.includes(id) || connections[id] !== 'not-connected';
+  // Untried AIs stay pickable, but never the automatic choice past the saved one.
   const tool: AgenticToolName | undefined =
     pickedTool && enabledAgents.some((agent) => agent.id === pickedTool)
       ? pickedTool
       : usable(defaultTool)
         ? defaultTool
-        : (enabledAgents.find((agent) => connections[agent.id] === 'connected')?.id as
-            | AgenticToolName
-            | undefined);
+        : (enabledAgents.find(
+            (agent) => connectedHere.includes(agent.id) || connections[agent.id] === 'connected'
+          )?.id as AgenticToolName | undefined);
   const toolConnected = !!tool && usable(tool);
   // The model, per tool: the person's saved one until they pick another.
   const [pickedModels, setPickedModels] = useState<Partial<Record<AgenticToolName, ModelConfig>>>(
@@ -162,9 +163,8 @@ export const ChatEmptyState: React.FC<ChatEmptyStateProps> = ({
       justify="center"
       style={{
         height: '100%',
-        // 16px at a narrow chat, 24px from about 480px wide.
         paddingBlock: token.paddingLG,
-        paddingInline: `clamp(${token.padding}px, 5%, ${token.paddingLG}px)`,
+        paddingInline: CHAT_COMPOSER_SIDE,
         background: token.colorBgContainer,
       }}
     >
