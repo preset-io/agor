@@ -23,12 +23,24 @@ const renderTabs = (props: Partial<React.ComponentProps<typeof BoardViewTabs>> =
 describe('BoardViewTabs', () => {
   it('shows the tabs as text in the person’s order', () => {
     renderTabs();
-    expect(screen.getAllByRole('tab').map((node) => node.textContent)).toEqual([
+    // Each label also carries an invisible weight-500 copy that reserves its width.
+    const visibleText = (node: HTMLElement) =>
+      node.querySelector('[aria-hidden="true"][style*="visibility: hidden"]')?.textContent;
+    expect(screen.getAllByRole('tab').map(visibleText)).toEqual([
       'Board',
       'Files',
       'Sessions',
       'Webinar follow-ups',
     ]);
+  });
+
+  it('keeps every label the same width whether or not it is selected', () => {
+    renderTabs({ activeKey: 'files' });
+    for (const tab of screen.getAllByRole('tab')) {
+      const copies = tab.querySelectorAll('span[style*="grid-area"]');
+      expect(copies).toHaveLength(2);
+      expect((copies[1] as HTMLElement).style.fontWeight).toBe('500');
+    }
   });
 
   it('picks a tab on click', () => {

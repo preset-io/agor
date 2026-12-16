@@ -109,3 +109,9 @@ export function splitPaneTabs(
   const shown = new Set(visible);
   return { visible, more: order.filter((key) => !shown.has(key)) };
 }
+
+/**
+ * The conversation's header and the work pane's tab row share this height
+ * (plus their 1px divider), so the two dividers form one line across the screen.
+ */
+export const PANE_HEADER_HEIGHT = 56;

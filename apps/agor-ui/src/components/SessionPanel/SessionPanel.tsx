@@ -73,6 +73,7 @@ import {
   selectUserAuthenticatedMcpServerIds,
   selectUserById,
 } from '../../store/selectors';
+import { PANE_HEADER_HEIGHT } from '../../utils/boardViews';
 import { isComposerSendKey } from '../../utils/composerKeys';
 import {
   formatActionError,
@@ -1664,6 +1665,19 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
           padding: `${token.paddingSM}px ${token.padding}px`,
           borderBottom: `1px solid ${token.colorBorder}`,
           background: token.colorBgContainer,
+          // Beside the work pane: the pane tab row's height and divider, one line across the screen.
+          ...(inChat
+            ? {
+                boxSizing: 'border-box',
+                height: PANE_HEADER_HEIGHT + 1,
+                paddingBlock: 0,
+                display: 'flex',
+                flexDirection: 'column',
+                justifyContent: 'center',
+                overflow: 'hidden',
+                borderBottomColor: token.colorBorderSecondary,
+              }
+            : null),
         }}
       >
         {/* Row 1: icon + title + badge + actions, center-aligned */}
@@ -1746,7 +1760,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
                       strong
                       style={{
                         fontSize: token.fontSizeLG,
-                        ...getSessionTitleStyles(isMobileShell ? 1 : 2),
+                        ...getSessionTitleStyles(isMobileShell || inChat ? 1 : 2),
                       }}
                     >
                       {session.title || session.description

@@ -11,12 +11,17 @@ import {
 } from 'antd';
 import React, { lazy, Suspense, useRef, useState } from 'react';
 import { VISUALLY_HIDDEN_STYLE } from '../../utils/accessibility';
-import { boardViewMoveForKey, movePaneTab, splitPaneTabs } from '../../utils/boardViews';
+import {
+  boardViewMoveForKey,
+  movePaneTab,
+  PANE_HEADER_HEIGHT,
+  splitPaneTabs,
+} from '../../utils/boardViews';
 import type { SortableTabBarProps } from './SortableTabBar';
 
 const SortableTabBar = lazy(() => import('./SortableTabBar'));
 
-export const BOARD_VIEW_TABS_HEIGHT = 44;
+export const BOARD_VIEW_TABS_HEIGHT = PANE_HEADER_HEIGHT;
 const ITEM_TAB_MAX_WIDTH = 160;
 // Pills sit centred in the row, with room above and below; never touching the pane's edge.
 const PILL_HEIGHT = 28;
@@ -144,11 +149,7 @@ export const BoardViewTabs: React.FC<BoardViewTabsProps> = ({
   const items: TabsProps['items'] = visible.map((key) => {
     const tab = byKey.get(key);
     const text = tab?.label ?? key;
-    const label = (
-      <span key={key} style={{ fontWeight: key === activeKey ? SELECTED_WEIGHT : undefined }}>
-        {text}
-      </span>
-    );
+    const label = <SteadyLabel key={key} text={text} selected={key === activeKey} />;
     return {
       key,
       closable: !!tab?.closable,
@@ -160,13 +161,9 @@ export const BoardViewTabs: React.FC<BoardViewTabsProps> = ({
         ) : tab?.closable ? (
           <Typography.Text
             ellipsis={{ tooltip: text }}
-            style={{
-              maxWidth: ITEM_TAB_MAX_WIDTH,
-              color: 'inherit',
-              fontWeight: key === activeKey ? SELECTED_WEIGHT : undefined,
-            }}
+            style={{ maxWidth: ITEM_TAB_MAX_WIDTH, color: 'inherit' }}
           >
-            {text}
+            <SteadyLabel text={text} selected={key === activeKey} />
           </Typography.Text>
         ) : (
           label
@@ -207,6 +204,10 @@ export const BoardViewTabs: React.FC<BoardViewTabsProps> = ({
       ref={rowRef}
       style={{
         flexShrink: 0,
+        // A fixed row: it never changes height, and lines up with the conversation's header.
+        boxSizing: 'border-box',
+        height: PANE_HEADER_HEIGHT + 1,
+        overflow: 'hidden',
         background: token.colorBgContainer,
         borderBottom: `1px solid ${token.colorBorderSecondary}`,
       }}
@@ -276,3 +277,21 @@ export const BoardViewTabs: React.FC<BoardViewTabsProps> = ({
     </div>
   );
 };
+
+/**
+ * A tab's text in a width that never changes with selection: an invisible
+ * weight-500 copy shares the grid cell, so picking a tab moves nothing.
+ */
+const SteadyLabel: React.FC<{ text: string; selected: boolean }> = ({ text, selected }) => (
+  <span style={{ display: 'inline-grid' }}>
+    <span style={{ gridArea: '1 / 1', fontWeight: selected ? SELECTED_WEIGHT : undefined }}>
+      {text}
+    </span>
+    <span
+      aria-hidden
+      style={{ gridArea: '1 / 1', fontWeight: SELECTED_WEIGHT, visibility: 'hidden' }}
+    >
+      {text}
+    </span>
+  </span>
+);
