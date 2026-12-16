@@ -29,7 +29,6 @@ import {
   CheckCircleFilled,
   CheckOutlined,
   CloseOutlined,
-  LeftOutlined,
   LoadingOutlined,
 } from '@ant-design/icons';
 import { Alert, Button, Input, Modal, Segmented, Spin, Tooltip, Typography, theme } from 'antd';
@@ -1721,38 +1720,29 @@ export function OnboardingWizard({
         alignItems: 'center',
         flexWrap: 'wrap',
         gap: token.marginXS,
-        padding: '14px clamp(16px, 4.4vw, 32px)',
-        boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.07)',
+        padding: '8px clamp(16px, 4.6vw, 34px) 22px',
         position: 'relative',
         zIndex: 1,
       }}
     >
-      <div>
+      {/* As in the prototype: Back and Set up later on the left, the next step on the right. */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: token.marginXS }}>
         {canGoBack && (
-          <Button
-            type="text"
-            icon={<LeftOutlined />}
-            onClick={handleBack}
-            disabled={completing}
-            style={{ color: TEXT_SECONDARY, paddingLeft: 0 }}
-          >
+          <Button size="large" onClick={handleBack} disabled={completing}>
             Back
+          </Button>
+        )}
+        {isSkippable && (
+          <Button type="text" size="large" onClick={handleSkip} style={{ color: TEXT_MUTED }}>
+            Set up later
           </Button>
         )}
       </div>
       <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: token.marginXS }}>
-        {isSkippable && (
-          <Button
-            type="link"
-            onClick={handleSkip}
-            style={{ color: TEXT_MUTED, padding: '4px 8px', fontSize: 13 }}
-          >
-            Set up later
-          </Button>
-        )}
         <Tooltip title={!effectivePrimaryEnabled ? disabledReason : undefined}>
           <Button
             type="primary"
+            size="large"
             disabled={!effectivePrimaryEnabled}
             onClick={handlePrimary}
             icon={
@@ -1782,7 +1772,7 @@ export function OnboardingWizard({
           handleDismiss();
         }}
         footer={null}
-        width={600}
+        width={730}
         // Vertically center instead of antd's default fixed top:100 so the
         // footer stays on-screen on shorter laptop viewports (the content
         // region's vh cap keeps header + grid + footer within the viewport).
@@ -1799,6 +1789,14 @@ export function OnboardingWizard({
             backdropFilter: 'blur(8px)',
             WebkitBackdropFilter: 'blur(8px)',
             background: 'rgba(0,0,0,0.35)',
+          },
+          // The glass is the container itself; antd's elevated surface would cover it.
+          container: {
+            background: MODAL_BG,
+            padding: 0,
+            borderRadius: 20,
+            boxShadow: '0 48px 120px rgba(0,0,0,0.95), inset 0 1px 0 rgba(255,255,255,0.14)',
+            overflow: 'hidden',
           },
           body: { padding: 0 },
         }}
@@ -1817,8 +1815,8 @@ export function OnboardingWizard({
               icon={<CloseOutlined style={{ fontSize: 12 }} />}
               style={{
                 position: 'absolute',
-                top: 0,
-                right: 0,
+                top: 14,
+                right: 14,
                 zIndex: 10,
                 background:
                   'linear-gradient(135deg, rgba(255,255,255,0.1) 0%, rgba(255,255,255,0.05) 100%)',
@@ -1858,12 +1856,10 @@ export function OnboardingWizard({
             className="onb-step"
             style={{
               padding: '14px clamp(16px, 4.4vw, 32px) 18px',
-              // Fixed height keeps the modal from jumping between steps; the viewport
-              // cap + scroll keeps it usable on short/mobile viewports. The cap is
-              // high enough that the fixed height is honored on typical laptop
-              // viewports so the step content + footer are never clipped.
+              // The card fits its step, as in the prototype; the viewport cap and
+              // scroll keep it usable on short and mobile viewports.
               boxSizing: 'border-box',
-              height: 'min(580px, calc(100dvh - 192px))',
+              maxHeight: 'calc(100dvh - 192px)',
               position: 'relative',
               zIndex: 1,
               // Done is a flex column so the hero can center vertically via auto
