@@ -133,7 +133,13 @@ export const TeammateIntro: React.FC<TeammateIntroProps> = ({
               shape="round"
               onClick={() => onPickJob(job.prompt)}
               // Long jobs wrap in a narrow conversation instead of clipping.
-              style={{ whiteSpace: 'normal', height: 'auto', maxWidth: '100%', textAlign: 'left' }}
+              style={{
+                whiteSpace: 'normal',
+                height: 'auto',
+                maxWidth: '100%',
+                textAlign: 'left',
+                paddingBlock: token.paddingXXS,
+              }}
             >
               {job.label}
             </Button>

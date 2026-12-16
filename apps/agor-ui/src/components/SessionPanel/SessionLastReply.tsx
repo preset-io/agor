@@ -24,8 +24,10 @@ export const SessionLastReply: React.FC<{
   sessionId: SessionID;
   /** Who replied, shown over the reply. */
   author?: string;
+  /** Shown while there is no reply yet (a new teammate's last written message). */
+  fallback?: string;
   onShowAll: () => void;
-}> = ({ client, sessionId, author, onShowAll }) => {
+}> = ({ client, sessionId, author, fallback, onShowAll }) => {
   const { token } = theme.useToken();
   const [last, setLast] = useState<Message | null>(null);
 
@@ -57,7 +59,7 @@ export const SessionLastReply: React.FC<{
     };
   }, [client, sessionId]);
 
-  const text = last ? assistantText(last) : '';
+  const text = (last ? assistantText(last) : '') || fallback || '';
   return (
     <Flex
       vertical

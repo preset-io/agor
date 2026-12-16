@@ -1985,6 +1985,13 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
             client={client}
             sessionId={session.session_id}
             author={branch && isTeammate(branch) ? teammateLabel(branch) : undefined}
+            fallback={
+              isTeammateIntroSession(session)
+                ? needsAi
+                  ? "I need an AI to think with before I can start. Connect one and I'll pick up right here."
+                  : "What's one thing on your list I could take off your plate?"
+                : undefined
+            }
             onShowAll={boardView.strip.onShowAll}
           />
         )}
