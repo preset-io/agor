@@ -24,6 +24,13 @@ const GLASS_CARD_BG =
 const GLASS_CARD_BORDER = '1px solid rgba(255,255,255,0.16)';
 const GLASS_CARD_SHADOW = '0 4px 20px rgba(0,0,0,0.3), inset 0 1px 0 rgba(255,255,255,0.13)';
 
+// Three dots on the orbit, placed as in the prototype.
+const ORBIT_DOTS: React.CSSProperties[] = [
+  { left: '50%', top: -2 },
+  { left: -2, top: '60%' },
+  { right: 6, bottom: 4 },
+];
+
 export function OnboardingTeammateHero({
   emoji,
   burstKey,
@@ -52,6 +59,25 @@ export function OnboardingTeammateHero({
           pointerEvents: 'none',
         }}
       />
+      <div
+        className="onb-orbit"
+        style={{ position: 'absolute', inset: -16, borderRadius: '50%', pointerEvents: 'none' }}
+      >
+        {ORBIT_DOTS.map((dot) => (
+          <i
+            key={`${dot.left ?? dot.right}:${dot.top ?? dot.bottom}`}
+            style={{
+              position: 'absolute',
+              width: 5,
+              height: 5,
+              borderRadius: '50%',
+              background: '#60d9d4',
+              boxShadow: '0 0 8px #60d9d4',
+              ...dot,
+            }}
+          />
+        ))}
+      </div>
       <div
         className="onb-ring"
         style={{

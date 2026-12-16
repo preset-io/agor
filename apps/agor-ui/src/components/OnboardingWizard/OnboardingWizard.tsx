@@ -346,6 +346,9 @@ const ONB_ANIM_CSS = `
   .onb-draw  { animation: onb-draw 0.75s cubic-bezier(0.4,0,0.2,1) 0.1s both; }
   .onb-glow  { animation: onb-glow 0.5s ease-out both; }
   .onb-ring  { animation: onb-ring 1.1s cubic-bezier(0.16,1,0.3,1) 0.15s both; }
+  /* The hero's slow orbit of three dots. */
+  @keyframes onb-spin { to { transform: rotate(360deg); } }
+  .onb-orbit { animation: onb-spin 14s linear infinite; }
 
   @media (prefers-reduced-motion: reduce) {
     .onb-step,
@@ -353,6 +356,7 @@ const ONB_ANIM_CSS = `
     .onb-draw,
     .onb-glow,
     .onb-ring,
+    .onb-orbit,
     .onb-particle {
       animation: none !important;
     }
