@@ -24,6 +24,7 @@ import { useRef, useState } from 'react';
 import { useConnectionState } from '../../contexts/ConnectionContext';
 import type { NewSessionConfig, SessionCreationResult } from '../../domain/sessionCreation';
 import { useIsTouchInput } from '../../hooks/useCanHover';
+import { useIsMobileViewport } from '../../hooks/useIsMobileViewport';
 import { agorStore, useAgorStore } from '../../store/agorStore';
 import { isComposerSendKey } from '../../utils/composerKeys';
 import { TEAMMATE_INTRO_JOBS } from '../../utils/teammateIntro';
@@ -34,9 +35,11 @@ import {
 } from '../AgenticToolConfigurationPicker/newSessionConfig';
 import { AVAILABLE_AGENTS } from '../AgentSelectionGrid';
 import { resolveAvailableUserAgenticTool } from '../AgentSelectionGrid/availableAgents';
+import { AiConnectPanel } from '../AiConnect/AiConnectPanel';
 import { type ModelConfig, ModelSelector } from '../ModelSelector';
 import { type ComposeSendMode, usePrimaryAssistantSend } from '../PrimaryAssistantCompose';
 import { ComposerCard } from '../SessionPanel/ComposerCard';
+import { ComposerMenu } from '../SessionPanel/ComposerMenu';
 import { type AiConnection, useAiConnections } from './useAiConnections';
 
 const CONTENT_MAX_WIDTH = 720;
@@ -65,7 +68,9 @@ interface ChatEmptyStateProps {
   /** Editors on a board without a primary teammate. */
   onCreateTeammate?: () => void;
   /** The server's auth check, to mark each AI connected or not. */
-  onCheckAuth?: (tool: AgenticToolName) => Promise<AuthCheckResult>;
+  onCheckAuth?: (tool: AgenticToolName, apiKey?: string) => Promise<AuthCheckResult>;
+  /** Saves an AI key or token on the person's account, from the picker's connect popover. */
+  onSaveAiKey?: (tool: AgenticToolName, keyName: string, value: string) => Promise<void>;
 }
 
 /** The board's Chat tab with no conversation open. */
@@ -79,7 +84,13 @@ export const ChatEmptyState: React.FC<ChatEmptyStateProps> = ({
   onOpenSession,
   onCreateTeammate,
   onCheckAuth,
+  onSaveAiKey,
 }) => {
+  const isMobile = useIsMobileViewport();
+  const cardRef = useRef<HTMLDivElement>(null);
+  // The AI being connected in the picker's popover, and the ones connected here since.
+  const [connectTool, setConnectTool] = useState<AgenticToolName | null>(null);
+  const [connectedHere, setConnectedHere] = useState<string[]>([]);
   const { token } = theme.useToken();
   const touchInput = useIsTouchInput();
   const { authGeneration } = useConnectionState();
@@ -100,7 +111,7 @@ export const ChatEmptyState: React.FC<ChatEmptyStateProps> = ({
   );
   const [pickedTool, setPickedTool] = useState<AgenticToolName | null>(null);
   // Picked, else the saved tool unless it is known not to work, else the first that does.
-  const usable = (id: string) => connections[id] !== 'not-connected';
+  const usable = (id: string) => connectedHere.includes(id) || connections[id] !== 'not-connected';
   const tool: AgenticToolName | undefined =
     pickedTool && enabledAgents.some((agent) => agent.id === pickedTool)
       ? pickedTool
@@ -213,6 +224,7 @@ export const ChatEmptyState: React.FC<ChatEmptyStateProps> = ({
         </Typography.Title>
       </Flex>
       <ComposerCard
+        ref={cardRef}
         input={
           <Input.TextArea
             ref={inputRef}
@@ -234,31 +246,69 @@ export const ChatEmptyState: React.FC<ChatEmptyStateProps> = ({
         row={
           <>
             {/* The AI this conversation runs on, always shown; each says whether it can run. */}
-            <Select
-              size="small"
-              variant="borderless"
-              aria-label="AI to use"
-              placeholder="Choose AI"
-              value={tool}
-              onChange={(value) => setPickedTool(value as AgenticToolName)}
-              options={enabledAgents.map((agent) => ({ value: agent.id, label: agent.name }))}
-              optionRender={(option) => {
-                const label = CONNECTION_LABEL[connections[String(option.value)] ?? 'unknown'];
-                return (
-                  <Flex justify="space-between" gap={token.marginSM}>
-                    <span>{option.label}</span>
-                    {label && (
-                      <Typography.Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
-                        {label}
-                      </Typography.Text>
-                    )}
-                  </Flex>
-                );
+            <ComposerMenu
+              open={!!connectTool}
+              onOpenChange={(open) => {
+                if (!open) setConnectTool(null);
               }}
-              disabled={disabled}
-              popupMatchSelectWidth={false}
-              style={{ flex: '0 1 auto', minWidth: 0 }}
-            />
+              title="Connect AI"
+              sheet={isMobile}
+              above={cardRef}
+              content={
+                connectTool && onCheckAuth && onSaveAiKey ? (
+                  <AiConnectPanel
+                    key={connectTool}
+                    tool={connectTool}
+                    toolName={
+                      enabledAgents.find((agent) => agent.id === connectTool)?.name ?? connectTool
+                    }
+                    onCheckAuth={onCheckAuth}
+                    onSave={onSaveAiKey}
+                    onConnected={(connected) => {
+                      setConnectedHere((current) => [...current, connected]);
+                      setPickedTool(connected);
+                      setConnectTool(null);
+                      focusInput();
+                    }}
+                  />
+                ) : null
+              }
+            >
+              <Select
+                size="small"
+                variant="borderless"
+                aria-label="AI to use"
+                placeholder="Choose AI"
+                value={tool}
+                onChange={(value) => {
+                  const picked = value as AgenticToolName;
+                  // A not-connected AI opens its connect popover; it becomes the pick once connected.
+                  if (!usable(picked) && onCheckAuth && onSaveAiKey) setConnectTool(picked);
+                  else setPickedTool(picked);
+                }}
+                options={enabledAgents.map((agent) => ({ value: agent.id, label: agent.name }))}
+                optionRender={(option) => {
+                  const id = String(option.value);
+                  const label =
+                    CONNECTION_LABEL[
+                      connectedHere.includes(id) ? 'connected' : (connections[id] ?? 'unknown')
+                    ];
+                  return (
+                    <Flex justify="space-between" gap={token.marginSM}>
+                      <span>{option.label}</span>
+                      {label && (
+                        <Typography.Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
+                          {label}
+                        </Typography.Text>
+                      )}
+                    </Flex>
+                  );
+                }}
+                disabled={disabled}
+                popupMatchSelectWidth={false}
+                style={{ flex: '0 1 auto', minWidth: 0 }}
+              />
+            </ComposerMenu>
             {tool && toolConnected && (
               <div style={{ flex: `0 1 ${MODEL_SELECT_WIDTH}px`, minWidth: 0 }}>
                 <ModelSelector

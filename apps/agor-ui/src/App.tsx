@@ -2058,6 +2058,14 @@ function AppContent() {
       onReopenOnboarding={canRunOnboarding ? handleReopenOnboarding : undefined}
       onConnectAi={setConnectAiSessionId}
       onCheckAuth={handleCheckAuth}
+      onSaveAiKey={async (tool, keyName, value) => {
+        if (!currentUser) throw new Error('Not signed in');
+        await handleUpdateUser(
+          currentUser.user_id,
+          { agentic_tools: { [tool]: { [keyName]: value } } as UpdateUserInput['agentic_tools'] },
+          { silent: true, errorShownInline: true }
+        );
+      }}
     />
   );
 

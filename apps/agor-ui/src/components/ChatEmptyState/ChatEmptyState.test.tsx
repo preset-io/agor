@@ -147,4 +147,75 @@ describe('ChatEmptyState', () => {
     expect(within(await option('Claude Code')).getByText('Connected')).toBeTruthy();
     expect(within(await option('Codex')).getByText('Not connected')).toBeTruthy();
   });
+
+  it('connects a not-connected AI in place, then sends the kept draft', async () => {
+    const onCheckAuth = vi.fn(checks(['claude-code']));
+    const onSaveAiKey = vi.fn(async () => undefined);
+    const { input, onCreateSession } = renderEmpty({
+      currentUser: noKeys,
+      onCheckAuth,
+      onSaveAiKey,
+    });
+    fireEvent.change(input, { target: { value: 'Draft first' } });
+    await waitFor(() => expect(picker()?.textContent).toBe('Claude Code'));
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'AI to use' }));
+    const codex = (await screen.findAllByTitle('Codex')).find((el) =>
+      el.classList.contains('ant-select-item-option')
+    ) as HTMLElement;
+    await waitFor(() => expect(within(codex).getByText('Not connected')).toBeTruthy());
+    fireEvent.click(codex);
+
+    const key = await screen.findByLabelText('OpenAI API key');
+    fireEvent.change(key, { target: { value: 'sk-proj-abcdefghijklmnopqrstuvwxyz0123' } });
+    onCheckAuth.mockImplementation(
+      async () =>
+        ({
+          status: 'authenticated',
+          authenticated: true,
+          method: 'none',
+        }) as AuthCheckResult
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Connect and test' }));
+    });
+    await waitFor(() =>
+      expect(onSaveAiKey).toHaveBeenCalledWith(
+        'codex',
+        'OPENAI_API_KEY',
+        'sk-proj-abcdefghijklmnopqrstuvwxyz0123'
+      )
+    );
+    await waitFor(() => expect(picker()?.textContent).toBe('Codex'));
+    expect((input as HTMLTextAreaElement).value).toBe('Draft first');
+    await act(async () => {
+      fireEvent.keyDown(input, { key: 'Enter' });
+    });
+    await waitFor(() => expect(onCreateSession).toHaveBeenCalledTimes(1));
+    expect(onCreateSession.mock.calls[0][0]).toMatchObject({
+      agent: 'codex',
+      initialPrompt: 'Draft first',
+    });
+  });
+
+  it('says plainly when the key is rejected, and saves nothing', async () => {
+    const onSaveAiKey = vi.fn(async () => undefined);
+    renderEmpty({ currentUser: noKeys, onCheckAuth: checks(), onSaveAiKey });
+    await waitFor(() => expect(picker()?.textContent).toBe('Choose AI'));
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'AI to use' }));
+    const gemini = (await screen.findAllByTitle('Gemini')).find((el) =>
+      el.classList.contains('ant-select-item-option')
+    ) as HTMLElement;
+    await waitFor(() => expect(within(gemini).getByText('Not connected')).toBeTruthy());
+    fireEvent.click(gemini);
+    fireEvent.change(await screen.findByLabelText('Google API key'), {
+      target: { value: 'AIzaSyabcdefghijklmnopqrstuvwxyz' },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByText('Connect and test'));
+    });
+    expect(
+      await screen.findByText("That key didn't work. Check it was copied in full and try again.")
+    ).toBeTruthy();
+    expect(onSaveAiKey).not.toHaveBeenCalled();
+  });
 });

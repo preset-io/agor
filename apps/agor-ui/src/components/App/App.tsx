@@ -181,7 +181,9 @@ export interface AppProps {
   /** Reopens the setup wizard's AI step for a teammate set up without an AI. */
   onConnectAi?: (sessionId: string) => void;
   /** The server's auth check for a tool, so the empty chat can mark each AI connected or not. */
-  onCheckAuth?: (tool: AgenticToolName) => Promise<AuthCheckResult>;
+  onCheckAuth?: (tool: AgenticToolName, apiKey?: string) => Promise<AuthCheckResult>;
+  /** Saves an AI key or token on the current user (the empty chat's connect popover). */
+  onSaveAiKey?: (tool: AgenticToolName, keyName: string, value: string) => Promise<void>;
   onReopenOnboarding?: (
     mode: OnboardingReopenMode,
     shouldApply?: () => boolean
@@ -397,6 +399,7 @@ export const App: React.FC<AppProps> = ({
   onReopenOnboarding,
   onConnectAi,
   onCheckAuth,
+  onSaveAiKey,
   instanceLabel,
   instanceDescription,
   externalAppLink,
@@ -1746,6 +1749,7 @@ export const App: React.FC<AppProps> = ({
                       onCreateSession={canCreateSessions ? stableOnCreateSession : undefined}
                       onOpenSession={handleSessionClick}
                       onCheckAuth={onCheckAuth}
+                      onSaveAiKey={onSaveAiKey}
                       onCreateTeammate={
                         boardView.canManage && !currentBoard?.primary_teammate_id
                           ? createFlows.openCreateBoardTeammate
