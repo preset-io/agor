@@ -2085,17 +2085,9 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
 
         {/* Footer is unavailable for historical sessions whose runtime was removed. */}
         {inChat ? (
-          // The composer as a rounded card, as in the prototype; Agor's composer features stay.
+          // Beside a board's pane the composer keeps the thread's reading width.
           <div
-            style={{
-              width: `calc(100% - ${token.paddingSM * 2}px)`,
-              maxWidth: readingWidth,
-              margin: `0 auto ${token.paddingSM}px`,
-              border: `${token.lineWidth}px ${token.lineType} ${token.colorBorderSecondary}`,
-              borderRadius: token.borderRadiusLG,
-              overflow: 'hidden',
-              flexShrink: 0,
-            }}
+            style={{ width: '100%', maxWidth: readingWidth, marginInline: 'auto', flexShrink: 0 }}
           >
             {sessionFooter}
           </div>
