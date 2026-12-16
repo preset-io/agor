@@ -33,6 +33,42 @@ Every release-version bump PR must include its finalized changelog section; a ve
 
 ## Unreleased
 
+## 0.29.1 (2026-12-14)
+
+Release preparation covers merged changes from `v0.29.0` (`4b8ded88`) through `2cc339b9`, plus the Codex model and runtime update in this release: [compare merged changes](https://github.com/preset-io/agor/compare/v0.29.0...2cc339b95020f4d7d92e6a7b1fdae8050e9e7f8e). This entry does not imply publication or deployment.
+
+### Features
+
+- **GPT-6.3 Astra is the new Codex default** — adds `gpt-6.3-astra` with its pricing and 1.05M API context limit, and uses it for new Codex sessions with no configured model. GPT-6.2 Astra and the older models stay selectable. The pinned Codex SDK and bundled CLI move to 0.177.4, because 0.169.0 rejects GPT-6.3 Astra under ChatGPT sign-in. Under ChatGPT sign-in, Codex uses a 272k default context window for it. ([#3334](https://github.com/preset-io/agor/pull/3334))
+- **Prompt provenance shows as a compact line** — a prompt sent by another session or agent shows who sent it as a muted line above the message instead of the raw provenance block, which stays available in a collapsed section. ([#3152](https://github.com/preset-io/agor/pull/3152))
+
+### Security
+
+- **Dependency security updates** — zod, `@microsoft/agents-hosting`, dompurify, axios, follow-redirects, engine.io, ws, tar, tar-fs, simple-git, parse5, basic-ftp, domutils and the Debian PAM libraries in the images move to patched versions, and the prompt-provenance sender link is hardened. These versions apply to workspace builds and images; managed integration installs resolve their own dependency trees, where only Gemini's simple-git is overridden. ([#3321](https://github.com/preset-io/agor/pull/3321), [#3311](https://github.com/preset-io/agor/pull/3311))
+
+### Fixes
+
+- **Gateway replies finish when a task ends** — GitHub and Shortcut final replies replace the "Processing..." comment again, and Slack gets the turn's done signal. ([#3251](https://github.com/preset-io/agor/pull/3251))
+- **Slack file uploads report success** — agent image and file uploads through the Slack gateway were reported as failed even when they worked. ([#3289](https://github.com/preset-io/agor/pull/3289))
+- **Dead Claude logins ask to reconnect** — tasks on a Claude login that can't refresh fail with a reconnect message, and scheduled runs for that user are skipped instead of retrying the refresh. ([#3221](https://github.com/preset-io/agor/pull/3221))
+- **MCP OAuth recovers a lost client registration** — when a remote MCP server no longer knows Agor's OAuth client, Agor registers a new one instead of showing the server's "Client Not Registered" page. ([#3265](https://github.com/preset-io/agor/pull/3265))
+- **Task starts survive a dropped database connection** — transient database errors before the executor starts are retried, and an eligible failed start is re-admitted as a new task. If recovery fails, Slack, Discord and Teams get a failure notice and the GitHub or Shortcut acknowledgement is updated, with unsent notices retried after a daemon restart. ([#3304](https://github.com/preset-io/agor/pull/3304))
+- **Missing tasks and messages return 404** — reading, updating or removing a task or message that no longer exists returns `404` instead of `500`. ([#3305](https://github.com/preset-io/agor/pull/3305))
+- **Usage leaderboard counts each task once** — the leaderboard and session summary no longer add up running session totals. ([#3283](https://github.com/preset-io/agor/pull/3283))
+- **Board zones keep their size and toolbar** — arranging a zone as a row, column or grid keeps its saved size, and the selected zone's toolbar stays above other board objects. ([#3279](https://github.com/preset-io/agor/pull/3279), [#3280](https://github.com/preset-io/agor/pull/3280))
+- **Environment health checks use less database work** — replicas skip held and not-due checks without taking the row lock and no longer load the full branch row on each scan. ([#3300](https://github.com/preset-io/agor/pull/3300), [#3301](https://github.com/preset-io/agor/pull/3301))
+- **Clerk is hidden from the MCP catalog** — Agor can't yet require OAuth for Clerk's server, so it is no longer offered for discovery or new installs. Existing Clerk connections, grants and reconnect are unaffected. ([#3322](https://github.com/preset-io/agor/pull/3322))
+- **Hosted archive outcomes are verified** — an archive whose checkout removal threw or whose acknowledgement was lost is checked again instead of staying unsettled. ([#3302](https://github.com/preset-io/agor/pull/3302))
+
+### Chores
+
+- **Dependency updates** — the MCP SDK family, Feathers 5.0.54, express 5.3.0, socket.io 4.8.4, drizzle-orm 0.45.4 and oclif 5 for the CLI. ([#3315](https://github.com/preset-io/agor/pull/3315), [#3322](https://github.com/preset-io/agor/pull/3322), [#3311](https://github.com/preset-io/agor/pull/3311))
+- **agor.live site updates** — an `/about` page, a limited-time setup offer with a `/get-started-with-agor` page and FAQ, a Cloud request-invite link in place of the HubSpot sign-up form, and analytics behind marketing cookie consent. These are marketing-site changes, not product changes. ([#3275](https://github.com/preset-io/agor/pull/3275), [#3313](https://github.com/preset-io/agor/pull/3313), [#3325](https://github.com/preset-io/agor/pull/3325), [#3328](https://github.com/preset-io/agor/pull/3328), [#3296](https://github.com/preset-io/agor/pull/3296), [#3167](https://github.com/preset-io/agor/pull/3167), [#3288](https://github.com/preset-io/agor/pull/3288))
+
+### Upgrade
+
+This release pins Codex SDK and CLI 0.177.4 and has no database migrations. After publication and verification of all eight npm packages, packaged installations should drain tasks that still use the previous integrations, then install `agor-live@0.29.1` and run `agor install --sync` and `agor doctor` before restarting, according to [PUBLISH.md](PUBLISH.md). Agor Cloud rollout is a separate operator action, not a consequence of npm publication.
+
 ## 0.29.0 (2026-11-17)
 
 Release preparation covers merged changes from `v0.28.0` (`578bf8a6`) through `b0d846ad`, plus the Codex model and runtime update in this release: [compare merged changes](https://github.com/preset-io/agor/compare/v0.28.0...b0d846ad4d79f184acf0145c9a035a2cdfe038e5). This entry does not imply publication or deployment.

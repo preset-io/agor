@@ -73,7 +73,7 @@ export function GetStartedLanding() {
         <div className={styles.hero}>
           <h1>Set up your team’s first AI teammate with us</h1>
           <p className={styles.sub}>
-            For ops and business teams that want to try AI on real work, together.
+            For teams that want to fast-track human and agentic work, together.
           </p>
         </div>
 
@@ -129,6 +129,13 @@ export function GetStartedLanding() {
             <div>
               <dt>Who should join?</dt>
               <dd>The person who owns the workflow, and whoever would approve trying it.</dd>
+            </div>
+            <div>
+              <dt>What do I need ready for the call?</dt>
+              <dd>
+                Administrative access to any systems involved in the workflow you want to work on,
+                and a paid ChatGPT or Claude subscription.
+              </dd>
             </div>
             <div>
               <dt>Agor Cloud or Community Edition?</dt>
