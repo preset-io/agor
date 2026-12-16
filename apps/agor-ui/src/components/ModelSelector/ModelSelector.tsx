@@ -51,6 +51,8 @@ export interface ModelSelectorProps {
   catalogEnabled?: boolean;
   /** Render as a single compact dropdown suitable for popovers/toolbars. */
   compact?: boolean;
+  /** Compact only: the select's variant, e.g. borderless inside a composer. */
+  variant?: 'outlined' | 'borderless';
   getPopupContainer?: (triggerNode: HTMLElement) => HTMLElement;
   /**
    * Render the Claude Code advisor model select inline. Surfaces that relocate
@@ -146,6 +148,7 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
   branchId,
   catalogEnabled = true,
   compact = false,
+  variant,
   getPopupContainer,
   showAdvisor = true,
 }) => {
@@ -509,6 +512,7 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
         value={currentModel}
         onChange={selectAlias}
         size="small"
+        variant={variant}
         showSearch
         filterOption={(input, option) => (option?.searchText ?? '').includes(input.toLowerCase())}
         optionLabelProp="label"

@@ -1741,6 +1741,7 @@ export const App: React.FC<AppProps> = ({
                       teammateInaccessible={!!primaryTeammateInaccessible}
                       onCreateSession={canCreateSessions ? stableOnCreateSession : undefined}
                       onOpenSession={handleSessionClick}
+                      onConnectAi={onConnectAi}
                       onCreateTeammate={
                         boardView.canManage && !currentBoard?.primary_teammate_id
                           ? createFlows.openCreateBoardTeammate

@@ -107,6 +107,7 @@ import { FileUpload } from '../FileUpload';
 import { ForkSpawnModal } from '../ForkSpawnModal/ForkSpawnModal';
 import type { ModelConfig } from '../ModelSelector';
 import { getUrlDisplayLabel } from '../Pill/url-helpers';
+import { TeammateNeedsAiBanner } from '../TeammateIntro';
 import { ToolIcon } from '../ToolIcon';
 import { UserIdentityAvatar } from '../UserIdentityAvatar';
 import {
@@ -2027,17 +2028,9 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
           </div>
         )}
         {needsAi && branch && session && (
-          <Alert
-            banner
-            type="warning"
-            title={`No AI connected yet. ${teammateLabel(branch)} can't start work until you connect one.`}
-            action={
-              onConnectAi && (
-                <Button type="primary" size="small" onClick={() => onConnectAi(session.session_id)}>
-                  Connect AI
-                </Button>
-              )
-            }
+          <TeammateNeedsAiBanner
+            name={teammateLabel(branch)}
+            onConnect={onConnectAi && (() => onConnectAi(session.session_id))}
           />
         )}
         {boardView?.strip && (
