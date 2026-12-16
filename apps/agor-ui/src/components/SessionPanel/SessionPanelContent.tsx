@@ -151,65 +151,67 @@ export const SessionPanelContent = React.memo<SessionPanelContentProps>(
 
     return (
       <>
-        {/* Header row with pills and scroll navigation */}
-        <div
-          style={{
-            flexShrink: 0,
-            marginBottom: token.sizeUnit,
-            display: 'flex',
-            // Keep navigation aligned with the branch pill's first row when metadata wraps below it.
-            alignItems: 'flex-start',
-            justifyContent: 'space-between',
-            gap: token.sizeUnit * 2,
-          }}
-        >
-          {/* Pills section (only shown if there's content) */}
-          {branch && showBranchStrip && (
-            <BranchMetadataRow branch={branch} repo={repo} style={{ flex: '1 1 0', minWidth: 0 }}>
-              {repo && (
-                <BranchHeaderPill
-                  repo={repo}
-                  branch={branch}
-                  onOpenBranch={onOpenBranch}
-                  onStartEnvironment={onStartEnvironment}
-                  onStopEnvironment={onStopEnvironment}
-                  onNukeEnvironment={onNukeEnvironment}
-                  onViewLogs={onViewLogs}
-                  identityLink={sessionPath(session.session_id)}
-                  // Full labels on mobile (wrap) instead of cramped truncation.
-                  truncateToFit={!isMobileShell}
+        {/* Header row with pills and scroll navigation. Beside a board's work pane
+            there is no branch strip, and scrolling floats over the transcript. */}
+        {showBranchStrip && (
+          <div
+            style={{
+              flexShrink: 0,
+              marginBottom: token.sizeUnit,
+              display: 'flex',
+              // Keep navigation aligned with the branch pill's first row when metadata wraps below it.
+              alignItems: 'flex-start',
+              justifyContent: 'space-between',
+              gap: token.sizeUnit * 2,
+            }}
+          >
+            {/* Pills section (only shown if there's content) */}
+            {branch && showBranchStrip && (
+              <BranchMetadataRow branch={branch} repo={repo} style={{ flex: '1 1 0', minWidth: 0 }}>
+                {repo && (
+                  <BranchHeaderPill
+                    repo={repo}
+                    branch={branch}
+                    onOpenBranch={onOpenBranch}
+                    onStartEnvironment={onStartEnvironment}
+                    onStopEnvironment={onStopEnvironment}
+                    onNukeEnvironment={onNukeEnvironment}
+                    onViewLogs={onViewLogs}
+                    identityLink={sessionPath(session.session_id)}
+                    // Full labels on mobile (wrap) instead of cramped truncation.
+                    truncateToFit={!isMobileShell}
+                  />
+                )}
+              </BranchMetadataRow>
+            )}
+            {/* Spacer if no pills */}
+            {!(branch && showBranchStrip) && <div style={{ flex: 1 }} />}
+            {/* Scroll Navigation Buttons - always visible */}
+            <Space size={4} style={{ flexShrink: 0 }}>
+              <Tooltip title="Scroll to top of conversation">
+                <Button
+                  type="text"
+                  size="small"
+                  aria-label="Scroll to top of conversation"
+                  icon={<VerticalAlignTopOutlined />}
+                  onClick={() => scrollToTop?.()}
+                  disabled={!scrollToTop}
                 />
-              )}
-            </BranchMetadataRow>
-          )}
-          {/* Spacer if no pills */}
-          {!(branch && showBranchStrip) && <div style={{ flex: 1 }} />}
-          {/* Scroll Navigation Buttons - always visible */}
-          <Space size={4} style={{ flexShrink: 0 }}>
-            <Tooltip title="Scroll to top of conversation">
-              <Button
-                type="text"
-                size="small"
-                aria-label="Scroll to top of conversation"
-                icon={<VerticalAlignTopOutlined />}
-                onClick={() => scrollToTop?.()}
-                disabled={!scrollToTop}
-              />
-            </Tooltip>
-            <Tooltip title="Scroll to bottom of conversation">
-              <Button
-                type="text"
-                size="small"
-                aria-label="Scroll to bottom of conversation"
-                icon={<VerticalAlignBottomOutlined />}
-                onClick={() => scrollToBottom?.()}
-                disabled={!scrollToBottom}
-              />
-            </Tooltip>
-          </Space>
-        </div>
-
-        <Divider style={{ margin: `${token.sizeUnit * 2}px 0` }} />
+              </Tooltip>
+              <Tooltip title="Scroll to bottom of conversation">
+                <Button
+                  type="text"
+                  size="small"
+                  aria-label="Scroll to bottom of conversation"
+                  icon={<VerticalAlignBottomOutlined />}
+                  onClick={() => scrollToBottom?.()}
+                  disabled={!scrollToBottom}
+                />
+              </Tooltip>
+            </Space>
+          </div>
+        )}
+        {showBranchStrip && <Divider style={{ margin: `${token.sizeUnit * 2}px 0` }} />}
 
         <SessionConversationLayout
           queueHeader={
@@ -359,6 +361,7 @@ export const SessionPanelContent = React.memo<SessionPanelContentProps>(
               canStartTurn={canSessionStartTurn(session, queuedTasks.length)}
               intro={intro}
               hiddenTaskIds={hiddenTaskIds}
+              floatingScrollControls={!showBranchStrip}
             />
           </SessionWorkProvider>
         </SessionConversationLayout>
