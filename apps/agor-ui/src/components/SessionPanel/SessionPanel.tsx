@@ -1652,7 +1652,8 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
         flexDirection: 'column',
         background: token.colorBgElevated,
         // No adjacent canvas on the mobile full-screen shell, so drop the left seam.
-        borderLeft: isMobileShell ? undefined : `1px solid ${token.colorBorder}`,
+        // Beside a board's work pane the conversation is its own card; Home's drawer keeps the edge.
+        borderLeft: isMobileShell || inChat ? undefined : `1px solid ${token.colorBorder}`,
       }}
     >
       {/* Header */}

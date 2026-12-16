@@ -128,7 +128,13 @@ export const TeammateIntro: React.FC<TeammateIntroProps> = ({
       {onPickJob && (
         <Flex wrap gap={token.marginXS} style={{ paddingInlineStart: 24 + token.marginSM }}>
           {TEAMMATE_INTRO_JOBS.map((job) => (
-            <Button key={job.key} shape="round" onClick={() => onPickJob(job.prompt)}>
+            <Button
+              key={job.key}
+              shape="round"
+              onClick={() => onPickJob(job.prompt)}
+              // Long jobs wrap in a narrow conversation instead of clipping.
+              style={{ whiteSpace: 'normal', height: 'auto', maxWidth: '100%', textAlign: 'left' }}
+            >
               {job.label}
             </Button>
           ))}
