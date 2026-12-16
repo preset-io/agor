@@ -18,6 +18,10 @@ const SortableTabBar = lazy(() => import('./SortableTabBar'));
 
 export const BOARD_VIEW_TABS_HEIGHT = 44;
 const ITEM_TAB_MAX_WIDTH = 160;
+// Pills sit centred in the row, with room above and below; never touching the pane's edge.
+const PILL_HEIGHT = 28;
+const PILL_RADIUS = 6;
+const SELECTED_WEIGHT = 500;
 const DRAG_HINT = 'Drop to place it here. Agor remembers your order.';
 
 export interface PaneTab {
@@ -58,6 +62,7 @@ export const BoardViewTabs: React.FC<BoardViewTabsProps> = ({
   const byKey = new Map(tabs.map((tab) => [tab.key, tab]));
   const { visible, more } = splitPaneTabs(order, activeKey);
   const [dragging, setDragging] = useState<string | null>(null);
+  const [hovered, setHovered] = useState<string | null>(null);
 
   const focusTab = (key: string) =>
     rowRef.current
@@ -115,6 +120,15 @@ export const BoardViewTabs: React.FC<BoardViewTabsProps> = ({
         }}
       >
         {React.cloneElement(node as React.ReactElement<React.HTMLAttributes<HTMLElement>>, {
+          // Hover is the selected fill at half strength; the selected pill keeps its own.
+          style: {
+            ...(node.props as React.HTMLAttributes<HTMLElement>).style,
+            ...(hovered === key && key !== activeKey
+              ? { background: token.colorFillQuaternary }
+              : null),
+          },
+          onMouseEnter: () => setHovered(key),
+          onMouseLeave: () => setHovered((current) => (current === key ? null : current)),
           onKeyDownCapture: (event: React.KeyboardEvent<HTMLElement>) => {
             const delta = boardViewMoveForKey(event);
             if (!delta) return;
@@ -129,7 +143,12 @@ export const BoardViewTabs: React.FC<BoardViewTabsProps> = ({
 
   const items: TabsProps['items'] = visible.map((key) => {
     const tab = byKey.get(key);
-    const label = tab?.label ?? key;
+    const text = tab?.label ?? key;
+    const label = (
+      <span key={key} style={{ fontWeight: key === activeKey ? SELECTED_WEIGHT : undefined }}>
+        {text}
+      </span>
+    );
     return {
       key,
       closable: !!tab?.closable,
@@ -140,10 +159,14 @@ export const BoardViewTabs: React.FC<BoardViewTabsProps> = ({
           </Tooltip>
         ) : tab?.closable ? (
           <Typography.Text
-            ellipsis={{ tooltip: label }}
-            style={{ maxWidth: ITEM_TAB_MAX_WIDTH, color: 'inherit' }}
+            ellipsis={{ tooltip: text }}
+            style={{
+              maxWidth: ITEM_TAB_MAX_WIDTH,
+              color: 'inherit',
+              fontWeight: key === activeKey ? SELECTED_WEIGHT : undefined,
+            }}
           >
-            {label}
+            {text}
           </Typography.Text>
         ) : (
           label
@@ -193,14 +216,18 @@ export const BoardViewTabs: React.FC<BoardViewTabsProps> = ({
         theme={{
           components: {
             Tabs: {
+              // Card tabs without the card: no border or fill, the active tab's
+              // background (colorBgContainer here) is the selected fill, and the
+              // nav's own bottom line is off (the row draws the one divider).
               cardBg: 'transparent',
               cardGutter: token.marginXXS,
-              cardPaddingSM: `${token.paddingXXS}px ${token.paddingSM}px`,
+              cardHeightSM: PILL_HEIGHT,
+              cardPaddingSM: `0 ${token.paddingSM}px`,
               itemColor: token.colorTextSecondary,
               itemHoverColor: token.colorText,
               itemSelectedColor: token.colorText,
               colorBorderSecondary: 'transparent',
-              colorBgContainer: token.colorFillSecondary,
+              colorBgContainer: token.colorFillTertiary,
             },
           },
         }}
@@ -232,7 +259,15 @@ export const BoardViewTabs: React.FC<BoardViewTabsProps> = ({
             paddingInline: token.paddingXS,
             alignItems: 'center',
           }}
-          styles={{ item: { borderRadius: token.borderRadius, fontSize: token.fontSize } }}
+          styles={{
+            item: {
+              height: PILL_HEIGHT,
+              alignSelf: 'center',
+              border: 'none',
+              borderRadius: PILL_RADIUS,
+              fontSize: token.fontSize,
+            },
+          }}
         />
       </ConfigProvider>
       <span role="status" aria-live="polite" style={VISUALLY_HIDDEN_STYLE}>

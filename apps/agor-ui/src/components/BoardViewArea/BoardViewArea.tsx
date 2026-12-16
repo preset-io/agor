@@ -76,6 +76,8 @@ export const leftPanelAutoRail = ({
 }) =>
   paneOpen && (expanded || chatRoomBesidePane(viewportWidth - leftPanelWidth) < CHAT_MIN_WIDTH_PX);
 const CHAT_KEY_STEP_PX = 16;
+// Below this pane width the header's Comments button is icon and count only.
+const PANE_COMPACT_HEADER_PX = 640;
 const NO_EXTRA_TABS: ExtraPaneTab[] = [];
 // Stable: useUserLocalStorage re-reads storage whenever its initial value changes identity.
 const NO_TAB_ORDER: string[] = [];
@@ -215,6 +217,8 @@ const BoardWorkLayout: React.FC<BoardViewAreaProps & { board: Board }> = ({
     : areaWidth > 0
       ? Math.max(CHAT_MIN_WIDTH_PX, Math.min(clampChatWidth(keptChatWidth), room))
       : clampChatWidth(keptChatWidth);
+  // A narrow pane keeps its tabs in view: the header's Comments button drops its label.
+  const compactHeader = areaWidth > 0 && areaWidth - chatWidth < PANE_COMPACT_HEADER_PX;
 
   const openPane = (tab: FixedPaneTab = lastFixedRef.current, persist = true) => {
     setClosedByUser(false);
@@ -497,7 +501,7 @@ const BoardWorkLayout: React.FC<BoardViewAreaProps & { board: Board }> = ({
                         }
                         onClick={comments.onOpen}
                       >
-                        Comments
+                        {compactHeader ? null : 'Comments'}
                       </Button>
                     </Badge>
                   </Tooltip>
