@@ -103,6 +103,7 @@ import {
 } from '../../utils/teammateIntro';
 import { teammateLabel } from '../../utils/teammateLabels';
 import { AgentSelectionGrid } from '../AgentSelectionGrid/AgentSelectionGrid';
+import { AiConnectChooser } from '../AiConnect/AiConnectChooser';
 import { AutocompleteTextarea } from '../AutocompleteTextarea';
 import { FileUpload } from '../FileUpload';
 import { ForkSpawnModal } from '../ForkSpawnModal/ForkSpawnModal';
@@ -448,6 +449,8 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
     onChooseAgenticTool,
     availableAgents,
     onConnectAi,
+    aiConnect,
+    onAiConnected,
   } = useAppActions();
 
   // A teammate set up without an AI: its setup prompt waits until one is
@@ -1652,7 +1655,18 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
       onSendPrompt={stableFooterHandlers.onSendPrompt}
       sendBlocked={
         needsAi && session
-          ? { onChooseAi: onConnectAi && (() => onConnectAi(session.session_id)) }
+          ? {
+              connect:
+                aiConnect && onAiConnected ? (
+                  <AiConnectChooser
+                    client={client}
+                    identityKey={currentUserId ?? null}
+                    options={aiConnect}
+                    onConnected={(tool) => void onAiConnected(session.session_id, tool)}
+                  />
+                ) : undefined,
+              onChooseAi: onConnectAi && (() => onConnectAi(session.session_id)),
+            }
           : undefined
       }
       onStop={stableFooterHandlers.onStop}

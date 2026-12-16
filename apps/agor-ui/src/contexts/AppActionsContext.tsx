@@ -8,6 +8,7 @@ import type {
 import type React from 'react';
 import { createContext, useContext } from 'react';
 import type { AgenticToolOption } from '../components/AgentSelectionGrid/AgentSelectionGrid';
+import type { AiConnectOptions } from '../components/AiConnect/AiConnectPanel';
 import type { BranchModalTab } from '../components/BranchModal/BranchModal';
 
 /**
@@ -52,6 +53,9 @@ export interface AppActionsContextValue {
   onOpenAgenticToolSettings?: (tool: AgenticToolName) => void;
   /** Reopens the setup wizard's AI step for a teammate set up without an AI. */
   onConnectAi?: (sessionId: string) => void;
+  /** Connects an AI in place from the composer (the intro session's Choose AI). */
+  aiConnect?: AiConnectOptions;
+  onAiConnected?: (sessionId: string, agent: AgenticToolName | null) => Promise<void>;
 
   /**
    * Single mechanism behind both tool-choice entry points: the quick-start

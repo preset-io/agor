@@ -145,7 +145,12 @@ export interface SessionFooterProps {
    * No AI is connected yet: typing still works, Send waits, and the model chip
    * becomes a "Choose AI" button. Not a general disabled state.
    */
-  sendBlocked?: { onChooseAi?: () => void };
+  sendBlocked?: {
+    /** Connect an AI in place: the content of the Choose AI menu. */
+    connect?: React.ReactNode;
+    /** Otherwise Choose AI calls this. */
+    onChooseAi?: () => void;
+  };
   onStop: () => void;
   onFork: () => void;
   onBtwSend: () => void;
@@ -164,7 +169,7 @@ export interface SessionFooterProps {
   onDropActiveChange?: (active: boolean) => void;
 }
 
-type ComposerMenuId = 'plus' | 'model' | 'permissions' | 'details' | 'mcp';
+type ComposerMenuId = 'plus' | 'model' | 'permissions' | 'details' | 'mcp' | 'connect';
 /** Session details rows an info-line segment can open on. */
 type DetailRow = 'timer' | 'tools' | 'usage' | 'context' | 'session-ids';
 /** Session details rows whose breakdown expands inline. */
@@ -1456,15 +1461,33 @@ const SessionFooterInner: React.FC<SessionFooterProps> = ({
     setOpenMenu(open ? menu : null);
   };
 
-  const modelChip = sendBlocked ? (
+  const chooseAiChip = (
     <Button
       type="text"
-      onClick={sendBlocked.onChooseAi}
+      onClick={sendBlocked?.connect ? undefined : sendBlocked?.onChooseAi}
+      aria-haspopup={sendBlocked?.connect ? 'dialog' : undefined}
+      aria-expanded={sendBlocked?.connect ? openMenu === 'connect' : undefined}
       style={chipStyle}
       data-testid="choose-ai-chip"
     >
       Choose AI
     </Button>
+  );
+  const modelChip = sendBlocked ? (
+    sendBlocked.connect ? (
+      <ComposerMenu
+        above={cardRef}
+        sheet={isMobile}
+        title="Connect AI"
+        open={openMenu === 'connect'}
+        onOpenChange={(open) => setOpenMenu(open ? 'connect' : null)}
+        content={sendBlocked.connect}
+      >
+        {chooseAiChip}
+      </ComposerMenu>
+    ) : (
+      chooseAiChip
+    )
   ) : (
     <ComposerMenu
       above={cardRef}

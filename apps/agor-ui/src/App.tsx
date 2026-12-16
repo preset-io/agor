@@ -1322,7 +1322,11 @@ function AppContent() {
   const handleAiConnected = async (agent: AgenticToolName | null) => {
     const sessionId = connectAiSessionId;
     setConnectAiSessionId(null);
-    if (!client || !currentUser || !sessionId) return;
+    if (sessionId) await startTeammateAfterConnect(sessionId, agent);
+  };
+  // Also reached from the composer's connect popover in the intro session.
+  const startTeammateAfterConnect = async (sessionId: string, agent: AgenticToolName | null) => {
+    if (!client || !currentUser) return;
     const ownerId = currentUser.user_id;
     try {
       const session = (await client.service('sessions').get(sessionId)) as Session;
@@ -2057,6 +2061,7 @@ function AppContent() {
       uploadPolicy={featuresConfig?.uploadPolicy}
       onReopenOnboarding={canRunOnboarding ? handleReopenOnboarding : undefined}
       onConnectAi={setConnectAiSessionId}
+      onAiConnected={startTeammateAfterConnect}
       aiConnect={{
         onCheckAuth: handleCheckAuth,
         onSaveKey: async (tool, keyName, value) => {

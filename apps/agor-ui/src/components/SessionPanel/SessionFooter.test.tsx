@@ -288,6 +288,16 @@ describe('send blocked until an AI is connected', () => {
   });
 });
 
+describe('Choose AI opens the connect menu', () => {
+  it('shows the connect content in the composer menu', async () => {
+    renderFooter({
+      sendBlocked: { connect: <div>connect-panel</div> },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Choose AI' }));
+    expect(await screen.findByText('connect-panel')).toBeInTheDocument();
+  });
+});
+
 describe('composer row type', () => {
   it('sets the model and permission chips at 12px; open chips switch to the full text colour', async () => {
     renderFooter({ permissionMode: 'plan' });

@@ -182,6 +182,8 @@ export interface AppProps {
   onConnectAi?: (sessionId: string) => void;
   /** Marks each AI connected or not, and connects one in place (the composer's AI picker). */
   aiConnect?: AiConnectOptions;
+  /** After an AI is connected for a teammate's intro session: switch it to that AI and send its setup. */
+  onAiConnected?: (sessionId: string, agent: AgenticToolName | null) => Promise<void>;
   onReopenOnboarding?: (
     mode: OnboardingReopenMode,
     shouldApply?: () => boolean
@@ -397,6 +399,7 @@ export const App: React.FC<AppProps> = ({
   onReopenOnboarding,
   onConnectAi,
   aiConnect,
+  onAiConnected,
   instanceLabel,
   instanceDescription,
   externalAppLink,
@@ -1255,6 +1258,8 @@ export const App: React.FC<AppProps> = ({
         setUserSettingsOpen(true);
       },
       onConnectAi,
+      aiConnect,
+      onAiConnected,
     }),
     [
       stableOnSendPrompt,
@@ -1276,6 +1281,8 @@ export const App: React.FC<AppProps> = ({
       stableChooseAgenticTool,
       availableAgents,
       onConnectAi,
+      aiConnect,
+      onAiConnected,
     ]
   );
 
