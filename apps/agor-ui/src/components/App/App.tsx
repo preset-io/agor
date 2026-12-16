@@ -1503,6 +1503,7 @@ export const App: React.FC<AppProps> = ({
               ) : (
                 <BoardTeammatePanel
                   variant="rail"
+                  hideSessions={boardView.ready && boardView.view === 'sessions'}
                   client={client}
                   board={currentBoard || null}
                   activeTab={leftPanelTab}

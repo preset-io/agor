@@ -28,7 +28,8 @@ const TeammatePanelRailComponent: React.FC<TeammatePanelRailProps> = ({
       style={{
         height: '100%',
         padding: token.paddingXS,
-        paddingInlineEnd: 0,
+        // Collapsed there is no resize handle: 4px here plus the area's 4px keep the 8px gap.
+        paddingInlineEnd: token.paddingXXS,
         background: token.colorBgLayout,
       }}
     >
