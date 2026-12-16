@@ -17,7 +17,7 @@ describe('OnboardingSetupTips', () => {
     motion.reduced = false;
     render(<OnboardingSetupTips teammateName="Ada" />);
     expect(
-      screen.getByText('Schedule Ada to send a morning summary or check on things every day.')
+      screen.getByText('Ada saves notes and decisions and picks up where you left off.')
     ).toBeInTheDocument();
 
     const first = currentTip();
@@ -39,9 +39,7 @@ describe('OnboardingSetupTips', () => {
     motion.reduced = true;
     render(<OnboardingSetupTips />);
     expect(
-      screen.getByText(
-        'Share your board and give your team Collaborator access so they can work with your teammate. Under the filesystem sandbox or delegated execution, they also need file access.'
-      )
+      screen.getByText('Share your board so your team can work with your teammate too.')
     ).toBeInTheDocument();
     const first = currentTip();
     wait(20000);

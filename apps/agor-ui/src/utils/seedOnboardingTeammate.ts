@@ -1,7 +1,7 @@
 import type { AgenticToolName, AgorClient, Branch, Repo, Session, UserID } from '@agor-live/client';
 import { getTeammateConfig } from '@agor-live/client';
 import type { NewSessionConfig, SessionCreationResult } from '../domain/sessionCreation';
-import { stagePromptDraftSeed } from './promptDrafts';
+import { slugify } from './repoSlug';
 import { startTeammateBootstrapSession } from './startTeammateBootstrapSession';
 import {
   buildTeammateBootstrapPrompt,
@@ -9,6 +9,7 @@ import {
   type RequestedCatalogTool,
 } from './teammateBootstrapPrompt';
 import { createTeammateBranch, type TeammateCreationDeps } from './teammateCreation';
+import { stagePendingTeammateSetup, teammateIntroContext } from './teammateIntro';
 import { waitForBranchFilesystemReady } from './waitForBranchFilesystemReady';
 
 export interface SeedOnboardingTeammateInput {
@@ -198,6 +199,9 @@ export async function seedOnboardingTeammate(input: SeedOnboardingTeammateInput)
         (await createTeammateBranch(
           {
             displayName: teammateName,
+            // Setup suggests the same few names to everyone, so key the
+            // workspace to this user: a teammate's "Pip" must not collide.
+            branchName: `private-${slugify(teammateName)}-${input.expectedUserId.replace(/-/g, '').slice(-4)}`,
             emoji: input.teammateEmoji,
             repoId: input.frameworkRepo.repo_id,
             repo: input.frameworkRepo,
@@ -284,6 +288,7 @@ export async function seedOnboardingTeammate(input: SeedOnboardingTeammateInput)
       templateId: input.templateId,
       requestedTools: input.requestedTools,
       localHome: getTeammateConfig(branch)?.localHome,
+      silent: true,
     });
     const initialization = await startTeammateBootstrapSession({
       client: input.client,
@@ -297,6 +302,9 @@ export async function seedOnboardingTeammate(input: SeedOnboardingTeammateInput)
           emoji: input.teammateEmoji,
         }),
         initialPrompt: input.startInitialTurn ? starterPrompt : undefined,
+        // The setup prompt is the first turn, never shown; the product writes
+        // the teammate's first messages instead.
+        customContext: teammateIntroContext(),
       },
       onCreateSession: input.onCreateSession,
       shouldContinue: isCurrentUser,
@@ -304,7 +312,8 @@ export async function seedOnboardingTeammate(input: SeedOnboardingTeammateInput)
 
     if (!isCurrentUser()) return {};
     if (!input.startInitialTurn) {
-      stagePromptDraftSeed(input.expectedUserId, initialization.sessionId, starterPrompt);
+      // Never in the composer: it waits, unseen, until an AI is connected.
+      stagePendingTeammateSetup(input.expectedUserId, initialization.sessionId, starterPrompt);
     }
     return {
       branchId: branch.branch_id,

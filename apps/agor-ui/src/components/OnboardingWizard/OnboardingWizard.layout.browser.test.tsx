@@ -1,17 +1,16 @@
 /**
- * Real-browser (Playwright + Chromium) layout regressions for the widened
- * onboarding modal. jsdom can't resolve `grid-template-columns` to real track
- * pixels or measure wrapped text height, so these must run in an actual browser:
+ * Real-browser (Playwright + Chromium) layout regressions for the onboarding
+ * modal. jsdom can't measure real layout, so these must run in an actual browser:
  *
- *  1. The teammate step's compact template cards lay out as THREE columns at
- *     the widened (730px) modal and two on phones.
- *  2. The three Claude sign-in methods use equal tracks and stack cleanly at
- *     the 320px phone viewport instead of leaving a ragged wrapped row.
+ *  1. The teammate step's name chips and look buttons stay inside the modal.
+ *  2. The AI provider and Claude connection-method pickers keep every option
+ *     on one row without horizontal overflow.
+ *  3. The setting-up screen is vertically centered with its celebratory hero.
  *
  * Run: pnpm vitest run --config vitest.browser.config.ts
  */
 import { type BoardID, boardPath, type User } from '@agor-live/client';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { theme as antdTheme, ConfigProvider } from 'antd';
 import { type ComponentProps, useEffect, useState } from 'react';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
@@ -22,16 +21,6 @@ import { agorStore } from '../../store/agorStore';
 import { hasObservedOnboardingCompletion } from '../../utils/currentUserAuthority';
 import type { WizardStep } from './OnboardingWizard';
 import { OnboardingWizard } from './OnboardingWizard';
-
-// The real emoji picker pulls a heavy dataset; stub it to a plain button so the
-// wizard mounts fast. Its footprint is irrelevant to these layout checks.
-vi.mock('../EmojiPickerInput/EmojiPickerInput', () => ({
-  EmojiPickerInput: ({ value, onChange }: { value: string; onChange: (value: string) => void }) => (
-    <button type="button" onClick={() => onChange(value)} aria-label="emoji picker">
-      {value}
-    </button>
-  ),
-}));
 
 function makeUser(): User {
   return {
@@ -193,18 +182,16 @@ describe('OnboardingWizard layout (real browser)', () => {
         </MemoryRouter>
       </ConfigProvider>
     );
-    await screen.findByText('Hi New, meet your teammate');
-    fireEvent.click(screen.getByText(/skip for now/i).closest('button')!);
+    await screen.findByText('Hi New, meet Pip');
+    fireEvent.click(screen.getByText(/^continue$/i).closest('button')!);
     await screen.findByText('Connect your AI');
-    fireEvent.click(screen.getByText(/skip for now/i).closest('button')!);
-    await screen.findByText('Pick your tools');
-    fireEvent.click(screen.getByText(/skip for now/i).closest('button')!);
-    await screen.findByText('Your teammate is almost ready.');
+    fireEvent.click(screen.getByText('Set up later').closest('button')!);
+    // Setting up starts by itself on entry; no final click.
+    await screen.findByText('Setting up Pip…');
     const closeRect = screen.getByRole('button', { name: 'Close' }).getBoundingClientRect();
     expect(closeRect.top).toBeGreaterThanOrEqual(0);
     expect(closeRect.right).toBeLessThanOrEqual(window.innerWidth);
     expect(closeRect.bottom).toBeLessThanOrEqual(window.innerHeight);
-    fireEvent.click(screen.getByText(/open my board/i).closest('button')!);
 
     await waitFor(() => expect(completionWrites).toHaveBeenCalledTimes(1));
     const createdBoardId = boardsService.create.mock.calls[0][0].board_id as BoardID;
@@ -228,202 +215,82 @@ describe('OnboardingWizard layout (real browser)', () => {
     expect(completionWrites).toHaveBeenCalledTimes(1);
   });
 
-  it('lays the compact template cards out in three columns (two on phones)', async () => {
+  it('keeps the name chips and look buttons inside the modal without horizontal overflow', async () => {
     renderWizardAt('workspace');
-    const grid = await waitFor(() => {
-      const element = document.querySelector(
-        'fieldset[aria-label="Teammate template"]'
-      ) as HTMLElement | null;
-      expect(element, 'the card grid should exist').toBeTruthy();
-      return element as HTMLElement;
-    });
+    await screen.findByText('Hi New, meet Pip');
 
-    // Chromium can preserve `repeat(auto-fit, minmax(...))` in computed style
-    // at narrow viewports. Count the cards sharing the first rendered row
-    // instead; this observes the layout result rather than its CSS spelling.
-    const cardRects = Array.from(grid.querySelectorAll('[role="button"]')).map((card) =>
-      card.getBoundingClientRect()
-    );
-    const firstTop = cardRects[0]?.top;
-    const renderedColumns = cardRects.filter((rect) => Math.abs(rect.top - firstTop) < 1).length;
-    const expectedColumns = window.innerWidth <= 480 ? 2 : 3;
-    expect(
-      renderedColumns,
-      `expected ${expectedColumns} gallery columns at ${window.innerWidth}px, got ${renderedColumns}: "${getComputedStyle(grid).gridTemplateColumns}"`
-    ).toBe(expectedColumns);
+    const body = document.querySelector('.onb-step') as HTMLElement;
+    const bodyRect = body.getBoundingClientRect();
+    const looks = document.querySelector('[aria-label="Teammate look"]') as HTMLElement;
+    const controls = [
+      screen.getByLabelText('Teammate name'),
+      ...['Pip', 'Juniper', 'Nova'].map((pick) => screen.getByRole('button', { name: pick })),
+      ...Array.from(looks.querySelectorAll<HTMLElement>('[role="radio"]')),
+    ];
+    expect(controls).toHaveLength(10);
+    for (const control of controls) {
+      const rect = control.getBoundingClientRect();
+      expect(rect.left).toBeGreaterThanOrEqual(bodyRect.left);
+      expect(rect.right).toBeLessThanOrEqual(bodyRect.right);
+    }
+    expect(body.scrollWidth).toBeLessThanOrEqual(body.clientWidth + 1);
   });
 
-  it('keeps Claude and Codex recommendation labels accessible and inside their option buttons', async () => {
+  it('keeps every AI provider on one row inside the picker', async () => {
     renderWizardAt('llm');
     await screen.findByText('Connect your AI');
 
-    expect(screen.getAllByText('Recommended')).toHaveLength(2);
-    for (const title of ['Claude', 'GPT']) {
-      const button = screen.getByRole('button', { name: new RegExp(`${title}.*Recommended`) });
-      const badge = within(button).getByText('Recommended');
-      await waitFor(() => expect(badge).toBeVisible());
-      const badgeRect = badge.getBoundingClientRect();
-      const buttonRect = button.getBoundingClientRect();
-      expect(badgeRect.left).toBeGreaterThanOrEqual(buttonRect.left);
-      expect(badgeRect.right).toBeLessThanOrEqual(buttonRect.right);
-      expect(badgeRect.top).toBeGreaterThanOrEqual(buttonRect.top);
-      expect(badgeRect.bottom).toBeLessThanOrEqual(buttonRect.bottom);
-    }
-    for (const title of ['Gemini', 'Custom']) {
-      const button = screen.getByRole('button', { name: new RegExp(title) });
-      expect(within(button).queryByText('Recommended')).not.toBeInTheDocument();
-    }
+    const picker = document.querySelector('[aria-label="AI provider"]') as HTMLElement;
+    expect(picker, 'the provider picker should exist').toBeTruthy();
+    const items = Array.from(picker.querySelectorAll<HTMLElement>('.ant-segmented-item'));
+    expect(items.map((item) => item.textContent?.trim())).toEqual([
+      'Claude',
+      'GPT',
+      'Gemini',
+      'OpenCode',
+    ]);
+    const rects = items.map((item) => item.getBoundingClientRect());
+    expect(new Set(rects.map((rect) => Math.round(rect.top))).size).toBe(1);
+    expect(picker.scrollWidth).toBeLessThanOrEqual(picker.clientWidth + 1);
   });
 
-  it('keeps all three Claude sign-in methods in an even row or narrow stacked layout', async () => {
+  it('keeps all three Claude connection methods in one even row', async () => {
     renderWizardAt('llm', { allowClaudeOAuthSignIn: true });
-    fireEvent.click((await screen.findByText('Claude')).closest('button') as HTMLElement);
+    await screen.findByText('Connect your AI');
 
-    const group = screen.getByRole('group', { name: 'Claude authentication method' });
-    const buttons = Array.from(group.querySelectorAll('button'));
-    expect(buttons.map((button) => button.textContent)).toEqual([
+    const group = document.querySelector('[aria-label="Claude connection method"]') as HTMLElement;
+    expect(group, 'the connection-method picker should exist').toBeTruthy();
+    const items = Array.from(group.querySelectorAll<HTMLElement>('.ant-segmented-item'));
+    expect(items.map((item) => item.textContent)).toEqual([
+      'Sign in',
       'API key',
-      'Sign in with Claude',
       'Subscription token',
     ]);
-    const rects = buttons.map((button) => button.getBoundingClientRect());
-    const renderedRows = new Set(rects.map((rect) => Math.round(rect.top))).size;
-    expect(renderedRows).toBe(window.innerWidth <= 480 ? 3 : 1);
-    expect(new Set(rects.map((rect) => Math.round(rect.width))).size).toBe(1);
+    const rects = items.map((item) => item.getBoundingClientRect());
+    expect(new Set(rects.map((rect) => Math.round(rect.top))).size).toBe(1);
     expect(group.scrollWidth).toBeLessThanOrEqual(group.clientWidth + 1);
   });
 
-  it('collapses the teammate step title on scroll and restores it at the top', async () => {
-    renderWizardAt('workspace');
-    await screen.findByText('Hi New, meet your teammate');
-
-    const collapsible = document.querySelector('[data-collapsible-header]') as HTMLElement | null;
-    expect(collapsible, 'the collapsible title+intro block should exist').toBeTruthy();
-    expect(collapsible).toHaveClass('onb-workspace-collapsible');
-    expect(
-      Array.from(document.querySelectorAll('style')).some((style) =>
-        style.textContent?.includes('.onb-workspace-collapsible { transition: none !important; }')
-      ),
-      'reduced-motion CSS should disable the scroll-driven collapse transition'
-    ).toBe(true);
-    const grid = document.querySelector(
-      'fieldset[aria-label="Teammate template"]'
-    ) as HTMLElement | null;
-    const scroller = grid?.parentElement as HTMLElement | null;
-    expect(scroller, 'the card scroll region should exist').toBeTruthy();
-    if (!collapsible || !scroller) return;
-
-    // Tall desktop viewports fit every card, so there is nothing to collapse.
-    if (scroller.scrollHeight <= scroller.clientHeight) return;
-
-    // At the top: the title ("Hi New, meet your teammate") + intro are visible.
-    expect(document.body.textContent, 'the step title should be present at scroll top').toContain(
-      'Hi New, meet your teammate'
-    );
-    expect(getComputedStyle(collapsible).opacity).toBe('1');
-    expect(collapsible.getBoundingClientRect().height).toBeGreaterThan(0);
-
-    // Scroll the card region past the threshold → title + intro collapse away.
-    fireEvent.scroll(scroller, { target: { scrollTop: 120 } });
-    await waitFor(() => {
-      expect(getComputedStyle(collapsible).opacity).toBe('0');
-      expect(
-        collapsible.getBoundingClientRect().height,
-        'the collapsed title/intro block should have zero rendered height'
-      ).toBe(0);
-    });
-
-    // Scroll back to the top → title + intro reappear.
-    fireEvent.scroll(scroller, { target: { scrollTop: 0 } });
-    await waitFor(() => {
-      expect(getComputedStyle(collapsible).opacity).toBe('1');
-      expect(collapsible.getBoundingClientRect().height).toBeGreaterThan(0);
-    });
-  });
-
-  it('never lets a card overlap the pinned name field at any scroll offset', async () => {
-    renderWizardAt('workspace');
-    await screen.findByText('Hi New, meet your teammate');
-
-    const nameField = document.querySelector(
-      'input[aria-label="Teammate name"]'
-    ) as HTMLElement | null;
-    const grid = document.querySelector(
-      'fieldset[aria-label="Teammate template"]'
-    ) as HTMLElement | null;
-    const scroller = grid?.parentElement as HTMLElement | null;
-    expect(nameField && scroller, 'pinned header + scroller should exist').toBeTruthy();
-    if (!nameField || !scroller) return;
-
-    const cards = () => Array.from(document.querySelectorAll('.ant-card')) as HTMLElement[];
-    expect(cards().length).toBeGreaterThan(4);
-
-    // Sample a grid of points over the pinned name field at a
-    // range of scroll offsets. elementFromPoint respects real paint/stacking
-    // order, so a card painting over the header would be the hit element. Because
-    // the grid is clipped to its own overflow box, that must never happen.
-    const maxScroll = scroller.scrollHeight - scroller.clientHeight;
-    const offsets = [0, 40, 90, 160, Math.max(0, maxScroll)].filter(
-      (v, i, a) => a.indexOf(v) === i && v <= maxScroll
-    );
-
-    const overlaps: string[] = [];
-    for (const top of offsets) {
-      await act(async () => {
-        scroller.scrollTop = top;
-        scroller.dispatchEvent(new Event('scroll'));
-        await nextFrame();
-      });
-
-      for (const region of [nameField]) {
-        const rect = region.getBoundingClientRect();
-        for (let fy = 0.2; fy <= 0.8; fy += 0.3) {
-          for (let fx = 0.1; fx <= 0.9; fx += 0.2) {
-            const x = Math.round(rect.left + rect.width * fx);
-            const y = Math.round(rect.top + rect.height * fy);
-            const card = (document.elementFromPoint(x, y) as HTMLElement | null)?.closest(
-              '.ant-card'
-            );
-            if (card) {
-              overlaps.push(
-                `scrollTop=${top} point=(${x},${y}) hit card "${card.getAttribute('aria-label')}"`
-              );
-            }
-          }
-        }
-      }
-    }
-
-    expect(
-      overlaps,
-      `A gallery card painted over the pinned controls:\n${overlaps.join('\n')}`
-    ).toEqual([]);
-  });
-
-  it('renders the success screen vertically centered, with no recap line and a celebratory hero', async () => {
+  it('renders the setting-up screen vertically centered, with no provider recap and a celebratory hero', async () => {
     if (window.innerWidth < 700 || window.innerHeight < 800) return;
     renderWizardAt('workspace');
 
-    // workspace → name + Product manager template → continue
-    await screen.findByText('Hi New, meet your teammate');
+    // Teammate — name + look → continue
+    await screen.findByText('Hi New, meet Pip');
     fireEvent.change(screen.getByLabelText('Teammate name'), { target: { value: 'Rusty' } });
-    fireEvent.click(screen.getByText('Product manager').closest('[role="button"]') as HTMLElement);
-    fireEvent.click(screen.getByText(/^continue →/i).closest('button') as HTMLElement);
+    fireEvent.click(screen.getByRole('radio', { name: 'Look 🐙' }));
+    fireEvent.click(screen.getByText(/^continue$/i).closest('button') as HTMLElement);
 
-    // llm → connect Claude with a valid key
-    const claude = await screen.findByText('Claude');
-    fireEvent.click(claude.closest('button') as HTMLElement);
+    // AI — connect and test Claude with a valid key
+    await screen.findByText('Connect your AI');
     const key = `sk-ant-api03-${'x'.repeat(40)}`;
     fireEvent.change(screen.getByLabelText('Anthropic API key'), { target: { value: key } });
-    fireEvent.click(screen.getByText(/^connect →/i).closest('button') as HTMLElement);
+    fireEvent.click(screen.getByText('Connect and test').closest('button') as HTMLElement);
 
-    await screen.findByText('Pick your tools');
-    fireEvent.click(screen.getByText(/^continue →/i).closest('button') as HTMLElement);
+    // Setting up — moves on by itself after the "Connected" beat.
+    await screen.findByText('Setting up Rusty…', {}, { timeout: 3000 });
 
-    // done — teammate-centric success screen.
-    await screen.findByText('Rusty is almost ready.');
-
-    // (1) Recap line is gone: the provider is not echoed here.
+    // (1) The provider is not echoed here.
     expect(screen.queryByText('Claude')).toBeNull();
 
     const step = document.querySelector('.onb-step') as HTMLElement;
@@ -448,7 +315,7 @@ describe('OnboardingWizard layout (real browser)', () => {
 
   it('keeps the modal and primary action inside every configured viewport', async () => {
     renderWizardAt('workspace');
-    await screen.findByText('Hi New, meet your teammate');
+    await screen.findByText('Hi New, meet Pip');
 
     const modal = document.querySelector('.ant-modal') as HTMLElement | null;
     const primary = Array.from(document.querySelectorAll('button')).find((button) =>

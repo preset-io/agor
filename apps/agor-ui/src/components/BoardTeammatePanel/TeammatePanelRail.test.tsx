@@ -1,52 +1,23 @@
-import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TeammatePanelRail } from './TeammatePanelRail';
 
+afterEach(cleanup);
+
 describe('TeammatePanelRail', () => {
-  it('renders one button per tab, fully visible (no clipped floating knob)', () => {
-    render(<TeammatePanelRail onSelectTab={vi.fn()} />);
-
-    expect(screen.getByRole('button', { name: 'Teammate' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Sessions' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Comments' })).toBeInTheDocument();
+  it('shows the teammate, session search and expand as icons', () => {
+    render(<TeammatePanelRail onSelectTab={vi.fn()} teammateEmoji="🦊" teammateName="Pip" />);
+    expect(screen.getByRole('button', { name: 'Pip' })).toHaveTextContent('🦊');
+    expect(screen.getByRole('button', { name: 'Search sessions' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Expand panel' })).toBeInTheDocument();
   });
 
-  it('opens the Teammate tab when its button is clicked', () => {
+  it('opens the panel from any icon', () => {
     const onSelectTab = vi.fn();
     render(<TeammatePanelRail onSelectTab={onSelectTab} />);
-
     fireEvent.click(screen.getByRole('button', { name: 'Teammate' }));
-
-    expect(onSelectTab).toHaveBeenCalledExactlyOnceWith('teammate');
-  });
-
-  it('opens the All sessions tab when its button is clicked', () => {
-    const onSelectTab = vi.fn();
-    render(<TeammatePanelRail onSelectTab={onSelectTab} />);
-
-    fireEvent.click(screen.getByRole('button', { name: 'Sessions' }));
-
-    expect(onSelectTab).toHaveBeenCalledExactlyOnceWith('all-sessions');
-  });
-
-  it('opens the Comments tab when its button is clicked', () => {
-    const onSelectTab = vi.fn();
-    render(<TeammatePanelRail onSelectTab={onSelectTab} />);
-
-    fireEvent.click(screen.getByRole('button', { name: 'Comments' }));
-
-    expect(onSelectTab).toHaveBeenCalledExactlyOnceWith('comments');
-  });
-
-  it('shows no unread badge on Comments when the count is zero', () => {
-    render(<TeammatePanelRail onSelectTab={vi.fn()} unreadCommentsCount={0} />);
-
-    expect(screen.queryByText('0')).not.toBeInTheDocument();
-  });
-
-  it('shows the unread badge on Comments when there are unread comments', () => {
-    render(<TeammatePanelRail onSelectTab={vi.fn()} unreadCommentsCount={3} />);
-
-    expect(screen.getByText('3')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Search sessions' }));
+    expect(onSelectTab).toHaveBeenNthCalledWith(1, 'teammate');
+    expect(onSelectTab).toHaveBeenNthCalledWith(2, 'all-sessions');
   });
 });

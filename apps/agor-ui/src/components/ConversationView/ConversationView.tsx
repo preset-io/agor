@@ -18,10 +18,17 @@ import type {
   Message,
   PermissionScope,
   SessionID,
+  Task,
 } from '@agor-live/client';
 import { LEAN_TRANSCRIPT_TASK_WINDOW, shortId, TaskStatus } from '@agor-live/client';
-import { BranchesOutlined, CopyOutlined, ForkOutlined } from '@ant-design/icons';
-import { Alert, Button, Spin, Typography, theme } from 'antd';
+import {
+  BranchesOutlined,
+  CopyOutlined,
+  ForkOutlined,
+  VerticalAlignBottomOutlined,
+  VerticalAlignTopOutlined,
+} from '@ant-design/icons';
+import { Alert, Button, Spin, Tooltip, Typography, theme } from 'antd';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useStickToBottom } from 'use-stick-to-bottom';
 import { useSharedReactiveSession } from '../../hooks/useSharedReactiveSession';
@@ -117,6 +124,20 @@ export interface ConversationViewProps {
    * Custom empty state message (for mobile vs desktop contexts)
    */
   emptyStateMessage?: string;
+  /**
+   * Written into the product above the turns (a new teammate's first
+   * messages); shows at once, before or without any turn.
+   */
+  intro?: React.ReactNode;
+  /** Turns the transcript never shows, such as a teammate's setup prompt. */
+  hiddenTaskIds?: ReadonlySet<string>;
+  /** Hides turns by their content (a teammate's setup turns, retries included). */
+  hideTask?: (task: Task) => boolean;
+  /**
+   * Scroll to top / bottom as small buttons over the transcript, shown only when
+   * scrolled away, instead of a strip above it (the caller drops the strip).
+   */
+  floatingScrollControls?: boolean;
 
   /**
    * Whether the view is currently visible/active (pauses sockets when false)
@@ -163,6 +184,10 @@ const ConversationViewInner = React.memo<ConversationViewProps>(
     scheduledFromBranch,
     scheduledRunAt,
     emptyStateMessage = 'No messages yet. Send a prompt to start the conversation.',
+    intro,
+    hiddenTaskIds,
+    hideTask,
+    floatingScrollControls = false,
     isActive = true,
     genealogy,
     teammateEmoji,
@@ -171,6 +196,7 @@ const ConversationViewInner = React.memo<ConversationViewProps>(
     compact = false,
   }) => {
     const { token } = theme.useToken();
+    const [scrolledDown, setScrolledDown] = useState(false);
     const [copied, copy] = useCopyToClipboard();
 
     // use-stick-to-bottom owns the entire auto-scroll lifecycle. It keeps a
@@ -293,8 +319,11 @@ const ConversationViewInner = React.memo<ConversationViewProps>(
     // every streaming chunk produced a fresh array → every downstream useMemo
     // depending on `tasks` would invalidate and rebuild.
     const tasks = useMemo(
-      () => (reactiveTasks || []).filter((t) => t.status !== TaskStatus.QUEUED),
-      [reactiveTasks]
+      () =>
+        (reactiveTasks || []).filter(
+          (t) => t.status !== TaskStatus.QUEUED && !hiddenTaskIds?.has(t.task_id) && !hideTask?.(t)
+        ),
+      [reactiveTasks, hiddenTaskIds, hideTask]
     );
 
     const allStreamingMessages =
@@ -540,6 +569,10 @@ const ConversationViewInner = React.memo<ConversationViewProps>(
       );
     }
 
+    if (intro && tasks.length === 0) {
+      return <div style={{ padding: token.paddingSM }}>{intro}</div>;
+    }
+
     if (loading && (tasks.length === 0 || initialHydrationPending)) {
       return (
         <div
@@ -669,7 +702,7 @@ const ConversationViewInner = React.memo<ConversationViewProps>(
       );
     }
 
-    return (
+    const turns = (
       <div
         ref={setTurnsViewport}
         data-testid="conversation-scroll-container"
@@ -680,6 +713,7 @@ const ConversationViewInner = React.memo<ConversationViewProps>(
         }}
         onScroll={(event) => {
           const top = event.currentTarget.scrollTop;
+          if (floatingScrollControls) setScrolledDown(top > SCROLLED_AWAY_PX);
           if (top < previousScrollTop.current && top < 80) void loadOlder();
           previousScrollTop.current = top;
         }}
@@ -703,10 +737,31 @@ const ConversationViewInner = React.memo<ConversationViewProps>(
                 Load older history
               </Button>
             )}
+            {intro}
             {/* Task-organized conversation */}
             {taskBlocks}
           </div>
         </HistoryTextChoices.Provider>
+      </div>
+    );
+    if (!floatingScrollControls) return turns;
+    return (
+      <div
+        style={{
+          position: 'relative',
+          flex: 1,
+          minHeight: 0,
+          display: 'flex',
+          flexDirection: 'column',
+        }}
+      >
+        {turns}
+        <FloatingScrollControls
+          showTop={scrolledDown}
+          showBottom={!isAtBottom}
+          onTop={scrollToTop}
+          onBottom={handleScrollToBottom}
+        />
       </div>
     );
   }
@@ -717,3 +772,52 @@ export const ConversationView = React.memo<ConversationViewProps>((props) => (
   <ConversationViewInner key={props.sessionId} {...props} />
 ));
 ConversationView.displayName = 'ConversationView';
+
+const SCROLLED_AWAY_PX = 8;
+
+/** Scroll to top / bottom over the transcript's top-right, each shown only when it would move. */
+const FloatingScrollControls: React.FC<{
+  showTop: boolean;
+  showBottom: boolean;
+  onTop: () => void;
+  onBottom: () => void;
+}> = ({ showTop, showBottom, onTop, onBottom }) => {
+  const { token } = theme.useToken();
+  if (!showTop && !showBottom) return null;
+  return (
+    <div
+      style={{
+        position: 'absolute',
+        top: token.paddingXS,
+        right: token.paddingXS,
+        zIndex: 2,
+        display: 'flex',
+        flexDirection: 'column',
+        gap: token.marginXXS,
+      }}
+    >
+      {showTop && (
+        <Tooltip title="Scroll to top of conversation" placement="left">
+          <Button
+            size="small"
+            shape="circle"
+            aria-label="Scroll to top of conversation"
+            icon={<VerticalAlignTopOutlined />}
+            onClick={onTop}
+          />
+        </Tooltip>
+      )}
+      {showBottom && (
+        <Tooltip title="Scroll to bottom of conversation" placement="left">
+          <Button
+            size="small"
+            shape="circle"
+            aria-label="Scroll to bottom of conversation"
+            icon={<VerticalAlignBottomOutlined />}
+            onClick={onBottom}
+          />
+        </Tooltip>
+      )}
+    </div>
+  );
+};

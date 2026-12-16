@@ -117,7 +117,7 @@ beforeEach(() => {
 describe('OAuthConnectWidget — pending', () => {
   it('shows the reason and the catalog disclosure up front', () => {
     renderWidget(<OAuthConnectWidget message={message} widget={widget()} client={makeClient()} />);
-    expect(screen.getByText(/Connect "Notion"/)).toBeVisible();
+    expect(screen.getByText('Connect Notion')).toBeVisible();
     expect(screen.getByText('Read the roadmap page.')).toBeVisible();
     expect(screen.getByTestId('oauth-widget-disclosure')).toHaveTextContent(
       'Agor can read and write pages you share'
@@ -313,7 +313,7 @@ describe('OAuthConnectWidget — pending', () => {
       />
     );
 
-    fireEvent.click(screen.getByRole('button', { name: 'Not now' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Skip' }));
 
     expect(
       await screen.findByText(
@@ -337,13 +337,13 @@ describe('OAuthConnectWidget — pending', () => {
     } as unknown as AgorClient;
     renderWidget(<OAuthConnectWidget message={message} widget={widget()} client={client} />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Not now' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Skip' }));
     expect(
       await screen.findByText(
         "The connection to Agor dropped before this was confirmed. If it didn't go through, try to dismiss this request again once the connection is back. (socket has been disconnected)"
       )
     ).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: 'Not now' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Skip' }));
     expect(await screen.findByText(/Declined to connect "Notion"/)).toBeVisible();
   });
 
@@ -358,12 +358,12 @@ describe('OAuthConnectWidget — pending', () => {
       />
     );
 
-    fireEvent.click(screen.getByRole('button', { name: 'Not now' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Skip' }));
     expect(
       await screen.findByText('This request was already answered. Refresh to see the result.')
     ).toBeVisible();
     expect(screen.queryByText('Sign-in was not completed')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Not now' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Skip' })).toBeDisabled();
   });
 
   it('dismisses through the shared dismiss endpoint', async () => {
@@ -376,7 +376,7 @@ describe('OAuthConnectWidget — pending', () => {
       />
     );
 
-    fireEvent.click(screen.getByRole('button', { name: 'Not now' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Skip' }));
 
     await waitFor(() => expect(screen.getByText(/Declined to connect "Notion"/)).toBeVisible());
     expect(calls).toEqual(['widgets/widget-1/dismiss']);

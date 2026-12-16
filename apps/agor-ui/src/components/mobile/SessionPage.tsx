@@ -8,19 +8,23 @@ import type {
   User,
 } from '@agor-live/client';
 import { Alert, Button, Flex, Spin, theme } from 'antd';
-import { useMemo, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useEffect, useMemo, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
 import { type AppActionsContextValue, AppActionsProvider } from '../../contexts/AppActionsContext';
 import { usePermissionDecision } from '../../hooks/usePermissionDecision';
 import { usePinnedOpenRows } from '../../hooks/usePinnedRows';
 import { useSessionMcpServerIds } from '../../hooks/useSessionMcpServerIds';
+import { useSessionTabs } from '../../hooks/useSessionTabs';
 import { useAgorStore } from '../../store/agorStore';
+import { clearOpenedSessionFlags } from '../../utils/sessionAttention';
 import { resolveSessionFromShortIdPure } from '../../utils/urlResolution';
 import { AVAILABLE_AGENTS } from '../AgentSelectionGrid';
 import { CompactNotice } from '../CompactNotice';
 import { SessionPanel } from '../SessionPanel';
 import { SessionSettingsModal } from '../SessionSettingsModal';
+import { OpenSessionsSwitcher } from '../SessionTabs';
 import { mobilePageStyle } from './constants';
+import { MobileBoardPreview } from './MobileBoardPreview';
 import { MobileHeader } from './MobileHeader';
 import { sessionBoardId } from './sessionBoardId';
 import { useMobileBack } from './useMobileBack';
@@ -113,6 +117,23 @@ export const SessionPage: React.FC<SessionPageProps> = ({
   // Forward stay intact.
   const closeSession = useMobileBack(boardId ? `/m/board/${boardId}` : '/m');
 
+  // Same per-board open sessions as the desktop tabs; Back keeps them open.
+  const navigate = useNavigate();
+  const switchSession = (id: string) => {
+    clearOpenedSessionFlags(client, id);
+    navigate(`/m/session/${id}`, { replace: true });
+  };
+  const sessionTabs = useSessionTabs(client, currentUser?.user_id, boardId ?? null, {
+    displayedId: canonicalSessionId,
+    onSelect: switchSession,
+    onCloseLast: closeSession,
+  });
+  const { open: openSessionTab } = sessionTabs;
+  useEffect(() => {
+    if (canonicalSessionId) openSessionTab(canonicalSessionId);
+  }, [canonicalSessionId, openSessionTab]);
+  const hasSessionTabs = !!canonicalSessionId && sessionTabs.shownIds.length > 1;
+
   const handlePermissionDecision = usePermissionDecision(client);
 
   const appActions = useMemo(
@@ -194,19 +215,35 @@ export const SessionPage: React.FC<SessionPageProps> = ({
           bar), not the whole viewport. Using `100dvh` here would push the
           composer down behind the persistent tab bar; `flex: 1` reserves exactly
           the space left over the bar and its safe-area inset. */}
-      <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-        <SessionPanel
-          client={client}
-          session={session}
-          branch={branch}
-          currentUserId={currentUser?.user_id}
-          sessionMcpServerIds={sessionMcpServerIds}
-          sessionMcpLoadFailed={sessionMcpLoadFailed}
-          onSessionMcpRetry={retrySessionMcpLoad}
-          open
-          onClose={closeSession}
-        />
-      </div>
+      {/* Work cards open in a bottom sheet, through the same context as desktop. */}
+      <MobileBoardPreview client={client} user={currentUser} shownSessionId={session.session_id}>
+        <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+          <SessionPanel
+            client={client}
+            session={session}
+            branch={branch}
+            currentUserId={currentUser?.user_id}
+            sessionMcpServerIds={sessionMcpServerIds}
+            sessionMcpLoadFailed={sessionMcpLoadFailed}
+            onSessionMcpRetry={retrySessionMcpLoad}
+            open
+            onClose={closeSession}
+            onCloseOtherTabs={
+              hasSessionTabs ? () => sessionTabs.closeOthers(session.session_id) : undefined
+            }
+            headerExtra={
+              hasSessionTabs ? (
+                <OpenSessionsSwitcher
+                  ids={sessionTabs.shownIds}
+                  selectedId={session.session_id}
+                  onSelect={switchSession}
+                  onClose={sessionTabs.close}
+                />
+              ) : undefined
+            }
+          />
+        </div>
+      </MobileBoardPreview>
       <SessionSettingsModal
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}

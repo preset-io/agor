@@ -7,11 +7,12 @@ import type {
   SpawnConfig,
 } from '@agor-live/client';
 import { getTeammateConfig, hasMinimumRole, isTeammate, ROLES } from '@agor-live/client';
-import { LeftOutlined, PlusOutlined, RobotOutlined } from '@ant-design/icons';
+import { LeftOutlined, PlusOutlined, RobotOutlined, SettingOutlined } from '@ant-design/icons';
 import {
   Badge,
   Button,
   Empty,
+  Flex,
   Select,
   Skeleton,
   Space,
@@ -36,6 +37,7 @@ import {
   selectUserById,
 } from '../../store/selectors';
 import { selectTeammatesLoaded } from '../../store/userScope';
+import { PANE_HEADER_HEIGHT } from '../../utils/boardViews';
 import { formatActionError } from '../../utils/connectionErrors';
 import { mapToArray } from '../../utils/mapHelpers';
 import { useThemedMessage } from '../../utils/message';
@@ -49,6 +51,7 @@ import { CommentsPanel } from '../CommentsPanel';
 import { CompactNotice } from '../CompactNotice';
 import { MarkdownRenderer } from '../MarkdownRenderer';
 import { BoardPartitionError } from '../SessionCanvas/BoardPartitionStatus';
+import { TeammateChecklist } from './TeammateChecklist';
 
 type TeammateLookup =
   | { status: 'loading' }
@@ -124,8 +127,20 @@ export type BoardTeammatePanelTab =
   | 'all-branches'
   | 'comments';
 
+// The rail's first content row matches the pane's 32px search rows.
+const FIRST_ROW_HEIGHT = 32;
+
 interface BoardTeammatePanelProps {
   board: Board | null;
+  /**
+   * `rail`: the desktop board's left rail, no tabs: the teammate (header with
+   * settings and collapse, its checklist, its sessions with search), or the
+   * board's sessions when it has no teammate. Sessions, files and comments for
+   * the whole board live in the work pane. `tabs` (default) is the phone panel.
+   */
+  variant?: 'tabs' | 'rail';
+  /** Rail only: the work pane's Sessions tab is open, so the rail does not repeat the list. */
+  hideSessions?: boolean;
   /** Content of a "Board" tab after Teammate (the mobile board view). */
   boardTab?: React.ReactNode;
   showBranchesTab?: boolean;
@@ -182,6 +197,8 @@ const BoardTeammatePanelComponent: React.FC<BoardTeammatePanelProps> = ({
   boardTab,
   showBranchesTab = true,
   touch = false,
+  variant = 'tabs',
+  hideSessions = false,
   activeTab: controlledActiveTab,
   onTabChange,
   primaryTeammateBranch: storedTeammateBranch,
@@ -211,6 +228,7 @@ const BoardTeammatePanelComponent: React.FC<BoardTeammatePanelProps> = ({
   onDeferredDetailsHydrated,
   client,
 }) => {
+  const rail = variant === 'rail';
   const { token } = theme.useToken();
   const { showError, showSuccess } = useThemedMessage();
   // Subscribe to entity maps by slice from the store: each selector only wakes
@@ -335,6 +353,7 @@ const BoardTeammatePanelComponent: React.FC<BoardTeammatePanelProps> = ({
       });
   }, [branchById, primaryTeammateBranch, primaryTeammateInaccessible, repoById]);
   const [selectedTeammateId, setSelectedTeammateId] = useState<string | undefined>();
+  const [assignOpen, setAssignOpen] = useState(false);
   const [assigningTeammate, setAssigningTeammate] = useState(false);
 
   useEffect(() => {
@@ -422,6 +441,39 @@ const BoardTeammatePanelComponent: React.FC<BoardTeammatePanelProps> = ({
     </div>
   );
 
+  const assignControls = (
+    <Space orientation="vertical" size={12} style={{ width: '100%' }}>
+      <Typography.Text strong>
+        {canCreateTeammate ? 'Or assign an existing teammate' : 'Assign an existing teammate'}
+      </Typography.Text>
+      <Select
+        showSearch
+        aria-label="Select a teammate"
+        placeholder="Select a teammate"
+        value={selectedTeammateId}
+        onChange={setSelectedTeammateId}
+        options={teammateOptions}
+        optionFilterProp="searchText"
+        disabled={assigningTeammate || teammateOptions.length === 0}
+        loading={!teammatesLoaded}
+        style={{ width: '100%' }}
+      />
+      {teammateOptions.length === 0 && teammatesLoaded && (
+        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+          No existing teammates are available to assign.
+        </Typography.Text>
+      )}
+      <Button
+        type={canCreateTeammate ? 'default' : 'primary'}
+        onClick={handleAssignTeammate}
+        loading={assigningTeammate}
+        disabled={!selectedTeammateId || !board || !client}
+      >
+        Assign
+      </Button>
+    </Space>
+  );
+
   const teammateContent = (() => {
     // No board (or one that doesn't exist): nothing is loading.
     if (board && !boardReady) return boardLoading(boardFailed ? board.board_id : undefined);
@@ -437,7 +489,7 @@ const BoardTeammatePanelComponent: React.FC<BoardTeammatePanelProps> = ({
       return (
         <div
           style={{
-            padding: 16,
+            padding: rail ? 0 : 16,
             height: '100%',
             boxSizing: 'border-box',
             display: 'flex',
@@ -445,18 +497,37 @@ const BoardTeammatePanelComponent: React.FC<BoardTeammatePanelProps> = ({
           }}
         >
           <div
-            style={{
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 10,
-              flexShrink: 0,
-              paddingBottom: 12,
-              marginBottom: 4,
-              borderBottom: `1px solid ${token.colorBorderSecondary}`,
-            }}
+            style={
+              rail
+                ? { display: 'contents' }
+                : {
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 10,
+                    flexShrink: 0,
+                    paddingBottom: 12,
+                    marginBottom: 4,
+                    borderBottom: `1px solid ${token.colorBorderSecondary}`,
+                  }
+            }
           >
             <div
-              style={{ display: 'flex', alignItems: 'center', gap: token.marginXS, minWidth: 0 }}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: token.marginXS,
+                minWidth: 0,
+                // The rail's header: the shared pane header height and a full-width divider.
+                ...(rail
+                  ? {
+                      flexShrink: 0,
+                      boxSizing: 'border-box',
+                      height: PANE_HEADER_HEIGHT + 1,
+                      padding: `0 ${token.padding}px`,
+                      borderBottom: `1px solid ${token.colorBorderSecondary}`,
+                    }
+                  : null),
+              }}
             >
               <div
                 style={{
@@ -494,6 +565,32 @@ const BoardTeammatePanelComponent: React.FC<BoardTeammatePanelProps> = ({
                   Primary teammate
                 </Typography.Text>
               </div>
+              {variant === 'rail' && (
+                <Flex style={{ marginInlineStart: 'auto', flexShrink: 0 }}>
+                  {onOpenSettings && (
+                    <Tooltip title="Teammate settings">
+                      <Button
+                        type="text"
+                        size="small"
+                        aria-label="Teammate settings"
+                        icon={<SettingOutlined />}
+                        onClick={() => onOpenSettings(primaryTeammateBranch.branch_id)}
+                      />
+                    </Tooltip>
+                  )}
+                  {onCollapse && (
+                    <Tooltip title="Collapse panel">
+                      <Button
+                        type="text"
+                        size="small"
+                        aria-label="Collapse panel"
+                        icon={<LeftOutlined />}
+                        onClick={onCollapse}
+                      />
+                    </Tooltip>
+                  )}
+                </Flex>
+              )}
             </div>
 
             <BranchFilesystemRecovery
@@ -506,7 +603,18 @@ const BoardTeammatePanelComponent: React.FC<BoardTeammatePanelProps> = ({
               repo={primaryTeammateRepo}
               owners={branchOwners}
               currentUserId={currentUserId}
-              style={{ minWidth: 0 }}
+              style={
+                rail
+                  ? // The first content row: 16px under the divider, 32px tall, like the pane's search rows.
+                    {
+                      minWidth: 0,
+                      flexShrink: 0,
+                      minHeight: FIRST_ROW_HEIGHT,
+                      alignItems: 'center',
+                      margin: `${token.padding}px ${token.padding}px 0`,
+                    }
+                  : { minWidth: 0 }
+              }
             >
               <BranchHeaderPill
                 repo={primaryTeammateRepo}
@@ -519,44 +627,76 @@ const BoardTeammatePanelComponent: React.FC<BoardTeammatePanelProps> = ({
               />
             </BranchMetadataRow>
             {teammateDescription && (
-              <div className="markdown-compact" style={{ color: token.colorTextSecondary }}>
+              <div
+                className="markdown-compact"
+                style={{
+                  color: token.colorTextSecondary,
+                  ...(rail ? { padding: `${token.paddingXS}px ${token.padding}px 0` } : null),
+                }}
+              >
                 <MarkdownRenderer content={teammateDescription} compact showControls={false} />
               </div>
             )}
           </div>
 
-          {sessionDetailsHydrated ? (
-            <BranchSessionSections
-              branch={primaryTeammateBranch}
-              sessions={teammateSessions}
-              userById={userById}
-              currentUserId={currentUserId}
-              selectedSessionId={selectedSessionId}
-              onSessionClick={onSessionClick}
-              onCreateSession={onCreateSession}
-              onForkSession={onForkSession}
-              onSpawnSession={onSpawnSession}
-              onOpenSessionSettings={onOpenSessionSettings}
-              mode="panel"
-              fillAvailableHeight
-              client={client}
-            />
-          ) : (
-            <div style={{ paddingTop: 8 }}>
-              <Space direction="vertical" size={8} style={{ width: '100%' }}>
-                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                  Loading sessions…
-                </Typography.Text>
-                <Skeleton active paragraph={{ rows: 3 }} title={false} />
-                <Button
-                  size="small"
-                  type="link"
-                  onClick={hydrateDeferredDetails}
-                  style={{ padding: 0 }}
-                >
-                  Show now
-                </Button>
-              </Space>
+          {rail && (
+            <div style={{ flexShrink: 0, margin: `${token.marginSM}px ${token.padding}px 0` }}>
+              <TeammateChecklist
+                teammate={primaryTeammateBranch}
+                sessions={teammateSessions}
+                userId={currentUserId}
+              />
+            </div>
+          )}
+          {/* The work pane's Sessions tab already lists them: the rail steps aside. */}
+          {rail && hideSessions ? null : (
+            <div
+              style={
+                rail
+                  ? {
+                      flex: 1,
+                      minHeight: 0,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      padding: `${token.paddingSM}px ${token.padding}px ${token.padding}px`,
+                    }
+                  : { display: 'contents' }
+              }
+            >
+              {sessionDetailsHydrated ? (
+                <BranchSessionSections
+                  branch={primaryTeammateBranch}
+                  sessions={teammateSessions}
+                  userById={userById}
+                  currentUserId={currentUserId}
+                  selectedSessionId={selectedSessionId}
+                  onSessionClick={onSessionClick}
+                  onCreateSession={onCreateSession}
+                  onForkSession={onForkSession}
+                  onSpawnSession={onSpawnSession}
+                  onOpenSessionSettings={onOpenSessionSettings}
+                  mode="panel"
+                  fillAvailableHeight
+                  client={client}
+                />
+              ) : (
+                <div style={{ paddingTop: 8 }}>
+                  <Space direction="vertical" size={8} style={{ width: '100%' }}>
+                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                      Loading sessions…
+                    </Typography.Text>
+                    <Skeleton active paragraph={{ rows: 3 }} title={false} />
+                    <Button
+                      size="small"
+                      type="link"
+                      onClick={hydrateDeferredDetails}
+                      style={{ padding: 0 }}
+                    >
+                      Show now
+                    </Button>
+                  </Space>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -612,41 +752,102 @@ const BoardTeammatePanelComponent: React.FC<BoardTeammatePanelProps> = ({
             </Button>
           )}
         </Empty>
-        {canEditBoard && (!canCreateTeammate || teammateOptions.length > 0) && (
-          <Space orientation="vertical" size={12} style={{ width: '100%' }}>
-            <Typography.Text strong>
-              {canCreateTeammate ? 'Or assign an existing teammate' : 'Assign an existing teammate'}
-            </Typography.Text>
-            <Select
-              showSearch
-              aria-label="Select a teammate"
-              placeholder="Select a teammate"
-              value={selectedTeammateId}
-              onChange={setSelectedTeammateId}
-              options={teammateOptions}
-              optionFilterProp="searchText"
-              disabled={assigningTeammate || teammateOptions.length === 0}
-              loading={!teammatesLoaded}
-              style={{ width: '100%' }}
-            />
-            {teammateOptions.length === 0 && teammatesLoaded && (
-              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                No existing teammates are available to assign.
-              </Typography.Text>
-            )}
-            <Button
-              type={canCreateTeammate ? 'default' : 'primary'}
-              onClick={handleAssignTeammate}
-              loading={assigningTeammate}
-              disabled={!selectedTeammateId || !board || !client}
-            >
-              Assign
-            </Button>
-          </Space>
-        )}
+        {canEditBoard && (!canCreateTeammate || teammateOptions.length > 0) && assignControls}
       </div>
     );
   })();
+
+  if (variant === 'rail') {
+    const showsTeammate = !!primaryTeammateBranch && !primaryTeammateInaccessible;
+    return (
+      // A card on the layout colour, like the conversation and the work pane.
+      <div
+        style={{
+          height: '100%',
+          padding: token.paddingXS,
+          paddingInlineEnd: 0,
+          background: token.colorBgLayout,
+        }}
+      >
+        <div
+          style={{
+            height: '100%',
+            display: 'flex',
+            flexDirection: 'column',
+            background: token.colorBgContainer,
+            borderRadius: token.borderRadiusLG,
+            border: `${token.lineWidth}px ${token.lineType} ${token.colorBorderSecondary}`,
+            overflow: 'hidden',
+          }}
+        >
+          {showsTeammate ? (
+            <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>{teammateContent}</div>
+          ) : (
+            <>
+              <Flex
+                align="center"
+                justify="space-between"
+                style={{
+                  flexShrink: 0,
+                  boxSizing: 'border-box',
+                  height: PANE_HEADER_HEIGHT + 1,
+                  padding: `0 ${token.padding}px`,
+                  borderBottom: `1px solid ${token.colorBorderSecondary}`,
+                }}
+              >
+                <Typography.Text strong>Sessions</Typography.Text>
+                {onCollapse && (
+                  <Tooltip title="Collapse panel">
+                    <Button
+                      type="text"
+                      size="small"
+                      aria-label="Collapse panel"
+                      icon={<LeftOutlined />}
+                      onClick={onCollapse}
+                    />
+                  </Tooltip>
+                )}
+              </Flex>
+              <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
+                {/* One line here; creating a teammate is the conversation column's call to action. */}
+                {board && boardReady && !primaryTeammateInaccessible && (
+                  <div style={{ padding: `${token.paddingXS}px ${token.padding}px` }}>
+                    <Flex align="center" justify="space-between" gap={token.marginXS} wrap>
+                      <Typography.Text type="secondary">No teammate on this board</Typography.Text>
+                      {canEditBoard && (
+                        <Button
+                          type="link"
+                          size="small"
+                          style={{ paddingInline: 0 }}
+                          aria-expanded={assignOpen}
+                          onClick={() => setAssignOpen((open) => !open)}
+                        >
+                          Assign a teammate
+                        </Button>
+                      )}
+                    </Flex>
+                    {assignOpen && canEditBoard && (
+                      <div style={{ marginTop: token.marginXS }}>{assignControls}</div>
+                    )}
+                  </div>
+                )}
+                {board && boardReady && sessionDetailsHydrated && (
+                  <BoardSessionList
+                    board={board}
+                    currentBoardId={board.board_id}
+                    branchById={branchById}
+                    repoById={repoById}
+                    sessionsByBranch={sessionsByBranch}
+                    onSessionClick={onSessionClick}
+                  />
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div

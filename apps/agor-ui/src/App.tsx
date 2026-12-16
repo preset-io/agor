@@ -139,6 +139,7 @@ import {
   runSessionUpdateWithLatestNotification,
 } from './utils/sessionUpdateNotifications';
 import { OPEN_CREATE_FLOW_EVENT, requestShellPicker } from './utils/shellEvents';
+import { clearPendingTeammateSetup, readPendingTeammateSetup } from './utils/teammateIntro';
 import { getRouterBasename, isMobileShellPath } from './utils/uiRoutes';
 
 type RouteModuleKey = RouteSurfaceId | 'mobile';
@@ -508,6 +509,8 @@ function AppContent() {
 
   // Onboarding state (for new users)
   const [settingsTabToOpen, setSettingsTabToOpen] = useState<string | null>(null);
+  // A teammate set up without an AI: the wizard's AI step alone (see handleAiConnected).
+  const [connectAiSessionId, setConnectAiSessionId] = useState<string | null>(null);
   const [openUserSettings, setOpenUserSettings] = useState(false);
   const [userSettingsInitialTab, setUserSettingsInitialTab] = useState<string | undefined>(
     undefined
@@ -764,13 +767,8 @@ function AppContent() {
       boardId: result.boardId,
       teammateName: result.teammateName,
       teammateEmoji: result.teammateEmoji,
-      sourceBranch: result.sourceBranch,
-      sourceRemoteUrl: result.sourceRemoteUrl,
       agent: bootstrapAgent,
       startInitialTurn: result.agent != null,
-      // Template persona for the first-session opener.
-      templateId: result.templateId,
-      requestedTools: result.requestedTools,
       user: {
         name: currentUser.name,
         email: currentUser.email,
@@ -783,8 +781,8 @@ function AppContent() {
       sessionById: agorStore.getState().sessionById,
       existingBranchId: retainedSeed?.branchId || result.branchId || undefined,
       existingSessionId: retainedSeed?.sessionId || result.sessionId || undefined,
-      onCreateBranch: (repoId, data) =>
-        isCurrentUser() ? handleCreateBranch(repoId, data) : Promise.resolve(null),
+      onCreateBranch: (repoId, data, options) =>
+        isCurrentUser() ? handleCreateBranch(repoId, data, options) : Promise.resolve(null),
       onUpdateBranch: (branchId, updates) => {
         if (!isCurrentUser()) return;
         return handleUpdateBranch(branchId, updates as BranchUpdate, { silent: true });
@@ -1315,6 +1313,32 @@ function AppContent() {
         showError(formatActionError('update the user', error, { idempotent: true }));
       }
       throw error;
+    }
+  };
+
+  // A teammate set up without an AI: the wizard's AI step alone. Once an AI is
+  // connected the empty intro session takes that provider (no turns yet, so the
+  // tool may change) and its kept setup prompt goes out as the hidden first turn.
+  const handleAiConnected = async (agent: AgenticToolName | null) => {
+    const sessionId = connectAiSessionId;
+    setConnectAiSessionId(null);
+    if (sessionId) await startTeammateAfterConnect(sessionId, agent);
+  };
+  // Also reached from the composer's connect popover in the intro session.
+  const startTeammateAfterConnect = async (sessionId: string, agent: AgenticToolName | null) => {
+    if (!client || !currentUser) return;
+    const ownerId = currentUser.user_id;
+    try {
+      const session = (await client.service('sessions').get(sessionId)) as Session;
+      if (agent && session.agentic_tool !== agent && (session.tasks?.length ?? 0) === 0) {
+        await client.service('sessions').patch(sessionId, { agentic_tool: agent });
+      }
+      const setup = readPendingTeammateSetup(ownerId, sessionId);
+      if (setup && (await handleSendPrompt(sessionId, setup))) {
+        clearPendingTeammateSetup(ownerId, sessionId);
+      }
+    } catch (error) {
+      showError(formatActionError('start your teammate', error, { idempotent: false }));
     }
   };
 
@@ -2036,6 +2060,21 @@ function AppContent() {
       branchStorageConfig={featuresConfig?.branchStorage}
       uploadPolicy={featuresConfig?.uploadPolicy}
       onReopenOnboarding={canRunOnboarding ? handleReopenOnboarding : undefined}
+      onConnectAi={setConnectAiSessionId}
+      onAiConnected={startTeammateAfterConnect}
+      aiConnect={{
+        onCheckAuth: handleCheckAuth,
+        onSaveKey: async (tool, keyName, value) => {
+          if (!currentUser) throw new Error('Not signed in');
+          await handleUpdateUser(
+            currentUser.user_id,
+            { agentic_tools: { [tool]: { [keyName]: value } } as UpdateUserInput['agentic_tools'] },
+            { silent: true, errorShownInline: true }
+          );
+        },
+        allowClaudeOAuthSignIn: featuresConfig?.claudeSubscriptionOAuth === true,
+        claudeOAuthStorage: featuresConfig?.claudeOAuthCapability?.storage ?? undefined,
+      }}
     />
   );
 
@@ -2186,6 +2225,29 @@ function AppContent() {
             }}
           />
         </ConfigProvider>
+
+        {connectAiSessionId && currentUser && (
+          <ConfigProvider theme={ONBOARDING_DARK_THEME}>
+            <OnboardingWizard
+              key={`connect-ai:${connectAiSessionId}`}
+              open
+              initialStep="llm"
+              connectOnly={{
+                onConnected: handleAiConnected,
+                onClose: () => setConnectAiSessionId(null),
+              }}
+              onComplete={() => undefined}
+              user={currentUser}
+              client={client}
+              allowClaudeOAuthSignIn={featuresConfig?.claudeSubscriptionOAuth === true}
+              claudeOAuthCapability={featuresConfig?.claudeOAuthCapability}
+              onUpdateUser={(userId, updates) =>
+                handleUpdateUser(userId, updates, { silent: true })
+              }
+              onCheckAuth={handleCheckAuth}
+            />
+          </ConfigProvider>
+        )}
 
         <DeviceRouter />
         <Suspense fallback={routeFallback}>

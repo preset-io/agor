@@ -18,7 +18,8 @@ import type {
   UpdateUserInput,
   User,
 } from '@agor-live/client';
-import { hasMinimumRole, ROLES } from '@agor-live/client';
+import { getTeammateConfig, hasMinimumRole, ROLES } from '@agor-live/client';
+import { DoubleLeftOutlined } from '@ant-design/icons';
 import { Flex, Layout, theme, Upload } from 'antd';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -35,6 +36,7 @@ import type { NewSessionConfig, SessionCreationResult } from '../../domain/sessi
 import { useAppNavigation } from '../../hooks/useAppNavigation';
 import { useBoardPartition } from '../../hooks/useBoardPartition';
 import { useBoardTitle } from '../../hooks/useBoardTitle';
+import { useBoardViewShell, useChatOpensSelectedTab } from '../../hooks/useBoardViewShell';
 import { useCreateFlows } from '../../hooks/useCreateFlows';
 import { useEventStream } from '../../hooks/useEventStream';
 import { useFaviconStatus } from '../../hooks/useFaviconStatus';
@@ -43,6 +45,7 @@ import { usePermissionDecision } from '../../hooks/usePermissionDecision';
 import { usePinnedOpenRows } from '../../hooks/usePinnedRows';
 import { useRecentBoards } from '../../hooks/useRecentBoards';
 import { useSessionMcpServerIds } from '../../hooks/useSessionMcpServerIds';
+import { useSessionTabs } from '../../hooks/useSessionTabs';
 import { useSettingsRoute } from '../../hooks/useSettingsRoute';
 import { useStableCallback } from '../../hooks/useStableCallback';
 import { useTaskCompletionChime } from '../../hooks/useTaskCompletionChime';
@@ -71,14 +74,24 @@ import { useThemedMessage } from '../../utils/message';
 import type { OnboardingReopenMode } from '../../utils/onboardingLifecycle';
 import { getShellSurfacePath, hasExplicitEntityRouteTarget } from '../../utils/routeTargets';
 import { clearOpenedSessionFlags } from '../../utils/sessionAttention';
+import { teammateLabel } from '../../utils/teammateLabels';
 import { isTeammatesRoute } from '../../utils/uiRoutes';
 import { getUserDefaultConfigurationSource } from '../AgenticToolConfigurationPicker/useAgenticConfigurationSources';
+import type { AiConnectOptions } from '../AiConnect/AiConnectPanel';
 import { AppHeader } from '../AppHeader';
 import type { BoardTeammatePanelTab } from '../BoardTeammatePanel';
 import { BoardTeammatePanel, TeammatePanelRail } from '../BoardTeammatePanel';
 import { useBoardTeammatePanelData } from '../BoardTeammatePanel/useBoardTeammatePanelData';
+import {
+  BoardViewArea,
+  CANVAS_MIN_SIZE_PERCENT,
+  type ExtraPaneTab,
+  leftPanelAutoRail,
+} from '../BoardViewArea';
+import { BoardCommentsView } from '../BoardViewArea/BoardCommentsView';
 import { BranchModal, type BranchModalTab } from '../BranchModal';
 import type { BranchUpdate } from '../BranchModal/tabs/GeneralTab';
+import { ChatEmptyState } from '../ChatEmptyState';
 import { CreateModals } from '../CreateModals';
 import { EnvironmentLogsModal } from '../EnvironmentLogsModal';
 import { EventStreamPanel } from '../EventStreamPanel';
@@ -88,6 +101,7 @@ import { SessionCanvas, type SessionCanvasRef } from '../SessionCanvas';
 import { SessionPanel } from '../SessionPanel';
 import { PendingToolChoicePanel } from '../SessionPanel/PendingToolChoicePanel';
 import { SessionSettingsModal } from '../SessionSettingsModal';
+import { OpenSessionsButton, SessionTabs } from '../SessionTabs';
 import { SettingsModal } from '../SettingsModal';
 import { TeammatesDirectory } from '../TeammatesDirectory';
 import { TerminalModal, WEB_TERMINAL_MIN_ROLE } from '../TerminalModal';
@@ -99,7 +113,9 @@ import {
 } from './boardPanelActions';
 import {
   capSessionSizeForCanvasMin,
+  clampPercent,
   getContentPanelWidthPercent,
+  percentOf,
   toContentRelativePercent,
   toViewportRelativePercent,
 } from './panelSizing';
@@ -162,6 +178,12 @@ export interface AppProps {
   openUserSettings?: boolean; // Open user settings modal directly (e.g., from onboarding)
   initialUserSettingsTab?: string; // Deep-link target tab when opening user settings
   onUserSettingsClose?: () => void; // Called when user settings modal closes
+  /** Reopens the setup wizard's AI step for a teammate set up without an AI. */
+  onConnectAi?: (sessionId: string) => void;
+  /** Marks each AI connected or not, and connects one in place (the composer's AI picker). */
+  aiConnect?: AiConnectOptions;
+  /** After an AI is connected for a teammate's intro session: switch it to that AI and send its setup. */
+  onAiConnected?: (sessionId: string, agent: AgenticToolName | null) => Promise<void>;
   onReopenOnboarding?: (
     mode: OnboardingReopenMode,
     shouldApply?: () => boolean
@@ -290,19 +312,16 @@ const LEFT_PANEL_MAX_SIZE_PERCENT = 45;
 const SESSION_PANEL_MIN_WIDTH_PX = 360;
 const SESSION_PANEL_MAX_SIZE_PERCENT = 75;
 const SESSION_PANEL_MIN_SIZE_FLOOR_PERCENT = 15;
-// Matches the canvas panel's own `minSize` below — kept as one constant so
-// the two cannot drift apart.
-const CANVAS_MIN_SIZE_PERCENT = 20;
 // Width of the persistent icon rail (TeammatePanelRail) shown in place of
 // the panel when collapsed. Replaces the old 0px-collapse + floating
 // reopen-knob pattern (see issue agor-cloud#123).
 const LEFT_PANEL_RAIL_WIDTH_PX = 56;
 
 const getLeftPanelMinSizePercent = (viewportWidth: number) =>
-  Math.min(LEFT_PANEL_MAX_SIZE_PERCENT, (LEFT_PANEL_MIN_WIDTH_PX / viewportWidth) * 100);
+  Math.min(LEFT_PANEL_MAX_SIZE_PERCENT, percentOf(LEFT_PANEL_MIN_WIDTH_PX, viewportWidth));
 
 const getLeftPanelRailSizePercent = (viewportWidth: number) =>
-  (LEFT_PANEL_RAIL_WIDTH_PX / viewportWidth) * 100;
+  percentOf(LEFT_PANEL_RAIL_WIDTH_PX, viewportWidth);
 
 // Express the session panel's 360px minimum through the panel sizing system
 // (a percentage of the current viewport) rather than a CSS px `minWidth`, which
@@ -312,12 +331,9 @@ const getSessionPanelMinSizePercent = (viewportWidth: number) =>
     SESSION_PANEL_MAX_SIZE_PERCENT,
     Math.max(
       SESSION_PANEL_MIN_SIZE_FLOOR_PERCENT,
-      (SESSION_PANEL_MIN_WIDTH_PX / viewportWidth) * 100
+      percentOf(SESSION_PANEL_MIN_WIDTH_PX, viewportWidth)
     )
   );
-
-const clampPercent = (value: number, min: number, max: number) =>
-  Math.min(max, Math.max(min, value));
 
 export const App: React.FC<AppProps> = ({
   client,
@@ -381,6 +397,9 @@ export const App: React.FC<AppProps> = ({
   onLogout,
   onRetryConnection,
   onReopenOnboarding,
+  onConnectAi,
+  aiConnect,
+  onAiConnected,
   instanceLabel,
   instanceDescription,
   externalAppLink,
@@ -398,6 +417,7 @@ export const App: React.FC<AppProps> = ({
   const { showError } = useThemedMessage();
   const location = useLocation();
   const routeParams = useParams<{
+    boardParam?: string;
     sessionShortId?: string;
     branchShortId?: string;
     artifactShortId?: string;
@@ -537,6 +557,17 @@ export const App: React.FC<AppProps> = ({
   );
   const isHomeSurface = isRootHomePath && !hasExplicitEntityTarget;
   const headerBoardId = isHomeSurface ? '' : currentBoardId;
+
+  // Board tabs over the main area: Chat, Board and Files.
+  const boardView = useBoardViewShell({
+    client,
+    user,
+    board: currentBoard,
+    boardId: currentBoardId,
+    onBoardSurface: !isHomeSurface && !isTeammatesPath,
+    urlNamesBoard: !!routeParams.boardParam || hasExplicitEntityTarget,
+    activeUrlTarget,
+  });
   const wasHomeSurfaceRef = useRef(isHomeSurface);
   const isLeavingHomeSurface = wasHomeSurfaceRef.current && !isHomeSurface;
   const [homeExitSidePanelDeferred, setHomeExitSidePanelDeferred] = useState(false);
@@ -582,8 +613,29 @@ export const App: React.FC<AppProps> = ({
     if (activeUrlTarget) setActiveUrlTarget(null);
   }, [activeUrlTarget, currentBoardId, hasExplicitEntityTarget, isRootHomePath, selectedSessionId]);
 
+  // A choice the person made (collapse, expand) wins. Without one, a board's
+  // left panel goes to icons while the work is expanded, or when the
+  // conversation could not keep 360px beside the open pane.
+  const [leftPanelManual, setLeftPanelManual] = useUserLocalStorage<boolean>(
+    user?.user_id,
+    'left-panel:manual',
+    false
+  );
+  const [workExpanded] = useUserLocalStorage<boolean>(user?.user_id, 'work-pane:expanded', false);
+  const leftPanelPx =
+    (clampPercent(commentsPanelSize, leftPanelMinSize, LEFT_PANEL_MAX_SIZE_PERCENT) *
+      viewportWidth) /
+    100;
+  const leftPanelAutoCollapsed =
+    boardView.ready &&
+    leftPanelAutoRail({
+      paneOpen: boardView.view !== 'chat',
+      expanded: workExpanded,
+      viewportWidth,
+      leftPanelWidth: leftPanelPx,
+    });
   const leftPanelCollapsed =
-    commentsPanelCollapsed ||
+    (boardView.ready && !leftPanelManual ? leftPanelAutoCollapsed : commentsPanelCollapsed) ||
     suppressLeftPanel ||
     isHomeSurface ||
     isLeavingHomeSurface ||
@@ -646,9 +698,7 @@ export const App: React.FC<AppProps> = ({
     toContentRelativePercent(sessionPanelMinSize, contentPanelWidthPercent),
     sessionPanelMaxSizeWithinContent
   );
-  const sessionPanelRef = useRef<ImperativePanelHandle>(null);
   const leftPanelResizeDraggingRef = useRef(false);
-  const rightPanelResizeDraggingRef = useRef(false);
 
   // Comment highlight state (hover and sticky selection)
   const [hoveredCommentId, setHoveredCommentId] = useState<string | null>(null);
@@ -708,18 +758,6 @@ export const App: React.FC<AppProps> = ({
       }
     }
   }, [effectiveCommentsPanelSize, leftPanelCollapsed]);
-
-  // Re-resize whenever the content-relative size changes — including when
-  // the left panel toggles or resizes and shifts contentPanelWidthPercent,
-  // which sessionPanelSizeWithinContent is derived from. Without this, the
-  // session panel keeps the same content-relative percentage while its
-  // parent's absolute width changes, so its own absolute pixel width would
-  // drift along with the left panel.
-  useEffect(() => {
-    if (sessionPanelRef.current && (sessionPanelTargetOpen || !eventStreamPanelCollapsed)) {
-      sessionPanelRef.current.resize(sessionPanelSizeWithinContent);
-    }
-  }, [sessionPanelTargetOpen, sessionPanelSizeWithinContent, eventStreamPanelCollapsed]);
 
   // URL⇄state sync renders via UrlStateBridge (in the JSX below) so its
   // whole-map subscriptions never wake the shell. Stable callbacks only.
@@ -819,8 +857,9 @@ export const App: React.FC<AppProps> = ({
     (state: { collapsed: boolean; activeTab: BoardTeammatePanelTab }) => {
       setLeftPanelTab(state.activeTab);
       setCommentsPanelCollapsed(state.collapsed);
+      setLeftPanelManual(true);
     },
-    [setCommentsPanelCollapsed]
+    [setCommentsPanelCollapsed, setLeftPanelManual]
   );
 
   const handleToggleBoardPanel = useCallback(() => {
@@ -836,9 +875,15 @@ export const App: React.FC<AppProps> = ({
   // inline arrows in JSX, which gave them a fresh identity on every App
   // render — that propagated into the canvas's `initialNodes` useMemo deps
   // and triggered a full node-list recompute on every socket event.
-  const handleOpenCommentsPanel = useCallback(() => {
+  // On a board, comments are a tab in the work pane; asking again shows it again.
+  const [commentsTab, setCommentsTab] = useState({ open: false, reveal: 0 });
+  const handleOpenCommentsPanel = useStableCallback(() => {
+    if (boardView.ready) {
+      setCommentsTab((current) => ({ open: true, reveal: current.reveal + 1 }));
+      return;
+    }
     applyLeftPanelState(getShowCommentsPanelState({ collapsed: true, activeTab: 'teammate' }));
-  }, [applyLeftPanelState]);
+  });
 
   // Shared by every TeammatePanelRail button: expand the panel onto
   // whichever tab was clicked.
@@ -966,27 +1011,81 @@ export const App: React.FC<AppProps> = ({
   const handleQuickStartSession = useCallback(
     (branchId: string) => {
       if (effectiveSelectedSessionId) {
-        navigation.goToBranch(branchId);
+        // A branch link would show the Board tab; on a board the picker stays in the conversation column.
+        if (boardView.ready) navigation.goToBoard(currentBoardId);
+        else navigation.goToBranch(branchId);
       }
       setPendingToolChoiceBranchId(branchId);
     },
-    [effectiveSelectedSessionId, navigation]
+    [boardView.ready, currentBoardId, effectiveSelectedSessionId, navigation]
   );
 
-  const handleSessionClick = useCallback(
-    (sessionId: string) => {
-      // Reads the store at call time, so the handler's identity stays stable across
-      // socket churn (it flows into SessionCanvas → initialNodes deps).
+  const handleSessionClick = useStableCallback((sessionId: string) => {
+    // Stable, reading the store and the tab at call time, so socket churn and tab
+    // switches keep its identity (it flows into SessionCanvas → initialNodes deps).
+    clearOpenedSessionFlags(client, sessionId);
+
+    // Route through URL nav so deep links / back-forward / cross-board
+    // recenter all funnel through the same pipe. setSelectedSessionId
+    // happens via useUrlState's onSessionChange callback.
+    setPendingToolChoiceBranchId(null);
+    navigation.goToSession(sessionId);
+  });
+
+  // Closing a tab replaces the URL, so Back does not reopen it.
+  const sessionTabs = useSessionTabs(client, user?.user_id, isHomeSurface ? null : currentBoardId, {
+    displayedId: selectedSessionId,
+    onSelect: (sessionId) => {
       clearOpenedSessionFlags(client, sessionId);
-
-      // Route through URL nav so deep links / back-forward / cross-board
-      // recenter all funnel through the same pipe. setSelectedSessionId
-      // happens via useUrlState's onSessionChange callback.
-      setPendingToolChoiceBranchId(null);
-      navigation.goToSession(sessionId);
+      navigation.goToSession(sessionId, { replace: true });
     },
-    [client, navigation]
-  );
+    onCloseLast: () => {
+      setPendingToolChoiceBranchId(null);
+      if (currentBoardId) navigation.goToBoard(currentBoardId, { replace: true });
+    },
+  });
+  const {
+    shownIds: sessionTabIds,
+    selectedId: selectedSessionTabId,
+    open: openSessionTab,
+    close: closeSessionTab,
+    closeOthers: closeOtherSessionTabs,
+  } = sessionTabs;
+  const hasSessionTabs = sessionTabIds.length > 1;
+
+  // Every session shown on this board becomes a tab. A cross-board link can
+  // select the session a render before the board follows; `open` waits for it.
+  useEffect(() => {
+    if (effectiveSelectedSessionId) openSessionTab(effectiveSelectedSessionId);
+  }, [effectiveSelectedSessionId, openSessionTab]);
+
+  const handleCloseSelectedSessionTab = useCallback(() => {
+    if (effectiveSelectedSessionId) closeSessionTab(effectiveSelectedSessionId);
+  }, [closeSessionTab, effectiveSelectedSessionId]);
+
+  const handleCloseOtherSelectedSessionTabs = useCallback(() => {
+    if (effectiveSelectedSessionId) closeOtherSessionTabs(effectiveSelectedSessionId);
+  }, [closeOtherSessionTabs, effectiveSelectedSessionId]);
+
+  const handleShowSessionTabs = useCallback(() => {
+    const shownId =
+      selectedSessionTabId && sessionTabIds.includes(selectedSessionTabId)
+        ? selectedSessionTabId
+        : sessionTabIds[0];
+    if (shownId) handleSessionClick(shownId);
+  }, [handleSessionClick, selectedSessionTabId, sessionTabIds]);
+
+  useChatOpensSelectedTab({
+    // On a board the conversation column always shows one, unless the event stream has it.
+    active: boardView.ready && !pendingToolChoiceBranchId,
+    board: currentBoard,
+    tabIds: sessionTabIds,
+    selectedTabId: selectedSessionTabId,
+    onOpen: (sessionId) => {
+      clearOpenedSessionFlags(client, sessionId);
+      navigation.goToSession(sessionId, { replace: true });
+    },
+  });
 
   const handlePermissionDecision = usePermissionDecision(client);
 
@@ -1027,18 +1126,11 @@ export const App: React.FC<AppProps> = ({
   // the drawer and does not resurrect the card.
   useEffect(() => {
     if (selectedSessionId && !selectedSessionExists) {
-      if (routeParams.sessionShortId && currentBoardId) {
-        navigation.goToBoard(currentBoardId, { replace: true });
-      }
+      // Closing its tab replaces the route with the neighbour tab, else the board.
+      if (routeParams.sessionShortId) closeSessionTab(selectedSessionId);
       setSelectedSessionId(null);
     }
-  }, [
-    currentBoardId,
-    navigation,
-    routeParams.sessionShortId,
-    selectedSessionId,
-    selectedSessionExists,
-  ]);
+  }, [closeSessionTab, routeParams.sessionShortId, selectedSessionId, selectedSessionExists]);
 
   const sessionSettingsSession =
     useAgorStore(useMemo(() => makeSessionSelector(sessionSettingsId), [sessionSettingsId])) ??
@@ -1165,6 +1257,9 @@ export const App: React.FC<AppProps> = ({
         setUserSettingsInitialTool(tool);
         setUserSettingsOpen(true);
       },
+      onConnectAi,
+      aiConnect,
+      onAiConnected,
     }),
     [
       stableOnSendPrompt,
@@ -1185,6 +1280,9 @@ export const App: React.FC<AppProps> = ({
       canOpenTerminal,
       stableChooseAgenticTool,
       availableAgents,
+      onConnectAi,
+      aiConnect,
+      onAiConnected,
     ]
   );
 
@@ -1200,7 +1298,10 @@ export const App: React.FC<AppProps> = ({
   const handleTeammateSendComment = useStableCallback((content: string) =>
     onSendComment?.(currentBoardId || '', content)
   );
-  const handleTeammateCollapse = useStableCallback(() => setCommentsPanelCollapsed(true));
+  const handleTeammateCollapse = useStableCallback(() => {
+    setCommentsPanelCollapsed(true);
+    setLeftPanelManual(true);
+  });
 
   // Identity-stable branch actions for EventStreamPanel (previously an inline
   // object literal whose identity flipped on every shell render).
@@ -1222,6 +1323,11 @@ export const App: React.FC<AppProps> = ({
   const handleSeeAllTeammates = useStableCallback(() => navigation.goToTeammates());
   const handleTeammatesBack = useStableCallback(() => navigation.goBack());
   const handleEventStreamClick = useStableCallback(() => {
+    // On a board the event stream is a tab in the work pane, beside the conversation.
+    if (boardView.ready) {
+      setEventStreamPanelCollapsed(!eventStreamPanelCollapsed);
+      return;
+    }
     // If a session is open, close it and reveal the event stream; otherwise
     // toggle the event stream panel.
     if (effectiveSelectedSessionId) {
@@ -1231,6 +1337,68 @@ export const App: React.FC<AppProps> = ({
       setEventStreamPanelCollapsed(!eventStreamPanelCollapsed);
     }
   });
+  const eventStreamPanel = !eventStreamPanelCollapsed ? (
+    <EventStreamPanel
+      collapsed={false}
+      onToggleCollapse={() => setEventStreamPanelCollapsed(true)}
+      events={events}
+      onClear={clearEvents}
+      currentUserId={user?.user_id}
+      selectedSessionId={effectiveSelectedSessionId}
+      currentBoard={currentBoard}
+      client={client}
+      branchActions={eventStreamBranchActions}
+    />
+  ) : null;
+  const paneExtraTabs = useMemo<ExtraPaneTab[]>(() => {
+    const tabs: ExtraPaneTab[] = [];
+    if (boardView.ready && eventStreamPanel) {
+      tabs.push({
+        key: 'events',
+        label: 'Events',
+        node: eventStreamPanel,
+        onClose: () => setEventStreamPanelCollapsed(true),
+      });
+    }
+    if (boardView.ready && currentBoard && commentsTab.open) {
+      tabs.push({
+        key: 'comments',
+        label: 'Comments',
+        reveal: commentsTab.reveal,
+        onClose: () => setCommentsTab((current) => ({ ...current, open: false })),
+        node: (
+          <BoardCommentsView
+            client={client}
+            board={currentBoard}
+            currentUserId={user?.user_id}
+            onSendComment={handleTeammateSendComment}
+            onReplyComment={stableOnReplyComment}
+            onResolveComment={stableOnResolveComment}
+            onToggleReaction={stableOnToggleReaction}
+            onDeleteComment={stableOnDeleteComment}
+            hoveredCommentId={hoveredCommentId}
+            selectedCommentId={selectedCommentId}
+          />
+        ),
+      });
+    }
+    return tabs;
+  }, [
+    boardView.ready,
+    eventStreamPanel,
+    setEventStreamPanelCollapsed,
+    currentBoard,
+    commentsTab,
+    client,
+    user?.user_id,
+    handleTeammateSendComment,
+    stableOnReplyComment,
+    stableOnResolveComment,
+    stableOnToggleReaction,
+    stableOnDeleteComment,
+    hoveredCommentId,
+    selectedCommentId,
+  ]);
   const handleOpenSettingsClick = useStableCallback(() => openSettings());
   const handleOpenUserSettings = useStableCallback(() => setUserSettingsOpen(true));
   const handleOpenThemeEditor = useStableCallback(() => setThemeEditorOpen(true));
@@ -1333,12 +1501,20 @@ export const App: React.FC<AppProps> = ({
                 leftPanelRailVisible && (
                   <TeammatePanelRail
                     onSelectTab={handleSelectTeammatePanelTab}
-                    unreadCommentsCount={unreadCommentsCount}
-                    hasUserMentions={hasUserMentions}
+                    teammateEmoji={
+                      primaryTeammateBranch
+                        ? getTeammateConfig(primaryTeammateBranch)?.emoji
+                        : undefined
+                    }
+                    teammateName={
+                      primaryTeammateBranch ? teammateLabel(primaryTeammateBranch) : undefined
+                    }
                   />
                 )
               ) : (
                 <BoardTeammatePanel
+                  variant="rail"
+                  hideSessions={boardView.ready && boardView.view === 'sessions'}
                   client={client}
                   board={currentBoard || null}
                   activeTab={leftPanelTab}
@@ -1382,7 +1558,8 @@ export const App: React.FC<AppProps> = ({
               style={{
                 position: 'relative',
                 width: leftPanelCollapsed ? '0px' : '4px',
-                background: token.colorBorderSecondary,
+                // The layout colour, so the gap between the cards is the handle.
+                background: token.colorBgLayout,
                 cursor: leftPanelCollapsed ? 'default' : 'col-resize',
                 transition: 'background 0.2s',
                 pointerEvents: leftPanelCollapsed ? 'none' : 'auto',
@@ -1401,48 +1578,39 @@ export const App: React.FC<AppProps> = ({
               onMouseLeave={(e) => {
                 if (!leftPanelCollapsed) {
                   (e.currentTarget as unknown as HTMLDivElement).style.background =
-                    token.colorBorderSecondary;
+                    token.colorBgLayout;
                 }
               }}
             />
             <Panel id="content-panel" order={2} defaultSize={contentPanelWidthPercent} minSize={40}>
-              <PanelGroup
-                id="canvas-session"
-                direction="horizontal"
-                style={{ flex: 1 }}
-                onLayout={(sizes) => {
-                  // Persist only user drag updates so panel open/close and
-                  // programmatic restores do not overwrite the user's preference.
-                  // sizes[1] is content-relative (react-resizable-panels sizes
-                  // panels relative to their own PanelGroup) — convert back to
-                  // viewport-relative before persisting, matching the frame
-                  // sessionPanelSize is stored in.
-                  if (
-                    effectiveSelectedSessionId &&
-                    rightPanelResizeDraggingRef.current &&
-                    sizes.length === 2
-                  ) {
-                    const viewportRelativeSize = toViewportRelativePercent(
-                      sizes[1],
-                      contentPanelWidthPercent
-                    );
-                    setSessionPanelSize(
-                      clampPercent(
-                        viewportRelativeSize,
-                        sessionPanelMinSize,
-                        SESSION_PANEL_MAX_SIZE_PERCENT
-                      )
-                    );
-                  }
+              <BoardViewArea
+                shell={boardView}
+                client={client}
+                user={user}
+                board={currentBoard}
+                currentSessionId={effectiveSelectedSessionId}
+                sessionPanel={{
+                  size: sessionPanelSizeWithinContent,
+                  minSize: sessionPanelMinSizeWithinContent,
+                  maxSize: sessionPanelMaxSizeWithinContent,
                 }}
-              >
-                <Panel
-                  id="canvas-panel"
-                  order={1}
-                  defaultSize={sessionPanelTargetOpen ? 100 - sessionPanelSizeWithinContent : 100}
-                  minSize={CANVAS_MIN_SIZE_PERCENT}
-                >
-                  <div style={{ position: 'relative', overflow: 'hidden', height: '100%' }}>
+                // Sizes here are content-relative (react-resizable-panels sizes panels
+                // relative to their own PanelGroup); convert back to viewport-relative
+                // before persisting, matching the frame sessionPanelSize is stored in.
+                onSessionPanelResize={
+                  effectiveSelectedSessionId
+                    ? (size) =>
+                        setSessionPanelSize(
+                          clampPercent(
+                            toViewportRelativePercent(size, contentPanelWidthPercent),
+                            sessionPanelMinSize,
+                            SESSION_PANEL_MAX_SIZE_PERCENT
+                          )
+                        )
+                    : undefined
+                }
+                canvas={
+                  <>
                     {isTeammatesPath ? (
                       <TeammatesDirectory
                         client={client}
@@ -1464,7 +1632,7 @@ export const App: React.FC<AppProps> = ({
                         onOpenSettings={openSettings}
                         onSeeAllTeammates={handleSeeAllTeammates}
                       />
-                    ) : (
+                    ) : boardView.canvasMounted ? (
                       <SessionCanvas
                         ref={sessionCanvasRef}
                         board={currentBoard || null}
@@ -1473,8 +1641,15 @@ export const App: React.FC<AppProps> = ({
                         primaryTeammateId={primaryTeammateId}
                         currentUserId={user?.user_id}
                         selectedSessionId={effectiveSelectedSessionId}
-                        activeUrlTargetBranchId={activeUrlTargetBranchId}
-                        activeUrlTargetArtifactId={activeUrlTargetArtifactId}
+                        activeUrlTargetBranchId={
+                          activeUrlTargetBranchId ?? boardView.highlightBranchId
+                        }
+                        activeUrlTargetArtifactId={
+                          activeUrlTargetArtifactId ?? boardView.highlightArtifactId
+                        }
+                        hidden={boardView.view !== 'board'}
+                        highlightTip={boardView.highlightTip}
+                        onDismissHighlightTip={boardView.clearHighlight}
                         availableAgents={availableAgents}
                         onSessionClick={handleSessionClick}
                         onSessionUpdate={stableOnSessionUpdate}
@@ -1495,85 +1670,111 @@ export const App: React.FC<AppProps> = ({
                         onCommentHover={setHoveredCommentId}
                         onCommentSelect={handleCommentSelect}
                       />
-                    )}
-                  </div>
-                </Panel>
-                {(sessionPanelTargetOpen || !eventStreamPanelCollapsed) && (
-                  <>
-                    <PanelResizeHandle
-                      style={{
-                        width: '4px',
-                        background: token.colorBorderSecondary,
-                        cursor: 'col-resize',
-                        transition: 'background 0.2s',
-                      }}
-                      onDragging={(isDragging) => {
-                        rightPanelResizeDraggingRef.current = isDragging;
-                      }}
-                      onMouseEnter={(e) => {
-                        (e.currentTarget as unknown as HTMLDivElement).style.background =
-                          token.colorPrimary;
-                      }}
-                      onMouseLeave={(e) => {
-                        (e.currentTarget as unknown as HTMLDivElement).style.background =
-                          token.colorBorderSecondary;
-                      }}
-                    />
-                    <Panel
-                      id="session-panel"
-                      order={2}
-                      ref={sessionPanelRef}
-                      defaultSize={sessionPanelSizeWithinContent}
-                      minSize={sessionPanelMinSizeWithinContent}
-                      maxSize={sessionPanelMaxSizeWithinContent}
-                    >
-                      {effectiveSelectedSessionId ? (
-                        <Flex vertical style={{ height: '100%' }}>
-                          <div style={{ flex: 1, minHeight: 0 }}>
-                            <SessionPanel
-                              client={client}
-                              session={selectedSession}
-                              branch={selectedSessionBranch}
-                              currentUserId={user?.user_id}
-                              sessionMcpServerIds={selectedSessionMcpServerIds}
-                              sessionMcpLoadFailed={sessionMcpLoadFailed}
-                              onSessionMcpRetry={retrySessionMcpLoad}
-                              open={!!effectiveSelectedSessionId}
-                              onClose={handleCloseSessionPanel}
-                              uploadPolicy={uploadPolicy}
-                            />
-                          </div>
-                        </Flex>
-                      ) : pendingToolChoiceBranchId ? (
-                        <PendingToolChoicePanel
-                          branch={pendingToolChoiceBranch}
-                          availableAgents={availableAgents}
-                          onChoose={async (tool) => {
-                            await chooseAgenticTool(pendingToolChoiceBranchId, tool);
+                    ) : null}
+                    {!isHomeSurface &&
+                      !boardView.ready &&
+                      !sessionPanelTargetOpen &&
+                      sessionTabIds.length > 0 && (
+                        <div
+                          style={{
+                            position: 'absolute',
+                            top: token.marginSM,
+                            right: token.marginSM,
+                            zIndex: 10,
                           }}
-                          onClose={handleCloseSessionPanel}
-                          onAdvancedSetup={() => {
-                            setNewSessionBranchId(pendingToolChoiceBranchId);
-                            setPendingToolChoiceBranchId(null);
-                          }}
-                        />
-                      ) : (
-                        <EventStreamPanel
-                          collapsed={false}
-                          onToggleCollapse={() => setEventStreamPanelCollapsed(true)}
-                          events={events}
-                          onClear={clearEvents}
-                          currentUserId={user?.user_id}
-                          selectedSessionId={effectiveSelectedSessionId}
-                          currentBoard={currentBoard}
-                          client={client}
-                          branchActions={eventStreamBranchActions}
+                        >
+                          <OpenSessionsButton
+                            ids={sessionTabIds}
+                            tooltip="Show sessions"
+                            icon={<DoubleLeftOutlined />}
+                            onClick={handleShowSessionTabs}
+                          />
+                        </div>
+                      )}
+                  </>
+                }
+                conversation={
+                  effectiveSelectedSessionId ? (
+                    <Flex vertical style={{ height: '100%' }}>
+                      {/* Boards keep the tabs' memory and menu actions, not the row. */}
+                      {hasSessionTabs && !boardView.ready && (
+                        <SessionTabs
+                          ids={sessionTabIds}
+                          selectedId={effectiveSelectedSessionId}
+                          onSelect={handleSessionClick}
+                          onClose={closeSessionTab}
+                          onCloseOthers={closeOtherSessionTabs}
+                          onHide={boardView.ready ? undefined : handleCloseSessionPanel}
                         />
                       )}
-                    </Panel>
-                  </>
-                )}
-              </PanelGroup>
+                      <div style={{ flex: 1, minHeight: 0 }}>
+                        <SessionPanel
+                          client={client}
+                          session={selectedSession}
+                          branch={selectedSessionBranch}
+                          currentUserId={user?.user_id}
+                          sessionMcpServerIds={selectedSessionMcpServerIds}
+                          sessionMcpLoadFailed={sessionMcpLoadFailed}
+                          onSessionMcpRetry={retrySessionMcpLoad}
+                          open={!!effectiveSelectedSessionId}
+                          onClose={handleCloseSelectedSessionTab}
+                          closesTab={hasSessionTabs}
+                          onCloseOtherTabs={
+                            hasSessionTabs ? handleCloseOtherSelectedSessionTabs : undefined
+                          }
+                          uploadPolicy={uploadPolicy}
+                        />
+                      </div>
+                    </Flex>
+                  ) : pendingToolChoiceBranchId ? (
+                    <PendingToolChoicePanel
+                      branch={pendingToolChoiceBranch}
+                      availableAgents={availableAgents}
+                      onChoose={async (tool) => {
+                        await chooseAgenticTool(pendingToolChoiceBranchId, tool);
+                      }}
+                      onClose={handleCloseSessionPanel}
+                      onAdvancedSetup={() => {
+                        setNewSessionBranchId(pendingToolChoiceBranchId);
+                        setPendingToolChoiceBranchId(null);
+                      }}
+                    />
+                  ) : boardView.ready ? (
+                    <ChatEmptyState
+                      client={client}
+                      currentUser={user}
+                      teammate={primaryTeammateBranch ?? null}
+                      teammateLoading={
+                        !!currentBoard?.primary_teammate_id &&
+                        !primaryTeammateBranch &&
+                        !primaryTeammateInaccessible
+                      }
+                      teammateInaccessible={!!primaryTeammateInaccessible}
+                      onCreateSession={canCreateSessions ? stableOnCreateSession : undefined}
+                      onOpenSession={handleSessionClick}
+                      aiConnect={aiConnect}
+                      onCreateTeammate={
+                        boardView.canManage && !currentBoard?.primary_teammate_id
+                          ? createFlows.openCreateBoardTeammate
+                          : undefined
+                      }
+                    />
+                  ) : !eventStreamPanelCollapsed ? (
+                    eventStreamPanel
+                  ) : null
+                }
+                extraTabs={paneExtraTabs}
+                comments={
+                  currentBoard
+                    ? {
+                        unread: unreadCommentsCount,
+                        mentioned: hasUserMentions,
+                        onOpen: handleOpenCommentsPanel,
+                      }
+                    : undefined
+                }
+                onUpdateBoard={onUpdateBoard}
+              />
             </Panel>
           </PanelGroup>
         </Content>

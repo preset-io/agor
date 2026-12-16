@@ -1,0 +1,36 @@
+/* biome-ignore-all lint/plugin/noFirstPartyCss: the text shimmer needs keyframes, background-clip text and prefers-reduced-motion, which inline styles cannot express */
+
+/* Colours come from the theme through --agor-shim-base / --agor-shim-peak, set inline. */
+.agor-shim {
+  display: inline-block;
+  color: var(--agor-shim-base);
+  background: linear-gradient(
+    90deg,
+    var(--agor-shim-base) 0%,
+    var(--agor-shim-base) 40%,
+    var(--agor-shim-peak) 50%,
+    var(--agor-shim-base) 60%,
+    var(--agor-shim-base) 100%
+  );
+  background-size: 300% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: agor-shim 2.4s linear infinite;
+}
+
+@keyframes agor-shim {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agor-shim {
+    animation: none;
+    -webkit-text-fill-color: var(--agor-shim-base);
+  }
+}

@@ -1,106 +1,84 @@
-import {
-  BranchesOutlined,
-  CommentOutlined,
-  RobotOutlined,
-  UnorderedListOutlined,
-} from '@ant-design/icons';
-import { Badge, theme } from 'antd';
+import { RightOutlined, RobotOutlined, SearchOutlined } from '@ant-design/icons';
+import { Button, Flex, Tooltip, theme } from 'antd';
 import type React from 'react';
 import { memo } from 'react';
 import type { BoardTeammatePanelTab } from './BoardTeammatePanel';
 
-interface RailItem {
-  key: BoardTeammatePanelTab;
-  label: string;
-  icon: React.ReactNode;
-}
-
-const RAIL_ITEMS: RailItem[] = [
-  { key: 'teammate', label: 'Teammate', icon: <RobotOutlined /> },
-  { key: 'all-sessions', label: 'Sessions', icon: <UnorderedListOutlined /> },
-  { key: 'all-branches', label: 'Branches', icon: <BranchesOutlined /> },
-  { key: 'comments', label: 'Comments', icon: <CommentOutlined /> },
-];
-
 export interface TeammatePanelRailProps {
   onSelectTab: (tab: BoardTeammatePanelTab) => void;
-  unreadCommentsCount?: number;
-  hasUserMentions?: boolean;
+  /** The primary teammate's emoji; a robot without one. */
+  teammateEmoji?: string;
+  teammateName?: string;
 }
 
-// Collapsed-state replacement for the old floating reopen knob (issue #123):
-// a persistent, always-fully-visible icon rail rather than a half-clipped,
-// low-contrast circle floating at the panel edge.
+/**
+ * The collapsed left panel: never hidden, just icons. The teammate, session
+ * search, and a way to open the panel again.
+ */
 const TeammatePanelRailComponent: React.FC<TeammatePanelRailProps> = ({
   onSelectTab,
-  unreadCommentsCount = 0,
-  hasUserMentions = false,
+  teammateEmoji,
+  teammateName,
 }) => {
   const { token } = theme.useToken();
-
+  const teammateLabel = teammateName ?? 'Teammate';
   return (
-    <div
+    <nav
+      aria-label="Teammate panel, collapsed"
       style={{
         height: '100%',
-        width: '100%',
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        gap: 4,
-        paddingTop: 12,
-        background: token.colorBgContainer,
-        borderRight: `1px solid ${token.colorBorderSecondary}`,
+        padding: token.paddingXS,
+        // Collapsed there is no resize handle: 4px here plus the area's 4px keep the 8px gap.
+        paddingInlineEnd: token.paddingXXS,
+        background: token.colorBgLayout,
       }}
     >
-      {RAIL_ITEMS.map((item) => {
-        const button = (
-          <button
-            key={item.key}
-            type="button"
-            aria-label={item.label}
-            onClick={() => onSelectTab(item.key)}
-            style={{
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 2,
-              width: 48,
-              padding: '8px 2px',
-              border: 0,
-              borderRadius: token.borderRadius,
-              background: 'transparent',
-              color: token.colorText,
-              cursor: 'pointer',
-            }}
-            onMouseEnter={(e) => {
-              (e.currentTarget as HTMLButtonElement).style.background = token.colorFillTertiary;
-            }}
-            onMouseLeave={(e) => {
-              (e.currentTarget as HTMLButtonElement).style.background = 'transparent';
-            }}
-          >
-            <span style={{ fontSize: 18, lineHeight: 1 }}>{item.icon}</span>
-            <span style={{ fontSize: 10, lineHeight: 1.2 }}>{item.label}</span>
-          </button>
-        );
-
-        if (item.key !== 'comments') return button;
-
-        return (
-          <Badge
-            key={item.key}
-            count={unreadCommentsCount}
-            offset={[-10, 10]}
-            style={{
-              backgroundColor: hasUserMentions ? token.colorError : token.colorPrimaryBgHover,
-            }}
-          >
-            {button}
-          </Badge>
-        );
-      })}
-    </div>
+      <Flex
+        vertical
+        align="center"
+        gap={token.marginXS}
+        style={{
+          height: '100%',
+          width: '100%',
+          paddingTop: token.paddingSM,
+          background: token.colorBgContainer,
+          borderRadius: token.borderRadiusLG,
+          border: `${token.lineWidth}px ${token.lineType} ${token.colorBorderSecondary}`,
+        }}
+      >
+        <Tooltip title={teammateLabel} placement="right">
+          <Button
+            type="text"
+            aria-label={teammateLabel}
+            onClick={() => onSelectTab('teammate')}
+            icon={
+              teammateEmoji ? (
+                <span style={{ fontSize: token.fontSizeXL, lineHeight: 1 }}>{teammateEmoji}</span>
+              ) : (
+                <RobotOutlined />
+              )
+            }
+          />
+        </Tooltip>
+        <Tooltip title="Search sessions" placement="right">
+          <Button
+            type="text"
+            aria-label="Search sessions"
+            icon={<SearchOutlined />}
+            onClick={() => onSelectTab('all-sessions')}
+          />
+        </Tooltip>
+        <Tooltip title="Expand panel" placement="right">
+          <Button
+            type="text"
+            size="small"
+            aria-label="Expand panel"
+            icon={<RightOutlined />}
+            onClick={() => onSelectTab('teammate')}
+          />
+        </Tooltip>
+      </Flex>
+    </nav>
   );
 };
 

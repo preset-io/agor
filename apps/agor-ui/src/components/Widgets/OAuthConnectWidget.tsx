@@ -56,7 +56,7 @@ import {
   MinusCircleOutlined,
   WarningOutlined,
 } from '@ant-design/icons';
-import { Alert, Button, Card, Space, Typography, theme } from 'antd';
+import { Alert, Button, Card, Descriptions, Space, Typography, theme } from 'antd';
 import { useEffect, useRef, useState } from 'react';
 import {
   type MarketplaceOAuthPopup,
@@ -406,25 +406,47 @@ const PendingCard: React.FC<PendingCardProps> = ({ widgetId, params, client }) =
           : ''}
       </span>
       <Space orientation="vertical" size="small" style={{ width: '100%' }}>
-        <Space size="small">
-          <ApiOutlined style={{ color: token.colorPrimary }} />
-          <Text strong>Connect "{params.serverName}"</Text>
+        <Space size="small" align="start">
+          <ApiOutlined style={{ color: token.colorPrimary, marginTop: 4 }} />
+          <Space orientation="vertical" size={0}>
+            <Text strong>Connect {params.serverName}</Text>
+            <Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
+              Secure sign-in
+            </Text>
+          </Space>
         </Space>
 
-        {params.reason ? (
-          <Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
-            {params.reason}
-          </Text>
-        ) : null}
-
-        {params.permissionDisclosure ? (
-          <Paragraph
-            type="secondary"
-            style={{ fontSize: token.fontSizeSM, margin: 0 }}
-            data-testid="oauth-widget-disclosure"
-          >
-            {params.permissionDisclosure}
-          </Paragraph>
+        {/* As in the prototype: why the teammate asks, and what the connection
+            can do (the Catalog's reviewed disclosure, not the teammate's words). */}
+        {params.reason || params.permissionDisclosure ? (
+          <Descriptions
+            size="small"
+            column={1}
+            colon={false}
+            styles={{
+              label: { color: token.colorTextSecondary, fontSize: token.fontSizeSM, width: 88 },
+              content: { fontSize: token.fontSizeSM },
+            }}
+            items={[
+              ...(params.reason ? [{ key: 'why', label: 'Why', children: params.reason }] : []),
+              ...(params.permissionDisclosure
+                ? [
+                    {
+                      key: 'now',
+                      label: 'Right now',
+                      children: (
+                        <Paragraph
+                          style={{ fontSize: token.fontSizeSM, margin: 0 }}
+                          data-testid="oauth-widget-disclosure"
+                        >
+                          {params.permissionDisclosure}
+                        </Paragraph>
+                      ),
+                    },
+                  ]
+                : []),
+            ]}
+          />
         ) : null}
 
         {params.oauthMode === 'shared' ? (
@@ -481,7 +503,7 @@ const PendingCard: React.FC<PendingCardProps> = ({ widgetId, params, client }) =
 
         <Space style={{ width: '100%', justifyContent: 'flex-end' }} size="small">
           <Button size="small" onClick={decline} disabled={busy || answeredElsewhere}>
-            Not now
+            Skip
           </Button>
           {canFinish ? (
             <Button

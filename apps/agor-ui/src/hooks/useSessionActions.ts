@@ -94,7 +94,9 @@ export function useSessionActions(client: AgorClient | null): UseSessionActionsR
         agentic_tool_preset_id: config.agenticToolPresetId,
         status: SessionStatus.IDLE,
         title: config.title || undefined,
-        description: config.initialPrompt || undefined,
+        // A hidden setup prompt never becomes the session's description.
+        description: config.customContext ? undefined : config.initialPrompt || undefined,
+        custom_context: config.customContext,
         branch_id: config.branch_id,
         mcpServerIds: config.mcpServerIds,
         model_config: config.modelConfig

@@ -1,10 +1,10 @@
 import type { Branch, Repo, Session, UserID } from '@agor-live/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { FRAMEWORK_REPO_SLUG, findFrameworkRepo } from '../hooks/useFrameworkRepo';
-import { stagePromptDraftSeed } from './promptDrafts';
 import { type SeedOnboardingTeammateInput, seedOnboardingTeammate } from './seedOnboardingTeammate';
 import { startTeammateBootstrapSession } from './startTeammateBootstrapSession';
 import { createTeammateBranch } from './teammateCreation';
+import { stagePendingTeammateSetup } from './teammateIntro';
 import { resolveTemplateSourceBranch, resolveTemplateSourceRemoteUrl } from './teammateTemplates';
 import { waitForBranchFilesystemReady } from './waitForBranchFilesystemReady';
 
@@ -13,7 +13,10 @@ import { waitForBranchFilesystemReady } from './waitForBranchFilesystemReady';
 vi.mock('./teammateCreation', () => ({ createTeammateBranch: vi.fn() }));
 vi.mock('./startTeammateBootstrapSession', () => ({ startTeammateBootstrapSession: vi.fn() }));
 vi.mock('./waitForBranchFilesystemReady', () => ({ waitForBranchFilesystemReady: vi.fn() }));
-vi.mock('./promptDrafts', () => ({ stagePromptDraftSeed: vi.fn() }));
+vi.mock('./teammateIntro', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./teammateIntro')>()),
+  stagePendingTeammateSetup: vi.fn(),
+}));
 
 const createTeammateBranchMock = vi.mocked(createTeammateBranch);
 const startTeammateBootstrapSessionMock = vi.mocked(startTeammateBootstrapSession);
@@ -75,7 +78,7 @@ describe('seedOnboardingTeammate', () => {
     vi.mocked(waitForBranchFilesystemReady).mockReset().mockResolvedValue(undefined);
   });
 
-  it('opens an idle session with an owner-scoped starter draft when AI setup was skipped', async () => {
+  it('opens an idle intro session and keeps the setup prompt out of the composer when AI setup was skipped', async () => {
     createTeammateBranchMock.mockResolvedValue({ branch_id: 'branch-1' } as Branch);
     startTeammateBootstrapSessionMock.mockResolvedValue(completeInitialization);
     const { input } = setup({ startInitialTurn: false });
@@ -86,14 +89,34 @@ describe('seedOnboardingTeammate', () => {
     });
     expect(startTeammateBootstrapSessionMock).toHaveBeenCalledWith(
       expect.objectContaining({
-        sessionConfig: expect.objectContaining({ agent: 'claude-code', initialPrompt: undefined }),
+        sessionConfig: expect.objectContaining({
+          agent: 'claude-code',
+          initialPrompt: undefined,
+          customContext: { teammate_intro: true },
+        }),
       })
     );
-    expect(stagePromptDraftSeed).toHaveBeenCalledWith(
+    expect(stagePendingTeammateSetup).toHaveBeenCalledWith(
       USER_ID,
       'session-1',
       expect.stringContaining('Rusty')
     );
+  });
+
+  it('keys the teammate workspace to the user so two people can both keep a suggested name', async () => {
+    createTeammateBranchMock.mockResolvedValue({ branch_id: 'branch-1' } as Branch);
+    startTeammateBootstrapSessionMock.mockResolvedValue(completeInitialization);
+    const names: unknown[] = [];
+    for (const userId of [
+      '01a27ae2-e907-76c8-b5e1-f6e769dde51c',
+      '01a27ae5-2cd4-74ef-a3e3-23544d62818f',
+    ]) {
+      createTeammateBranchMock.mockClear();
+      const { input } = setup({ teammateName: 'Pip', expectedUserId: userId as UserID });
+      await seedOnboardingTeammate(input);
+      names.push(createTeammateBranchMock.mock.calls[0]?.[0].branchName);
+    }
+    expect(names).toEqual(['private-pip-e51c', 'private-pip-818f']);
   });
 
   it('does not stage the starter after the authenticated owner changes during session creation', async () => {
@@ -105,7 +128,7 @@ describe('seedOnboardingTeammate', () => {
     });
     const { input } = setup({ startInitialTurn: false, isCurrentUser: () => current });
     expect(await seedOnboardingTeammate(input)).toEqual({});
-    expect(stagePromptDraftSeed).not.toHaveBeenCalled();
+    expect(stagePendingTeammateSetup).not.toHaveBeenCalled();
   });
 
   it('creates a teammate branch + first onboarding session when the framework repo is present', async () => {
@@ -273,7 +296,9 @@ describe('seedOnboardingTeammate', () => {
     const sessionArg = startTeammateBootstrapSessionMock.mock.calls[0][0];
     const initialPrompt = (sessionArg.sessionConfig as { initialPrompt: string }).initialPrompt;
     expect(initialPrompt).toContain('- Created from the Legal analyst template.');
-    expect(initialPrompt).toMatch(/Open as yourself: one warm line/);
+    // Onboarding's setup turn is hidden: the teammate sets up without greeting or asking.
+    expect(initialPrompt).toMatch(/This turn is not shown to the user/);
+    expect(initialPrompt).not.toMatch(/Open as yourself/);
   });
 
   it('creates a prompt-only template on the default branch with its remit in the prompt', async () => {

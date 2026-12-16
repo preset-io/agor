@@ -12,6 +12,7 @@ import {
 import { App as AntApp } from 'antd';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppActionsProvider } from '../../contexts/AppActionsContext';
+import { BoardViewContext, type BoardViewContextValue } from '../../contexts/BoardViewContext';
 import { ConnectionProvider } from '../../contexts/ConnectionContext';
 import { buildSessionMaps } from '../../store/agorMaps';
 import { agorStore } from '../../store/agorStore';
@@ -142,30 +143,42 @@ function renderPanel({
   onChooseAgenticTool,
   client = null,
   activeSession = session,
+  activeBranch = branch,
   open = true,
   onClose = vi.fn(),
+  closesTab,
+  onCloseOtherTabs,
   currentUserId,
+  boardView = null,
 }: {
   onOpenTerminal?: ReturnType<typeof vi.fn>;
   onChooseAgenticTool?: ReturnType<typeof vi.fn>;
   client?: AgorClient | null;
   activeSession?: Session;
+  activeBranch?: Branch;
   open?: boolean;
   onClose?: ReturnType<typeof vi.fn>;
+  closesTab?: boolean;
+  onCloseOtherTabs?: ReturnType<typeof vi.fn>;
   currentUserId?: string;
+  boardView?: BoardViewContextValue | null;
 } = {}) {
   render(
     <ConnectionProvider value={connected}>
       <AppActionsProvider value={{ onOpenTerminal, onChooseAgenticTool }}>
         <AntApp>
-          <SessionPanel
-            client={client}
-            session={activeSession}
-            branch={branch}
-            open={open}
-            onClose={onClose}
-            currentUserId={currentUserId}
-          />
+          <BoardViewContext.Provider value={boardView}>
+            <SessionPanel
+              client={client}
+              session={activeSession}
+              branch={activeBranch}
+              open={open}
+              onClose={onClose}
+              closesTab={closesTab}
+              onCloseOtherTabs={onCloseOtherTabs}
+              currentUserId={currentUserId}
+            />
+          </BoardViewContext.Provider>
         </AntApp>
       </AppActionsProvider>
     </ConnectionProvider>
@@ -680,7 +693,7 @@ describe.each([390, 1280])('shared Stop path at %ipx', (width) => {
     const stop = screen.getByLabelText('Stop');
     fireEvent.click(stop);
     fireEvent.click(stop);
-    expect(stop).toBeDisabled();
+    expect(stop).toHaveAttribute('aria-disabled', 'true');
     expect(create).toHaveBeenCalledExactlyOnceWith({ expected_task_id: taskId });
     expect(service).toHaveBeenCalledWith(`sessions/${session.session_id}/stop`);
     rejectStop(Object.assign(new Error('Not allowed to stop this session'), { code: 403 }));
@@ -723,6 +736,69 @@ describe('SessionPanel mobile header', () => {
     renderPanel();
     expect(screen.getByRole('button', { name: 'Close panel' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Close' })).not.toBeInTheDocument();
+  });
+});
+
+describe('SessionPanel with several open tabs', () => {
+  afterEach(() => {
+    reactive.tasks = [];
+    vi.restoreAllMocks();
+  });
+
+  it('closes just this tab and offers Close other tabs in More actions', async () => {
+    const onCloseOtherTabs = vi.fn();
+    const { onClose } = renderPanel({ closesTab: true, onCloseOtherTabs });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close tab' }));
+    expect(onClose).toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Close other tabs/ }));
+    expect(onCloseOtherTabs).toHaveBeenCalled();
+  });
+
+  it('keeps More actions unchanged with a single session', async () => {
+    renderPanel();
+    fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+    await screen.findByRole('menuitem', { name: /Archive session/ });
+    expect(screen.queryByRole('menuitem', { name: /Close other tabs/ })).not.toBeInTheDocument();
+  });
+});
+
+describe('SessionPanel Branch details', () => {
+  afterEach(() => {
+    reactive.tasks = [];
+    vi.restoreAllMocks();
+  });
+
+  const boardView = (view: 'chat' | 'board'): BoardViewContextValue => ({
+    view,
+    showOnBoard: vi.fn(),
+    previewTarget: null,
+    openPreview: vi.fn(),
+    closePreview: vi.fn(),
+    openConversation: vi.fn(),
+  });
+
+  it('opens the branch in the pane from More actions, returning focus to the button', async () => {
+    const chat = boardView('chat');
+    renderPanel({ boardView: chat });
+    const more = screen.getByRole('button', { name: 'More actions' });
+    fireEvent.click(more);
+    const items = await screen.findAllByRole('menuitem');
+    expect(items[0]).toHaveTextContent('Branch details');
+    fireEvent.click(items[0]);
+    expect(chat.openPreview).toHaveBeenCalledWith(
+      { kind: 'branch', id: 'branch-1', fromSessionId: 'session-1' },
+      { returnFocus: more }
+    );
+  });
+
+  // Beside a board's work pane it is offered whatever the pane shows; Home's panel has the branch strip.
+  it('is not offered outside a board', async () => {
+    renderPanel({ boardView: null });
+    fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+    await screen.findByRole('menuitem', { name: /Archive session/ });
+    expect(screen.queryByRole('menuitem', { name: /Branch details/ })).toBeNull();
   });
 });
 
@@ -779,4 +855,35 @@ describe('SessionPanel archive feedback', () => {
       }
     }
   );
+});
+
+describe('composer placeholder', () => {
+  const liveSession = { ...session, agentic_tool: 'claude-code' } as unknown as Session;
+  const teammateBranch = {
+    ...branch,
+    custom_context: { teammate: { kind: 'teammate', displayName: 'Kelly' } },
+  } as unknown as Branch;
+
+  beforeEach(() => {
+    vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(1280);
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it('names the teammate and adds the desktop hint', () => {
+    renderPanel({ activeSession: liveSession, activeBranch: teammateBranch });
+    expect(autocomplete.props.placeholder).toBe('Message Kelly… @ to mention, / for commands');
+  });
+
+  it("keeps today's wording without a teammate, and queues while running", () => {
+    renderPanel({ activeSession: liveSession });
+    expect(autocomplete.props.placeholder).toBe('Prompt here… @ to mention, / for commands');
+  });
+
+  it('asks for a follow-up while the agent runs', () => {
+    renderPanel({
+      activeSession: { ...liveSession, status: 'running' } as Session,
+      activeBranch: teammateBranch,
+    });
+    expect(autocomplete.props.placeholder).toBe('Queue a follow-up @ to mention, / for commands');
+  });
 });

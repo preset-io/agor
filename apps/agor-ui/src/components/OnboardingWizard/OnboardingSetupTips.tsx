@@ -10,46 +10,38 @@ import { Card, Carousel, ConfigProvider, Flex, Typography, theme } from 'antd';
 import { useState } from 'react';
 import { usePrefersReducedMotion } from '../../hooks/usePrefersReducedMotion';
 
-const FILE_ACCESS_NOTE =
-  'Under the filesystem sandbox or delegated execution, they also need file access.';
-
-/** Shown while completion runs. `name` is mid-sentence, `Name` starts a sentence. */
+/** Shown while setup runs. `name` is mid-sentence, `Name` starts a sentence. */
 const SETUP_TIPS = [
-  {
-    icon: SlackOutlined,
-    title: 'Chat in Slack',
-    line: (name: string) =>
-      `Connect a Slack channel and give your team Collaborator access to ${name} so they can ask for help right there. ${FILE_ACCESS_NOTE}`,
-  },
   {
     icon: BarChartOutlined,
     title: 'Build live apps and charts',
-    line: (_: string, Name: string) =>
-      `Ask for a dashboard, a prototype or a report. ${Name} builds it as an artifact on your board.`,
+    line: () => 'Ask for a dashboard or a report. It shows up on your board.',
   },
   {
     icon: FieldTimeOutlined,
     title: 'Put work on repeat',
-    line: (name: string) =>
-      `Schedule ${name} to send a morning summary or check on things every day.`,
+    line: () => 'Schedule a morning summary or a daily check.',
   },
   {
     icon: ApiOutlined,
     title: 'Connect your tools',
-    line: (name: string) =>
-      `Ask ${name} to help you connect GitHub, Notion and more from the Catalog.`,
+    line: () => 'Only when a job needs one. It tells you why first.',
   },
   {
     icon: BookOutlined,
     title: 'No need to repeat yourself',
     line: (_: string, Name: string) =>
-      `${Name} saves notes and decisions to Knowledge and picks up where you left off.`,
+      `${Name} saves notes and decisions and picks up where you left off.`,
   },
   {
     icon: TeamOutlined,
     title: 'Work as a team',
-    line: (name: string) =>
-      `Share your board and give your team Collaborator access so they can work with ${name}. ${FILE_ACCESS_NOTE}`,
+    line: (name: string) => `Share your board so your team can work with ${name} too.`,
+  },
+  {
+    icon: SlackOutlined,
+    title: 'Chat in Slack',
+    line: (name: string) => `Add ${name} to a Slack channel so your team can ask there.`,
   },
 ];
 

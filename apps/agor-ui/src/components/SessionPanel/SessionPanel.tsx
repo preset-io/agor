@@ -16,9 +16,11 @@ import type {
 } from '@agor-live/client';
 import {
   getDefaultPermissionMode,
+  getTeammateConfig,
   hasFullSessionDetails,
   hasMinimumRole,
   isAgenticToolName,
+  isTeammate,
   mapToCodexPermissionConfig,
   ROLES,
   SessionStatus,
@@ -26,6 +28,7 @@ import {
 } from '@agor-live/client';
 import {
   AimOutlined,
+  BranchesOutlined,
   CloseOutlined,
   CodeOutlined,
   DownOutlined,
@@ -56,6 +59,7 @@ import React from 'react';
 import { getSignedInUserRow } from '@/utils/currentUserAuthority';
 import { getDaemonUrl } from '../../config/daemon';
 import { useAppActions } from '../../contexts/AppActionsContext';
+import { useBoardViewContext } from '../../contexts/BoardViewContext';
 import { useRecenterMap } from '../../contexts/CanvasNavigationContext';
 import { useConnectionDisabled } from '../../contexts/ConnectionContext';
 import { useIsTouchInput } from '../../hooks/useCanHover';
@@ -70,6 +74,7 @@ import {
   selectUserAuthenticatedMcpServerIds,
   selectUserById,
 } from '../../store/selectors';
+import { PANE_HEADER_HEIGHT } from '../../utils/boardViews';
 import { isComposerSendKey } from '../../utils/composerKeys';
 import {
   formatActionError,
@@ -77,7 +82,7 @@ import {
   unconfirmedMessage,
   withRawDetail,
 } from '../../utils/connectionErrors';
-import { getContextWindowGradient, selectLatestContextWindow } from '../../utils/contextWindow';
+import { selectLatestContextWindow } from '../../utils/contextWindow';
 import { MOBILE_TOUCH_TARGET } from '../../utils/deviceDetection';
 import { mcpServerNeedsAuth } from '../../utils/mcpAuth';
 import { useThemedMessage } from '../../utils/message';
@@ -91,14 +96,23 @@ import {
 } from '../../utils/promptDrafts';
 import { describeSessionStatus } from '../../utils/sessionStatus';
 import { getSessionDisplayTitle, getSessionTitleStyles } from '../../utils/sessionTitle';
+import {
+  isTeammateIntroSession,
+  isTeammateSetupTask,
+  readPendingTeammateSetup,
+} from '../../utils/teammateIntro';
+import { teammateLabel } from '../../utils/teammateLabels';
 import { AgentSelectionGrid } from '../AgentSelectionGrid/AgentSelectionGrid';
+import { AiConnectChooser } from '../AiConnect/AiConnectChooser';
 import { AutocompleteTextarea } from '../AutocompleteTextarea';
 import { FileUpload } from '../FileUpload';
 import { ForkSpawnModal } from '../ForkSpawnModal/ForkSpawnModal';
 import type { ModelConfig } from '../ModelSelector';
 import { getUrlDisplayLabel } from '../Pill/url-helpers';
+import { TeammateNeedsAiBanner } from '../TeammateIntro';
 import { ToolIcon } from '../ToolIcon';
 import { UserIdentityAvatar } from '../UserIdentityAvatar';
+import { CHAT_COMPOSER_SIDE } from './ComposerCard';
 import {
   BlockingAttachmentError,
   buildPromptWithAttachments,
@@ -110,9 +124,10 @@ import { appendComposerText } from './composerText';
 import type { SessionAttachmentItem } from './SessionAttachmentsDropdown';
 import { SessionAttachmentsDropdown } from './SessionAttachmentsDropdown';
 import { SessionAttachmentTray } from './SessionAttachmentTray';
-import { SessionComposerDropZone } from './SessionComposerDropZone';
 import { SessionFooter } from './SessionFooter';
+import { SessionLastReply } from './SessionLastReply';
 import { SessionPanelContent } from './SessionPanelContent';
+import { SessionQueue } from './SessionQueue';
 import { buildSpawnPromptContext } from './spawn-prompt-context';
 import {
   isStopTransportAmbiguous,
@@ -336,21 +351,18 @@ const PromptInput = React.forwardRef<PromptInputHandle, PromptInputProps>(
         skills={skills}
         enableKnowledgeMentions
         kbLinkTarget="absolute-route"
-        highlightWhenEmpty
-        // Body-size text like desktop; iOS focus zoom is off via the viewport
-        // (preventIosInputZoom). The shared textarea also applies these metrics
-        // to its mention highlight overlay. Block padding makes one line a full
-        // touch-target tall.
-        textareaStyle={
-          isMobile
-            ? {
-                fontSize: token.fontSize,
-                paddingBlock:
-                  (MOBILE_TOUCH_TARGET - 2 * token.lineWidth - token.fontSize * token.lineHeight) /
-                  2,
-              }
-            : undefined
-        }
+        variant="borderless"
+        // Body-size text; iOS focus zoom is off via the viewport
+        // (preventIosInputZoom). The card owns the inset, so the text keeps
+        // only block padding: one line is a full touch target on phones.
+        textareaStyle={{
+          fontSize: token.fontSize,
+          paddingInline: 0,
+          ...(isMobile && {
+            paddingBlock:
+              (MOBILE_TOUCH_TARGET - 2 * token.lineWidth - token.fontSize * token.lineHeight) / 2,
+          }),
+        }}
       />
     );
   }
@@ -376,6 +388,12 @@ export interface SessionPanelProps {
   onSessionMcpRetry?: () => void;
   open: boolean;
   onClose: () => void;
+  /** Labels the header close button "Close tab" instead of "Close panel". */
+  closesTab?: boolean;
+  /** Adds Close other tabs to More actions. */
+  onCloseOtherTabs?: () => void;
+  /** Extra header control, e.g. the mobile open-sessions switcher. */
+  headerExtra?: React.ReactNode;
   uploadPolicy?: import('@agor/core/types').UploadIngressPolicy;
 }
 
@@ -389,6 +407,9 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
   onSessionMcpRetry,
   open,
   onClose,
+  closesTab,
+  onCloseOtherTabs,
+  headerExtra,
   uploadPolicy,
 }) => {
   const { token } = theme.useToken();
@@ -400,6 +421,14 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
   const { showInfo, showError, showWarning } = useThemedMessage();
   const connectionDisabled = useConnectionDisabled();
   const recenterMap = useRecenterMap();
+  // The conversation column beside a board's work pane: no branch strip, "Show
+  // on board" in the ⋯ menu, and a teammate's conversations address the
+  // teammate by name. Null on Home and phones.
+  const boardView = useBoardViewContext();
+  const inChat = !!boardView?.view;
+  const readingWidth = boardView?.readingWidth ?? undefined;
+  // Where Close and Escape in the preview return focus after "Branch details".
+  const moreActionsButtonRef = React.useRef<HTMLButtonElement>(null);
 
   // Subscribe only to the entity families this panel needs via narrow store
   // selectors. SessionPanel intentionally does NOT subscribe to live (sessions
@@ -420,7 +449,21 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
     onOpenTerminal,
     onChooseAgenticTool,
     availableAgents,
+    onConnectAi,
+    aiConnect,
+    onAiConnected,
   } = useAppActions();
+
+  // A teammate set up without an AI: its setup prompt waits until one is
+  // connected, so the chat says so and the composer waits too.
+  const needsAi =
+    !!session &&
+    !!branch &&
+    isTeammate(branch) &&
+    isTeammateIntroSession(session) &&
+    (session.tasks?.length ?? 0) === 0 &&
+    !!currentUserId &&
+    !!readPendingTeammateSetup(currentUserId, session.session_id);
 
   const confirmArchive = useConfirmArchiveSession(client);
 
@@ -710,21 +753,37 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
     return acc;
   }, [branch?.issue_url, branch?.pull_request_url]);
 
-  const footerGradient = React.useMemo(() => {
-    if (!latestContextWindow) return undefined;
-    return getContextWindowGradient(
-      latestContextWindow.used,
-      latestContextWindow.limit,
-      latestContextWindow.taskMetadata.normalized_sdk_response?.contextUsageSnapshot,
-      {
-        normal: token.colorSuccessBg,
-        warning: token.colorWarningBg,
-        critical: token.colorErrorBg,
-      }
-    );
-  }, [latestContextWindow, token.colorSuccessBg, token.colorWarningBg, token.colorErrorBg]);
+  // A teammate's hidden setup turns: never on the footer's timer; their state shows in the intro.
+  const introSession =
+    !!session && !!branch && isTeammate(branch) && isTeammateIntroSession(session);
+  const introState = React.useMemo(() => {
+    if (!introSession) return null;
+    const setup = tasks.filter(isTeammateSetupTask);
+    const latest = setup.at(-1);
+    const running =
+      !!latest &&
+      (
+        [
+          TaskStatus.QUEUED,
+          TaskStatus.DISPATCHING,
+          TaskStatus.RUNNING,
+          TaskStatus.STOPPING,
+          TaskStatus.AWAITING_PERMISSION,
+          TaskStatus.AWAITING_INPUT,
+        ] as string[]
+      ).includes(latest.status);
+    return {
+      setup: running ? 'running' : latest?.status === TaskStatus.FAILED ? 'failed' : null,
+      hasUserTurns: tasks.length > setup.length,
+    } as const;
+  }, [introSession, tasks]);
+  const visibleTasks = React.useMemo(
+    () => (introSession ? tasks.filter((task) => !isTeammateSetupTask(task)) : tasks),
+    [introSession, tasks]
+  );
 
   const footerTimerTask = React.useMemo(() => {
+    const tasks = visibleTasks;
     if (tasks.length === 0) return null;
 
     for (let index = tasks.length - 1; index >= 0; index -= 1) {
@@ -741,7 +800,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
     }
 
     return tasks[tasks.length - 1];
-  }, [tasks]);
+  }, [visibleTasks]);
 
   // Update permission mode when session changes
   React.useEffect(() => {
@@ -869,14 +928,25 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
         ? session
         : null;
   const sessionCustomContext = fullSession?.custom_context as Record<string, unknown> | undefined;
+  const queueSlot = React.useMemo(
+    () =>
+      session ? (
+        <SessionQueue
+          client={client}
+          session={session}
+          queuedTasks={queuedTasks}
+          isRunning={isRunning}
+          onStop={stableFooterHandlers.onStop}
+          onEdit={(text) => promptRef.current?.insertText(text)}
+        />
+      ) : null,
+    [client, session, queuedTasks, isRunning, stableFooterHandlers]
+  );
+  const teammateName = branch ? getTeammateConfig(branch)?.displayName?.trim() : undefined;
   const promptInputSlot = React.useMemo(() => {
     if (!session) return null;
     return (
-      <SessionComposerDropZone
-        disabled={composerAttachmentUploading}
-        onDragActiveChange={setComposerDropActive}
-        onFilesDrop={addComposerAttachments}
-      >
+      <>
         {composerAttachmentValidationError && (
           <Alert
             type="error"
@@ -903,15 +973,13 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
           inputValueRef={inputValueRef}
           onSubmit={stableFooterHandlers.onSendPrompt}
           hasExternalInput={hasComposerAttachments}
-          placeholder={
-            isMobileShell
-              ? isRunning
-                ? 'Queue here…'
+          placeholder={`${
+            isRunning
+              ? 'Queue a follow-up'
+              : teammateName
+                ? `Message ${teammateName}…`
                 : 'Prompt here…'
-              : isRunning
-                ? 'Queue here… @ for mentions, : for emoji'
-                : 'Prompt here… @ for mentions, : for emoji'
-          }
+          }${isMobileShell ? '' : ' @ to mention, / for commands'}`}
           autoSize={{ minRows: 1, maxRows: isMobileShell ? 5 : 10 }}
           client={client}
           userById={userById}
@@ -939,7 +1007,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
             event.target.value = '';
           }}
         />
-      </SessionComposerDropZone>
+      </>
     );
   }, [
     session,
@@ -952,6 +1020,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
     hasComposerAttachments,
     isMobileShell,
     isRunning,
+    teammateName,
     client,
     userById,
     addComposerAttachments,
@@ -1001,14 +1070,48 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
     }
   };
   const moreMenuItems: MenuProps['items'] = [
-    ...(showCenterMap && branch
+    // Chat hides the branch strip; its summary opens in the preview instead.
+    ...(inChat && showCenterMap && branch
       ? [
           {
-            key: 'center-map',
-            icon: <AimOutlined />,
-            label: 'Center map on branch',
-            onClick: () => recenterMap(branch.branch_id, { boardId: branch.board_id ?? undefined }),
+            key: 'branch-details',
+            icon: <BranchesOutlined />,
+            label: 'Branch details',
+            onClick: () =>
+              boardView.openPreview(
+                { kind: 'branch', id: branch.branch_id, fromSessionId: session.session_id },
+                { returnFocus: moreActionsButtonRef.current }
+              ),
           },
+        ]
+      : []),
+    ...(onCloseOtherTabs
+      ? [
+          {
+            key: 'close-other-tabs',
+            icon: <CloseOutlined />,
+            label: 'Close other tabs',
+            onClick: onCloseOtherTabs,
+          },
+          { type: 'divider' as const },
+        ]
+      : []),
+    ...(showCenterMap && branch
+      ? [
+          inChat
+            ? {
+                key: 'show-on-board',
+                icon: <AimOutlined />,
+                label: 'Show on board',
+                onClick: () => boardView.showOnBoard(branch.branch_id),
+              }
+            : {
+                key: 'center-map',
+                icon: <AimOutlined />,
+                label: 'Center map on branch',
+                onClick: () =>
+                  recenterMap(branch.branch_id, { boardId: branch.board_id ?? undefined }),
+              },
         ]
       : []),
     ...(onOpenTerminal && branch
@@ -1058,6 +1161,8 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
   };
 
   const handleSendPrompt = async () => {
+    // No AI yet: the draft stays until one is connected.
+    if (needsAi) return;
     const sendStartComposerIdentity = composerSessionIdentityRef.current;
     if (
       composerSendInFlightRef.current === sendStartComposerIdentity ||
@@ -1520,7 +1625,6 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
       currentUserId={currentUserId}
       footerTimerTask={footerTimerTask}
       latestContextWindow={latestContextWindow}
-      footerGradient={footerGradient}
       sessionMcpServerIds={sessionMcpServerIds}
       sessionMcpLoadFailed={sessionMcpLoadFailed}
       onSessionMcpRetry={onSessionMcpRetry}
@@ -1550,6 +1654,22 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
       onModelConfigCommit={stableFooterHandlers.onModelConfigCommit}
       onOpenSessionSettings={onOpenSettings}
       onSendPrompt={stableFooterHandlers.onSendPrompt}
+      sendBlocked={
+        needsAi && session
+          ? {
+              connect:
+                aiConnect && onAiConnected ? (
+                  <AiConnectChooser
+                    client={client}
+                    identityKey={currentUserId ?? null}
+                    options={aiConnect}
+                    onConnected={(tool) => void onAiConnected(session.session_id, tool)}
+                  />
+                ) : undefined,
+              onChooseAi: onConnectAi && (() => onConnectAi(session.session_id)),
+            }
+          : undefined
+      }
       onStop={stableFooterHandlers.onStop}
       onFork={stableFooterHandlers.onFork}
       onBtwSend={stableFooterHandlers.onBtwSend}
@@ -1560,11 +1680,16 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
       onPermissionModeChange={stableFooterHandlers.onPermissionModeChange}
       onCodexPermissionChange={stableFooterHandlers.onCodexPermissionChange}
       promptInputSlot={promptInputSlot}
+      queueSlot={queueSlot}
+      onFilesDrop={addComposerAttachments}
+      onDropActiveChange={setComposerDropActive}
     />
   ) : null;
 
   return (
     <div
+      // Composer popovers stay inside the panel, below the app header.
+      data-composer-bounds
       style={{
         width: '100%',
         height: '100%',
@@ -1572,7 +1697,8 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
         flexDirection: 'column',
         background: token.colorBgElevated,
         // No adjacent canvas on the mobile full-screen shell, so drop the left seam.
-        borderLeft: isMobileShell ? undefined : `1px solid ${token.colorBorder}`,
+        // Beside a board's work pane the conversation is its own card; Home's drawer keeps the edge.
+        borderLeft: isMobileShell || inChat ? undefined : `1px solid ${token.colorBorder}`,
       }}
     >
       {/* Header */}
@@ -1582,6 +1708,19 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
           padding: `${token.paddingSM}px ${token.padding}px`,
           borderBottom: `1px solid ${token.colorBorder}`,
           background: token.colorBgContainer,
+          // Beside the work pane: the pane tab row's height and divider, one line across the screen.
+          ...(inChat
+            ? {
+                boxSizing: 'border-box',
+                height: PANE_HEADER_HEIGHT + 1,
+                paddingBlock: 0,
+                display: 'flex',
+                flexDirection: 'column',
+                justifyContent: 'center',
+                overflow: 'hidden',
+                borderBottomColor: token.colorBorderSecondary,
+              }
+            : null),
         }}
       >
         {/* Row 1: icon + title + badge + actions, center-aligned */}
@@ -1664,7 +1803,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
                       strong
                       style={{
                         fontSize: token.fontSizeLG,
-                        ...getSessionTitleStyles(isMobileShell ? 1 : 2),
+                        ...getSessionTitleStyles(isMobileShell || inChat ? 1 : 2),
                       }}
                     >
                       {session.title || session.description
@@ -1684,9 +1823,13 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
                 </Tooltip>
               )}
               <Flex align="center" gap={token.marginXXS} wrap>
-                <Badge status={getStatusColor()} />
+                <Badge status={needsAi ? 'warning' : getStatusColor()} />
                 <Typography.Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
-                  {describeSessionStatus(session).label}
+                  {needsAi
+                    ? 'Needs AI'
+                    : inChat && session.status === SessionStatus.IDLE
+                      ? 'Ready'
+                      : describeSessionStatus(session).label}
                 </Typography.Text>
                 {session.created_by && session.created_by !== currentUserId && (
                   <>
@@ -1707,10 +1850,12 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
             </div>
           </div>
           <Space size={4}>
+            {headerExtra}
             <SessionAttachmentsDropdown items={attachmentItems} />
             <Dropdown menu={{ items: moreMenuItems }} trigger={['click']} placement="bottomRight">
               <Tooltip title="More actions">
                 <Button
+                  ref={moreActionsButtonRef}
                   type="text"
                   aria-label="More actions"
                   icon={<EllipsisOutlined />}
@@ -1729,10 +1874,10 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
             </Tooltip>
             {/* Desktop closes from the right; mobile closes from the leading X above. */}
             {!isMobileShell && (
-              <Tooltip title="Close Panel">
+              <Tooltip title={closesTab ? 'Close tab. The agent keeps running.' : 'Close Panel'}>
                 <Button
                   type="text"
-                  aria-label="Close panel"
+                  aria-label={closesTab ? 'Close tab' : 'Close panel'}
                   icon={<CloseOutlined />}
                   onClick={onClose}
                   style={{ marginLeft: token.sizeUnit }}
@@ -1883,14 +2028,39 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
             </div>
           </div>
         )}
+        {needsAi && branch && session && (
+          <TeammateNeedsAiBanner
+            name={teammateLabel(branch)}
+            onConnect={onConnectAi && (() => onConnectAi(session.session_id))}
+          />
+        )}
+        {boardView?.strip && (
+          <SessionLastReply
+            client={client}
+            sessionId={session.session_id}
+            author={branch && isTeammate(branch) ? teammateLabel(branch) : undefined}
+            fallback={
+              isTeammateIntroSession(session)
+                ? needsAi
+                  ? "I need an AI to think with before I can start. Connect one and I'll pick up right here."
+                  : "What's one thing on your list I could take off your plate?"
+                : undefined
+            }
+            onShowAll={boardView.strip.onShowAll}
+          />
+        )}
+        {/* Hidden, not unmounted, in the strip: scroll and drafts survive Expand. */}
         <div
           ref={conversationRef}
           style={{
             flex: 1,
-            // If chrome + composer cannot fit on a short viewport, scroll the
-            // body rather than crushing the transcript and queue to slivers.
-            minHeight: queuedTasks.length > 0 ? 360 : 0,
-            display: 'flex',
+            // Keep some transcript beside an open queue; on very short panels
+            // the body scrolls instead. Small enough that a phone keeps the composer in view.
+            minHeight: queuedTasks.length > 0 ? 160 : 0,
+            width: '100%',
+            maxWidth: readingWidth,
+            marginInline: 'auto',
+            display: boardView?.strip ? 'none' : 'flex',
             flexDirection: 'column',
             overflow: 'hidden',
           }}
@@ -1920,11 +2090,34 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
             onSpawnModalConfirm={handleSpawnModalConfirm}
             inputValueRef={inputValueRef}
             isOpen={open}
+            showBranchStrip={!inChat}
+            needsAi={needsAi}
+            introState={introState}
           />
         </div>
 
         {/* Footer is unavailable for historical sessions whose runtime was removed. */}
-        {sessionFooter}
+        {inChat ? (
+          // The chat column's composer: 16-24px from the column's sides, at most the
+          // thread's reading width. The panel body pads 24px a side and the footer's -24px
+          // margins and 8px padding cancel it to 8px, so the wrapper adds the rest.
+          <div
+            style={{
+              width: '100%',
+              maxWidth: readingWidth
+                ? `calc(${readingWidth}px + 2 * ${CHAT_COMPOSER_SIDE} - 48px)`
+                : undefined,
+              marginInline: 'auto',
+              paddingInline: `calc(${CHAT_COMPOSER_SIDE} - 8px)`,
+              boxSizing: 'border-box',
+              flexShrink: 0,
+            }}
+          >
+            {sessionFooter}
+          </div>
+        ) : (
+          sessionFooter
+        )}
 
         <Modal
           title="Reopen without confirmed cleanup?"
