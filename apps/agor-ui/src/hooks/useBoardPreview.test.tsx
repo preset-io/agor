@@ -1,7 +1,7 @@
 import type { BranchID } from '@agor-live/client';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import { useBoardPreview } from './useBoardPreview';
+import { previewTabKey, useBoardPreview } from './useBoardPreview';
 
 const branchA = { kind: 'branch', id: 'branch-a' as BranchID } as const;
 const branchB = { kind: 'branch', id: 'branch-b' as BranchID } as const;
@@ -12,46 +12,48 @@ afterEach(() => {
 });
 
 describe('useBoardPreview', () => {
-  it('opens, swaps in place and closes', () => {
+  it('opens items as tabs, brings an open one forward and closes them', () => {
     const { result } = renderHook(() => useBoardPreview('board-1'));
-    expect(result.current.preview).toBeNull();
+    expect(result.current.active).toBeNull();
 
     act(() => result.current.openPreview(branchA));
-    expect(result.current.preview?.target).toEqual(branchA);
-    const firstOpen = result.current.preview?.target;
-
-    act(() => result.current.setPreviewFullScreen(true));
     act(() => result.current.openPreview(branchB));
-    // Another item swaps the content and keeps the pane as it was.
-    expect(result.current.preview?.target).toEqual(branchB);
-    expect(result.current.preview?.fullScreen).toBe(true);
-    // Each open is a new target object, which is how the pane knows to take focus.
-    act(() => result.current.openPreview({ ...branchB }));
-    expect(result.current.preview?.target).not.toBe(firstOpen);
+    expect(result.current.items).toEqual([branchA, branchB]);
+    expect(result.current.active).toEqual(branchB);
 
+    // Opening an open item shows its tab instead of adding another.
+    act(() => result.current.openPreview({ ...branchA }));
+    expect(result.current.items).toHaveLength(2);
+    expect(result.current.activeKey).toBe(previewTabKey(branchA));
+
+    // Closing the one on screen shows the fixed tab under it.
     act(() => result.current.closePreview());
-    expect(result.current.preview).toBeNull();
+    expect(result.current.items).toEqual([branchB]);
+    expect(result.current.active).toBeNull();
+
+    act(() => result.current.activatePreview(previewTabKey(branchB)));
+    expect(result.current.active).toEqual(branchB);
+    act(() => result.current.closePreview(previewTabKey(branchB)));
+    expect(result.current.items).toEqual([]);
   });
 
-  it('starts split and toggles full screen', () => {
+  it('adds a tab without showing it when asked to keep the one on screen', () => {
     const { result } = renderHook(() => useBoardPreview('board-1'));
     act(() => result.current.openPreview(branchA));
-    expect(result.current.preview?.fullScreen).toBe(false);
-    act(() => result.current.setPreviewFullScreen(true));
-    expect(result.current.preview?.fullScreen).toBe(true);
-    act(() => result.current.setPreviewFullScreen(false));
-    expect(result.current.preview?.fullScreen).toBe(false);
+    act(() => result.current.openPreview(branchB, { auto: true, keepActive: true }));
+    expect(result.current.items).toHaveLength(2);
+    expect(result.current.active).toEqual(branchA);
   });
 
-  it('drops the preview when the board changes', () => {
+  it('drops the tabs when the board changes', () => {
     const { result, rerender } = renderHook(({ boardId }) => useBoardPreview(boardId), {
       initialProps: { boardId: 'board-1' },
     });
     act(() => result.current.openPreview(branchA));
     rerender({ boardId: 'board-2' });
-    expect(result.current.preview).toBeNull();
+    expect(result.current.items).toEqual([]);
     rerender({ boardId: 'board-1' });
-    expect(result.current.preview).toBeNull();
+    expect(result.current.items).toEqual([]);
   });
 
   it('keeps the trigger it was given, for focus to return to', () => {
