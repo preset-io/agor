@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { type AgorEvent, eventParagraphs } from '../lib/events';
+import { type AgorEvent, eventBlocks } from '../lib/events';
 import { EventSignup, EventWhenLive } from './EventSchedule';
 import styles from './Events.module.css';
 
@@ -18,11 +18,19 @@ export function EventDetail({ event }: { event: AgorEvent }) {
             <span className={styles.eyebrow}>Live on Zoom</span>
             <h1 className={styles.detailTitle}>{event.title}</h1>
             <EventWhenLive event={event} renderedAt={renderedAt} />
-            {eventParagraphs(event).map((paragraph) => (
-              <p key={paragraph} className={styles.paragraph}>
-                {paragraph}
-              </p>
-            ))}
+            {eventBlocks(event).map((block) =>
+              block.type === 'list' ? (
+                <ul key={block.items.join('\n')} className={styles.descriptionList}>
+                  {block.items.map((item) => (
+                    <li key={item}>{item}</li>
+                  ))}
+                </ul>
+              ) : (
+                <p key={block.text} className={styles.paragraph}>
+                  {block.text}
+                </p>
+              )
+            )}
             {event.speakers && event.speakers.length > 0 ? (
               <section aria-labelledby="event-speakers">
                 <h2 id="event-speakers" className={styles.speakersTitle}>

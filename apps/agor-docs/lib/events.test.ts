@@ -3,6 +3,7 @@ import {
   AGOR_EVENTS,
   AGOR_EVENTS_FORM_ID,
   type AgorEvent,
+  eventBlocks,
   eventEndsAt,
   eventEndTime,
   eventParagraphs,
@@ -146,6 +147,16 @@ describe('formatting', () => {
       'Three.',
     ]);
   });
+
+  it('turns a paragraph of "- " lines into a list and leaves other paragraphs alone', () => {
+    const longDescription = "Intro.\n\nWe'll cover:\n\n- One: a\n- Two\n\nNot - a list.";
+    expect(eventBlocks({ ...jan, longDescription })).toEqual([
+      { type: 'paragraph', text: 'Intro.' },
+      { type: 'paragraph', text: "We'll cover:" },
+      { type: 'list', items: ['One: a', 'Two'] },
+      { type: 'paragraph', text: 'Not - a list.' },
+    ]);
+  });
 });
 
 describe('AGOR_EVENTS_FORM_ID', () => {
@@ -185,6 +196,29 @@ describe('AGOR_EVENTS', () => {
     expect(eventEndTime(demo)).toBe(end);
     expect(upcomingEvents(end - 1).map((e) => e.slug)).toContain(demo.slug);
     expect(pastEvents(end).map((e) => e.slug)).toContain(demo.slug);
+  });
+
+  it('keeps the deep dive upcoming until 12:45pm PT on Jan 22, 2027, after the first demo', () => {
+    const deepDive = getEvent('agor-live-demo-deep-dive-jan-2027');
+    expect(deepDive?.zoomWebinarId).toBe('89342390499');
+    if (!deepDive) return;
+    const end = Date.parse('2027-01-22T12:45:00-08:00');
+    expect(eventEndTime(deepDive)).toBe(end);
+    expect(upcomingEvents(new Date('2026-12-15T12:00:00Z')).map((e) => e.slug)).toEqual([
+      'agor-live-demo-jan-2027',
+      'agor-live-demo-deep-dive-jan-2027',
+    ]);
+    expect(eventBlocks(deepDive).map((b) => b.type)).toEqual(['paragraph', 'paragraph', 'list']);
+  });
+
+  it("gives each event its own LinkedIn conversion, never another event's", () => {
+    expect(getEvent('agor-live-demo-jan-2027')?.linkedInConversionId).toBe(33043722);
+    expect(getEvent('agor-live-demo-deep-dive-jan-2027')?.linkedInConversionId).toBe(33110258);
+    const ids = AGOR_EVENTS.flatMap((e) =>
+      e.linkedInConversionId === undefined ? [] : [e.linkedInConversionId]
+    );
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const id of ids) expect(Number.isInteger(id) && id > 0).toBe(true);
   });
 
   it('has a positive duration and copy for every event', () => {

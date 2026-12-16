@@ -24,14 +24,6 @@ export const HUBSPOT_FORMS_EMBED_SRC = 'https://js-na2.hsforms.net/forms/embed/v
  */
 export const AGOR_EVENTS_FORM_ID = '3bf20c00-283a-4e09-b4e2-6a2ed3ebd1a8';
 
-/**
- * LinkedIn conversion "Agor Live Demo registration" (event-specific, category
- * Register event) in Agor's LinkedIn ad account 557691219. Fired once per
- * successful registration so LinkedIn ads can count registrants. Shared by all
- * events, like the form above.
- */
-export const LINKEDIN_EVENT_REGISTRATION_CONVERSION_ID = 33043722;
-
 /** Event times are shown in Pacific time, labelled "PT". */
 export const EVENT_TIME_ZONE = 'America/Los_Angeles';
 
@@ -46,7 +38,10 @@ export interface AgorEvent {
   title: string;
   /** One or two sentences for the listing card and meta description. */
   shortDescription: string;
-  /** Plain text; blank lines separate paragraphs. */
+  /**
+   * Plain text; blank lines separate paragraphs. A paragraph whose lines all
+   * start with "- " is shown as a bulleted list.
+   */
   longDescription: string;
   /** ISO 8601 with an explicit UTC offset, e.g. 2027-01-15T12:00:00-08:00. */
   startsAt: string;
@@ -57,6 +52,13 @@ export interface AgorEvent {
    * Registration stays closed on the page until this is set.
    */
   zoomWebinarId?: string;
+  /**
+   * This event's LinkedIn conversion (Agor's LinkedIn ad account 557691219),
+   * fired once per successful registration so LinkedIn ads can count
+   * registrants. Each event has its own, so one event's signups are never
+   * counted as another's. Leave unset and no LinkedIn conversion fires.
+   */
+  linkedInConversionId?: number;
   /** Recording link for past events. */
   videoUrl?: string;
   speakers?: EventSpeaker[];
@@ -76,6 +78,30 @@ export const AGOR_EVENTS: readonly AgorEvent[] = [
     durationMinutes: 30,
     location: 'Zoom (online)',
     zoomWebinarId: '83143876422',
+    // "Agor Live Demo registration" (event-specific, category Register event).
+    linkedInConversionId: 33043722,
+  },
+  {
+    slug: 'agor-live-demo-deep-dive-jan-2027',
+    title: 'Agor Live Demo: Deep Dive',
+    shortDescription:
+      "A longer session on building and running AI teammates in Agor: how to scope a teammate, connect it to your team's tools, and manage it once people start relying on it.",
+    longDescription: [
+      "The January 15 demo shows AI teammates at work in Slack. This session spends more time on how they're built and how to keep them useful after launch.",
+      "We'll cover:",
+      [
+        '- Agent modeling: choosing the right scope for a teammate, what your first one should be, and what it should have access to',
+        '- Setup: creating a teammate, connecting it to the tools your team already uses through MCP, and the workflow behind a teammate that several people rely on',
+        '- Management: onboarding a new teammate, giving it a home channel in Slack, weekly reports, and expanding its responsibilities over time',
+      ].join('\n'),
+    ].join('\n\n'),
+    startsAt: '2027-01-22T12:00:00-08:00',
+    durationMinutes: 45,
+    location: 'Zoom (online)',
+    zoomWebinarId: '89342390499',
+    // "Agor Deep Dive Registration (1/22/27)". Its own conversion, never the
+    // January 15 one (33043722), so each event's signups are counted apart.
+    linkedInConversionId: 33110258,
   },
 ];
 
@@ -171,6 +197,21 @@ export function formatEventDuration(event: AgorEvent): string {
     return hours === 1 ? '1 hour' : `${hours} hours`;
   }
   return `${minutes} minutes`;
+}
+
+export type EventBlock = { type: 'paragraph'; text: string } | { type: 'list'; items: string[] };
+
+/**
+ * The long description as paragraphs and bulleted lists: a paragraph whose
+ * lines all start with "- " becomes a list.
+ */
+export function eventBlocks(event: AgorEvent): EventBlock[] {
+  return eventParagraphs(event).map((paragraph) => {
+    const lines = paragraph.split('\n').map((line) => line.trim());
+    return lines.every((line) => line.startsWith('- '))
+      ? { type: 'list', items: lines.map((line) => line.slice(2).trim()) }
+      : { type: 'paragraph', text: paragraph };
+  });
 }
 
 /** The long description split into paragraphs. */
