@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NewSessionConfig, SessionCreationResult } from '../../domain/sessionCreation';
 import { agorStore } from '../../store/agorStore';
 import { TEAMMATE_INTRO_JOBS } from '../../utils/teammateIntro';
+import type { AiConnectOptions } from '../AiConnect/AiConnectPanel';
 import { ChatEmptyState } from './ChatEmptyState';
 
 vi.mock('../../hooks/useAppNavigation', () => ({
@@ -30,6 +31,11 @@ const noKeys = { ...user, agentic_tools: {} } as unknown as User;
 const client = {
   service: () => ({ find: async () => [], getPrimaryTeammate: async () => null }),
 } as unknown as AgorClient;
+
+const connect = (
+  onCheckAuth: AiConnectOptions['onCheckAuth'],
+  onSaveKey: AiConnectOptions['onSaveKey'] = vi.fn(async () => undefined)
+): AiConnectOptions => ({ onCheckAuth, onSaveKey, allowClaudeOAuthSignIn: false });
 
 const checks =
   (connected: AgenticToolName[] = []) =>
@@ -121,7 +127,7 @@ describe('ChatEmptyState', () => {
   it('with no AI connected: Choose AI, typing works, Send waits for an AI', async () => {
     const { input, onCreateSession } = renderEmpty({
       currentUser: noKeys,
-      onCheckAuth: checks(),
+      aiConnect: connect(checks()),
     });
     await waitFor(() => expect(picker()?.textContent).toBe('Choose AI'));
     expect(screen.queryByText(/No AI connected yet/)).toBeNull();
@@ -137,7 +143,7 @@ describe('ChatEmptyState', () => {
   });
 
   it('falls back to an AI that works, and marks each one connected or not', async () => {
-    renderEmpty({ currentUser: noKeys, onCheckAuth: checks(['claude-code']) });
+    renderEmpty({ currentUser: noKeys, aiConnect: connect(checks(['claude-code'])) });
     await waitFor(() => expect(picker()?.textContent).toBe('Claude Code'));
     fireEvent.mouseDown(screen.getByRole('combobox', { name: 'AI to use' }));
     const option = async (name: string) =>
@@ -153,8 +159,7 @@ describe('ChatEmptyState', () => {
     const onSaveAiKey = vi.fn(async () => undefined);
     const { input, onCreateSession } = renderEmpty({
       currentUser: noKeys,
-      onCheckAuth,
-      onSaveAiKey,
+      aiConnect: connect(onCheckAuth, onSaveAiKey),
     });
     fireEvent.change(input, { target: { value: 'Draft first' } });
     await waitFor(() => expect(picker()?.textContent).toBe('Claude Code'));
@@ -165,6 +170,8 @@ describe('ChatEmptyState', () => {
     await waitFor(() => expect(within(codex).getByText('Not connected')).toBeTruthy());
     fireEvent.click(codex);
 
+    // Codex opens on Sign in, as in the wizard; this connects with a key.
+    fireEvent.click(await screen.findByText('API key'));
     const key = await screen.findByLabelText('OpenAI API key');
     fireEvent.change(key, { target: { value: 'sk-proj-abcdefghijklmnopqrstuvwxyz0123' } });
     onCheckAuth.mockImplementation(
@@ -199,7 +206,7 @@ describe('ChatEmptyState', () => {
 
   it('says plainly when the key is rejected, and saves nothing', async () => {
     const onSaveAiKey = vi.fn(async () => undefined);
-    renderEmpty({ currentUser: noKeys, onCheckAuth: checks(), onSaveAiKey });
+    renderEmpty({ currentUser: noKeys, aiConnect: connect(checks(), onSaveAiKey) });
     await waitFor(() => expect(picker()?.textContent).toBe('Choose AI'));
     fireEvent.mouseDown(screen.getByRole('combobox', { name: 'AI to use' }));
     const gemini = (await screen.findAllByTitle('Gemini')).find((el) =>

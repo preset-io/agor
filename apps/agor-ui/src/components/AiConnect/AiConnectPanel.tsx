@@ -1,10 +1,14 @@
-import type { AgenticToolName, AuthCheckResult } from '@agor-live/client';
+import type { AgenticToolName, AgorClient, AuthCheckResult } from '@agor-live/client';
 import { Alert, Button, Flex, Input, Segmented, Typography, theme } from 'antd';
 import { useState } from 'react';
 import { sanitizeSecretValue } from '@/utils/sanitizeSecret';
+import { useAuthenticatedAuthorityScope } from '../../hooks/useAuthorityOperationGuard';
+import { ClaudeOAuthSignIn } from '../ClaudeAuth/ClaudeOAuthSignIn';
+import { CodexDeviceSignIn, CodexImportAuthJson } from '../CodexAuth';
 import {
   AUTH_METHOD_OPTIONS,
   type AuthMethod,
+  defaultAuthMethod,
   getKeyLabel,
   keyNameForAgent,
   keyRejectedCopy,
@@ -13,29 +17,43 @@ import {
   validateLlmKeyPattern,
 } from '../OnboardingWizard/aiConnect';
 
+/** What connecting an AI in place needs from the app. */
+export interface AiConnectOptions {
+  onCheckAuth: (tool: AgenticToolName, apiKey?: string) => Promise<AuthCheckResult>;
+  /** Saves a key or token on the person's account. */
+  onSaveKey: (tool: AgenticToolName, keyName: string, value: string) => Promise<void>;
+  /** This deployment offers "Sign in" with a Claude account. */
+  allowClaudeOAuthSignIn: boolean;
+  claudeOAuthStorage?: 'backend' | 'local_file';
+}
+
 interface AiConnectPanelProps {
   tool: AgenticToolName;
   toolName: string;
-  onCheckAuth: (tool: AgenticToolName, apiKey?: string) => Promise<AuthCheckResult>;
-  /** Saves the key or token on the person's account. */
-  onSave: (tool: AgenticToolName, keyName: string, value: string) => Promise<void>;
+  client: AgorClient | null;
+  /** The signed-in person, so sign-in attempts end when the identity changes. */
+  identityKey: string | null;
+  options: AiConnectOptions;
   onConnected: (tool: AgenticToolName) => void;
 }
 
-/** Connect one AI where you are: the wizard's key and token methods, checked before saving. */
+/** Connect one AI where you are, the wizard's ways in: sign in, key or token, checked first. */
 export const AiConnectPanel: React.FC<AiConnectPanelProps> = ({
   tool,
   toolName,
-  onCheckAuth,
-  onSave,
+  client,
+  identityKey,
+  options,
   onConnected,
 }) => {
   const { token } = theme.useToken();
-  // Sign-in methods need the wizard's sign-in panes; here, the key and token ways in.
+  const { onCheckAuth, onSaveKey: onSave, allowClaudeOAuthSignIn } = options;
+  const authority = useAuthenticatedAuthorityScope(client, identityKey);
   const methods = (AUTH_METHOD_OPTIONS[tool] ?? []).filter(
-    (method) => paneForAuthMethod(method.value) === 'secret'
+    (method) => method.value !== 'claude-oauth' || allowClaudeOAuthSignIn
   );
-  const [method, setMethod] = useState<AuthMethod>(methods[0]?.value ?? 'api-key');
+  const [method, setMethod] = useState<AuthMethod>(defaultAuthMethod(tool, allowClaudeOAuthSignIn));
+  const pane = paneForAuthMethod(method);
   const [value, setValue] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -55,7 +73,7 @@ export const AiConnectPanel: React.FC<AiConnectPanelProps> = ({
     try {
       const result = await onCheckAuth(tool, secret).catch(() => null);
       if (result?.status === 'unauthenticated') {
-        setError(keyRejectedCopy(tool, method, false));
+        setError(keyRejectedCopy(tool, method, allowClaudeOAuthSignIn));
         return;
       }
       await onSave(tool, keyNameForAgent(tool, method), secret);
@@ -83,27 +101,55 @@ export const AiConnectPanel: React.FC<AiConnectPanelProps> = ({
           options={methods.map((m) => ({ value: m.value, label: m.label }))}
         />
       )}
-      <Input.Password
-        aria-label={getKeyLabel(tool, method)}
-        placeholder={
-          method === 'claude-subscription-token' ? 'sk-ant-oat…' : (option?.placeholder ?? '')
-        }
-        value={value}
-        onChange={(event) => {
-          setValue(event.target.value);
-          setError(null);
-        }}
-        onPressEnter={() => void connect()}
-      />
-      {error && <Alert type="error" showIcon={false} title={error} />}
-      <Button
-        type="primary"
-        loading={saving}
-        disabled={!sanitizeSecretValue(value)}
-        onClick={() => void connect()}
-      >
-        {error ? 'Try again' : 'Connect and test'}
-      </Button>
+      {pane === 'claude-oauth' && (
+        <ClaudeOAuthSignIn
+          storage={options.claudeOAuthStorage ?? 'local_file'}
+          client={client}
+          operationScope={authority.operationScope}
+          onVerified={() => onConnected(tool)}
+        />
+      )}
+      {pane === 'codex-device-auth' && (
+        <CodexDeviceSignIn
+          client={client}
+          operationScope={authority.operationScope}
+          onVerified={() => onConnected(tool)}
+          onUseFallback={(target) => setMethod(target === 'import' ? 'codex-auth-json' : 'api-key')}
+        />
+      )}
+      {pane === 'codex-auth-json' && (
+        <CodexImportAuthJson
+          client={client}
+          identityKey={authority.identityKey}
+          operationScope={authority.operationScope}
+          onImported={() => onConnected(tool)}
+        />
+      )}
+      {pane === 'secret' && (
+        <>
+          <Input.Password
+            aria-label={getKeyLabel(tool, method)}
+            placeholder={
+              method === 'claude-subscription-token' ? 'sk-ant-oat…' : (option?.placeholder ?? '')
+            }
+            value={value}
+            onChange={(event) => {
+              setValue(event.target.value);
+              setError(null);
+            }}
+            onPressEnter={() => void connect()}
+          />
+          {error && <Alert type="error" showIcon={false} title={error} />}
+          <Button
+            type="primary"
+            loading={saving}
+            disabled={!sanitizeSecretValue(value)}
+            onClick={() => void connect()}
+          >
+            {error ? 'Try again' : 'Connect and test'}
+          </Button>
+        </>
+      )}
     </Flex>
   );
 };

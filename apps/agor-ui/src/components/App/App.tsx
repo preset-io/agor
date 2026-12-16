@@ -2,7 +2,6 @@ import type {
   AgenticToolName,
   AgorClient,
   Artifact,
-  AuthCheckResult,
   Board,
   BoardID,
   Branch,
@@ -78,6 +77,7 @@ import { clearOpenedSessionFlags } from '../../utils/sessionAttention';
 import { teammateLabel } from '../../utils/teammateLabels';
 import { isTeammatesRoute } from '../../utils/uiRoutes';
 import { getUserDefaultConfigurationSource } from '../AgenticToolConfigurationPicker/useAgenticConfigurationSources';
+import type { AiConnectOptions } from '../AiConnect/AiConnectPanel';
 import { AppHeader } from '../AppHeader';
 import type { BoardTeammatePanelTab } from '../BoardTeammatePanel';
 import { BoardTeammatePanel, TeammatePanelRail } from '../BoardTeammatePanel';
@@ -180,10 +180,8 @@ export interface AppProps {
   onUserSettingsClose?: () => void; // Called when user settings modal closes
   /** Reopens the setup wizard's AI step for a teammate set up without an AI. */
   onConnectAi?: (sessionId: string) => void;
-  /** The server's auth check for a tool, so the empty chat can mark each AI connected or not. */
-  onCheckAuth?: (tool: AgenticToolName, apiKey?: string) => Promise<AuthCheckResult>;
-  /** Saves an AI key or token on the current user (the empty chat's connect popover). */
-  onSaveAiKey?: (tool: AgenticToolName, keyName: string, value: string) => Promise<void>;
+  /** Marks each AI connected or not, and connects one in place (the composer's AI picker). */
+  aiConnect?: AiConnectOptions;
   onReopenOnboarding?: (
     mode: OnboardingReopenMode,
     shouldApply?: () => boolean
@@ -398,8 +396,7 @@ export const App: React.FC<AppProps> = ({
   onRetryConnection,
   onReopenOnboarding,
   onConnectAi,
-  onCheckAuth,
-  onSaveAiKey,
+  aiConnect,
   instanceLabel,
   instanceDescription,
   externalAppLink,
@@ -1748,8 +1745,7 @@ export const App: React.FC<AppProps> = ({
                       teammateInaccessible={!!primaryTeammateInaccessible}
                       onCreateSession={canCreateSessions ? stableOnCreateSession : undefined}
                       onOpenSession={handleSessionClick}
-                      onCheckAuth={onCheckAuth}
-                      onSaveAiKey={onSaveAiKey}
+                      aiConnect={aiConnect}
                       onCreateTeammate={
                         boardView.canManage && !currentBoard?.primary_teammate_id
                           ? createFlows.openCreateBoardTeammate

@@ -1,7 +1,6 @@
 import type {
   AgenticToolName,
   AgorClient,
-  AuthCheckResult,
   Branch,
   TenantAgenticToolName,
   User,
@@ -35,7 +34,7 @@ import {
 } from '../AgenticToolConfigurationPicker/newSessionConfig';
 import { AVAILABLE_AGENTS } from '../AgentSelectionGrid';
 import { resolveAvailableUserAgenticTool } from '../AgentSelectionGrid/availableAgents';
-import { AiConnectPanel } from '../AiConnect/AiConnectPanel';
+import { type AiConnectOptions, AiConnectPanel } from '../AiConnect/AiConnectPanel';
 import { type ModelConfig, ModelSelector } from '../ModelSelector';
 import { type ComposeSendMode, usePrimaryAssistantSend } from '../PrimaryAssistantCompose';
 import { ComposerCard } from '../SessionPanel/ComposerCard';
@@ -67,10 +66,8 @@ interface ChatEmptyStateProps {
   onOpenSession: (sessionId: string) => void;
   /** Editors on a board without a primary teammate. */
   onCreateTeammate?: () => void;
-  /** The server's auth check, to mark each AI connected or not. */
-  onCheckAuth?: (tool: AgenticToolName, apiKey?: string) => Promise<AuthCheckResult>;
-  /** Saves an AI key or token on the person's account, from the picker's connect popover. */
-  onSaveAiKey?: (tool: AgenticToolName, keyName: string, value: string) => Promise<void>;
+  /** Marks each AI connected or not, and connects one in place from the picker. */
+  aiConnect?: AiConnectOptions;
 }
 
 /** The board's Chat tab with no conversation open. */
@@ -83,8 +80,7 @@ export const ChatEmptyState: React.FC<ChatEmptyStateProps> = ({
   onCreateSession,
   onOpenSession,
   onCreateTeammate,
-  onCheckAuth,
-  onSaveAiKey,
+  aiConnect,
 }) => {
   const isMobile = useIsMobileViewport();
   const cardRef = useRef<HTMLDivElement>(null);
@@ -107,7 +103,7 @@ export const ChatEmptyState: React.FC<ChatEmptyStateProps> = ({
     enabledAgents.map((agent) => agent.id as AgenticToolName),
     currentUser,
     toolSettings,
-    onCheckAuth
+    aiConnect?.onCheckAuth
   );
   const [pickedTool, setPickedTool] = useState<AgenticToolName | null>(null);
   // Picked, else the saved tool unless it is known not to work, else the first that does.
@@ -255,15 +251,16 @@ export const ChatEmptyState: React.FC<ChatEmptyStateProps> = ({
               sheet={isMobile}
               above={cardRef}
               content={
-                connectTool && onCheckAuth && onSaveAiKey ? (
+                connectTool && aiConnect ? (
                   <AiConnectPanel
                     key={connectTool}
                     tool={connectTool}
                     toolName={
                       enabledAgents.find((agent) => agent.id === connectTool)?.name ?? connectTool
                     }
-                    onCheckAuth={onCheckAuth}
-                    onSave={onSaveAiKey}
+                    client={client}
+                    identityKey={currentUser?.user_id ?? null}
+                    options={aiConnect}
                     onConnected={(connected) => {
                       setConnectedHere((current) => [...current, connected]);
                       setPickedTool(connected);
@@ -283,7 +280,7 @@ export const ChatEmptyState: React.FC<ChatEmptyStateProps> = ({
                 onChange={(value) => {
                   const picked = value as AgenticToolName;
                   // A not-connected AI opens its connect popover; it becomes the pick once connected.
-                  if (!usable(picked) && onCheckAuth && onSaveAiKey) setConnectTool(picked);
+                  if (!usable(picked) && aiConnect) setConnectTool(picked);
                   else setPickedTool(picked);
                 }}
                 options={enabledAgents.map((agent) => ({ value: agent.id, label: agent.name }))}
