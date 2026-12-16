@@ -22,6 +22,8 @@ export interface NewSessionConfig {
   codexNetworkAccess?: boolean;
   codexIncludePlugins?: boolean;
   envVarNames?: string[];
+  /** Stored on the session as `custom_context` (client-writable keys only). */
+  customContext?: Record<string, unknown>;
   /** Files are uploaded only after the session exists; never send them in the create payload. */
   attachmentFiles?: File[];
 }

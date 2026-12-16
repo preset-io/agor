@@ -117,6 +117,13 @@ export interface ConversationViewProps {
    * Custom empty state message (for mobile vs desktop contexts)
    */
   emptyStateMessage?: string;
+  /**
+   * Written into the product above the turns (a new teammate's first
+   * messages); shows at once, before or without any turn.
+   */
+  intro?: React.ReactNode;
+  /** Turns the transcript never shows, such as a teammate's setup prompt. */
+  hiddenTaskIds?: ReadonlySet<string>;
 
   /**
    * Whether the view is currently visible/active (pauses sockets when false)
@@ -163,6 +170,8 @@ const ConversationViewInner = React.memo<ConversationViewProps>(
     scheduledFromBranch,
     scheduledRunAt,
     emptyStateMessage = 'No messages yet. Send a prompt to start the conversation.',
+    intro,
+    hiddenTaskIds,
     isActive = true,
     genealogy,
     teammateEmoji,
@@ -293,8 +302,11 @@ const ConversationViewInner = React.memo<ConversationViewProps>(
     // every streaming chunk produced a fresh array → every downstream useMemo
     // depending on `tasks` would invalidate and rebuild.
     const tasks = useMemo(
-      () => (reactiveTasks || []).filter((t) => t.status !== TaskStatus.QUEUED),
-      [reactiveTasks]
+      () =>
+        (reactiveTasks || []).filter(
+          (t) => t.status !== TaskStatus.QUEUED && !hiddenTaskIds?.has(t.task_id)
+        ),
+      [reactiveTasks, hiddenTaskIds]
     );
 
     const allStreamingMessages =
@@ -540,6 +552,10 @@ const ConversationViewInner = React.memo<ConversationViewProps>(
       );
     }
 
+    if (intro && tasks.length === 0) {
+      return <div style={{ padding: token.paddingSM }}>{intro}</div>;
+    }
+
     if (loading && (tasks.length === 0 || initialHydrationPending)) {
       return (
         <div
@@ -703,6 +719,7 @@ const ConversationViewInner = React.memo<ConversationViewProps>(
                 Load older history
               </Button>
             )}
+            {intro}
             {/* Task-organized conversation */}
             {taskBlocks}
           </div>

@@ -17,10 +17,13 @@ import { copyToClipboard } from '../../utils/clipboard';
 import { formatActionError } from '../../utils/connectionErrors';
 import { useThemedMessage } from '../../utils/message';
 import { canSessionStartTurn } from '../../utils/sessionTurn';
+import { isTeammateIntroSession } from '../../utils/teammateIntro';
+import { teammateLabel } from '../../utils/teammateLabels';
 import { BranchHeaderPill } from '../BranchHeaderPill';
 import { BranchMetadataRow } from '../BranchMetadataRow';
 import { ConversationView } from '../ConversationView';
 import { ForkSpawnModal } from '../ForkSpawnModal';
+import { TeammateIntro } from '../TeammateIntro';
 import { SessionWorkProvider } from '../WorkCard';
 import { SessionConversationLayout } from './SessionConversationLayout';
 
@@ -101,7 +104,33 @@ export const SessionPanelContent = React.memo<SessionPanelContentProps>(
       onViewLogs,
       onPermissionDecision,
       onOpenAgenticToolSettings,
+      onSendPrompt,
     } = useAppActions();
+
+    // A new teammate's first session: its setup prompt is never shown; the
+    // product writes the teammate's first messages and offers first jobs until
+    // the person hands one over.
+    const introSession = !!branch && isTeammate(branch) && isTeammateIntroSession(session);
+    const setupTaskId = introSession ? session.tasks?.[0] : undefined;
+    const hiddenTaskIds = React.useMemo(
+      () => (setupTaskId ? new Set<string>([setupTaskId]) : undefined),
+      [setupTaskId]
+    );
+    const firstName = getSignedInUserRow(userById, currentUserId)?.name?.split(' ')[0];
+    const intro =
+      introSession && branch ? (
+        <TeammateIntro
+          name={teammateLabel(branch)}
+          emoji={getTeammateConfig(branch)?.emoji}
+          userFirstName={firstName}
+          aiConnected
+          onPickJob={
+            (session.tasks?.length ?? 0) <= 1 && onSendPrompt
+              ? (prompt) => void onSendPrompt(session.session_id, prompt)
+              : undefined
+          }
+        />
+      ) : undefined;
 
     // Get repo from branch
     const repo = branch ? repoById.get(branch.repo_id) || null : null;
@@ -323,6 +352,8 @@ export const SessionPanelContent = React.memo<SessionPanelContentProps>(
               }
               onOpenAgenticToolSettings={onOpenAgenticToolSettings}
               canStartTurn={canSessionStartTurn(session, queuedTasks.length)}
+              intro={intro}
+              hiddenTaskIds={hiddenTaskIds}
             />
           </SessionWorkProvider>
         </SessionConversationLayout>
