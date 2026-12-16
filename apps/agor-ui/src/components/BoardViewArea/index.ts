@@ -1,1 +1,1 @@
-export { BoardViewArea, CANVAS_MIN_SIZE_PERCENT } from './BoardViewArea';
+export { BoardViewArea, CANVAS_MIN_SIZE_PERCENT, type ExtraPaneTab } from './BoardViewArea';

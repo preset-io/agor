@@ -1,6 +1,12 @@
 import type { AgorClient, Board, User } from '@agor-live/client';
-import { ArrowsAltOutlined, CloseOutlined, ShrinkOutlined } from '@ant-design/icons';
-import { Button, Flex, Tooltip, theme } from 'antd';
+import {
+  ArrowsAltOutlined,
+  CloseOutlined,
+  CommentOutlined,
+  SettingOutlined,
+  ShrinkOutlined,
+} from '@ant-design/icons';
+import { Badge, Button, Flex, Tooltip, theme } from 'antd';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   type ImperativePanelHandle,
@@ -26,6 +32,7 @@ import {
   orderPaneTabs,
   PANE_TAB_LABELS,
 } from '../../utils/boardViews';
+import { BoardEditModal } from '../BoardEditModal';
 import { BoardFiles } from '../BoardFiles';
 import { BoardPreviewPane } from '../BoardPreview';
 import { BoardViewTabs, type PaneTab } from '../BoardViewTabs/BoardViewTabs';
@@ -46,7 +53,7 @@ export const CHAT_READING_WIDTH_PX = 720;
 // Narrower than the conversation plus this, the open pane takes the width and the conversation is a strip.
 export const PANE_MIN_WIDTH_PX = 400;
 const CHAT_KEY_STEP_PX = 16;
-const EVENTS_TAB_KEY = 'events';
+const NO_EXTRA_TABS: ExtraPaneTab[] = [];
 // Stable: useUserLocalStorage re-reads storage whenever its initial value changes identity.
 const NO_TAB_ORDER: string[] = [];
 
@@ -74,8 +81,20 @@ interface BoardViewAreaProps {
   sessionPanel: { size: number; minSize: number; maxSize: number };
   /** A divider drag while a session is shown on Home; drags without one are not kept. */
   onSessionPanelResize?: (size: number) => void;
-  /** Boards: the event stream, shown as a closable pane tab while it is on. */
-  eventStream?: { node: React.ReactNode; onClose: () => void };
+  /** Closable pane tabs owned by App (the event stream, comments), shown while present. */
+  extraTabs?: ExtraPaneTab[];
+  /** The Comments button in the pane's header: the board's unread count. */
+  comments?: { unread: number; mentioned: boolean; onOpen: () => void };
+  onUpdateBoard?: (boardId: string, updates: Partial<Board>) => unknown;
+}
+
+export interface ExtraPaneTab {
+  key: string;
+  label: string;
+  node: React.ReactNode;
+  onClose: () => void;
+  /** A change shows the tab again, as when its button is pressed while it is open. */
+  reveal?: number;
 }
 
 /**
@@ -103,7 +122,9 @@ const BoardWorkLayout: React.FC<BoardViewAreaProps & { board: Board }> = ({
   currentSessionId,
   canvas,
   conversation,
-  eventStream,
+  extraTabs = NO_EXTRA_TABS,
+  comments,
+  onUpdateBoard,
 }) => {
   const { token } = theme.useToken();
   const { onSessionClick } = useAppActions();
@@ -140,6 +161,7 @@ const BoardWorkLayout: React.FC<BoardViewAreaProps & { board: Board }> = ({
     `work-pane:closed:${boardId}`,
     false
   );
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [news, setNews] = useState<Partial<Record<WorkPaneRailKey, string>>>({});
 
   const paneOpen = view !== 'chat';
@@ -147,11 +169,11 @@ const BoardWorkLayout: React.FC<BoardViewAreaProps & { board: Board }> = ({
   // The fixed tab under the items, and the one the pane reopens on.
   const lastFixedRef = useRef<FixedPaneTab>(fixedTabs[0] ?? 'board');
   if (isFixedPaneTab(view)) lastFixedRef.current = view;
-  // The event stream tab shows over whatever else is open while it is picked.
-  const [eventsPicked, setEventsPicked] = useState(false);
-  const eventsShown = eventsPicked && !!eventStream;
-  const activeKey = eventsShown
-    ? EVENTS_TAB_KEY
+  // An extra tab (Events, Comments) shows over whatever else is open while it is picked.
+  const [pickedExtra, setPickedExtra] = useState<string | null>(null);
+  const shownExtra = extraTabs.find((tab) => tab.key === pickedExtra) ?? null;
+  const activeKey = shownExtra
+    ? shownExtra.key
     : activeItem
       ? (activeItemKey as string)
       : isFixedPaneTab(view)
@@ -175,8 +197,9 @@ const BoardWorkLayout: React.FC<BoardViewAreaProps & { board: Board }> = ({
   };
 
   const pickTab = useStableCallback((key: string) => {
-    setEventsPicked(key === EVENTS_TAB_KEY);
-    if (key === EVENTS_TAB_KEY) {
+    const extra = extraTabs.some((tab) => tab.key === key);
+    setPickedExtra(extra ? key : null);
+    if (extra) {
       if (!paneOpen) openPane();
       return;
     }
@@ -233,36 +256,37 @@ const BoardWorkLayout: React.FC<BoardViewAreaProps & { board: Board }> = ({
     if (view === 'board' && shell.highlightTip) activatePreview(null);
   }, [view, shell.highlightTip]);
 
-  // Turning the event stream on shows its tab.
-  const eventsOn = !!eventStream;
+  // An extra tab that appears, or is asked for again, shows.
+  const reveals = extraTabs.map((tab) => `${tab.key}:${tab.reveal ?? 0}`).join('|');
+  const revealedRef = useRef(new Set<string>());
   useEffect(() => {
-    if (eventsOn) pickTab(EVENTS_TAB_KEY);
-  }, [eventsOn, pickTab]);
+    const next = new Set(reveals ? reveals.split('|') : []);
+    for (const signature of next) {
+      if (!revealedRef.current.has(signature))
+        pickTab(signature.slice(0, signature.lastIndexOf(':')));
+    }
+    revealedRef.current = next;
+  }, [reveals, pickTab]);
 
   // Files, Sessions mount the first time they are shown, then stay (hidden elsewhere).
-  const shownTab = eventsShown || activeItem ? null : paneOpen ? view : null;
+  const shownTab = shownExtra || activeItem ? null : paneOpen ? view : null;
   const [mounted, setMounted] = useState<Partial<Record<FixedPaneTab, true>>>({});
   if (shownTab && isFixedPaneTab(shownTab) && !mounted[shownTab]) {
     setMounted((current) => ({ ...current, [shownTab]: true }));
   }
 
   const tabs: PaneTab[] = useMemo(() => {
-    const present = [
-      ...fixedTabs,
-      ...items.map(previewTabKey),
-      ...(eventsOn ? [EVENTS_TAB_KEY] : []),
-    ];
-    const labels = new Map(items.map((item) => [previewTabKey(item), previewTabLabel(item)]));
+    const present = [...fixedTabs, ...items.map(previewTabKey), ...extraTabs.map((tab) => tab.key)];
+    const labels = new Map([
+      ...items.map((item) => [previewTabKey(item), previewTabLabel(item)] as const),
+      ...extraTabs.map((tab) => [tab.key, tab.label] as const),
+    ]);
     return orderPaneTabs(tabOrder, present).map((key) => ({
       key,
-      label: isFixedPaneTab(key)
-        ? PANE_TAB_LABELS[key]
-        : key === EVENTS_TAB_KEY
-          ? 'Events'
-          : (labels.get(key) ?? 'Preview'),
+      label: isFixedPaneTab(key) ? PANE_TAB_LABELS[key] : (labels.get(key) ?? 'Preview'),
       closable: !isFixedPaneTab(key),
     }));
-  }, [fixedTabs, items, tabOrder, eventsOn]);
+  }, [fixedTabs, items, tabOrder, extraTabs]);
 
   // Focus follows an item the person opened; closing it returns focus to whatever opened it.
   const paneBodyRef = useRef<HTMLElement>(null);
@@ -381,16 +405,47 @@ const BoardWorkLayout: React.FC<BoardViewAreaProps & { board: Board }> = ({
             activeKey={activeKey ?? ''}
             onPick={pickTab}
             onClose={(key) => {
-              if (key !== EVENTS_TAB_KEY) {
+              const extra = extraTabs.find((tab) => tab.key === key);
+              if (!extra) {
                 closeItem(key);
                 return;
               }
-              setEventsPicked(false);
-              eventStream?.onClose();
+              if (pickedExtra === key) setPickedExtra(null);
+              extra.onClose();
             }}
             onReorder={(order) => setTabOrder(order)}
             extra={
               <>
+                {comments && (
+                  <Tooltip title="Comments on this board">
+                    <Badge
+                      count={comments.unread}
+                      size="small"
+                      color={comments.mentioned ? token.colorError : token.colorPrimary}
+                    >
+                      <Button
+                        type="text"
+                        size="small"
+                        icon={<CommentOutlined />}
+                        aria-label={
+                          comments.unread > 0 ? `Comments, ${comments.unread} unread` : 'Comments'
+                        }
+                        onClick={comments.onOpen}
+                      >
+                        Comments
+                      </Button>
+                    </Badge>
+                  </Tooltip>
+                )}
+                <Tooltip title="Board settings">
+                  <Button
+                    type="text"
+                    size="small"
+                    aria-label="Board settings"
+                    icon={<SettingOutlined />}
+                    onClick={() => setSettingsOpen(true)}
+                  />
+                </Tooltip>
                 <Tooltip
                   title={
                     expanded
@@ -450,8 +505,8 @@ const BoardWorkLayout: React.FC<BoardViewAreaProps & { board: Board }> = ({
                 />
               </div>
             )}
-            {eventsShown && <div style={layer(true)}>{eventStream?.node}</div>}
-            {activeItem && !eventsShown && (
+            {shownExtra && <div style={layer(true)}>{shownExtra.node}</div>}
+            {activeItem && !shownExtra && (
               <div style={layer(true)}>
                 <BoardPreviewPane
                   ref={paneBodyRef}
@@ -486,6 +541,16 @@ const BoardWorkLayout: React.FC<BoardViewAreaProps & { board: Board }> = ({
           />
         )}
       </div>
+      {settingsOpen && (
+        <BoardEditModal
+          board={board}
+          client={client}
+          open
+          onClose={() => setSettingsOpen(false)}
+          onUpdate={onUpdateBoard}
+          currentUser={user}
+        />
+      )}
     </BoardViewContext.Provider>
   );
 };

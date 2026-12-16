@@ -1,5 +1,14 @@
 import { DownOutlined } from '@ant-design/icons';
-import { Button, Dropdown, Tabs, type TabsProps, Tooltip, Typography, theme } from 'antd';
+import {
+  Button,
+  ConfigProvider,
+  Dropdown,
+  Tabs,
+  type TabsProps,
+  Tooltip,
+  Typography,
+  theme,
+} from 'antd';
 import React, { lazy, Suspense, useRef, useState } from 'react';
 import { VISUALLY_HIDDEN_STYLE } from '../../utils/accessibility';
 import { boardViewMoveForKey, movePaneTab, splitPaneTabs } from '../../utils/boardViews';
@@ -179,34 +188,53 @@ export const BoardViewTabs: React.FC<BoardViewTabsProps> = ({
         borderBottom: `1px solid ${token.colorBorderSecondary}`,
       }}
     >
-      <Tabs
-        type="editable-card"
-        hideAdd
-        size="small"
-        activeKey={activeKey}
-        onChange={(key) => {
-          if (!justDraggedRef.current) onPick(key);
+      {/* Pills: antd's closable card tabs with a filled active tab and no borders. */}
+      <ConfigProvider
+        theme={{
+          components: {
+            Tabs: {
+              cardBg: 'transparent',
+              cardGutter: token.marginXXS,
+              cardPaddingSM: `${token.paddingXXS}px ${token.paddingSM}px`,
+              itemColor: token.colorTextSecondary,
+              itemHoverColor: token.colorText,
+              itemSelectedColor: token.colorText,
+              colorBorderSecondary: 'transparent',
+              colorBgContainer: token.colorFillSecondary,
+            },
+          },
         }}
-        onEdit={(key, action) => {
-          if (action === 'remove' && typeof key === 'string') onClose(key);
-        }}
-        items={items}
-        renderTabBar={renderTabBar}
-        tabBarExtraContent={{
-          right: (
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: token.marginXXS }}>
-              {moreMenu}
-              {extra}
-            </span>
-          ),
-        }}
-        tabBarStyle={{
-          height: BOARD_VIEW_TABS_HEIGHT,
-          margin: 0,
-          paddingInline: token.paddingXS,
-          alignItems: 'center',
-        }}
-      />
+      >
+        <Tabs
+          type="editable-card"
+          hideAdd
+          size="small"
+          activeKey={activeKey}
+          onChange={(key) => {
+            if (!justDraggedRef.current) onPick(key);
+          }}
+          onEdit={(key, action) => {
+            if (action === 'remove' && typeof key === 'string') onClose(key);
+          }}
+          items={items}
+          renderTabBar={renderTabBar}
+          tabBarExtraContent={{
+            right: (
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: token.marginXXS }}>
+                {moreMenu}
+                {extra}
+              </span>
+            ),
+          }}
+          tabBarStyle={{
+            height: BOARD_VIEW_TABS_HEIGHT,
+            margin: 0,
+            paddingInline: token.paddingXS,
+            alignItems: 'center',
+          }}
+          styles={{ item: { borderRadius: token.borderRadius, fontSize: token.fontSize } }}
+        />
+      </ConfigProvider>
       <span role="status" aria-live="polite" style={VISUALLY_HIDDEN_STYLE}>
         {dragging ? DRAG_HINT : ''}
       </span>

@@ -80,7 +80,8 @@ import { AppHeader } from '../AppHeader';
 import type { BoardTeammatePanelTab } from '../BoardTeammatePanel';
 import { BoardTeammatePanel, TeammatePanelRail } from '../BoardTeammatePanel';
 import { useBoardTeammatePanelData } from '../BoardTeammatePanel/useBoardTeammatePanelData';
-import { BoardViewArea, CANVAS_MIN_SIZE_PERCENT } from '../BoardViewArea';
+import { BoardViewArea, CANVAS_MIN_SIZE_PERCENT, type ExtraPaneTab } from '../BoardViewArea';
+import { BoardCommentsView } from '../BoardViewArea/BoardCommentsView';
 import { BranchModal, type BranchModalTab } from '../BranchModal';
 import type { BranchUpdate } from '../BranchModal/tabs/GeneralTab';
 import { ChatEmptyState } from '../ChatEmptyState';
@@ -836,9 +837,15 @@ export const App: React.FC<AppProps> = ({
   // inline arrows in JSX, which gave them a fresh identity on every App
   // render — that propagated into the canvas's `initialNodes` useMemo deps
   // and triggered a full node-list recompute on every socket event.
-  const handleOpenCommentsPanel = useCallback(() => {
+  // On a board, comments are a tab in the work pane; asking again shows it again.
+  const [commentsTab, setCommentsTab] = useState({ open: false, reveal: 0 });
+  const handleOpenCommentsPanel = useStableCallback(() => {
+    if (boardView.ready) {
+      setCommentsTab((current) => ({ open: true, reveal: current.reveal + 1 }));
+      return;
+    }
     applyLeftPanelState(getShowCommentsPanelState({ collapsed: true, activeTab: 'teammate' }));
-  }, [applyLeftPanelState]);
+  });
 
   // Shared by every TeammatePanelRail button: expand the panel onto
   // whichever tab was clicked.
@@ -1296,6 +1303,55 @@ export const App: React.FC<AppProps> = ({
       branchActions={eventStreamBranchActions}
     />
   ) : null;
+  const paneExtraTabs = useMemo<ExtraPaneTab[]>(() => {
+    const tabs: ExtraPaneTab[] = [];
+    if (boardView.ready && eventStreamPanel) {
+      tabs.push({
+        key: 'events',
+        label: 'Events',
+        node: eventStreamPanel,
+        onClose: () => setEventStreamPanelCollapsed(true),
+      });
+    }
+    if (boardView.ready && currentBoard && commentsTab.open) {
+      tabs.push({
+        key: 'comments',
+        label: 'Comments',
+        reveal: commentsTab.reveal,
+        onClose: () => setCommentsTab((current) => ({ ...current, open: false })),
+        node: (
+          <BoardCommentsView
+            client={client}
+            board={currentBoard}
+            currentUserId={user?.user_id}
+            onSendComment={handleTeammateSendComment}
+            onReplyComment={stableOnReplyComment}
+            onResolveComment={stableOnResolveComment}
+            onToggleReaction={stableOnToggleReaction}
+            onDeleteComment={stableOnDeleteComment}
+            hoveredCommentId={hoveredCommentId}
+            selectedCommentId={selectedCommentId}
+          />
+        ),
+      });
+    }
+    return tabs;
+  }, [
+    boardView.ready,
+    eventStreamPanel,
+    setEventStreamPanelCollapsed,
+    currentBoard,
+    commentsTab,
+    client,
+    user?.user_id,
+    handleTeammateSendComment,
+    stableOnReplyComment,
+    stableOnResolveComment,
+    stableOnToggleReaction,
+    stableOnDeleteComment,
+    hoveredCommentId,
+    selectedCommentId,
+  ]);
   const handleOpenSettingsClick = useStableCallback(() => openSettings());
   const handleOpenUserSettings = useStableCallback(() => setUserSettingsOpen(true));
   const handleOpenThemeEditor = useStableCallback(() => setThemeEditorOpen(true));
@@ -1584,7 +1640,8 @@ export const App: React.FC<AppProps> = ({
                 conversation={
                   effectiveSelectedSessionId ? (
                     <Flex vertical style={{ height: '100%' }}>
-                      {hasSessionTabs && (
+                      {/* Boards keep the tabs' memory and menu actions, not the row. */}
+                      {hasSessionTabs && !boardView.ready && (
                         <SessionTabs
                           ids={sessionTabIds}
                           selectedId={effectiveSelectedSessionId}
@@ -1649,11 +1706,17 @@ export const App: React.FC<AppProps> = ({
                     eventStreamPanel
                   ) : null
                 }
-                eventStream={
-                  boardView.ready && !eventStreamPanelCollapsed
-                    ? { node: eventStreamPanel, onClose: () => setEventStreamPanelCollapsed(true) }
+                extraTabs={paneExtraTabs}
+                comments={
+                  currentBoard
+                    ? {
+                        unread: unreadCommentsCount,
+                        mentioned: hasUserMentions,
+                        onOpen: handleOpenCommentsPanel,
+                      }
                     : undefined
                 }
+                onUpdateBoard={onUpdateBoard}
               />
             </Panel>
           </PanelGroup>
