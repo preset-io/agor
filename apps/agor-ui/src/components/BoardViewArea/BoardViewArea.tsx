@@ -370,10 +370,15 @@ const BoardWorkLayout: React.FC<BoardViewAreaProps & { board: Board }> = ({
     overflow: 'hidden',
   };
 
+  // A hidden layer must not paint: React Flow sets `visibility: visible` on its
+  // nodes, which beats a hidden parent, so opacity and stacking hide it too.
   const layer = (shown: boolean): React.CSSProperties => ({
     position: 'absolute',
     inset: 0,
     visibility: shown ? 'visible' : 'hidden',
+    opacity: shown ? 1 : 0,
+    zIndex: shown ? 1 : 0,
+    pointerEvents: shown ? undefined : 'none',
   });
 
   return (
