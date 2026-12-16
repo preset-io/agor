@@ -8,6 +8,7 @@ import { safeTeamsMetadata } from '@agor/core/gateway';
  */
 
 import { randomUUID } from 'node:crypto';
+import { hostedOpenCodeProviderName } from '@agor/agentic-tool-opencode/daemon';
 import { materializeAgenticToolConfiguration } from '@agor/agentic-tools/config';
 import { getBaseUrl, resolveExecutionSecurityMode } from '@agor/core/config';
 import {
@@ -4029,9 +4030,9 @@ export class GatewayService {
     channel: GatewayChannel,
     data: PostMessageData
   ): Promise<{
-    user: NonNullable<Awaited<ReturnType<UsersRepository['findById']>>>;
+    user: Awaited<ReturnType<UsersRepository['findById']>>;
     email?: string;
-  } | null> {
+  }> {
     const aadObjectId =
       typeof data.teams_user_aad_object_id === 'string' ? data.teams_user_aad_object_id : undefined;
     const userMap = (channel.config as { user_map?: TeamsUserMap }).user_map;
@@ -4050,7 +4051,7 @@ export class GatewayService {
     }
 
     const member = data.teams_member;
-    if (!member) return null;
+    if (!member) return { user: null };
     let identity: Awaited<ReturnType<typeof fetchTeamsMemberIdentity>>;
     try {
       identity = await this.teamsMemberLookup({
@@ -4062,14 +4063,14 @@ export class GatewayService {
     } catch (error) {
       if (error instanceof TeamsMemberLookupError && !error.retryable) {
         console.warn(`[gateway] Teams user alignment failed: source=email code=${error.code}`);
-        return null;
+        return { user: null };
       }
       throw error;
     }
-    const email = identity?.email ?? identity?.userPrincipalName;
-    if (!email) return null;
+    const email = identity?.email ?? identity?.userPrincipalName ?? undefined;
+    if (!email) return { user: null };
     const matched = await this.usersRepo.findByEmailForAlignment(email);
-    if (!matched) return null;
+    if (!matched) return { user: null, email };
     console.log(
       `[gateway] Teams user alignment succeeded: source=email agor_user=${shortId(matched.user_id)}`
     );
@@ -5746,8 +5747,19 @@ export class GatewayService {
       const messages = task.metadata?.gateway_task_source
         ? await this.messagesRepo.findByTaskId(task.task_id)
         : [];
-      const tool = messages.find((m) => m.metadata?.error_kind === 'missing_credential')?.metadata
+      let tool = messages.find((m) => m.metadata?.error_kind === 'missing_credential')?.metadata
         ?.tool;
+      let openCodeProvider: string | undefined;
+      // OpenCode holds one key per provider, so its failures keep their own text and are not relabelled.
+      if (!tool && messages.some((m) => m.metadata?.is_missing_credential_failure)) {
+        const session = await this.sessionRepo.findById(task.session_id);
+        if (session?.agentic_tool === 'opencode') {
+          tool = session.agentic_tool;
+          openCodeProvider = hostedOpenCodeProviderName(
+            session.model_config?.provider?.trim() ?? ''
+          );
+        }
+      }
       if (isAgenticToolName(tool)) {
         const alignmentKey = (
           GATEWAY_USER_ALIGNMENT_CONFIG_KEYS as Partial<Record<ChannelType, string>>
@@ -5758,6 +5770,7 @@ export class GatewayService {
           runsAsSender:
             !!alignmentKey && (channel.config as Record<string, unknown>)[alignmentKey] === true,
           settingsUrl: await this.userSettingsUrl(tool),
+          openCodeProvider,
         });
       }
     } catch (error) {
@@ -6361,13 +6374,18 @@ export class GatewayService {
     let teamsUserEmail: string | undefined;
     if (alignTeamsUsers) {
       const matched = await this.resolveTeamsUser(channel, data);
-      if (!matched) {
+      if (!matched.user) {
         console.log('[gateway] Teams user alignment failed: result=agor_user_not_found');
         if (!isTeamsReaction) {
           await this.sendSystemMessage(
             channel,
             data.thread_id,
-            "Your Microsoft Teams account isn't linked to an Agor user. Ask an Agor admin to create an account with your work email, or to map your Teams account to your Agor user."
+            this.accountsCreatedOnOpen && matched.email
+              ? noAccountSetupReply(
+                  matched.email,
+                  await this.userSettingsUrl(channel.agentic_config?.agent ?? 'claude-code')
+                )
+              : "Your Microsoft Teams account isn't linked to an Agor user. Ask an Agor admin to create an account with your work email, or to map your Teams account to your Agor user."
           );
         }
         return { success: false, sessionId: '', created: false };

@@ -31,6 +31,7 @@ export { assertOpenCodeExecutionAllowed } from './execution-admission.js';
 export {
   hostedOpenCodeModelCatalog,
   hostedOpenCodeProviderDiscovery,
+  hostedOpenCodeProviderName,
   isHostedOpenCodeProvider,
 } from './hosted-providers.js';
 

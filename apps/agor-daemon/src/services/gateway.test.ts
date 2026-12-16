@@ -870,6 +870,7 @@ describe('GatewayService user alignment operational logs', () => {
     userMap?: Record<string, string>;
     lookup?: () => Promise<unknown>;
     omitMember?: boolean;
+    accountsCreatedOnOpen?: boolean;
   }) {
     const channel = makeTeamsChannel({
       id: 'teams-aligned-channel',
@@ -881,6 +882,7 @@ describe('GatewayService user alignment operational logs', () => {
       channel,
       existingMapping: makeMapping({ channel_id: channel.id, thread_id: '19:dm-thread' }),
       alignedUser: opts.alignedUser,
+      accountsCreatedOnOpen: opts.accountsCreatedOnOpen,
     });
     const lookup = vi.fn(
       opts.lookup ??
@@ -1199,6 +1201,25 @@ describe('GatewayService user alignment operational logs', () => {
         expect.stringMatching(/isn't linked to an Agor user/)
       );
     }
+  });
+
+  it.each([
+    ['tells them to open Agor once', {}, `open Agor once as ${sensitive.email}`],
+    ['keeps the old notice without an email', { omitMember: true }, "isn't linked to an Agor user"],
+  ])('where opening Agor creates the account, %s', async (_name, miss, text) => {
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const { channel, create, notice, promptCreate } = teamsAlignedHarness({
+      alignedUser: null,
+      accountsCreatedOnOpen: true,
+      ...miss,
+    });
+    await expect(create()).resolves.toEqual({ success: false, sessionId: '', created: false });
+    expect(promptCreate).not.toHaveBeenCalled();
+    expect(notice).toHaveBeenCalledExactlyOnceWith(
+      channel,
+      '19:dm-thread',
+      expect.stringContaining(text)
+    );
   });
 
   it('retries a transient Teams member lookup instead of rejecting the sender', async () => {

@@ -14,6 +14,8 @@ export function missingAiAccessReply(options: {
   /** False when the channel runs every message as one fixed user. */
   runsAsSender: boolean;
   settingsUrl: string | null;
+  /** OpenCode only: the provider whose key is missing. Other providers may already be set up. */
+  openCodeProvider?: string;
 }): string {
   const toolName = AGENTIC_TOOL_DISPLAY_NAMES[options.tool];
   if (options.policy === 'tenant_required') {
@@ -21,6 +23,12 @@ export function missingAiAccessReply(options: {
   }
   if (!options.runsAsSender) {
     return `I run on ${toolName}, and it isn't connected for this channel yet. Ask a workspace admin to connect it, then mention me again.`;
+  }
+  if (options.openCodeProvider) {
+    const add = options.settingsUrl
+      ? `[Add an API key](${options.settingsUrl})`
+      : `Add one in Agor under User Settings → AI Providers → ${toolName}`;
+    return `I run on ${toolName} with ${options.openCodeProvider}, and you haven't added an API key for it yet. ${add}, then mention me again.`;
   }
   const connect = options.settingsUrl
     ? `[Connect ${toolName}](${options.settingsUrl})`

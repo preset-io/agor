@@ -35,6 +35,18 @@ describe('missingAiAccessReply', () => {
     expect(reply({ settingsUrl: null })).toContain('User Settings → AI Providers → Codex');
   });
 
+  it('names the OpenCode provider whose key is missing', () => {
+    expect(reply({ tool: 'opencode', openCodeProvider: 'OpenAI' })).toBe(
+      `I run on OpenCode with OpenAI, and you haven't added an API key for it yet. [Add an API key](${settingsUrl}), then mention me again.`
+    );
+    expect(reply({ tool: 'opencode', openCodeProvider: 'OpenAI', settingsUrl: null })).toContain(
+      'User Settings → AI Providers → OpenCode'
+    );
+    expect(reply({ tool: 'opencode', openCodeProvider: 'OpenAI', runsAsSender: false })).toContain(
+      'Ask a workspace admin'
+    );
+  });
+
   it.each([
     ['only workspace keys are allowed', { policy: 'tenant_required' }, 'for this workspace'],
     ['the channel runs as a fixed user', { runsAsSender: false }, 'for this channel'],

@@ -358,6 +358,25 @@ describe('failed turn without AI access', () => {
     expect(sentText(sendMessage)).toContain('https://team.example.com/ui/?user_settings=codex');
   });
 
+  it.each([
+    ['opencode', 'I run on OpenCode with OpenAI', 'user_settings=opencode'],
+    // Other tools are labelled by the daemon; an unlabelled flag alone is not trusted.
+    ['codex', 'the Agor session stopped with an error', 'Agor'],
+  ])('reads an unlabelled missing key on %s as "%s"', async (agentic_tool, text, link) => {
+    const { sendMessage, flush, rows, service } = missingCredential('slack', {
+      align_slack_users: true,
+    });
+    rows[1]!.metadata = { is_task_failure: true, is_missing_credential_failure: true };
+    Object.assign(service as unknown as Record<string, unknown>, {
+      sessionRepo: {
+        findById: async () => ({ agentic_tool, model_config: { provider: 'openai' } }),
+      },
+    });
+    await flush();
+    expect(sentText(sendMessage)).toContain(text);
+    expect(sentText(sendMessage)).toContain(link);
+  });
+
   it('sends people to an admin when the channel runs as a fixed user', async () => {
     const { sendMessage, flush } = missingCredential('slack', {});
     await flush();

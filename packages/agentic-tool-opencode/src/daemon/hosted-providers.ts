@@ -30,6 +30,10 @@ export function isHostedOpenCodeProvider(providerId: string): boolean {
   return hostedProviders().has(providerId);
 }
 
+export function hostedOpenCodeProviderName(providerId: string): string | undefined {
+  return hostedProviders().get(providerId)?.name;
+}
+
 function models(provider: HostedProvider) {
   return provider.models.map(([id, name]) => ({ id, name: name ?? id, status: 'active' as const }));
 }

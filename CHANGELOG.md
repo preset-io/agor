@@ -35,7 +35,7 @@ Every release-version bump PR must include its finalized changelog section; a ve
 
 ### Fixes
 
-- **Actionable gateway setup replies** — a Slack sender without an Agor account is now told to open Agor once, with a link. On Slack, Discord, Teams, GitHub and Shortcut, a turn that fails because no AI account is connected now says which one to connect, with a link to its User Settings page, instead of a dead-end error. The signed-out page for external launch now simply asks people to sign in ([#3342](https://github.com/preset-io/agor/pull/3342))
+- **Actionable gateway setup replies** — a Slack or Teams sender without an Agor account is now told to open Agor once, with a link. On Slack, Discord, Teams, GitHub and Shortcut, a turn that fails because no AI account is connected now says which one to connect, with a link to its User Settings page, instead of a dead-end error. For OpenCode it names the provider whose API key is missing. The signed-out page for external launch now simply asks people to sign in ([#3342](https://github.com/preset-io/agor/pull/3342))
 
 ## 0.29.1 (2026-12-14)
 

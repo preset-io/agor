@@ -997,7 +997,8 @@ authoritative mutation transaction.
   the bot itself, and that any team, channel, or user allowlists include you.
 - **"Your Microsoft Teams account isn't linked to an Agor user."** With aligned
   users, create an Agor account with the sender's work email, or add their AAD
-  object ID to the channel's user map.
+  object ID to the channel's user map. Where external launch creates accounts, the
+  bot instead asks the sender to open Agor once with their work email.
 - **Channel catch-up is missing.** Check that the channel's **Catch-up mode** is
   on and that the `ChannelMessage.Read.Group` permission was granted in that team.
   The bot still answers the mention without it. Personal and group chats have no
