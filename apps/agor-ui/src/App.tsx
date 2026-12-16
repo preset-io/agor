@@ -509,6 +509,8 @@ function AppContent() {
 
   // Onboarding state (for new users)
   const [settingsTabToOpen, setSettingsTabToOpen] = useState<string | null>(null);
+  // A teammate set up without an AI: the wizard's AI step alone (see handleAiConnected).
+  const [connectAiSessionId, setConnectAiSessionId] = useState<string | null>(null);
   const [openUserSettings, setOpenUserSettings] = useState(false);
   const [userSettingsInitialTab, setUserSettingsInitialTab] = useState<string | undefined>(
     undefined
@@ -1317,7 +1319,6 @@ function AppContent() {
   // A teammate set up without an AI: the wizard's AI step alone. Once an AI is
   // connected the empty intro session takes that provider (no turns yet, so the
   // tool may change) and its kept setup prompt goes out as the hidden first turn.
-  const [connectAiSessionId, setConnectAiSessionId] = useState<string | null>(null);
   const handleAiConnected = async (agent: AgenticToolName | null) => {
     const sessionId = connectAiSessionId;
     setConnectAiSessionId(null);
