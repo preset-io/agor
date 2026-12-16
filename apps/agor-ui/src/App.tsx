@@ -2057,6 +2057,7 @@ function AppContent() {
       uploadPolicy={featuresConfig?.uploadPolicy}
       onReopenOnboarding={canRunOnboarding ? handleReopenOnboarding : undefined}
       onConnectAi={setConnectAiSessionId}
+      onCheckAuth={handleCheckAuth}
     />
   );
 

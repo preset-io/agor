@@ -1,13 +1,24 @@
 import type {
   AgenticToolName,
   AgorClient,
+  AuthCheckResult,
   Branch,
-  Session,
   TenantAgenticToolName,
   User,
 } from '@agor-live/client';
-import { PlusOutlined } from '@ant-design/icons';
-import { Button, Empty, Flex, Input, Select, Spin, Typography, theme } from 'antd';
+import { ArrowUpOutlined, DownOutlined, PlusOutlined } from '@ant-design/icons';
+import {
+  Button,
+  Dropdown,
+  Empty,
+  Flex,
+  Input,
+  Select,
+  Spin,
+  Tooltip,
+  Typography,
+  theme,
+} from 'antd';
 import type { TextAreaRef } from 'antd/es/input/TextArea';
 import { useRef, useState } from 'react';
 import { useConnectionState } from '../../contexts/ConnectionContext';
@@ -15,11 +26,7 @@ import type { NewSessionConfig, SessionCreationResult } from '../../domain/sessi
 import { useIsTouchInput } from '../../hooks/useCanHover';
 import { agorStore, useAgorStore } from '../../store/agorStore';
 import { isComposerSendKey } from '../../utils/composerKeys';
-import {
-  isTeammateIntroSession,
-  readPendingTeammateSetup,
-  TEAMMATE_INTRO_JOBS,
-} from '../../utils/teammateIntro';
+import { TEAMMATE_INTRO_JOBS } from '../../utils/teammateIntro';
 import { DEFAULT_TEAMMATE_EMOJI, teammateEmoji, teammateLabel } from '../../utils/teammateLabels';
 import {
   buildNewSessionConfig,
@@ -28,16 +35,17 @@ import {
 import { AVAILABLE_AGENTS } from '../AgentSelectionGrid';
 import { resolveAvailableUserAgenticTool } from '../AgentSelectionGrid/availableAgents';
 import { type ModelConfig, ModelSelector } from '../ModelSelector';
-import {
-  ComposeSendButtons,
-  type ComposeSendMode,
-  usePrimaryAssistantSend,
-} from '../PrimaryAssistantCompose';
-import { TeammateNeedsAiBanner } from '../TeammateIntro';
+import { type ComposeSendMode, usePrimaryAssistantSend } from '../PrimaryAssistantCompose';
+import { ComposerCard } from '../SessionPanel/ComposerCard';
+import { type AiConnection, useAiConnections } from './useAiConnections';
 
-const CONTENT_MAX_WIDTH = 640;
+const CONTENT_MAX_WIDTH = 720;
 const MODEL_SELECT_WIDTH = 180;
-const NO_SESSIONS: Session[] = [];
+const CONNECTION_LABEL: Record<AiConnection, string | null> = {
+  connected: 'Connected',
+  'not-connected': 'Not connected',
+  unknown: null,
+};
 
 interface ChatEmptyStateProps {
   client: AgorClient | null;
@@ -56,8 +64,8 @@ interface ChatEmptyStateProps {
   onOpenSession: (sessionId: string) => void;
   /** Editors on a board without a primary teammate. */
   onCreateTeammate?: () => void;
-  /** Opens the setup wizard's AI step for a teammate set up without an AI. */
-  onConnectAi?: (sessionId: string) => void;
+  /** The server's auth check, to mark each AI connected or not. */
+  onCheckAuth?: (tool: AgenticToolName) => Promise<AuthCheckResult>;
 }
 
 /** The board's Chat tab with no conversation open. */
@@ -70,7 +78,7 @@ export const ChatEmptyState: React.FC<ChatEmptyStateProps> = ({
   onCreateSession,
   onOpenSession,
   onCreateTeammate,
-  onConnectAi,
+  onCheckAuth,
 }) => {
   const { token } = theme.useToken();
   const touchInput = useIsTouchInput();
@@ -84,9 +92,24 @@ export const ChatEmptyState: React.FC<ChatEmptyStateProps> = ({
     (agent) => toolSettings.get(agent.id as TenantAgenticToolName)?.enabled !== false
   );
   const defaultTool = resolveAvailableUserAgenticTool(currentUser, toolSettings, AVAILABLE_AGENTS);
+  const connections = useAiConnections(
+    enabledAgents.map((agent) => agent.id as AgenticToolName),
+    currentUser,
+    toolSettings,
+    onCheckAuth
+  );
   const [pickedTool, setPickedTool] = useState<AgenticToolName | null>(null);
-  const tool =
-    pickedTool && enabledAgents.some((agent) => agent.id === pickedTool) ? pickedTool : defaultTool;
+  // Picked, else the saved tool unless it is known not to work, else the first that does.
+  const usable = (id: string) => connections[id] !== 'not-connected';
+  const tool: AgenticToolName | undefined =
+    pickedTool && enabledAgents.some((agent) => agent.id === pickedTool)
+      ? pickedTool
+      : usable(defaultTool)
+        ? defaultTool
+        : (enabledAgents.find((agent) => connections[agent.id] === 'connected')?.id as
+            | AgenticToolName
+            | undefined);
+  const toolConnected = !!tool && usable(tool);
   // The model, per tool: the person's saved one until they pick another.
   const [pickedModels, setPickedModels] = useState<Partial<Record<AgenticToolName, ModelConfig>>>(
     {}
@@ -94,23 +117,8 @@ export const ChatEmptyState: React.FC<ChatEmptyStateProps> = ({
   const savedValues = tool ? getNewSessionDefaultValues(currentUser, tool) : undefined;
   const model =
     (tool && pickedModels[tool]) ?? (savedValues?.modelConfig as ModelConfig | undefined);
-  // A teammate set up without an AI: its intro session still holds the setup
-  // prompt, and nothing here can run until an AI is connected.
-  const teammateSessions = useAgorStore((s) =>
-    teammate ? (s.sessionsByBranch.get(teammate.branch_id) ?? NO_SESSIONS) : NO_SESSIONS
-  );
-  const waitingIntro = currentUser
-    ? teammateSessions.find(
-        (session) =>
-          isTeammateIntroSession(session) &&
-          (session.tasks?.length ?? 0) === 0 &&
-          !!readPendingTeammateSetup(currentUser.user_id, session.session_id)
-      )
-    : undefined;
-  const needsAi = !!waitingIntro;
-  const connectAi = waitingIntro && onConnectAi && (() => onConnectAi(waitingIntro.session_id));
   const sentPromptRef = useRef<string | null>(null);
-  const disabled = !onCreateSession || needsAi;
+  const disabled = !onCreateSession;
 
   const compose = usePrimaryAssistantSend({
     client,
@@ -119,12 +127,15 @@ export const ChatEmptyState: React.FC<ChatEmptyStateProps> = ({
     onCreateSession,
     onOpenSession,
     canSend: () =>
-      !disabled && agorStore.getState().agenticToolSettingsHydrated && prompt.trim().length > 0,
+      !disabled &&
+      toolConnected &&
+      agorStore.getState().agenticToolSettingsHydrated &&
+      prompt.trim().length > 0,
     buildConfig: (branch) => {
       sentPromptRef.current = prompt;
       return buildNewSessionConfig({
         user: currentUser,
-        tool,
+        tool: tool ?? defaultTool,
         branch,
         values: savedValues && { ...savedValues, modelConfig: model },
         initialPrompt: prompt.trim(),
@@ -142,7 +153,13 @@ export const ChatEmptyState: React.FC<ChatEmptyStateProps> = ({
       vertical
       align="center"
       justify="center"
-      style={{ height: '100%', padding: token.paddingLG, background: token.colorBgContainer }}
+      style={{
+        height: '100%',
+        // 16px at a narrow chat, 24px from about 480px wide.
+        paddingBlock: token.paddingLG,
+        paddingInline: `clamp(${token.padding}px, 5%, ${token.paddingLG}px)`,
+        background: token.colorBgContainer,
+      }}
     >
       {children}
     </Flex>
@@ -172,14 +189,20 @@ export const ChatEmptyState: React.FC<ChatEmptyStateProps> = ({
 
   const name = teammateLabel(teammate);
   const busy = disabled || !settingsHydrated || compose.submitting !== null;
+  const sendBlocked = busy || !toolConnected;
+  const sendTooltip = !toolConnected
+    ? 'Connect an AI to send'
+    : disabled
+      ? "You can't start conversations on this board"
+      : 'Send';
   const focusInput = () => requestAnimationFrame(() => inputRef.current?.focus({ cursor: 'end' }));
   const send = (mode: ComposeSendMode) => {
-    if (busy) return;
+    if (sendBlocked) return;
     if (!prompt.trim()) focusInput();
     else void compose.send(mode, teammate);
   };
 
-  const content = centered(
+  return centered(
     <Flex vertical gap={token.marginLG} style={{ width: '100%', maxWidth: CONTENT_MAX_WIDTH }}>
       <Flex vertical align="center" gap={token.marginSM}>
         <span aria-hidden style={{ fontSize: 40, lineHeight: 1 }}>
@@ -189,106 +212,128 @@ export const ChatEmptyState: React.FC<ChatEmptyStateProps> = ({
           What should {name} do?
         </Typography.Title>
       </Flex>
-      <Flex
-        vertical
-        gap={token.marginXS}
-        style={{
-          padding: token.paddingSM,
-          border: `1px solid ${token.colorBorder}`,
-          borderRadius: token.borderRadiusLG,
-          background: token.colorBgContainer,
-        }}
-      >
-        <Input.TextArea
-          ref={inputRef}
-          variant="borderless"
-          autoSize={{ minRows: 2, maxRows: 8 }}
-          value={prompt}
-          disabled={disabled}
-          onChange={(event) => setPrompt(event.target.value)}
-          onKeyDown={(event) => {
-            if (!isComposerSendKey(event, touchInput)) return;
-            event.preventDefault();
-            send('open');
-          }}
-          placeholder={needsAi ? 'Connect an AI to start' : `Message ${name}…`}
-          aria-label={`Message ${name}`}
-          style={{ fontSize: token.fontSizeLG }}
-        />
-        <Flex justify="space-between" align="center" gap={token.marginXS}>
-          {needsAi ? (
-            <Button size="small" type="text" onClick={connectAi} disabled={!connectAi}>
-              Connect AI
-            </Button>
-          ) : (
-            // Small borderless selects: the AI and model this first conversation runs on.
-            <Flex align="center" style={{ minWidth: 0 }}>
-              <Select
-                size="small"
-                variant="borderless"
-                aria-label="AI to use"
-                value={tool}
-                onChange={(value) => setPickedTool(value as AgenticToolName)}
-                options={enabledAgents.map((agent) => ({ value: agent.id, label: agent.name }))}
-                disabled={disabled || enabledAgents.length < 2}
-                popupMatchSelectWidth={false}
-                style={{ minWidth: 0 }}
-              />
-              {tool && (
-                <div style={{ width: MODEL_SELECT_WIDTH, minWidth: 0 }}>
-                  <ModelSelector
-                    compact
-                    variant="borderless"
-                    agentic_tool={tool}
-                    client={client}
-                    branchId={teammate.branch_id}
-                    showAdvisor={false}
-                    value={model}
-                    onChange={(config) =>
-                      setPickedModels((current) => ({ ...current, [tool]: config }))
-                    }
-                  />
-                </div>
-              )}
-            </Flex>
-          )}
-          <Flex gap={token.marginXS}>
-            <ComposeSendButtons
-              branch={teammate}
-              submitting={compose.submitting}
-              disabled={busy}
-              onSend={send}
-            />
-          </Flex>
-        </Flex>
-      </Flex>
-      {!needsAi && (
-        <Flex justify="center" gap={token.marginXS} wrap>
-          {/* The landing's first jobs: a pick fills the message, ready to send or edit. */}
-          {TEAMMATE_INTRO_JOBS.map((job) => (
-            <Button
-              key={job.key}
-              shape="round"
+      <ComposerCard
+        input={
+          <Input.TextArea
+            ref={inputRef}
+            variant="borderless"
+            autoSize={{ minRows: 2, maxRows: 8 }}
+            value={prompt}
+            disabled={disabled}
+            onChange={(event) => setPrompt(event.target.value)}
+            onKeyDown={(event) => {
+              if (!isComposerSendKey(event, touchInput)) return;
+              event.preventDefault();
+              send('open');
+            }}
+            placeholder={`Message ${name}…`}
+            aria-label={`Message ${name}`}
+            style={{ fontSize: token.fontSize, paddingInline: 0 }}
+          />
+        }
+        row={
+          <>
+            {/* The AI this conversation runs on, always shown; each says whether it can run. */}
+            <Select
               size="small"
+              variant="borderless"
+              aria-label="AI to use"
+              placeholder="Choose AI"
+              value={tool}
+              onChange={(value) => setPickedTool(value as AgenticToolName)}
+              options={enabledAgents.map((agent) => ({ value: agent.id, label: agent.name }))}
+              optionRender={(option) => {
+                const label = CONNECTION_LABEL[connections[String(option.value)] ?? 'unknown'];
+                return (
+                  <Flex justify="space-between" gap={token.marginSM}>
+                    <span>{option.label}</span>
+                    {label && (
+                      <Typography.Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
+                        {label}
+                      </Typography.Text>
+                    )}
+                  </Flex>
+                );
+              }}
               disabled={disabled}
-              onClick={() => {
-                setPrompt(job.prompt);
-                focusInput();
+              popupMatchSelectWidth={false}
+              style={{ flex: '0 1 auto', minWidth: 0 }}
+            />
+            {tool && toolConnected && (
+              <div style={{ flex: `0 1 ${MODEL_SELECT_WIDTH}px`, minWidth: 0 }}>
+                <ModelSelector
+                  compact
+                  variant="borderless"
+                  agentic_tool={tool}
+                  client={client}
+                  branchId={teammate.branch_id}
+                  showAdvisor={false}
+                  value={model}
+                  onChange={(config) =>
+                    setPickedModels((current) => ({ ...current, [tool]: config }))
+                  }
+                />
+              </div>
+            )}
+            <span style={{ flex: 1 }} />
+            {/* One send control: the round button opens the conversation; the chevron sends in the background. */}
+            <Tooltip title={sendTooltip}>
+              <Button
+                type="primary"
+                shape="circle"
+                aria-label="Send"
+                aria-disabled={sendBlocked || undefined}
+                loading={compose.submitting === 'open'}
+                icon={<ArrowUpOutlined />}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => send('open')}
+                style={{
+                  flexShrink: 0,
+                  boxShadow: 'none',
+                  ...(sendBlocked && {
+                    backgroundColor: token.colorFillSecondary,
+                    color: token.colorTextDisabled,
+                    cursor: 'not-allowed',
+                  }),
+                }}
+              />
+            </Tooltip>
+            <Dropdown
+              trigger={['click']}
+              disabled={sendBlocked}
+              menu={{
+                items: [{ key: 'background', label: 'Send in background' }],
+                onClick: () => send('background'),
               }}
             >
-              {job.label}
-            </Button>
-          ))}
-        </Flex>
-      )}
-    </Flex>
-  );
-
-  if (!needsAi) return content;
-  return (
-    <Flex vertical style={{ height: '100%' }}>
-      <TeammateNeedsAiBanner name={name} onConnect={connectAi} />
-      <div style={{ flex: 1, minHeight: 0 }}>{content}</div>
+              <Button
+                type="text"
+                size="small"
+                aria-label="More send options"
+                icon={<DownOutlined />}
+                style={{ flexShrink: 0 }}
+              />
+            </Dropdown>
+          </>
+        }
+      />
+      <Flex justify="center" gap={token.marginXS} wrap>
+        {/* The landing's first jobs: a pick fills the message, ready to send or edit. */}
+        {TEAMMATE_INTRO_JOBS.map((job) => (
+          <Button
+            key={job.key}
+            shape="round"
+            size="small"
+            disabled={disabled}
+            onClick={() => {
+              setPrompt(job.prompt);
+              focusInput();
+            }}
+          >
+            {job.label}
+          </Button>
+        ))}
+      </Flex>
     </Flex>
   );
 };

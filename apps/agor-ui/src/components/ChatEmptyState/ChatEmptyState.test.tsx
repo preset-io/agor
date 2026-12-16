@@ -1,15 +1,10 @@
-import type { AgorClient, Branch, Session, User } from '@agor-live/client';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import type { AgenticToolName, AgorClient, AuthCheckResult, Branch, User } from '@agor-live/client';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { App as AntApp } from 'antd';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NewSessionConfig, SessionCreationResult } from '../../domain/sessionCreation';
 import { agorStore } from '../../store/agorStore';
-import {
-  clearPendingTeammateSetup,
-  stagePendingTeammateSetup,
-  TEAMMATE_INTRO_JOBS,
-  teammateIntroContext,
-} from '../../utils/teammateIntro';
+import { TEAMMATE_INTRO_JOBS } from '../../utils/teammateIntro';
 import { ChatEmptyState } from './ChatEmptyState';
 
 vi.mock('../../hooks/useAppNavigation', () => ({
@@ -26,19 +21,24 @@ const pip = {
 const user = {
   user_id: 'user-1',
   primary_agentic_tool: 'codex',
+  agentic_tools: { codex: { OPENAI_API_KEY: true } },
   default_agentic_config: { codex: { modelConfig: { mode: 'alias', model: 'gpt-5.5' } } },
 } as unknown as User;
+
+const noKeys = { ...user, agentic_tools: {} } as unknown as User;
 
 const client = {
   service: () => ({ find: async () => [], getPrimaryTeammate: async () => null }),
 } as unknown as AgorClient;
 
-const introSession = {
-  session_id: 'session-intro',
-  branch_id: pip.branch_id,
-  custom_context: teammateIntroContext(),
-  tasks: [],
-} as unknown as Session;
+const checks =
+  (connected: AgenticToolName[] = []) =>
+  async (tool: AgenticToolName): Promise<AuthCheckResult> =>
+    ({
+      status: connected.includes(tool) ? 'authenticated' : 'unauthenticated',
+      authenticated: connected.includes(tool),
+      method: 'none',
+    }) as AuthCheckResult;
 
 function renderEmpty(props: Partial<React.ComponentProps<typeof ChatEmptyState>> = {}) {
   const onCreateSession = vi.fn<
@@ -62,20 +62,22 @@ function renderEmpty(props: Partial<React.ComponentProps<typeof ChatEmptyState>>
   return { onCreateSession, onOpenSession, input: screen.getByRole('textbox') };
 }
 
+const picker = () => screen.getByRole('combobox', { name: 'AI to use' }).closest('.ant-select');
+
 describe('ChatEmptyState', () => {
   beforeEach(() => {
-    agorStore.setState({ agenticToolSettingsHydrated: true, sessionsByBranch: new Map() });
+    agorStore.setState({ agenticToolSettingsHydrated: true, agenticToolSettingsByName: new Map() });
   });
-  afterEach(() => clearPendingTeammateSetup(user.user_id, introSession.session_id));
 
   it("asks what the teammate should do, on the person's saved AI and model", () => {
     renderEmpty();
     expect(screen.getByRole('heading', { name: 'What should Pip do?' })).toBeTruthy();
-    expect(
-      screen.getByRole('combobox', { name: 'AI to use' }).closest('.ant-select')?.textContent
-    ).toBe('Codex');
+    expect(picker()?.textContent).toBe('Codex');
     expect(screen.getByTitle(/gpt-5\.5/i)).toBeTruthy();
     expect(screen.getByPlaceholderText('Message Pip…')).toBeTruthy();
+    // One send control: the round button, plus a chevron for the background send.
+    expect(screen.getByRole('button', { name: 'Send' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Send & open|Send in background/ })).toBeNull();
   });
 
   it('creates the session on Enter and sends the message', async () => {
@@ -97,6 +99,17 @@ describe('ChatEmptyState', () => {
     expect((input as HTMLTextAreaElement).value).toBe('');
   });
 
+  it('sends in the background from the chevron menu', async () => {
+    const { onCreateSession, onOpenSession, input } = renderEmpty();
+    fireEvent.change(input, { target: { value: 'Brief me' } });
+    fireEvent.click(screen.getByRole('button', { name: 'More send options' }));
+    await act(async () => {
+      fireEvent.click(await screen.findByText('Send in background'));
+    });
+    await waitFor(() => expect(onCreateSession).toHaveBeenCalledTimes(1));
+    expect(onOpenSession).not.toHaveBeenCalled();
+  });
+
   it('fills the message box with a picked job', () => {
     const { input, onCreateSession } = renderEmpty();
     const job = TEAMMATE_INTRO_JOBS[1];
@@ -105,24 +118,33 @@ describe('ChatEmptyState', () => {
     expect(onCreateSession).not.toHaveBeenCalled();
   });
 
-  it('waits for an AI when the teammate was set up without one', () => {
-    stagePendingTeammateSetup(user.user_id, introSession.session_id, 'setup prompt');
-    agorStore.setState({ sessionsByBranch: new Map([[pip.branch_id, [introSession]]]) });
-    const onConnectAi = vi.fn();
-    const { input } = renderEmpty({ onConnectAi });
+  it('with no AI connected: Choose AI, typing works, Send waits for an AI', async () => {
+    const { input, onCreateSession } = renderEmpty({
+      currentUser: noKeys,
+      onCheckAuth: checks(),
+    });
+    await waitFor(() => expect(picker()?.textContent).toBe('Choose AI'));
+    expect(screen.queryByText(/No AI connected yet/)).toBeNull();
+    expect((input as HTMLTextAreaElement).disabled).toBe(false);
+    fireEvent.change(input, { target: { value: 'Draft before connecting' } });
+    await act(async () => {
+      fireEvent.keyDown(input, { key: 'Enter' });
+    });
+    expect(onCreateSession).not.toHaveBeenCalled();
+    expect((input as HTMLTextAreaElement).value).toBe('Draft before connecting');
+    expect(screen.getByLabelText('Send').getAttribute('aria-disabled')).toBe('true');
+    expect(screen.queryByTitle(/gpt-5\.5/i)).toBeNull();
+  });
 
-    expect(
-      screen.getByText("No AI connected yet. Pip can't start work until you connect one.")
-    ).toBeTruthy();
-    expect((input as HTMLTextAreaElement).disabled).toBe(true);
-    expect(screen.getByPlaceholderText('Connect an AI to start')).toBeTruthy();
-    expect(screen.queryByRole('combobox', { name: 'AI to use' })).toBeNull();
-    expect(screen.queryByRole('button', { name: TEAMMATE_INTRO_JOBS[0].label })).toBeNull();
-
-    const connect = screen.getAllByRole('button', { name: 'Connect AI' });
-    expect(connect).toHaveLength(2);
-    for (const button of connect) fireEvent.click(button);
-    expect(onConnectAi).toHaveBeenCalledTimes(2);
-    expect(onConnectAi).toHaveBeenCalledWith('session-intro');
+  it('falls back to an AI that works, and marks each one connected or not', async () => {
+    renderEmpty({ currentUser: noKeys, onCheckAuth: checks(['claude-code']) });
+    await waitFor(() => expect(picker()?.textContent).toBe('Claude Code'));
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'AI to use' }));
+    const option = async (name: string) =>
+      (await screen.findAllByTitle(name)).find((el) =>
+        el.classList.contains('ant-select-item-option')
+      ) as HTMLElement;
+    expect(within(await option('Claude Code')).getByText('Connected')).toBeTruthy();
+    expect(within(await option('Codex')).getByText('Not connected')).toBeTruthy();
   });
 });

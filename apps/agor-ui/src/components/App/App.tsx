@@ -2,6 +2,7 @@ import type {
   AgenticToolName,
   AgorClient,
   Artifact,
+  AuthCheckResult,
   Board,
   BoardID,
   Branch,
@@ -179,6 +180,8 @@ export interface AppProps {
   onUserSettingsClose?: () => void; // Called when user settings modal closes
   /** Reopens the setup wizard's AI step for a teammate set up without an AI. */
   onConnectAi?: (sessionId: string) => void;
+  /** The server's auth check for a tool, so the empty chat can mark each AI connected or not. */
+  onCheckAuth?: (tool: AgenticToolName) => Promise<AuthCheckResult>;
   onReopenOnboarding?: (
     mode: OnboardingReopenMode,
     shouldApply?: () => boolean
@@ -393,6 +396,7 @@ export const App: React.FC<AppProps> = ({
   onRetryConnection,
   onReopenOnboarding,
   onConnectAi,
+  onCheckAuth,
   instanceLabel,
   instanceDescription,
   externalAppLink,
@@ -1741,7 +1745,7 @@ export const App: React.FC<AppProps> = ({
                       teammateInaccessible={!!primaryTeammateInaccessible}
                       onCreateSession={canCreateSessions ? stableOnCreateSession : undefined}
                       onOpenSession={handleSessionClick}
-                      onConnectAi={onConnectAi}
+                      onCheckAuth={onCheckAuth}
                       onCreateTeammate={
                         boardView.canManage && !currentBoard?.primary_teammate_id
                           ? createFlows.openCreateBoardTeammate
