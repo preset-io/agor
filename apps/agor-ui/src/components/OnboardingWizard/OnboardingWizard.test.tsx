@@ -306,6 +306,29 @@ describe('OnboardingWizard', () => {
     expect(buttonFor('Continue')).toBeEnabled();
   });
 
+  it('connect-only: Set up later and Back close without setting anything up', () => {
+    const onClose = vi.fn();
+    const onConnected = vi.fn();
+    const onComplete = vi.fn();
+    renderWizard({ initialStep: 'llm', onComplete, connectOnly: { onClose, onConnected } });
+    fireEvent.click(screen.getByText('Set up later'));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onConnected).not.toHaveBeenCalled();
+    expect(onComplete).not.toHaveBeenCalled();
+  });
+
+  it('connect-only: a finished AI step reports the provider instead of setting up', async () => {
+    const onConnected = vi.fn();
+    const onComplete = vi.fn();
+    renderWizard({
+      initialStep: 'done',
+      onComplete,
+      connectOnly: { onClose: vi.fn(), onConnected },
+    });
+    await waitFor(() => expect(onConnected).toHaveBeenCalledTimes(1));
+    expect(onComplete).not.toHaveBeenCalled();
+  });
+
   it('AI step offers the four providers as a segmented picker with Claude preselected', async () => {
     renderWizard({ initialStep: 'llm' });
 

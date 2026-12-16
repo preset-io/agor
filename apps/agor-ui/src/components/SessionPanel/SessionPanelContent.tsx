@@ -28,6 +28,8 @@ import { SessionWorkProvider } from '../WorkCard';
 import { SessionConversationLayout } from './SessionConversationLayout';
 
 export interface SessionPanelContentProps {
+  /** A teammate set up without an AI: its intro says it needs one and offers no jobs. */
+  needsAi?: boolean;
   client: AgorClient | null;
   session: Session;
   branch?: Branch | null;
@@ -65,6 +67,7 @@ export const SessionPanelContent = React.memo<SessionPanelContentProps>(
     inputValueRef,
     isOpen,
     showBranchStrip = true,
+    needsAi = false,
   }) => {
     const { token } = theme.useToken();
     const isMobileShell = useIsMobileViewport();
@@ -123,7 +126,7 @@ export const SessionPanelContent = React.memo<SessionPanelContentProps>(
           name={teammateLabel(branch)}
           emoji={getTeammateConfig(branch)?.emoji}
           userFirstName={firstName}
-          aiConnected
+          aiConnected={!needsAi}
           // Only the setup turn exists and it runs: the teammate is already working.
           working={session.status === SessionStatus.RUNNING && (session.tasks?.length ?? 0) <= 1}
           onPickJob={

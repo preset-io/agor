@@ -50,7 +50,9 @@ describe('OnboardingBanners probe effect', () => {
     render(
       <OnboardingBanners {...baseProps({ onCheckAuth: async () => result('unauthenticated') })} />
     );
-    await waitFor(() => expect(screen.getByText(/No AI connected yet/)).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByText(/Claude Code isn't connected/)).toBeInTheDocument()
+    );
   });
 
   it('shows no amber banner when the probe confirms authenticated', async () => {
@@ -58,7 +60,7 @@ describe('OnboardingBanners probe effect', () => {
       <OnboardingBanners {...baseProps({ onCheckAuth: async () => result('authenticated') })} />
     );
     // Give the effect a chance to resolve, then assert nothing scary rendered.
-    await waitFor(() => expect(screen.queryByText(/No AI connected yet/)).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText(/isn't connected/)).not.toBeInTheDocument());
   });
 
   it('shows no amber banner when the probe throws (fail safe → Unknown)', async () => {
@@ -67,7 +69,7 @@ describe('OnboardingBanners probe effect', () => {
     });
     render(<OnboardingBanners {...baseProps({ onCheckAuth })} />);
     await waitFor(() => expect(onCheckAuth).toHaveBeenCalled());
-    expect(screen.queryByText(/No AI connected yet/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/isn't connected/)).not.toBeInTheDocument();
   });
 
   it('stays Unknown until workspace agent policy finishes hydrating', async () => {
@@ -76,10 +78,10 @@ describe('OnboardingBanners probe effect', () => {
     render(<OnboardingBanners {...baseProps({ onCheckAuth })} />);
 
     expect(onCheckAuth).not.toHaveBeenCalled();
-    expect(screen.queryByText(/No AI connected yet/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/isn't connected/)).not.toBeInTheDocument();
 
     act(() => agorStore.getState().setAgenticToolSettings([]));
-    expect(await screen.findByText(/No AI connected yet/)).toBeVisible();
+    expect(await screen.findByText(/Claude Code isn't connected/)).toBeVisible();
   });
 
   it('does not call a disabled tool a credential failure when no agent is available', () => {
@@ -99,7 +101,7 @@ describe('OnboardingBanners probe effect', () => {
     render(<OnboardingBanners {...baseProps({ onCheckAuth })} />);
 
     expect(onCheckAuth).not.toHaveBeenCalled();
-    expect(screen.queryByText(/No AI connected yet|rejected the configured credential/)).toBeNull();
+    expect(screen.queryByText(/isn't connected|rejected the configured credential/)).toBeNull();
   });
 
   it('re-probes and resets state on a user-identity change', async () => {
@@ -109,7 +111,9 @@ describe('OnboardingBanners probe effect', () => {
 
     onCheckAuth.mockImplementation(async () => result('unauthenticated'));
     rerender(<OnboardingBanners {...baseProps({ user: onboardedUser('user-2'), onCheckAuth })} />);
-    await waitFor(() => expect(screen.getByText(/No AI connected yet/)).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByText(/Claude Code isn't connected/)).toBeInTheDocument()
+    );
   });
 
   it('re-probes and clears the banner when a Codex subscription login lands via a user patch (no remount)', async () => {
@@ -126,7 +130,7 @@ describe('OnboardingBanners probe effect', () => {
         })}
       />
     );
-    await waitFor(() => expect(screen.getByText(/No AI connected yet/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/Codex isn't connected/)).toBeInTheDocument());
     const callsBefore = onCheckAuth.mock.calls.length;
 
     onCheckAuth.mockImplementation(async () => result('authenticated'));
@@ -144,7 +148,7 @@ describe('OnboardingBanners probe effect', () => {
 
     // Same identity → same component instance (no remount); the method-marker
     // dep change re-fires the probe, which now clears the banner.
-    await waitFor(() => expect(screen.queryByText(/No AI connected yet/)).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText(/isn't connected/)).not.toBeInTheDocument());
     expect(onCheckAuth.mock.calls.length).toBeGreaterThan(callsBefore);
   });
 
@@ -202,7 +206,7 @@ describe('OnboardingBanners probe effect', () => {
       />
     );
     await waitFor(() => expect(onCheckAuth).toHaveBeenCalledWith('claude-code'));
-    expect(screen.queryByText(/No AI connected yet/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/isn't connected/)).not.toBeInTheDocument();
   });
 
   it('uses the standard alert action to open AI settings', async () => {
@@ -216,9 +220,7 @@ describe('OnboardingBanners probe effect', () => {
       />
     );
 
-    fireEvent.click(
-      await screen.findByRole('button', { name: 'Connect AI: open Claude Code settings' })
-    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Claude Code settings' }));
     expect(onOpenUserSettings).toHaveBeenCalledWith('claude-code');
   });
 
@@ -370,7 +372,7 @@ describe('OnboardingBanners probe effect', () => {
         {...baseProps({ onOpenUserSettings, onCheckAuth: async () => result('unauthenticated') })}
       />
     );
-    fireEvent.click(await screen.findByRole('button', { name: 'Connect AI: open Codex settings' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Codex settings' }));
     expect(onOpenUserSettings).toHaveBeenCalledWith('codex');
   });
 
@@ -424,13 +426,13 @@ describe('OnboardingBanners probe effect', () => {
       .mockResolvedValueOnce(result('authenticated'));
     const props = baseProps({ onCheckAuth });
     const { rerender } = render(<OnboardingBanners {...props} />);
-    await screen.findByText(/No AI connected yet/);
+    await screen.findByText(/Claude Code isn't connected/);
 
     rerender(<OnboardingBanners {...props} connectionReady={false} />);
-    await waitFor(() => expect(screen.queryByText(/No AI connected yet/)).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText(/isn't connected/)).not.toBeInTheDocument());
     rerender(<OnboardingBanners {...props} connectionReady />);
     await waitFor(() => expect(onCheckAuth).toHaveBeenCalledTimes(2));
-    expect(screen.queryByText(/No AI connected yet/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/isn't connected/)).not.toBeInTheDocument();
   });
 
   it('shows the warning again when a reconnect positively confirms failure', async () => {
@@ -440,7 +442,7 @@ describe('OnboardingBanners probe effect', () => {
     expect(onCheckAuth).not.toHaveBeenCalled();
 
     rerender(<OnboardingBanners {...props} connectionReady />);
-    expect(await screen.findByText(/No AI connected yet/)).toBeVisible();
+    expect(await screen.findByText(/Claude Code isn't connected/)).toBeVisible();
   });
 
   it('re-probes a same-field credential rotation delivered by realtime updated_at', async () => {

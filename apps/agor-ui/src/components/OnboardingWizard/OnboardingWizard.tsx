@@ -402,6 +402,14 @@ export interface OnboardingWizardProps {
   initialStep?: WizardStep;
   /** Override only for deterministic slow-operation tests. */
   completionSlowThresholdMs?: number;
+  /**
+   * Only the AI step, for a teammate set up without one: a tested connection
+   * reports the provider instead of setting anything up; Back and Set up later close.
+   */
+  connectOnly?: {
+    onConnected: (agent: AgenticToolName | null) => void | Promise<void>;
+    onClose: () => void;
+  };
 }
 
 const ALWAYS_CURRENT = () => true;
@@ -448,6 +456,7 @@ export function OnboardingWizard({
   claudeOAuthCapability,
   initialStep,
   completionSlowThresholdMs = ONBOARDING_COMPLETION_SLOW_THRESHOLD_MS,
+  connectOnly,
 }: OnboardingWizardProps) {
   const { token } = useToken();
   const savedOnboarding = user?.preferences?.onboarding;
@@ -959,10 +968,18 @@ export function OnboardingWizard({
   }, [goToStep]);
 
   const handleBack = useCallback(() => {
+    if (connectOnly && currentStep === 'llm') {
+      connectOnly.onClose();
+      return;
+    }
     if (stepIndex > 0) goToStep(STEPS[stepIndex - 1]);
-  }, [stepIndex, goToStep]);
+  }, [stepIndex, goToStep, connectOnly, currentStep]);
 
   const handleSkip = useCallback(() => {
+    if (connectOnly) {
+      connectOnly.onClose();
+      return;
+    }
     if (currentStep === 'done' || !isCurrent()) return;
     trackProductEvent(user?.user_id, {
       event: PRODUCT_ANALYTICS_EVENTS.ONBOARDING_STEP,
@@ -989,6 +1006,7 @@ export function OnboardingWizard({
     agentHasUsableStoredKey,
     isCurrent,
     user?.user_id,
+    connectOnly,
   ]);
 
   const handleDismiss = useCallback(() => {
@@ -1232,8 +1250,12 @@ export function OnboardingWizard({
     }
     if (!autoCompleteArmedRef.current || completionInFlightRef.current) return;
     autoCompleteArmedRef.current = false;
+    if (connectOnly) {
+      void connectOnly.onConnected(selectedAgent);
+      return;
+    }
     void handlePrimary();
-  }, [open, currentStep, handlePrimary]);
+  }, [open, currentStep, handlePrimary, connectOnly, selectedAgent]);
 
   // ─── Progress stepper ────────────────────────────────────────────────────
 

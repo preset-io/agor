@@ -50,6 +50,8 @@ export interface AppActionsContextValue {
   onOpenTerminal?: (commands: string[], branchId?: string) => void;
   /** Open Settings deep-linked to a specific Agentic Tools provider tab. */
   onOpenAgenticToolSettings?: (tool: AgenticToolName) => void;
+  /** Reopens the setup wizard's AI step for a teammate set up without an AI. */
+  onConnectAi?: (sessionId: string) => void;
 
   /**
    * Single mechanism behind both tool-choice entry points: the quick-start

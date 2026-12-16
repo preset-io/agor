@@ -177,6 +177,8 @@ export interface AppProps {
   openUserSettings?: boolean; // Open user settings modal directly (e.g., from onboarding)
   initialUserSettingsTab?: string; // Deep-link target tab when opening user settings
   onUserSettingsClose?: () => void; // Called when user settings modal closes
+  /** Reopens the setup wizard's AI step for a teammate set up without an AI. */
+  onConnectAi?: (sessionId: string) => void;
   onReopenOnboarding?: (
     mode: OnboardingReopenMode,
     shouldApply?: () => boolean
@@ -390,6 +392,7 @@ export const App: React.FC<AppProps> = ({
   onLogout,
   onRetryConnection,
   onReopenOnboarding,
+  onConnectAi,
   instanceLabel,
   instanceDescription,
   externalAppLink,
@@ -1247,6 +1250,7 @@ export const App: React.FC<AppProps> = ({
         setUserSettingsInitialTool(tool);
         setUserSettingsOpen(true);
       },
+      onConnectAi,
     }),
     [
       stableOnSendPrompt,
@@ -1267,6 +1271,7 @@ export const App: React.FC<AppProps> = ({
       canOpenTerminal,
       stableChooseAgenticTool,
       availableAgents,
+      onConnectAi,
     ]
   );
 

@@ -94,6 +94,7 @@ import {
 } from '../../utils/promptDrafts';
 import { describeSessionStatus } from '../../utils/sessionStatus';
 import { getSessionDisplayTitle, getSessionTitleStyles } from '../../utils/sessionTitle';
+import { isTeammateIntroSession, readPendingTeammateSetup } from '../../utils/teammateIntro';
 import { teammateLabel } from '../../utils/teammateLabels';
 import { AgentSelectionGrid } from '../AgentSelectionGrid/AgentSelectionGrid';
 import { AutocompleteTextarea } from '../AutocompleteTextarea';
@@ -443,7 +444,19 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
     onOpenTerminal,
     onChooseAgenticTool,
     availableAgents,
+    onConnectAi,
   } = useAppActions();
+
+  // A teammate set up without an AI: its setup prompt waits until one is
+  // connected, so the chat says so and the composer waits too.
+  const needsAi =
+    !!session &&
+    !!branch &&
+    isTeammate(branch) &&
+    isTeammateIntroSession(session) &&
+    (session.tasks?.length ?? 0) === 0 &&
+    !!currentUserId &&
+    !!readPendingTeammateSetup(currentUserId, session.session_id);
 
   const confirmArchive = useConfirmArchiveSession(client);
 
@@ -1572,7 +1585,16 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
     onCodexPermissionChange: handleCodexPermissionChange,
   };
 
-  const sessionFooter = activeSession ? (
+  const sessionFooter = needsAi ? (
+    <div style={{ padding: token.paddingSM, flexShrink: 0 }}>
+      <Input.TextArea
+        disabled
+        aria-label="Message"
+        placeholder="Connect an AI to start"
+        autoSize={{ minRows: 2, maxRows: 2 }}
+      />
+    </div>
+  ) : activeSession ? (
     <SessionFooter
       session={activeSession}
       currentUserId={currentUserId}
@@ -1943,6 +1965,20 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
             </div>
           </div>
         )}
+        {needsAi && branch && session && (
+          <Alert
+            banner
+            type="warning"
+            title={`No AI connected yet. ${teammateLabel(branch)} can't start work until you connect one.`}
+            action={
+              onConnectAi && (
+                <Button type="primary" size="small" onClick={() => onConnectAi(session.session_id)}>
+                  Connect AI
+                </Button>
+              )
+            }
+          />
+        )}
         {boardView?.strip && (
           <SessionLastReply
             client={client}
@@ -1990,6 +2026,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
             inputValueRef={inputValueRef}
             isOpen={open}
             showBranchStrip={!inChat}
+            needsAi={needsAi}
           />
         </div>
 
