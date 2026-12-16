@@ -108,7 +108,7 @@ describe('WorkCard', () => {
     expect(screen.getByRole('button', { name: 'Showing' })).toBeDisabled();
   });
 
-  it('shows artifacts on the board from Board; documents still open, in Chat', () => {
+  it('shows artifacts on the board from Board; documents still open beside the conversation', () => {
     const context = boardView({ view: 'board' });
     const { unmount } = renderCard(item(), context);
     fireEvent.click(screen.getByRole('button', { name: /Show on board/ }));
@@ -120,7 +120,8 @@ describe('WorkCard', () => {
     expect(context.openPreview).toHaveBeenCalledWith(
       expect.objectContaining({ kind: 'document', id: 'doc-1' })
     );
-    expect(context.openConversation).toHaveBeenCalledWith('session-1');
+    // The conversation is already on screen beside the pane.
+    expect(context.openConversation).not.toHaveBeenCalled();
   });
 
   it('greys an archived item, says it is no longer available and explains the disabled action', async () => {
@@ -175,7 +176,7 @@ describe('TaskWorkCards', () => {
     expect(screen.queryByText('renewal-tracker')).toBeNull();
   });
 
-  it('adds the branch’s app and pull request after the latest turn, in Chat and on phones', () => {
+  it('adds the branch’s app and pull request after the latest turn, beside the pane and on phones', () => {
     renderTask('t2', new Map());
     expect(screen.getByText('renewal-tracker')).toBeInTheDocument();
     expect(screen.getByText('App and pull request · Ready to review')).toBeInTheDocument();
@@ -185,8 +186,23 @@ describe('TaskWorkCards', () => {
     expect(screen.getByText('renewal-tracker')).toBeInTheDocument();
     cleanup();
 
-    // Board shows the branch strip, which already has them.
     renderTask('t2', new Map(), 'board');
+    expect(screen.getByText('renewal-tracker')).toBeInTheDocument();
+    cleanup();
+
+    // Home's session panel shows the branch strip, which already has them.
+    render(
+      <SessionWorkContext.Provider
+        value={{
+          sessionId: 'session-1',
+          byTask: new Map(),
+          latestTaskId: 't2',
+          branchId: 'branch-1',
+        }}
+      >
+        <TaskWorkCards taskId="t2" />
+      </SessionWorkContext.Provider>
+    );
     expect(screen.queryByText('renewal-tracker')).toBeNull();
   });
 

@@ -1032,7 +1032,7 @@ export const App: React.FC<AppProps> = ({
 
   useChatOpensSelectedTab({
     // On a board the conversation column always shows one, unless the event stream has it.
-    active: boardView.ready && !pendingToolChoiceBranchId && eventStreamPanelCollapsed,
+    active: boardView.ready && !pendingToolChoiceBranchId,
     board: currentBoard,
     tabIds: sessionTabIds,
     selectedTabId: selectedSessionTabId,
@@ -1269,7 +1269,11 @@ export const App: React.FC<AppProps> = ({
   const handleSeeAllTeammates = useStableCallback(() => navigation.goToTeammates());
   const handleTeammatesBack = useStableCallback(() => navigation.goBack());
   const handleEventStreamClick = useStableCallback(() => {
-    // The event stream lives in the Board tab's right panel.
+    // On a board the event stream is a tab in the work pane, beside the conversation.
+    if (boardView.ready) {
+      setEventStreamPanelCollapsed(!eventStreamPanelCollapsed);
+      return;
+    }
     // If a session is open, close it and reveal the event stream; otherwise
     // toggle the event stream panel.
     if (effectiveSelectedSessionId) {
@@ -1279,6 +1283,19 @@ export const App: React.FC<AppProps> = ({
       setEventStreamPanelCollapsed(!eventStreamPanelCollapsed);
     }
   });
+  const eventStreamPanel = !eventStreamPanelCollapsed ? (
+    <EventStreamPanel
+      collapsed={false}
+      onToggleCollapse={() => setEventStreamPanelCollapsed(true)}
+      events={events}
+      onClear={clearEvents}
+      currentUserId={user?.user_id}
+      selectedSessionId={effectiveSelectedSessionId}
+      currentBoard={currentBoard}
+      client={client}
+      branchActions={eventStreamBranchActions}
+    />
+  ) : null;
   const handleOpenSettingsClick = useStableCallback(() => openSettings());
   const handleOpenUserSettings = useStableCallback(() => setUserSettingsOpen(true));
   const handleOpenThemeEditor = useStableCallback(() => setThemeEditorOpen(true));
@@ -1567,7 +1584,7 @@ export const App: React.FC<AppProps> = ({
                 conversation={
                   effectiveSelectedSessionId ? (
                     <Flex vertical style={{ height: '100%' }}>
-                      {hasSessionTabs && !boardView.ready && (
+                      {hasSessionTabs && (
                         <SessionTabs
                           ids={sessionTabIds}
                           selectedId={effectiveSelectedSessionId}
@@ -1609,7 +1626,7 @@ export const App: React.FC<AppProps> = ({
                         setPendingToolChoiceBranchId(null);
                       }}
                     />
-                  ) : boardView.ready && eventStreamPanelCollapsed ? (
+                  ) : boardView.ready ? (
                     <ChatEmptyState
                       client={client}
                       currentUser={user}
@@ -1629,18 +1646,13 @@ export const App: React.FC<AppProps> = ({
                       }
                     />
                   ) : !eventStreamPanelCollapsed ? (
-                    <EventStreamPanel
-                      collapsed={false}
-                      onToggleCollapse={() => setEventStreamPanelCollapsed(true)}
-                      events={events}
-                      onClear={clearEvents}
-                      currentUserId={user?.user_id}
-                      selectedSessionId={effectiveSelectedSessionId}
-                      currentBoard={currentBoard}
-                      client={client}
-                      branchActions={eventStreamBranchActions}
-                    />
+                    eventStreamPanel
                   ) : null
+                }
+                eventStream={
+                  boardView.ready && !eventStreamPanelCollapsed
+                    ? { node: eventStreamPanel, onClose: () => setEventStreamPanelCollapsed(true) }
+                    : undefined
                 }
               />
             </Panel>

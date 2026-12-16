@@ -46,6 +46,9 @@ export const CHAT_READING_WIDTH_PX = 720;
 // Narrower than the conversation plus this, the open pane takes the width and the conversation is a strip.
 export const PANE_MIN_WIDTH_PX = 400;
 const CHAT_KEY_STEP_PX = 16;
+const EVENTS_TAB_KEY = 'events';
+// Stable: useUserLocalStorage re-reads storage whenever its initial value changes identity.
+const NO_TAB_ORDER: string[] = [];
 
 const clampChatWidth = (px: number) =>
   Math.min(CHAT_MAX_WIDTH_PX, Math.max(CHAT_MIN_WIDTH_PX, Math.round(px)));
@@ -71,6 +74,8 @@ interface BoardViewAreaProps {
   sessionPanel: { size: number; minSize: number; maxSize: number };
   /** A divider drag while a session is shown on Home; drags without one are not kept. */
   onSessionPanelResize?: (size: number) => void;
+  /** Boards: the event stream, shown as a closable pane tab while it is on. */
+  eventStream?: { node: React.ReactNode; onClose: () => void };
 }
 
 /**
@@ -98,6 +103,7 @@ const BoardWorkLayout: React.FC<BoardViewAreaProps & { board: Board }> = ({
   currentSessionId,
   canvas,
   conversation,
+  eventStream,
 }) => {
   const { token } = theme.useToken();
   const { onSessionClick } = useAppActions();
@@ -123,7 +129,11 @@ const BoardWorkLayout: React.FC<BoardViewAreaProps & { board: Board }> = ({
     'work-pane:expanded',
     false
   );
-  const [tabOrder, setTabOrder] = useUserLocalStorage<string[]>(userId, 'work-pane:tab-order', []);
+  const [tabOrder, setTabOrder] = useUserLocalStorage<string[]>(
+    userId,
+    'work-pane:tab-order',
+    NO_TAB_ORDER
+  );
   // Set when the person closes the pane; new work then waits behind a dot.
   const [closedByUser, setClosedByUser] = useUserLocalStorage<boolean>(
     userId,
@@ -137,7 +147,16 @@ const BoardWorkLayout: React.FC<BoardViewAreaProps & { board: Board }> = ({
   // The fixed tab under the items, and the one the pane reopens on.
   const lastFixedRef = useRef<FixedPaneTab>(fixedTabs[0] ?? 'board');
   if (isFixedPaneTab(view)) lastFixedRef.current = view;
-  const activeKey = activeItem ? (activeItemKey as string) : isFixedPaneTab(view) ? view : null;
+  // The event stream tab shows over whatever else is open while it is picked.
+  const [eventsPicked, setEventsPicked] = useState(false);
+  const eventsShown = eventsPicked && !!eventStream;
+  const activeKey = eventsShown
+    ? EVENTS_TAB_KEY
+    : activeItem
+      ? (activeItemKey as string)
+      : isFixedPaneTab(view)
+        ? view
+        : null;
 
   const areaRef = useRef<HTMLDivElement>(null);
   const areaWidth = useElementWidth(areaRef);
@@ -156,6 +175,11 @@ const BoardWorkLayout: React.FC<BoardViewAreaProps & { board: Board }> = ({
   };
 
   const pickTab = useStableCallback((key: string) => {
+    setEventsPicked(key === EVENTS_TAB_KEY);
+    if (key === EVENTS_TAB_KEY) {
+      if (!paneOpen) openPane();
+      return;
+    }
     if (isFixedPaneTab(key)) {
       activatePreview(null);
       openPane(key);
@@ -209,22 +233,36 @@ const BoardWorkLayout: React.FC<BoardViewAreaProps & { board: Board }> = ({
     if (view === 'board' && shell.highlightTip) activatePreview(null);
   }, [view, shell.highlightTip]);
 
+  // Turning the event stream on shows its tab.
+  const eventsOn = !!eventStream;
+  useEffect(() => {
+    if (eventsOn) pickTab(EVENTS_TAB_KEY);
+  }, [eventsOn, pickTab]);
+
   // Files, Sessions mount the first time they are shown, then stay (hidden elsewhere).
-  const shownTab = activeItem ? null : paneOpen ? view : null;
+  const shownTab = eventsShown || activeItem ? null : paneOpen ? view : null;
   const [mounted, setMounted] = useState<Partial<Record<FixedPaneTab, true>>>({});
   if (shownTab && isFixedPaneTab(shownTab) && !mounted[shownTab]) {
     setMounted((current) => ({ ...current, [shownTab]: true }));
   }
 
   const tabs: PaneTab[] = useMemo(() => {
-    const present = [...fixedTabs, ...items.map(previewTabKey)];
+    const present = [
+      ...fixedTabs,
+      ...items.map(previewTabKey),
+      ...(eventsOn ? [EVENTS_TAB_KEY] : []),
+    ];
     const labels = new Map(items.map((item) => [previewTabKey(item), previewTabLabel(item)]));
     return orderPaneTabs(tabOrder, present).map((key) => ({
       key,
-      label: isFixedPaneTab(key) ? PANE_TAB_LABELS[key] : (labels.get(key) ?? 'Preview'),
+      label: isFixedPaneTab(key)
+        ? PANE_TAB_LABELS[key]
+        : key === EVENTS_TAB_KEY
+          ? 'Events'
+          : (labels.get(key) ?? 'Preview'),
       closable: !isFixedPaneTab(key),
     }));
-  }, [fixedTabs, items, tabOrder]);
+  }, [fixedTabs, items, tabOrder, eventsOn]);
 
   // Focus follows an item the person opened; closing it returns focus to whatever opened it.
   const paneBodyRef = useRef<HTMLElement>(null);
@@ -342,7 +380,14 @@ const BoardWorkLayout: React.FC<BoardViewAreaProps & { board: Board }> = ({
             tabs={tabs}
             activeKey={activeKey ?? ''}
             onPick={pickTab}
-            onClose={(key) => closeItem(key)}
+            onClose={(key) => {
+              if (key !== EVENTS_TAB_KEY) {
+                closeItem(key);
+                return;
+              }
+              setEventsPicked(false);
+              eventStream?.onClose();
+            }}
             onReorder={(order) => setTabOrder(order)}
             extra={
               <>
@@ -405,7 +450,8 @@ const BoardWorkLayout: React.FC<BoardViewAreaProps & { board: Board }> = ({
                 />
               </div>
             )}
-            {activeItem && (
+            {eventsShown && <div style={layer(true)}>{eventStream?.node}</div>}
+            {activeItem && !eventsShown && (
               <div style={layer(true)}>
                 <BoardPreviewPane
                   ref={paneBodyRef}

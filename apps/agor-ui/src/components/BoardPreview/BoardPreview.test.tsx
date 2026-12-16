@@ -93,7 +93,7 @@ const boardView: BoardViewContextValue = {
 };
 
 function renderPane(props: Partial<React.ComponentProps<typeof BoardPreviewPane>> = {}) {
-  const handlers = { onShowOnBoard: vi.fn(), onClose: vi.fn(), onToggleFullScreen: vi.fn() };
+  const handlers = { onShowOnBoard: vi.fn(), onClose: vi.fn() };
   render(
     <ConnectionProvider value={connected}>
       <AppActionsProvider value={actions}>
@@ -103,7 +103,6 @@ function renderPane(props: Partial<React.ComponentProps<typeof BoardPreviewPane>
               target={{ kind: 'branch', id: BRANCH_ID }}
               client={clientWith()}
               user={admin}
-              fullScreen={false}
               {...handlers}
               {...props}
             />
@@ -125,12 +124,12 @@ afterEach(cleanup);
 describe('BoardPreviewPane header', () => {
   it('is a labelled region with the title, type and status, and its actions', () => {
     seed({ pull_request_url: 'https://github.com/acme/app/pull/14' });
-    const { onShowOnBoard, onClose, onToggleFullScreen } = renderPane();
+    const { onShowOnBoard, onClose } = renderPane();
 
     expect(screen.getByRole('region', { name: 'Preview: northwind-qbr' })).toBeInTheDocument();
     expect(screen.getByText('Branch · Ready to review')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /Open full screen/ }));
-    expect(onToggleFullScreen).toHaveBeenCalled();
+    // Expand in the pane's tab row replaces the preview's own full screen.
+    expect(screen.queryByRole('button', { name: /full screen/ })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /Show on board/ }));
     expect(onShowOnBoard).toHaveBeenCalledWith(BRANCH_ID);
     fireEvent.click(screen.getByRole('button', { name: 'Close preview' }));
@@ -142,16 +141,6 @@ describe('BoardPreviewPane header', () => {
     const { onClose } = renderPane();
     fireEvent.keyDown(screen.getByRole('button', { name: /Show on board/ }), { key: 'Escape' });
     expect(onClose).toHaveBeenCalledTimes(1);
-  });
-
-  it('offers Exit full screen in full screen, and no toggle when the window is too narrow', () => {
-    seed({});
-    renderPane({ fullScreen: true });
-    expect(screen.getByRole('button', { name: /Exit full screen/ })).toBeInTheDocument();
-    cleanup();
-    renderPane({ fullScreen: true, onToggleFullScreen: undefined });
-    expect(screen.queryByRole('button', { name: /full screen/ })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Close preview' })).toBeInTheDocument();
   });
 
   it('swaps the content when the target changes', () => {

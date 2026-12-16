@@ -777,7 +777,7 @@ describe('SessionPanel Branch details', () => {
     openConversation: vi.fn(),
   });
 
-  it('opens the branch in the preview from More actions in Chat, returning focus to the button', async () => {
+  it('opens the branch in the pane from More actions, returning focus to the button', async () => {
     const chat = boardView('chat');
     renderPanel({ boardView: chat });
     const more = screen.getByRole('button', { name: 'More actions' });
@@ -791,11 +791,9 @@ describe('SessionPanel Branch details', () => {
     );
   });
 
-  it.each([
-    ['on Board', boardView('board')],
-    ['outside a board', null],
-  ])('is not offered %s', async (_label, value) => {
-    renderPanel({ boardView: value });
+  // Beside a board's work pane it is offered whatever the pane shows; Home's panel has the branch strip.
+  it('is not offered outside a board', async () => {
+    renderPanel({ boardView: null });
     fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
     await screen.findByRole('menuitem', { name: /Archive session/ });
     expect(screen.queryByRole('menuitem', { name: /Branch details/ })).toBeNull();

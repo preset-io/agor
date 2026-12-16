@@ -21,7 +21,7 @@ export const WORK_PANE_RAIL_WIDTH = 48;
 interface WorkPaneRailProps {
   /** What changed since the pane closed, by rail item, with a line for the tooltip. */
   news: Partial<Record<WorkPaneRailKey, string>>;
-  /** Preview is disabled while nothing is open in the pane. */
+  /** Preview shows only while something is open in the pane. */
   hasPreview: boolean;
   onOpen: (key: WorkPaneRailKey) => void;
 }
@@ -46,9 +46,8 @@ export const WorkPaneRail: React.FC<WorkPaneRailProps> = ({ news, hasPreview, on
           borderLeft: `1px solid ${token.colorBorderSecondary}`,
         }}
       >
-        {RAIL_ITEMS.map((item) => {
+        {RAIL_ITEMS.filter((item) => item.key !== 'preview' || hasPreview).map((item) => {
           const news_ = news[item.key];
-          const disabled = item.key === 'preview' && !hasPreview;
           return (
             <Tooltip
               key={item.key}
@@ -70,7 +69,6 @@ export const WorkPaneRail: React.FC<WorkPaneRailProps> = ({ news, hasPreview, on
                   type="text"
                   aria-label={news_ ? `${item.label}, ${news_}` : item.label}
                   icon={item.icon}
-                  disabled={disabled}
                   onClick={() => onOpen(item.key)}
                 />
               </Badge>
