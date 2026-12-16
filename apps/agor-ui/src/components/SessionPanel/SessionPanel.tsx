@@ -173,6 +173,8 @@ interface PromptInputProps {
   suppressEmptyHighlight?: boolean;
   slashCommands?: string[];
   skills?: string[];
+  /** `borderless` inside a card that owns the border and focus (the chat beside a board's pane). */
+  variant?: 'outlined' | 'borderless';
 }
 
 const PromptInput = React.forwardRef<PromptInputHandle, PromptInputProps>(
@@ -198,6 +200,7 @@ const PromptInput = React.forwardRef<PromptInputHandle, PromptInputProps>(
       suppressEmptyHighlight = false,
       slashCommands,
       skills,
+      variant,
     },
     ref
   ) => {
@@ -345,6 +348,7 @@ const PromptInput = React.forwardRef<PromptInputHandle, PromptInputProps>(
         suppressEmptyHighlight={suppressEmptyHighlight}
         slashCommands={slashCommands}
         skills={skills}
+        variant={variant}
         enableKnowledgeMentions
         kbLinkTarget="absolute-route"
         highlightWhenEmpty
@@ -471,6 +475,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
   // fallback getSessionDisplayTitle shows when unset), so entering edit mode
   // never accidentally "sets" a title from the first-prompt fallback text.
   const [editingTitle, setEditingTitle] = React.useState(false);
+  const [composerFocused, setComposerFocused] = React.useState(false);
   const [titleHovered, setTitleHovered] = React.useState(false);
   const [titleDraft, setTitleDraft] = React.useState('');
   const titleInputRef = React.useRef<InputRef | null>(null);
@@ -991,6 +996,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
           filesDropDisabled={composerAttachmentUploading}
           showFilesDropOverlay={false}
           suppressEmptyHighlight={composerDropActive}
+          variant={inChat ? 'borderless' : 'outlined'}
           slashCommands={
             Array.isArray(sessionCustomContext?.slash_commands)
               ? sessionCustomContext.slash_commands
@@ -2097,16 +2103,27 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
 
         {/* Footer is unavailable for historical sessions whose runtime was removed. */}
         {inChat ? (
-          // The composer as a rounded card, as in the prototype; Agor's composer features stay.
+          // The composer as one rounded card (#3097's radius and focus): the input inside has
+          // no border of its own, and focus is a subtle change of the card's border.
+          // Replaced by #3097's composer card when that lands.
           <div
+            onFocus={() => setComposerFocused(true)}
+            onBlur={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                setComposerFocused(false);
+              }
+            }}
             style={{
               width: `calc(100% - ${token.paddingSM * 2}px)`,
               maxWidth: readingWidth,
               margin: `0 auto ${token.paddingSM}px`,
-              border: `${token.lineWidth}px ${token.lineType} ${token.colorBorderSecondary}`,
-              borderRadius: token.borderRadiusLG,
+              border: `${token.lineWidth}px ${token.lineType} ${
+                composerFocused ? token.colorPrimaryBorder : token.colorBorderSecondary
+              }`,
+              borderRadius: token.borderRadius * 2,
               overflow: 'hidden',
               flexShrink: 0,
+              transition: `border-color ${token.motionDurationFast}`,
             }}
           >
             {sessionFooter}
