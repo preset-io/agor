@@ -1764,9 +1764,9 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
                 </Tooltip>
               )}
               <Flex align="center" gap={token.marginXXS} wrap>
-                <Badge status={getStatusColor()} />
+                <Badge status={needsAi ? 'warning' : getStatusColor()} />
                 <Typography.Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
-                  {describeSessionStatus(session).label}
+                  {needsAi ? 'Needs AI' : describeSessionStatus(session).label}
                 </Typography.Text>
                 {session.created_by && session.created_by !== currentUserId && (
                   <>
