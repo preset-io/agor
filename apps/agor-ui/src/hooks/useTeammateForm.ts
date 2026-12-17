@@ -20,6 +20,12 @@ export function useTeammateForm(frameworkRepo: Repo | undefined) {
   const [isFormValid, setIsFormValid] = useState(false);
   const [customRepoSelected, setCustomRepoSelected] = useState(false);
   const lastAutoName = useRef('');
+  const hasCustomEmoji = useRef(false);
+
+  // Ant Design only calls onValuesChange for user input, not template defaults.
+  const handleValuesChange = useCallback((changed: { emoji?: string }) => {
+    if ('emoji' in changed) hasCustomEmoji.current = true;
+  }, []);
 
   const validateForm = useCallback(() => {
     const values = form.getFieldsValue();
@@ -60,7 +66,7 @@ export function useTeammateForm(frameworkRepo: Repo | undefined) {
         templateId,
         sourceBranch: resolveTemplateSourceBranch(templateId),
         sourceRemoteUrl: resolveTemplateSourceRemoteUrl(templateId),
-        ...(template?.emoji ? { emoji: template.emoji } : {}),
+        ...(template?.emoji && !hasCustomEmoji.current ? { emoji: template.emoji } : {}),
       });
       validateForm();
     },
@@ -72,6 +78,7 @@ export function useTeammateForm(frameworkRepo: Repo | undefined) {
     setIsFormValid(false);
     setCustomRepoSelected(false);
     lastAutoName.current = '';
+    hasCustomEmoji.current = false;
   }, [form]);
 
   return {
@@ -81,6 +88,7 @@ export function useTeammateForm(frameworkRepo: Repo | undefined) {
     customRepoSelected,
     setCustomRepoSelected,
     validateForm,
+    handleValuesChange,
     handleDisplayNameChange,
     handleTemplateChange,
     resetForm,

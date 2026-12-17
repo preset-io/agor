@@ -1,8 +1,17 @@
 import type { Repo } from '@agor-live/client';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { Form } from 'antd';
+import { vi } from 'vitest';
 import { useTeammateForm } from '../../hooks/useTeammateForm';
 import { TeammateFormFields } from './TeammateFormFields';
+
+vi.mock('../EmojiPickerInput/AgorEmojiPickerInner', () => ({
+  default: ({ onEmojiClick }: { onEmojiClick: (data: { emoji: string }) => void }) => (
+    <button type="button" onClick={() => onEmojiClick({ emoji: '🐙' })}>
+      Choose octopus
+    </button>
+  ),
+}));
 
 it('shows personas before Advanced and carries explicit selection; custom refs and Blank clear public source', async () => {
   const repo = {
@@ -14,7 +23,11 @@ it('shows personas before Advanced and carries explicit selection; custom refs a
   function Harness() {
     fields = useTeammateForm(repo);
     return (
-      <Form form={fields.form} onFieldsChange={fields.validateForm}>
+      <Form
+        form={fields.form}
+        onFieldsChange={fields.validateForm}
+        onValuesChange={fields.handleValuesChange}
+      >
         <TeammateFormFields
           form={fields.form}
           repos={[repo]}
@@ -45,6 +58,9 @@ it('shows personas before Advanced and carries explicit selection; custom refs a
     sourceBranch: 'template/builder',
     sourceRemoteUrl: 'https://github.com/preset-io/agor-teammate.git',
   });
+  fireEvent.click(screen.getByLabelText('Choose emoji'));
+  fireEvent.click(await screen.findByText('Choose octopus'));
+  expect(screen.getByLabelText('Choose emoji')).toHaveTextContent('🐙');
   fireEvent.click(screen.getByText('Advanced Teammate Settings'));
   fireEvent.change(await screen.findByPlaceholderText('Public template default'), {
     target: { value: 'my-custom-ref' },
@@ -55,11 +71,14 @@ it('shows personas before Advanced and carries explicit selection; custom refs a
     sourceRemoteUrl: undefined,
   });
   fireEvent.click(screen.getByText('Start from scratch'));
-  expect(fields!.form.getFieldsValue(true)).toMatchObject({
+  await expect(
+    fields!.form.validateFields(['templateId', 'emoji', 'sourceBranch'])
+  ).resolves.toMatchObject({
     templateId: 'blank',
     sourceBranch: undefined,
-    sourceRemoteUrl: undefined,
+    emoji: '🐙',
   });
+  expect(fields!.form.getFieldValue('sourceRemoteUrl')).toBeUndefined();
 });
 
 it('shows the repository default branch as the source placeholder for a non-fork repo', async () => {

@@ -45,7 +45,7 @@ vi.mock('@agor/core/ids/browser', () => ({
 
 vi.mock('../EmojiPickerInput/EmojiPickerInput', () => ({
   EmojiPickerInput: ({ value, onChange }: { value: string; onChange: (value: string) => void }) => (
-    <button type="button" onClick={() => onChange(value)} aria-label="emoji picker">
+    <button type="button" onClick={() => onChange('🐙')} aria-label="emoji picker">
       {value}
     </button>
   ),
@@ -990,6 +990,30 @@ describe('OnboardingWizard', () => {
           sourceRemoteUrl: 'https://github.com/preset-io/agor-teammate.git',
           templateId: 'legal-analyst',
         }),
+        expect.objectContaining({ isCurrent: expect.any(Function) })
+      )
+    );
+  });
+
+  it('keeps an explicitly picked avatar when the starter persona changes', async () => {
+    const onComplete = vi.fn();
+    renderWizard({ onComplete, initialStep: 'workspace' });
+
+    fireEvent.change(screen.getByLabelText('Teammate name'), { target: { value: 'Rusty' } });
+    fireEvent.click(screen.getByLabelText('emoji picker'));
+    expect(screen.getByLabelText('emoji picker')).toHaveTextContent('🐙');
+    fireEvent.click(
+      screen.getByText('Start from scratch').closest('[role="button"]') as HTMLElement
+    );
+
+    clickButton(/^continue →/i);
+    await findAndClickButton(/skip for now/i);
+    await findAndClickButton(/skip for now/i);
+    clickButton(/meet rusty/i);
+
+    await waitFor(() =>
+      expect(onComplete).toHaveBeenCalledWith(
+        expect.objectContaining({ teammateName: 'Rusty', teammateEmoji: '🐙' }),
         expect.objectContaining({ isCurrent: expect.any(Function) })
       )
     );
