@@ -38,6 +38,8 @@ import { issueExecutorCommandToken } from '../../services/session-token-service.
 import { isSuperAdmin } from '../../utils/branch-authorization.js';
 import { ensureBranchWorkspaceAccess } from '../../utils/branch-workspace-path.js';
 import { resolveDelegatedExecutionHomeKey } from '../../utils/executor-delegated-home.js';
+import { assertManagedBranchPath } from '../../utils/managed-branch-path.js';
+import { withPromptProvenanceTool } from '../../utils/prompt-provenance.js';
 import { getDaemonUrl, requestExecutor } from '../../utils/spawn-executor.js';
 import {
   BRANCH_FILESYSTEM_READY_POLL_INTERVAL_MS,
@@ -189,12 +191,16 @@ function mcpRequestSignal(requestContext?: ServerContext): AbortSignal | undefin
  * that may already be present after optional Session authorization.
  */
 function freshMcpServiceParams(ctx: McpContext): McpContext['baseServiceParams'] {
-  const { authenticated, provider, tenant, user } = ctx.baseServiceParams;
+  const { authenticated, provider, tenant, user, _promptProvenance } = ctx.baseServiceParams;
   return {
     ...(user ? { user: { ...user } } : {}),
     ...(authenticated !== undefined ? { authenticated } : {}),
     ...(provider !== undefined ? { provider } : {}),
     ...(tenant ? { tenant: { ...tenant } } : {}),
+    // The server-stamped prompt origin is a trusted MCP identity field, not
+    // cached hook data: a prompt admitted through these params must still
+    // carry it, or the zone-trigger path would deliver agent text unattributed.
+    ...(_promptProvenance ? { _promptProvenance: { ..._promptProvenance } } : {}),
   };
 }
 
@@ -453,7 +459,7 @@ export function registerBranchTools(server: McpServer, ctx: McpContext): void {
           .boolean()
           .optional()
           .describe(
-            'Filter by whether the recorded branch path currently exists. This checks the exact stored path; it does not scan the filesystem.'
+            'Filter by whether the recorded branch path currently exists. This checks the exact stored path; it does not scan the filesystem. Rows whose stored path is outside the managed branch root report path_exists=null and match neither filter value.'
           ),
         limit: mcpLimit(50, 100),
         skip: mcpOptionalNonNegativeInt(
@@ -515,6 +521,19 @@ export function registerBranchTools(server: McpServer, ctx: McpContext): void {
         })
       );
 
+      const tenantId = ctx.baseServiceParams.tenant?.tenant_id;
+      const containedBranchIds = new Set(
+        branches
+          .filter((branch) => {
+            try {
+              assertManagedBranchPath(branch.path, tenantId);
+              return true;
+            } catch {
+              return false;
+            }
+          })
+          .map((branch) => branch.branch_id)
+      );
       const statusResult = await requestExecutor(
         {
           command: 'branch.filesystem.status',
@@ -524,7 +543,9 @@ export function registerBranchTools(server: McpServer, ctx: McpContext): void {
             ctx.userId
           ),
           daemonUrl: getDaemonUrl(),
-          params: { branchIds: branches.map((branch) => branch.branch_id) },
+          // Rows whose stored path fails containment are never probed, so the
+          // tool is not a filesystem oracle; they report path_exists=null.
+          params: { branchIds: [...containedBranchIds] },
         },
         {
           logPrefix: '[MCP branches.cleanupCandidates.status]',
@@ -562,7 +583,9 @@ export function registerBranchTools(server: McpServer, ctx: McpContext): void {
 
       const filtered = branches
         .map((branch) => {
-          const pathExists = pathExistsByBranch.get(branch.branch_id) ?? false;
+          const pathExists = containedBranchIds.has(branch.branch_id)
+            ? (pathExistsByBranch.get(branch.branch_id) ?? false)
+            : null;
           return {
             branch,
             pathExists,
@@ -609,6 +632,7 @@ export function registerBranchTools(server: McpServer, ctx: McpContext): void {
         storage_mode: branch.storage_mode ?? 'worktree',
         path: branch.path,
         path_exists: pathExists,
+        path_error: pathExists === null ? 'outside_managed_branch_root' : null,
         pull_request_url: branch.pull_request_url ?? null,
         issue_url: branch.issue_url ?? null,
         notes_preview: notesPreview(branch.notes),
@@ -1571,7 +1595,11 @@ export function registerBranchTools(server: McpServer, ctx: McpContext): void {
               stream: true,
               metadata: { system_authored: true },
             },
-            { ...ctx.baseServiceParams, provider: undefined, route: { id: targetSessionId } }
+            {
+              ...withPromptProvenanceTool(ctx.baseServiceParams, 'agor_branches_set_zone'),
+              provider: undefined,
+              route: { id: targetSessionId },
+            }
           );
 
           if (task.status === 'queued') {
@@ -1612,7 +1640,11 @@ export function registerBranchTools(server: McpServer, ctx: McpContext): void {
           const { fireAlwaysNewZoneTrigger } = await import('../../services/zone-trigger.js');
           const { session: newSession, task } = await fireAlwaysNewZoneTrigger({
             app: ctx.app,
-            params: ctx.baseServiceParams,
+            params: withPromptProvenanceTool(
+              ctx.baseServiceParams,
+              'agor_branches_set_zone',
+              'always_new'
+            ),
             branch,
             board,
             zone,
@@ -1822,6 +1854,30 @@ export function registerBranchTools(server: McpServer, ctx: McpContext): void {
         branch_id: branchId,
         message:
           'Deletion requested. Inspect branch deletion_status and deletion_error until it is removed.',
+      });
+    }
+  );
+
+  server.registerTool(
+    'agor_branches_release_deletion',
+    {
+      description:
+        'Administrators only. Release a branch whose permanent deletion is fenced with "Deletion recovery is blocked" and has no verified executor settlement. Agor already releases local executors it can verify have exited; use this only for older or remote invocations after confirming no deletion executor for the branch is still running. A recorded same-host process group must be verified absent, even if its heartbeat is stale. It clears the stale invocation and records who released it; then retry agor_branches_delete.',
+      annotations: { destructiveHint: true },
+      inputSchema: z.object({
+        branchId: mcpRequiredId('branchId', 'Branch', 'Branch ID to release (UUIDv7 or short ID)'),
+      }),
+    },
+    async (args) => {
+      const branchId = await resolveBranchId(ctx, coerceString(args.branchId)!);
+      const branch = await ctx.app
+        .service('/branches/:id/release-deletion')
+        .create({}, { ...ctx.baseServiceParams, route: { id: branchId } });
+      return textResult({
+        branch_id: branchId,
+        deletion_status: branch.deletion_status,
+        deletion_error: branch.deletion_error,
+        message: 'Deletion invocation released. Retry agor_branches_delete to continue.',
       });
     }
   );

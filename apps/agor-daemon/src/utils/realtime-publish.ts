@@ -36,6 +36,7 @@ import {
   type User,
   type UserID,
 } from '@agor/core/types';
+import { toUserDirectoryEntry } from '../auth/user-redaction.js';
 import {
   executorTaskRoomName,
   isExecutorTaskRoomName,
@@ -261,11 +262,14 @@ type RealtimePublishOptions = {
 
 type PublishChannel = ReturnType<Application['channel']>;
 
+/** Branch read-model fields derived from the board canvas (see BranchRepository.enrichManyWithZoneInfo). */
+const BRANCH_CANVAS_FIELDS = ['board_object_id', 'position', 'zone_id', 'zone_label'];
+
 type PublishScope =
   | { kind: 'global' }
   | { kind: 'board'; boardId: string | null }
   | { kind: 'branch'; branchId: BranchID | null }
-  | { kind: 'branches'; branchIds: BranchID[] }
+  | { kind: 'branches'; branchIds: BranchID[]; boardId?: string | null }
   | { kind: 'users'; userIds: Set<string> }
   | { kind: 'serviceOnly' };
 
@@ -631,6 +635,10 @@ async function resolvePublishScope(
       if (branchIds === null) return { kind: 'serviceOnly' };
       if (branchIds === undefined) {
         return { kind: 'board', boardId: extractBoardId(data, context) ?? null };
+      }
+      // A canvas placement is readable only with both branch and board view, so publish to both audiences.
+      if (context.path === 'board-objects') {
+        return { kind: 'branches', branchIds, boardId: extractBoardId(data, context) ?? null };
       }
       return { kind: 'branches', branchIds };
     }
@@ -1022,17 +1030,20 @@ export function configureRealtimePublish(options: RealtimePublishOptions): void 
       if (scope.kind === 'users') {
         return filterToUserIdsOrAdmins(tenantScoped, scope.userIds, allowSuperadmin);
       }
-      if (scope.kind === 'board') {
-        if (!scope.boardId || !boardRepository) {
-          return filterToServiceConnections(tenantScoped);
+      const filterToBoardViewers = async (
+        channel: PublishChannel,
+        boardId: string | null | undefined
+      ): Promise<PublishChannel> => {
+        if (!boardId || !boardRepository) {
+          return filterToServiceConnections(channel);
         }
-        const removalVisibility = boardRemovalVisibilitySnapshot(context, scope.boardId);
+        const removalVisibility = boardRemovalVisibilitySnapshot(context, boardId);
         if (removalVisibility?.mode === BranchRealtimeVisibilityMode.ALL_AUTHENTICATED) {
-          return tenantScoped;
+          return channel;
         }
         if (removalVisibility?.mode === BranchRealtimeVisibilityMode.EXPLICIT_USERS) {
           return filterToUserIdsOrAdmins(
-            tenantScoped,
+            channel,
             new Set(removalVisibility.userIds),
             allowSuperadmin
           );
@@ -1044,11 +1055,11 @@ export function configureRealtimePublish(options: RealtimePublishOptions): void 
         // server-captured pre-delete visibility snapshot.
         let loadedBoard: Awaited<ReturnType<BoardRepository['findById']>>;
         try {
-          loadedBoard = await boardRepository.findById(scope.boardId);
+          loadedBoard = await boardRepository.findById(boardId);
         } catch {
-          return filterToServiceConnections(tenantScoped);
+          return filterToServiceConnections(channel);
         }
-        if (!loadedBoard) return filterToServiceConnections(tenantScoped);
+        if (!loadedBoard) return filterToServiceConnections(channel);
         const currentBoard = loadedBoard;
 
         // Materialize the exact normalized audience in one query. A branch,
@@ -1062,10 +1073,11 @@ export function configureRealtimePublish(options: RealtimePublishOptions): void 
         } catch {
           // Concurrent policy/deletion failure fails narrow. Deleted boards
           // require and use the pre-delete snapshot handled above.
-          return filterToServiceConnections(tenantScoped);
+          return filterToServiceConnections(channel);
         }
-        return filterToUserIdsOrAdmins(tenantScoped, visibleUserIds, allowSuperadmin);
-      }
+        return filterToUserIdsOrAdmins(channel, visibleUserIds, allowSuperadmin);
+      };
+      if (scope.kind === 'board') return filterToBoardViewers(tenantScoped, scope.boardId);
       if (scope.kind === 'branches') {
         let explicitUserIds: Set<UserID> | null = null;
         for (const branchId of scope.branchIds) {
@@ -1082,9 +1094,12 @@ export function configureRealtimePublish(options: RealtimePublishOptions): void 
             explicitUserIds = new Set(visibility.userIds);
           }
         }
-        return explicitUserIds
+        const branchViewers = explicitUserIds
           ? filterToUserIdsOrSuperadmins(tenantScoped, explicitUserIds, allowSuperadmin)
           : tenantScoped;
+        return 'boardId' in scope
+          ? filterToBoardViewers(branchViewers, scope.boardId)
+          : branchViewers;
       }
       if (!scope.branchId) {
         console.warn('[realtime] Suppressing scoped event without resolvable branch context', {
@@ -1111,8 +1126,26 @@ export function configureRealtimePublish(options: RealtimePublishOptions): void 
         });
         return filterToServiceConnections(tenantScoped);
       }
-      if (visibility.mode === BranchRealtimeVisibilityMode.ALL_AUTHENTICATED) return tenantScoped;
-      return filterToUserIdsOrSuperadmins(tenantScoped, visibility.userIds, allowSuperadmin);
+      const branchViewers =
+        visibility.mode === BranchRealtimeVisibilityMode.ALL_AUTHENTICATED
+          ? tenantScoped
+          : filterToUserIdsOrSuperadmins(tenantScoped, visibility.userIds, allowSuperadmin);
+      // Branch rows carry canvas fields; only board viewers receive them.
+      const branchRecord = context.path === 'branches' ? asRecord(data) : null;
+      const boardId = branchRecord ? pickString(branchRecord, 'board_id') : undefined;
+      // Every board-attached branch event takes this same path so events keep their relative order.
+      if (!branchRecord || !boardId) return branchViewers;
+      const full = await filterToBoardViewers(branchViewers, boardId);
+      const fullConnections = new Set(full.connections as unknown[]);
+      const stripped = Object.fromEntries(
+        Object.entries(branchRecord).filter(([field]) => !BRANCH_CANVAS_FIELDS.includes(field))
+      );
+      return [
+        full,
+        branchViewers
+          .filter((connection: unknown) => !fullConnections.has(connection))
+          .send(stripped),
+      ];
     };
 
     let delivery =
@@ -1142,28 +1175,21 @@ export function configureRealtimePublish(options: RealtimePublishOptions): void 
       taskData?.metadata?.mcp_recovery &&
       typeof taskData.session_id === 'string'
     ) {
-      const combined = combinePublishChannels(delivery);
-      const authorizedConnections = new Set(combined.connections);
       const ownerId = await accessCache.getSessionOwnerId(taskData.session_id).catch(() => null);
-      const full = tenantScoped
-        .filter((connection: unknown) => {
-          if (!authorizedConnections.has(connection)) return false;
-          if (isServiceConnection(connection) || isAdminConnection(connection, allowSuperadmin)) {
-            return true;
-          }
-          return ownerId !== null && userFromConnection(connection)?.user_id === ownerId;
-        })
-        .send(stripMcpSlackRecoveryNotice(taskData));
-      const redacted = tenantScoped
-        .filter((connection: unknown) => {
-          if (!authorizedConnections.has(connection)) return false;
-          if (isServiceConnection(connection) || isAdminConnection(connection, allowSuperadmin)) {
-            return false;
-          }
-          return ownerId === null || userFromConnection(connection)?.user_id !== ownerId;
-        })
-        .send(redactMcpRecoveryTopology(taskData));
-      delivery = [full, redacted];
+      delivery = splitOwnerAdminDelivery(tenantScoped, delivery, ownerId, allowSuperadmin, {
+        full: stripMcpSlackRecoveryNotice(taskData),
+        redacted: redactMcpRecoveryTopology(taskData),
+      });
+    }
+    if (context.path === 'users') {
+      // Same split as UsersService reads: full profile to its owner and admins, directory entry to others.
+      delivery = splitOwnerAdminDelivery(
+        tenantScoped,
+        delivery,
+        pickString(asRecord(data), 'user_id'),
+        allowSuperadmin,
+        { redacted: toUserDirectoryEntry(data as Partial<User>) }
+      );
     }
     if (context.path === 'branches' && context.event === 'removed') {
       const removedBranchId = extractBranchId(data, context);
@@ -1287,6 +1313,30 @@ export function configureRealtimePublish(options: RealtimePublishOptions): void 
       envelope.data
     );
   });
+}
+
+/** Re-split an authorized delivery: `full` (or the event payload) to services, admins and the owner; `redacted` to the rest. */
+function splitOwnerAdminDelivery(
+  tenantScoped: PublishChannel,
+  delivery: PublishChannel | PublishChannel[],
+  ownerId: string | null | undefined,
+  allowSuperadmin: boolean,
+  payloads: { full?: unknown; redacted: unknown }
+): PublishChannel[] {
+  const authorized = new Set(combinePublishChannels(delivery).connections);
+  const seesFull = (connection: unknown) =>
+    isServiceConnection(connection) ||
+    isAdminConnection(connection, allowSuperadmin) ||
+    (!!ownerId && userFromConnection(connection)?.user_id === ownerId);
+  const full = tenantScoped.filter(
+    (connection: unknown) => authorized.has(connection) && seesFull(connection)
+  );
+  return [
+    payloads.full === undefined ? full : full.send(payloads.full),
+    tenantScoped
+      .filter((connection: unknown) => authorized.has(connection) && !seesFull(connection))
+      .send(payloads.redacted),
+  ];
 }
 
 function combinePublishChannels(delivery: PublishChannel | PublishChannel[]) {

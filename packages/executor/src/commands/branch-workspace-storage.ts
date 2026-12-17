@@ -1,7 +1,9 @@
-import { realpath, stat } from 'node:fs/promises';
+import { lstat, realpath, stat } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 import type { DelegatedBranchWorkspaceStorage } from '@agor/core/types';
-import { resolveManagedBranchDeletionPath } from '@agor/git';
+import { resolveManagedBranchDeletionPath, resolveManagedBranchWorkspacePath } from '@agor/git';
+
+type CheckoutMount = { dev: number; ino: number };
 
 /** Cloud's checkout operations need the tenant worktrees/repos mounts, not the
  * branch-home mount required by permanent deletion. Never accept image-local
@@ -9,7 +11,7 @@ import { resolveManagedBranchDeletionPath } from '@agor/git';
  */
 export async function verifyDelegatedWorkspaceStorage(
   storage: DelegatedBranchWorkspaceStorage
-): Promise<void> {
+): Promise<CheckoutMount> {
   const { tenantDataRoot, branchesRoot, branchPath, repoPath } = storage;
   for (const path of [tenantDataRoot, branchesRoot, branchPath, repoPath]) {
     if (!isAbsolute(path) || resolve(path) !== path)
@@ -34,7 +36,7 @@ export async function verifyDelegatedWorkspaceStorage(
 
   // The shared path owner rejects root deletion, foreign-tenant targets and
   // symlinked descendants (even links to a neighboring branch in this tenant).
-  await resolveManagedBranchDeletionPath(branchPath, branchesRoot);
+  await resolveManagedBranchWorkspacePath(branchPath, branchesRoot);
   await resolveManagedBranchDeletionPath(repoPath, reposRoot);
   try {
     if ((await stat(branchPath)).dev !== worktrees.dev)
@@ -44,4 +46,25 @@ export async function verifyDelegatedWorkspaceStorage(
     // An absent checkout is valid for removal only after its mount was verified.
     // Cleanup separately requires an existing checkout and .git directory.
   }
+  return { dev: worktrees.dev, ino: worktrees.ino };
+}
+
+/** Confirm absence on the same tenant storage verified before removal started. */
+export async function delegatedCheckoutAbsent(
+  storage: DelegatedBranchWorkspaceStorage,
+  original: CheckoutMount
+): Promise<boolean> {
+  let current: CheckoutMount;
+  try {
+    current = await verifyDelegatedWorkspaceStorage(storage);
+  } catch {
+    return false;
+  }
+  if (current.dev !== original.dev || current.ino !== original.ino) return false;
+  try {
+    await lstat(storage.branchPath);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT';
+  }
+  return false;
 }

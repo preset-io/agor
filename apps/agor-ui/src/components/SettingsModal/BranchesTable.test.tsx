@@ -17,12 +17,22 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { BranchesTable } from './BranchesTable';
+import { StandaloneSettingsDrillProvider } from './SettingsDrill';
 
-/** BranchesTable uses useAppNavigation → useNavigate under the hood,
- *  so the test wraps in a Router. It needs no data-context provider
- *  (table reads navigation maps from its props). */
+/** BranchesTable uses useAppNavigation → useNavigate under the hood (Router),
+ *  and now opens "Create Branch" as a drill-in, so it also needs the drill
+ *  context to own the open/close state. The provider instance must stay stable
+ *  across rerender so the open create-drill survives the Map-churn rerender. */
+function wrap(ui: React.ReactElement) {
+  return (
+    <MemoryRouter>
+      <StandaloneSettingsDrillProvider>{ui}</StandaloneSettingsDrillProvider>
+    </MemoryRouter>
+  );
+}
+
 function renderWithProviders(ui: React.ReactElement) {
-  return render(<MemoryRouter>{ui}</MemoryRouter>);
+  return render(wrap(ui));
 }
 
 function makeRepo(overrides: Partial<Repo> = {}): Repo {
@@ -44,7 +54,6 @@ describe('BranchesTable — source-branch preservation', { timeout: 10_000 }, ()
     const repoById = new Map([[repo.repo_id, repo]]);
     const boardById = new Map<string, Board>();
     const branchById = new Map<string, Branch>();
-    const sessionsByBranch = new Map<string, never[]>();
 
     const { rerender } = renderWithProviders(
       <BranchesTable
@@ -52,7 +61,6 @@ describe('BranchesTable — source-branch preservation', { timeout: 10_000 }, ()
         branchById={branchById}
         repoById={repoById}
         boardById={boardById}
-        sessionsByBranch={sessionsByBranch as Map<string, never[]>}
       />
     );
 
@@ -70,15 +78,14 @@ describe('BranchesTable — source-branch preservation', { timeout: 10_000 }, ()
     // Simulate a `repos.patched` WebSocket event by handing the table NEW
     // Map references for repoById and boardById. Same data, different refs.
     rerender(
-      <MemoryRouter>
+      wrap(
         <BranchesTable
           client={null}
           branchById={branchById}
           repoById={new Map([[repo.repo_id, repo]])}
           boardById={new Map<string, Board>()}
-          sessionsByBranch={sessionsByBranch as Map<string, never[]>}
         />
-      </MemoryRouter>
+      )
     );
 
     expect((screen.getByLabelText(/Source Branch/i) as HTMLInputElement).value).toBe(

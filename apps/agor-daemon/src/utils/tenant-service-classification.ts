@@ -1,4 +1,8 @@
 import {
+  BRANCH_WORKSPACE_NOTIFICATION_DISMISS_SERVICE,
+  PRODUCT_ANALYTICS_SERVICE,
+} from '@agor/core/types';
+import {
   TENANT_IDENTITY_ONLY_SERVICE_PATHS,
   TENANT_OWNED_SERVICE_PATHS,
 } from '../register-hooks.js';
@@ -120,6 +124,14 @@ export interface TenantServiceClassification {
  * place to be wrong. This table is for services registered outside both.
  */
 export const TENANT_SERVICE_CLASSIFICATIONS: Record<string, TenantServiceClassification> = {
+  [PRODUCT_ANALYTICS_SERVICE]: {
+    scopeClass: 'scoped',
+    why: 'Tenant-scoped authenticated route; analytics identity comes only from the authenticated caller and ambient tenant.',
+  },
+  [BRANCH_WORKSPACE_NOTIFICATION_DISMISS_SERVICE]: {
+    scopeClass: 'scoped',
+    why: 'Registered through the tenant-scoped authenticated route registrar; metadata-only acknowledgement.',
+  },
   // --------------------------------------------------------------------------
   // The two Slack lanes' browser preflights. Registered with a bare `app.use`
   // plus a `requireAuth` hook, so nothing upstream arms a scope: each opens one
@@ -218,6 +230,10 @@ export const TENANT_SERVICE_CLASSIFICATIONS: Record<string, TenantServiceClassif
   // predate this mechanism and sit in the baseline; this one is new, so it
   // answers.
   // --------------------------------------------------------------------------
+  'branches/:id/release-deletion': {
+    scopeClass: 'identity-only',
+    why: 'Administrator-only metadata release: one short tenant unit takes the Branch lock, clears the fenced deletion claim and records the actor; the final read opens its own unit. No executor, filesystem or cross-tenant authority is used.',
+  },
   'branches/:id/retire-teammate': {
     scopeClass: 'identity-only',
     why: 'Metadata-only retirement carries authenticated tenant identity and the write gate at registration. Branch/repo reads, the authority-fenced preference-and-archive admission, session archival and final read each open short tenant units in requestWorkspaceOperation; terminal closure and realtime delivery happen outside those units. No global or creator authority is used.',

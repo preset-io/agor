@@ -194,6 +194,25 @@ describe('refreshMCPToken', () => {
     expect(body.get('client_id')).toBeNull();
   });
 
+  it('sends the secret in the form body when the grant recorded client_secret_post', async () => {
+    mockFetchOnce({ access_token: 'new-a', token_type: 'Bearer', expires_in: 3600 });
+
+    await refreshMCPToken({
+      tokenEndpoint: 'https://auth.example.com/token',
+      refreshToken: 'rt-abc',
+      clientId: 'client-123',
+      clientSecret: 'secret-xyz',
+      tokenEndpointAuthMethod: 'client_secret_post',
+    });
+
+    const [, init] = (globalThis.fetch as unknown as ReturnType<typeof vi.fn>).mock.calls[0];
+    expect(init.headers.Authorization).toBeUndefined();
+    const body = new URLSearchParams(init.body as string);
+    expect(body.get('client_id')).toBe('client-123');
+    expect(body.get('client_secret')).toBe('secret-xyz');
+    expect(body.get('refresh_token')).toBe('rt-abc');
+  });
+
   it('puts client_id in the body for public clients (no secret)', async () => {
     mockFetchOnce({ access_token: 'new-a', expires_in: 3600 });
 
@@ -292,6 +311,23 @@ describe('refreshMCPToken', () => {
     expect(logged).not.toContain('refresh-secret-marker');
     expect(logged).not.toContain('client-marker');
     expect(logged).not.toContain('auth.example.com');
+  });
+
+  it('marks only invalid_client as a stale client registration', async () => {
+    const reject = async (error: string) => {
+      mockFetchOnce({ error }, { status: 401 });
+      return refreshMCPToken({
+        tokenEndpoint: 'https://auth.example.com/token',
+        refreshToken: 'rt',
+        clientId: 'cid',
+      }).catch((e) => e);
+    };
+    const invalidClient = await reject('invalid_client');
+    expect(invalidClient).toBeInstanceOf(InvalidGrantError);
+    expect(invalidClient.invalidClient).toBe(true);
+    const invalidGrant = await reject('invalid_grant');
+    expect(invalidGrant).toBeInstanceOf(InvalidGrantError);
+    expect(invalidGrant.invalidClient).toBe(false);
   });
 
   it('throws generic Error for other OAuth errors', async () => {
@@ -600,6 +636,45 @@ describe('refreshAndPersistToken', () => {
       mcpServerId: SERVER_ID,
     });
     expect(mockCompleteStandaloneRefresh).not.toHaveBeenCalled();
+  });
+
+  it('invokes onInvalidClient after deleting the grant on invalid_client, never on invalid_grant', async () => {
+    const run = async (error: string) => {
+      mockGetToken.mockResolvedValue({
+        user_id: USER_ID,
+        mcp_server_id: SERVER_ID,
+        oauth_access_token: 'old-a',
+        oauth_refresh_token: 'rt-revoked',
+        oauth_client_id: 'cid',
+      });
+      mockFindById.mockResolvedValue({
+        url: 'https://srv.example.com/mcp',
+        auth: { oauth_token_url: 'https://auth.example.com/token' },
+      });
+      mockFetchJson({ error }, 401);
+      mockDeleteGrantVersion.mockResolvedValue(true);
+      const onInvalidClient = vi.fn();
+      await expect(
+        refreshAndPersistToken({
+          db: { run: () => undefined } as any,
+          userId: USER_ID,
+          mcpServerId: SERVER_ID,
+          observedRefreshVersion: observedVersion(),
+          validateGrant: async () => true,
+          onInvalidClient,
+        })
+      ).rejects.toBeInstanceOf(InvalidGrantError);
+      return onInvalidClient;
+    };
+    const stale = await run('invalid_client');
+    expect(stale).toHaveBeenCalledWith({
+      userId: USER_ID,
+      mcpServerId: SERVER_ID,
+      clientId: 'cid',
+    });
+    __resetRefreshMutexForTests();
+    const revoked = await run('invalid_grant');
+    expect(revoked).not.toHaveBeenCalled();
   });
 
   it('does not report or delete invalid_grant when the exact grant was replaced', async () => {

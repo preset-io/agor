@@ -157,13 +157,14 @@ describe('the tool_permissions gate', () => {
 });
 
 /**
- * The config object is an intermediate. What the OpenCode process actually
- * obeys is `OPENCODE_CONFIG_CONTENT` on its own environment, so that string is
- * where a `deny` either binds or does not.
+ * The config object is an intermediate. The OpenCode process obeys
+ * `OPENCODE_CONFIG_CONTENT` on its own environment, which every tool it runs
+ * inherits, so MCP servers (and their bearers) are attached over its API.
  */
-describe('MCP servers reaching the OpenCode process environment', () => {
-  it('hands both servers to the process without leaking Agor-side state', async () => {
+describe('MCP servers reaching the OpenCode process', () => {
+  it('attaches both servers over the API and keeps bearers out of the environment', async () => {
     const spawnEnvs: Array<Record<string, string | undefined>> = [];
+    const added: Array<{ name: string; config: Record<string, unknown> }> = [];
     const child = Object.assign(new EventEmitter(), {
       stdout: new PassThrough(),
       stderr: new PassThrough(),
@@ -195,11 +196,16 @@ describe('MCP servers reaching the OpenCode process environment', () => {
         return child;
       },
       fetch: vi.fn(async () => new Response('{}', { status: 200 })),
-      // The turn is abandoned here: spawn has already been handed the config,
-      // which is the only thing under test.
-      createClient: () => {
-        throw new Error('stop after handoff');
-      },
+      // The fake client ends the turn right after the MCP handoff under test.
+      createClient: () =>
+        ({
+          mcp: {
+            add: async ({ body }: { body: (typeof added)[number] }) => {
+              added.push(body);
+              return { data: {} };
+            },
+          },
+        }) as never,
     });
 
     await expect(
@@ -220,14 +226,51 @@ describe('MCP servers reaching the OpenCode process environment', () => {
 
     expect(spawnEnvs).toHaveLength(1);
     const configContent = spawnEnvs[0].OPENCODE_CONFIG_CONTENT ?? '';
-    // Both servers now reach the process; the gated one is restrained at call
-    // time rather than by being kept out of the config.
-    expect(configContent).toContain(sanitized(GATED));
-    expect(configContent).toContain(sanitized(PLAIN));
-    // The permission map is Agor-side state and must never be serialised into
-    // the config the OpenCode process reads.
-    expect(configContent).not.toContain('mcpToolPermissions');
+    expect(JSON.stringify(spawnEnvs[0])).not.toContain('Bearer token');
+    expect(configContent).not.toContain('"mcp"');
+    // Both servers reach OpenCode; the gated one is restrained at call time.
+    const names = added.map(({ name }) => name).join(' ');
+    expect(names).toContain(sanitized(GATED));
+    expect(names).toContain(sanitized(PLAIN));
+    expect(added.find(({ name }) => name.startsWith('agor_'))?.config).toMatchObject({
+      headers: { Authorization: 'Bearer token' },
+    });
+    // The permission map is Agor-side state and must never reach OpenCode.
+    expect(JSON.stringify([configContent, added])).not.toContain('mcpToolPermissions');
+    expect(JSON.stringify([configContent, added])).not.toContain('mcpSignInNotice');
   });
+});
+
+it('skips an MCP server OpenCode refuses with a warning instead of failing the turn', async () => {
+  const tool = new OpenCodeTool({ getDaemonUrl: async () => 'http://localhost:3030' });
+  const added: string[] = [];
+  const client = {
+    mcp: {
+      add: async ({ body }: { body: { name: string } }) => {
+        if (body.name === 'refused') return { error: { name: 'BadRequest' } };
+        if (body.name === 'broken') throw new Error('socket hang up');
+        added.push(body.name);
+        return { data: {} };
+      },
+    },
+  };
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  try {
+    await expect(
+      (
+        tool as unknown as {
+          addMcpServers(c: unknown, d: string, s: Record<string, unknown>): Promise<void>;
+        }
+      ).addMcpServers(client, tmpdir(), { refused: {}, broken: {}, healthy: {} })
+    ).resolves.toBeUndefined();
+    expect(added).toEqual(['healthy']);
+    const warnings = warn.mock.calls.flat().join('\n');
+    expect(warnings).toContain('"refused"');
+    expect(warnings).toContain('"broken"');
+    expect(warnings).not.toContain('healthy');
+  } finally {
+    warn.mockRestore();
+  }
 });
 
 it('adds no client hint to an external OpenCode HTTP connection', async () => {
@@ -256,4 +299,135 @@ it('adds no client hint to an external OpenCode HTTP connection', async () => {
   expect(external).toHaveLength(1);
   expect(external[0]).toMatchObject({ headers: { Authorization: 'Bearer external-token' } });
   expect(external[0]).not.toHaveProperty('headers.x-agor-mcp-client');
+});
+
+it('sends vendor token header recipes to an external OpenCode HTTP connection', async () => {
+  const tool = new OpenCodeTool({
+    getDaemonUrl: async () => 'http://localhost:3030',
+    resolveMcpServers: async () =>
+      [
+        {
+          server: {
+            ...server(PLAIN),
+            transport: 'http',
+            url: 'https://pd.example.com/mcp',
+            auth: { type: 'bearer', token: 'pd-key', token_prefix: 'Token token=' },
+          },
+        },
+        {
+          server: {
+            ...server(GATED),
+            transport: 'http',
+            url: 'https://sw.example.com/mcp',
+            auth: { type: 'bearer', token: 'sw-key', token_header: 'api-key' },
+          },
+        },
+      ] as never,
+  });
+  const config = await (
+    tool as unknown as {
+      buildInvocationConfig(s: string, t: string): Promise<{ mcp: Record<string, unknown> }>;
+    }
+  ).buildInvocationConfig('session-1', 'token');
+  const byUrl = (url: string) =>
+    Object.values(config.mcp).find((value) => (value as { url?: string }).url === url);
+  expect(byUrl('https://pd.example.com/mcp')).toMatchObject({
+    headers: { Authorization: 'Token token=pd-key' },
+  });
+  expect(byUrl('https://sw.example.com/mcp')).toMatchObject({ headers: { 'api-key': 'sw-key' } });
+});
+
+/**
+ * OpenCode fails the whole turn on a remote server it cannot authenticate, so
+ * every server the acting user has no credential for is withheld and named in
+ * the per-turn notice instead (DCR included: unlike Claude Code, Codex,
+ * Copilot and Cursor, it does not mark the server as needing auth and carry on).
+ */
+describe('MCP servers the acting user has no credential for', () => {
+  const remote = (id: string, auth: MCPServer['auth']) =>
+    ({ ...server(id), transport: 'http', url: `https://mcp.${id}.test/mcp`, auth }) as MCPServer;
+
+  async function buildFor(
+    userId: string,
+    grants: Record<string, Record<string, string>>,
+    lookupFails = false
+  ) {
+    vi.stubEnv('AGOR_USER_ENV_KEYS', '');
+    const servers = [
+      remote('asana', { type: 'oauth', oauth_dcr_mode: 'disabled', oauth_client_id: 'app' }),
+      remote('dcr', { type: 'oauth' }),
+      remote('m2m', {
+        type: 'oauth',
+        oauth_grant_type: 'client_credentials',
+        oauth_client_id: 'svc',
+      }),
+      remote('linear', { type: 'bearer', token: '{{ user.env.LINEAR_API_KEY }}' }),
+    ];
+    const tool = new OpenCodeTool({
+      resolveMcpServers: (sessionId) =>
+        getMcpServersForSession(
+          sessionId,
+          {
+            sessionMCPRepo: { listEffectiveServers: vi.fn().mockResolvedValue(servers) } as never,
+            mcpServerRepo: { findAll: vi.fn().mockResolvedValue([]) } as never,
+            mcpOAuthAuthHeadersRepo: {
+              getAuthHeaders: async () => {
+                if (lookupFails) throw new Error('credential repository unavailable');
+                return Object.fromEntries(
+                  Object.entries(grants[userId] ?? {}).map(([id, authorization]) => [
+                    id,
+                    { authorization },
+                  ])
+                );
+              },
+            },
+            forUserId: userId,
+          },
+          { toolFiltering: 'intercept' }
+        ),
+      getDaemonUrl: async () => 'http://localhost:3030',
+    });
+    try {
+      return await (
+        tool as unknown as {
+          buildInvocationConfig(
+            s: string,
+            t: string
+          ): Promise<{ mcp: Record<string, unknown>; mcpSignInNotice?: string }>;
+        }
+      ).buildInvocationConfig('session-1', 'token');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  }
+  const urls = (config: { mcp: Record<string, unknown> }) =>
+    Object.values(config.mcp).map((value) => (value as { url?: string }).url);
+
+  it("withholds them instead of failing the turn, using only the acting user's grants", async () => {
+    const grants = { 'user-a': { asana: 'Bearer a-asana', dcr: 'Bearer a-dcr' } };
+
+    const userB = await buildFor('user-b', grants);
+    expect(urls(userB)).toEqual(['http://localhost:3030/mcp']);
+    expect(userB.mcpSignInNotice).toContain('- mcpServerId: asana, label: "asana"');
+    expect(userB.mcpSignInNotice).toContain('- mcpServerId: dcr, label: "dcr"');
+    expect(userB.mcpSignInNotice).toContain('missing environment variables: LINEAR_API_KEY');
+    expect(JSON.stringify(userB)).not.toContain('a-asana');
+
+    // User A's grants load both OAuth servers; only the unset PAT is withheld.
+    const userA = await buildFor('user-a', grants);
+    expect(urls(userA)).toContain('https://mcp.asana.test/mcp');
+    expect(urls(userA)).toContain('https://mcp.dcr.test/mcp');
+    expect(userA.mcpSignInNotice).not.toContain('agor_widgets_request_oauth');
+    expect(userA.mcpSignInNotice).toContain('missing environment variables: LINEAR_API_KEY');
+  });
+
+  it('asks to retry, not to Connect, when the credential lookup fails', async () => {
+    const config = await buildFor('user-a', {}, true);
+    expect(urls(config)).toEqual(['http://localhost:3030/mcp']);
+    // DCR is withheld too on OpenCode, but with the retry line, not Connect.
+    expect(config.mcpSignInNotice).toMatch(/couldn't load the sign-in[^#]*asana[^#]*dcr/);
+    expect(config.mcpSignInNotice).toMatch(/machine \(client-credentials\)[^#]*m2m/);
+    expect(config.mcpSignInNotice).not.toContain('never connected');
+    expect(config.mcpSignInNotice).not.toContain('unavailable until the user connects them');
+  });
 });

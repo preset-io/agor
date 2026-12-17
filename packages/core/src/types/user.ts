@@ -445,8 +445,8 @@ export interface OnboardingState {
    */
   deferredAt?: string;
   /**
-   * Onboarding goal ids the user selected, order-preserving (primary first),
-   * max 2. See ONBOARDING_GOALS in agor-ui. Written once at completion.
+   * @deprecated Legacy onboarding goal ids. The goals step was removed; no
+   * longer written or read, retained only for existing records.
    */
   goals?: string[];
   /**
@@ -590,6 +590,14 @@ export interface User extends BaseUserFields {
   // Default MCP selection, independent of the selected agentic tool.
   default_mcp_server_ids?: string[];
 }
+
+/**
+ * A user row as a client may receive it for someone else. The daemon sends
+ * other users' role, execution home key, credentials, defaults and account
+ * state only to the user and admins, so only identity fields are guaranteed.
+ */
+export type DirectoryUser = Pick<User, 'user_id' | 'email'> &
+  Partial<Omit<User, 'user_id' | 'email'>>;
 
 /**
  * Backend/internal user shape with auth invalidation metadata.

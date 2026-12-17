@@ -2,6 +2,7 @@ import {
   CODEX_LIFECYCLE_MESSAGES,
   DAEMON_RESTART_RELEASED_MESSAGE,
   EXECUTOR_LAUNCH_REFUSED_MESSAGE,
+  executorOutOfMemoryMessage,
   missingScopedCredentialMessage,
   permissionTimeoutMessage,
   SAFE_MISSING_PROVIDER_RESULT_MESSAGE,
@@ -288,7 +289,7 @@ describe('describeTurnOutcome v3', () => {
     });
   });
 
-  it('8. an unconfirmed stop says who can force-stop it, with no action', () => {
+  it('8. an unconfirmed stop explains retry versus reopening, with no resume action', () => {
     expect(
       describe3({
         status: TaskStatus.STOPPING,
@@ -297,9 +298,37 @@ describe('describeTurnOutcome v3', () => {
     ).toEqual({
       cause: 'stop_unconfirmed',
       type: 'warning',
-      message: 'The agent may not have stopped. Files may still change.',
-      detailsLead: 'Only a branch owner or admin can force-stop it.',
+      message: 'Cleanup needs attention. The previous work may still change files.',
+      detailsLead:
+        'Try again before continuing. A branch owner or administrator can choose Reopen anyway, but that does not stop the previous work. Messages already received are saved.',
     });
+  });
+
+  it.each(['heartbeat_lost', 'executor_interrupted', 'sdk_health_failure'] as const)(
+    'explains recovery for %s without asking for Stop again',
+    (interruption) => {
+      const notice = describe3({ status: TaskStatus.STOPPING, ...cause(interruption) })!;
+      expect(notice.message).toContain('recovering…');
+      expect(notice.detailsLead).toContain('do not need to stop it again');
+      expect(notice.action).toBeUndefined();
+    }
+  );
+
+  it('names an executor interruption without confusing it with user cancellation', () => {
+    const notice = describe3({
+      ...cause('executor_interrupted'),
+      sdk_failure: sdkFailure({ reason: 'executor_interrupted' }),
+    })!;
+    expect(notice).toMatchObject({ cause: 'interrupted', action: 'resume' });
+    expect(notice.message).toContain('interrupted before it could finish');
+  });
+
+  it('does not claim reopening stopped the previous work or offer automatic resume', () => {
+    const notice = describe3({ sdk_failure: sdkFailure({ termination: 'unverified' }) })!;
+    expect(notice.cause).toBe('reopened_unconfirmed');
+    expect(notice.message).toContain('may still change files');
+    expect(notice.detailsLead).toContain('did not stop');
+    expect(notice.action).toBeUndefined();
   });
 
   it('9. an access change is amber and offers no action', () => {
@@ -405,6 +434,8 @@ describe('describeTurnOutcome v3', () => {
       cause: 'stopping',
       type: 'info',
       message: 'Stopping the agent…',
+      detailsLead:
+        'Agor is checking that the previous work has stopped. You do not need to stop it again. Queued prompts will wait until recovery finishes.',
     });
   });
 
@@ -481,6 +512,7 @@ describe('describeTurnOutcome v3', () => {
       SAFE_ZERO_TURN_PROVIDER_RESULT_MESSAGE,
       ...Object.values(CODEX_LIFECYCLE_MESSAGES),
       missingScopedCredentialMessage('codex'),
+      executorOutOfMemoryMessage(6 * 1024 ** 3),
     ];
     const statuses = Object.values(TaskStatus);
     const contexts: TurnOutcomeContext[] = [
@@ -526,6 +558,27 @@ describe('describeTurnOutcome v3', () => {
       'Executor heartbeat lost; the executor may have crashed or disconnected.',
       lost,
       'lost_connection',
+      'error',
+      'resume',
+    ],
+    [
+      'Executor heartbeat lost; the executor may have crashed or disconnected. This can happen when the agent hits its memory limit.',
+      lost,
+      'lost_connection',
+      'error',
+      'resume',
+    ],
+    [
+      'The agent went over its 6 GiB memory limit and was stopped.',
+      lost,
+      'out_of_memory',
+      'error',
+      'resume',
+    ],
+    [
+      'The agent went over its memory limit and was stopped.',
+      { ...lost, executor_connected_at: undefined },
+      'out_of_memory',
       'error',
       'resume',
     ],
@@ -613,7 +666,7 @@ describe('describeTurnOutcome v3', () => {
     [
       'Force-failed by an authorized user; executor termination remains unverified.',
       { sdk_failure: sdkFailure({ termination: 'unverified' }) },
-      'stop_unconfirmed',
+      'reopened_unconfirmed',
       'warning',
       undefined,
     ],
@@ -622,5 +675,40 @@ describe('describeTurnOutcome v3', () => {
     const copy = describe3({ ...connected, ...fields, error_message } as Partial<Task>);
     expect(copy).toMatchObject({ cause: expectedCause, type });
     expect(copy?.action).toBe(action);
+  });
+});
+
+describe('out-of-memory outcome', () => {
+  it('leads with the reported memory limit instead of a lost connection', () => {
+    expect(
+      describe3({
+        ...cause('heartbeat_lost'),
+        sdk_failure: sdkFailure(),
+        error_message: executorOutOfMemoryMessage(6 * 1024 ** 3),
+      })
+    ).toEqual({
+      cause: 'out_of_memory',
+      type: 'error',
+      message: `The agent went over its 6 GiB memory limit and was stopped. ${EDITS_KEPT}`,
+      action: 'resume',
+    });
+  });
+  it('beats the interruption and restart explanations', () => {
+    const error_message = executorOutOfMemoryMessage(6 * 1024 ** 3);
+    expect(describe3({ ...cause('executor_interrupted'), error_message })).toMatchObject({
+      cause: 'out_of_memory',
+    });
+    expect(
+      describe3({ sdk_failure: sdkFailure(), error_message }, { restarted: true })
+    ).toMatchObject({ cause: 'out_of_memory' });
+  });
+  it('never hides a user stop', () => {
+    expect(
+      describe3({
+        status: TaskStatus.STOPPED,
+        ...cause('user_stop'),
+        error_message: executorOutOfMemoryMessage(),
+      })
+    ).toMatchObject({ cause: 'stopped' });
   });
 });

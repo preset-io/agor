@@ -1,9 +1,9 @@
+import { TRANSIENT_DB_CONNECTION_ERROR_REASON } from '@agor/core/db';
 /**
  * Idempotence guard around the executor's fail-safe terminal patches.
  *
- * Background: the executor has four fail-safe paths that try to mark a
- * task terminal — the top-level catch in `start()`, the SIGTERM/SIGINT
- * shutdown handler, the `uncaughtException` handler, and the
+ * Background: the executor has three fail-safe paths that try to mark a
+ * task terminal — the top-level catch in `start()`, the `uncaughtException` handler, and the
  * `unhandledRejection` handler. The SDK handler (`base-executor`) is the
  * authoritative writer for terminal state and stamps a richer payload
  * (timing, `git_state.sha_at_end`, normalized SDK responses). The
@@ -86,6 +86,25 @@ describe('tryMarkTaskTerminal', () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
+
+  it.each(['ECONNRESET', 'EPIPE'])(
+    'retries a terminal patch after a serialized daemon %s verdict',
+    async () => {
+      const { client, tasks } = makeClient(TaskStatus.RUNNING);
+      tasks.patch.mockRejectedValueOnce(
+        JSON.parse(
+          JSON.stringify({
+            name: 'Unavailable',
+            className: 'unavailable',
+            code: 503,
+            data: { reason: TRANSIENT_DB_CONNECTION_ERROR_REASON },
+          })
+        )
+      );
+      await tryMarkTaskTerminal(client, 't1', TaskStatus.FAILED, 'fixture');
+      expect(tasks.patch).toHaveBeenCalledTimes(2);
+    }
+  );
 
   it('patches the task when it is still in-flight', async () => {
     const { client, tasks } = makeClient(TaskStatus.RUNNING);

@@ -16,7 +16,7 @@ import type {
   UUID,
 } from '@agor/core/types';
 import { prefixToLikePattern } from '@agor/core/types';
-import { and, eq, like, lt } from 'drizzle-orm';
+import { and, asc, eq, like, lt } from 'drizzle-orm';
 import { generateId } from '../../lib/ids';
 import { compareDiscordSnowflakes, isDiscordSnowflake } from '../../types/gateway';
 import type { Database } from '../client';
@@ -66,6 +66,7 @@ export class ThreadSessionMapRepository
       status: row.status as ThreadStatus,
       metadata: (row.metadata as Record<string, unknown>) ?? null,
       discord_last_admitted_message_id: row.discord_last_admitted_message_id ?? null,
+      teams_last_admitted_activity_id: row.teams_last_admitted_activity_id ?? null,
     };
   }
 
@@ -87,6 +88,7 @@ export class ThreadSessionMapRepository
       status: data.status ?? 'active',
       metadata: data.metadata ?? null,
       discord_last_admitted_message_id: data.discord_last_admitted_message_id ?? null,
+      teams_last_admitted_activity_id: data.teams_last_admitted_activity_id ?? null,
     };
   }
 
@@ -209,6 +211,7 @@ export class ThreadSessionMapRepository
           last_message_at: insertData.last_message_at,
           metadata: insertData.metadata,
           discord_last_admitted_message_id: insertData.discord_last_admitted_message_id,
+          teams_last_admitted_activity_id: insertData.teams_last_admitted_activity_id,
         })
         .where(eq(threadSessionMap.id, fullId))
         .run();
@@ -298,22 +301,54 @@ export class ThreadSessionMapRepository
   }
 
   /**
-   * Find mapping by session ID (outbound routing lookup)
+   * Find mapping by session ID, reporting whether the answer was ambiguous.
+   *
+   * `(channel_id, thread_id)` is unique but `session_id` is only indexed, so a
+   * session may legitimately carry several mappings. This used to be a bare
+   * `.one()` — `.get()` on SQLite, an unordered `LIMIT 1` on PostgreSQL — which
+   * returned an arbitrary row with no signal that a choice had been made, and
+   * therefore no signal that a reply was about to be delivered into a thread
+   * nobody asked for.
+   *
+   * Two things fix that. The order is now explicit (oldest mapping first, tied
+   * on id) so the same input always yields the same row on both engines, and a
+   * second row is read purely so callers can be told the answer was a guess.
+   * Callers that can identify the intended mapping must do so; this remains a
+   * last-resort lookup.
    */
-  async findBySession(sessionId: string): Promise<ThreadSessionMap | null> {
+  async findBySessionAmbiguityAware(
+    sessionId: string
+  ): Promise<{ mapping: ThreadSessionMap | null; ambiguous: boolean }> {
     try {
-      const row = await select(this.db)
+      const rows = (await select(this.db)
         .from(threadSessionMap)
         .where(eq(threadSessionMap.session_id, sessionId))
-        .one();
+        .orderBy(asc(threadSessionMap.created_at), asc(threadSessionMap.id))
+        .limit(2)
+        .all()) as ThreadSessionMapRow[];
 
-      return row ? this.rowToMapping(row) : null;
+      return {
+        mapping: rows[0] ? this.rowToMapping(rows[0]) : null,
+        ambiguous: rows.length > 1,
+      };
     } catch (error) {
       throw new RepositoryError(
         `Failed to find mapping by session: ${error instanceof Error ? error.message : String(error)}`,
         error
       );
     }
+  }
+
+  /**
+   * Find mapping by session ID (last-resort outbound routing lookup).
+   *
+   * See {@link findBySessionAmbiguityAware} for why the row is chosen the way
+   * it is. Prefer an identity-carrying lookup — `findById` on a stamped
+   * mapping, or `findByChannelAndThread` — wherever the caller knows which
+   * thread it means.
+   */
+  async findBySession(sessionId: string): Promise<ThreadSessionMap | null> {
+    return (await this.findBySessionAmbiguityAware(sessionId)).mapping;
   }
 
   /**
@@ -388,7 +423,35 @@ export class ThreadSessionMapRepository
     if (!isDiscordSnowflake(cursor)) {
       throw new RepositoryError('Invalid Discord message ID');
     }
+    return this.advanceCursor(
+      id,
+      'discord_last_admitted_message_id',
+      cursor,
+      (previous) => compareDiscordSnowflakes(cursor, previous) > 0
+    );
+  }
 
+  /** Advance the Teams message cursor monotonically (epoch-ms IDs) after Task admission. */
+  async advanceTeamsLastAdmittedActivityId(
+    id: ThreadSessionMapID,
+    cursor: string
+  ): Promise<boolean> {
+    if (!/^\d{1,20}$/.test(cursor)) throw new RepositoryError('Invalid Teams message ID');
+    return this.advanceCursor(
+      id,
+      'teams_last_admitted_activity_id',
+      cursor,
+      (previous) => !/^\d{1,20}$/.test(previous) || BigInt(cursor) > BigInt(previous)
+    );
+  }
+
+  /** Write `cursor` under the row lock only when it is newer than the stored one. */
+  private advanceCursor(
+    id: ThreadSessionMapID,
+    column: 'discord_last_admitted_message_id' | 'teams_last_admitted_activity_id',
+    cursor: string,
+    isNewer: (previous: string) => boolean
+  ): Promise<boolean> {
     return runDatabaseTransaction(
       this.db,
       async (txDb) => {
@@ -398,10 +461,10 @@ export class ThreadSessionMapRepository
           .where(eq(threadSessionMap.id, id))
           .one();
         if (!row) throw new EntityNotFoundError('ThreadSessionMap', id);
-        const previous = row.discord_last_admitted_message_id;
-        if (previous && compareDiscordSnowflakes(cursor, previous) <= 0) return false;
+        const previous = row[column];
+        if (previous && !isNewer(previous)) return false;
         await update(txDb, threadSessionMap)
-          .set({ discord_last_admitted_message_id: cursor })
+          .set({ [column]: cursor })
           .where(eq(threadSessionMap.id, id))
           .run();
         return true;

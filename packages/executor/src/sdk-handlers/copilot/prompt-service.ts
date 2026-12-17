@@ -13,12 +13,20 @@
 
 import { loadManagedAgenticToolSdk } from '@agor/core/agentic-integrations';
 import { shortId } from '@agor/core/db';
-import { getMcpServersForSession, resolveScopedMCPAuthHeaders } from '@agor/core/mcp';
+import {
+  getMcpServersForSession,
+  MCPOAuthAuthorityUnavailableError,
+  MCPSignInNoticeCollector,
+  resolveScopedMCPAuthHeaders,
+} from '@agor/core/mcp';
 import {
   renderAgorSessionIdentity,
   renderAgorSystemPrompt,
 } from '@agor/core/templates/session-context';
-import { mergeMCPRemoteHeaders } from '@agor/core/tools/mcp/http-headers';
+import {
+  hasPrescribedMCPAuthHeader,
+  mergeMCPRemoteHeaders,
+} from '@agor/core/tools/mcp/http-headers';
 import { MCP_CLIENT_HINT_HEADER, MCP_CLIENT_HINTS } from '@agor/core/types';
 import type * as CopilotSdk from '@github/copilot-sdk';
 import type { CopilotSession } from '@github/copilot-sdk';
@@ -35,6 +43,7 @@ import type {
 } from '../../db/feathers-repositories.js';
 import type { PermissionService } from '../../permissions/permission-service.js';
 import { reportSdkActivity, type SdkActivityCallback } from '../../sdk-watchdog.js';
+import { markExecutorCleanupUnverified } from '../../termination-state.js';
 import type { TokenUsage } from '../../types/token-usage.js';
 import type { PermissionMode, SessionID, TaskID } from '../../types.js';
 import { resolveContextUserId } from '../base/context-user.js';
@@ -165,8 +174,13 @@ export class CopilotPromptService {
     sessionId: SessionID,
     taskId: TaskID,
     mcpToken?: string
-  ): Promise<{ servers: Record<string, unknown>; toolPermissions: McpToolPermissionIndex }> {
+  ): Promise<{
+    servers: Record<string, unknown>;
+    toolPermissions: McpToolPermissionIndex;
+    signInNotice?: string;
+  }> {
     const copilotMcpServers: Record<string, unknown> = {};
+    const signIn = new MCPSignInNoticeCollector();
 
     // Fetch MCP servers for this session
     const session = await this.sessionsRepo.findById(sessionId);
@@ -232,7 +246,26 @@ export class CopilotPromptService {
           tools: ['*'],
         };
 
-        const authHeaders = await resolveScopedMCPAuthHeaders(scoped);
+        let authHeaders: Record<string, string> | undefined;
+        let lookupFailed = false;
+        try {
+          authHeaders = await resolveScopedMCPAuthHeaders(scoped, { surfaceAuthorityError: true });
+        } catch (error) {
+          // A failed credential lookup is not a missing sign-in: retry advice.
+          if (signIn.recordResolutionFailure(scoped)) continue;
+          // A DCR server keeps today's behavior: loaded without credentials.
+          if (!(error instanceof MCPOAuthAuthorityUnavailableError)) throw error;
+          lookupFailed = true;
+        }
+        // Withhold servers the acting user has no credential for (see the
+        // collector); the notice tells the agent how the user fixes it.
+        if (
+          !lookupFailed &&
+          !hasPrescribedMCPAuthHeader(server.auth, authHeaders) &&
+          signIn.recordMissingGrant(scoped)
+        ) {
+          continue;
+        }
         const headers = mergeMCPRemoteHeaders({ custom: server.headers, auth: authHeaders });
         if (headers) serverConfig.headers = headers;
 
@@ -256,9 +289,11 @@ export class CopilotPromptService {
       console.log(`   📝 [Copilot MCP] Configured Agor MCP server (HTTP)`);
     }
 
+    const signInNotice = signIn.render();
     return {
       servers: copilotMcpServers,
       toolPermissions: buildMcpToolPermissionIndex(mcpServers),
+      ...(signInNotice ? { signInNotice } : {}),
     };
   }
 
@@ -337,11 +372,11 @@ export class CopilotPromptService {
       // MCP resolution runs first: it produces the `tool_permissions` index the
       // permission handler enforces from, and that handler is the only place a
       // denied tool can be stopped on this runtime.
-      const { servers: mcpServers, toolPermissions } = await this.buildMcpServers(
-        sessionId,
-        taskId || ('' as TaskID),
-        session.mcp_token
-      );
+      const {
+        servers: mcpServers,
+        toolPermissions,
+        signInNotice,
+      } = await this.buildMcpServers(sessionId, taskId || ('' as TaskID), session.mcp_token);
 
       // Build session configuration with interactive permission support
       const permissionDeps: PermissionDeps | undefined =
@@ -520,7 +555,13 @@ export class CopilotPromptService {
       const timeoutMs = 10 * 60 * 1000; // 10 minutes
       try {
         await copilotSession.sendAndWait(
-          { prompt: `${prompt}\n\n${renderAgorSessionIdentity(sessionId)}` },
+          {
+            // Per-turn Agor context (identity, MCP sign-in state) rides on the
+            // provider prompt so a resumed session sees the current state.
+            prompt: [prompt, renderAgorSessionIdentity(sessionId), signInNotice]
+              .filter(Boolean)
+              .join('\n\n'),
+          },
           timeoutMs
         );
       } catch (error) {
@@ -624,9 +665,13 @@ export class CopilotPromptService {
       // Clean up client (stops CLI process)
       if (this.client) {
         try {
-          await this.client.stop();
-          console.log(`✅ [Copilot] Client stopped`);
+          const errors = await this.client.stop();
+          if (errors.length > 0) {
+            if (abortController) markExecutorCleanupUnverified(abortController);
+            console.warn('[Copilot] Client cleanup reported errors; shutdown is unverified');
+          } else console.log(`✅ [Copilot] Client stopped`);
         } catch (err) {
+          if (abortController) markExecutorCleanupUnverified(abortController);
           console.warn(`⚠️  [Copilot] Failed to stop client:`, err);
         }
         this.client = null;

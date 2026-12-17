@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { App, ConfigProvider } from 'antd';
 import type React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { agorStore } from '../../store/agorStore';
 import { SessionMcpFooterControl } from './SessionMcpFooterControl';
 
 const permissionState = vi.hoisted(() => ({ isAdmin: true, role: 'admin' }));
@@ -35,11 +36,13 @@ vi.mock('../MCPServerSelect', () => ({
   MCPServerSelect: ({
     onChange,
     mcpServers,
+    disabled,
   }: {
     onChange: (ids: string[]) => void;
     mcpServers: MCPServer[];
+    disabled?: boolean;
   }) => (
-    <div>
+    <div data-testid="session-mcp-select" data-disabled={String(!!disabled)}>
       <span data-testid="available-servers">
         {mcpServers.map((server) => server.name).join(',')}
       </span>
@@ -88,6 +91,66 @@ describe('SessionMcpFooterControl overlay lifecycle', () => {
     connectionState.authGeneration = 1;
     vi.clearAllMocks();
     findServers.mockResolvedValue([server]);
+    agorStore.getState().reset();
+    agorStore.getState().markSessionMcpLoaded('session-id');
+  });
+
+  it('keeps the picker disabled and sends no diff until the session links are loaded', async () => {
+    agorStore.getState().resetSessionMcpLoaded();
+    render(
+      <SessionMcpFooterControl
+        client={client}
+        currentUserId="user-a"
+        sessionId="session-id"
+        sessionMcpServerIds={[server.mcp_server_id]}
+        mcpServerById={new Map([[server.mcp_server_id, server]])}
+        userAuthenticatedMcpServerIds={new Set()}
+      />,
+      { wrapper: Wrapper }
+    );
+    fireEvent.click(screen.getByRole('button', { name: /^MCP servers\./ }));
+    await waitFor(() =>
+      expect(screen.getByTestId('available-servers')).toHaveTextContent('portal-server')
+    );
+    expect(screen.getByTestId('session-mcp-select')).toHaveAttribute('data-disabled', 'true');
+    // Even a change that reaches the handler is dropped: the ids may be partial.
+    fireEvent.click(screen.getByRole('button', { name: 'replace-session-mcp' }));
+    expect(updateSessionMcpServers).not.toHaveBeenCalled();
+
+    act(() => agorStore.getState().markSessionMcpLoaded('session-id'));
+    expect(screen.getByTestId('session-mcp-select')).toHaveAttribute('data-disabled', 'false');
+    fireEvent.click(screen.getByRole('button', { name: 'replace-session-mcp' }));
+    await waitFor(() => expect(updateSessionMcpServers).toHaveBeenCalledOnce());
+  });
+
+  // The phone info bar scrolls horizontally and clipped an absolute panel to nothing.
+  it('anchors the panel to the viewport above the trigger on phones', async () => {
+    vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(390);
+    vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(664);
+    try {
+      render(
+        <SessionMcpFooterControl
+          client={client}
+          currentUserId="user-a"
+          sessionId="session-id"
+          sessionMcpServerIds={[server.mcp_server_id]}
+          mcpServerById={new Map([[server.mcp_server_id, server]])}
+          userAuthenticatedMcpServerIds={new Set()}
+        />,
+        { wrapper: Wrapper }
+      );
+      const trigger = screen.getByRole('button', { name: /^MCP servers\./ });
+      vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue({ top: 463 } as DOMRect);
+      fireEvent.click(trigger);
+      const panel = await screen.findByRole('dialog', { name: 'Session MCP servers' });
+      expect(panel.style.position).toBe('fixed');
+      // 664 - 463 = 201px from the viewport bottom, plus the gap.
+      expect(Number.parseFloat(panel.style.bottom)).toBeGreaterThan(201);
+      expect(panel.style.left).not.toBe('');
+      expect(panel.style.right).not.toBe('');
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 
   it('explains a permanent session-configuration denial rather than suggesting retry', async () => {
@@ -273,7 +336,7 @@ describe('SessionMcpFooterControl overlay lifecycle', () => {
     connectionState.connecting = true;
     rerender(<SessionMcpFooterControl {...props} />);
     await waitFor(() =>
-      expect(within(editDialog).getByText(/Reconnect to the Agor daemon/)).toBeVisible()
+      expect(within(editDialog).getByText(/Reconnect to Agor before/)).toBeVisible()
     );
     const save = within(editDialog).getByRole('button', { name: 'Save' });
     expect(save).toBeDisabled();

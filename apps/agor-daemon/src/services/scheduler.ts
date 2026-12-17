@@ -87,15 +87,18 @@ import type {
   TaskID,
   TenantID,
   User,
+  UserID,
   UUID,
 } from '@agor/core/types';
 import {
   EXECUTING_SESSION_STATUSES,
+  hasMinimumRole,
   isAgenticToolName,
   isSessionExecuting,
   isTaskPendingDispatch,
   isTerminalTaskStatus,
   NONTERMINAL_TASK_STATUSES,
+  ROLES,
   SessionStatus,
 } from '@agor/core/types';
 import type { UnixUserMode } from '@agor/core/unix';
@@ -232,7 +235,8 @@ export class ScheduleNotReadyError extends Error {
     | 'schedule_permission_revoked'
     | 'schedule_initialization_retry_pending'
     | 'schedule_agentic_tool_removed'
-    | 'schedule_invalid_config';
+    | 'schedule_invalid_config'
+    | 'schedule_claude_reconnect_required';
   constructor(
     code:
       | 'schedule_disabled'
@@ -240,7 +244,8 @@ export class ScheduleNotReadyError extends Error {
       | 'schedule_permission_revoked'
       | 'schedule_initialization_retry_pending'
       | 'schedule_agentic_tool_removed'
-      | 'schedule_invalid_config',
+      | 'schedule_invalid_config'
+      | 'schedule_claude_reconnect_required',
     message: string
   ) {
     super(message);
@@ -317,6 +322,8 @@ export interface SchedulerConfig {
   random?: () => number;
   /** Diagnostic daemon instance/process identity. */
   workIdentity?: DistributedWorkIdentity;
+  /** True when the creator's backend Claude login needs a new sign-in before any run can work. */
+  claudeReconnectRequired?: (tenantId: string, userId: UserID) => Promise<boolean>;
   /** Deterministic crash injection used only by kill-point tests. */
   testHooks?: SchedulerTestHooks;
 }
@@ -344,6 +351,7 @@ interface ResolvedSchedulerConfig {
   jitterRatio: number;
   random: () => number;
   workIdentity: DistributedWorkIdentity;
+  claudeReconnectRequired?: (tenantId: string, userId: UserID) => Promise<boolean>;
   testHooks?: SchedulerTestHooks;
 }
 
@@ -397,6 +405,7 @@ export class SchedulerService {
       jitterRatio: config.jitterRatio ?? 0.2,
       random: config.random ?? Math.random,
       workIdentity,
+      claudeReconnectRequired: config.claudeReconnectRequired,
       testHooks: config.testHooks,
     };
     // The HA scheduler is a system-discovered, tenant-reentered workflow rather
@@ -784,6 +793,23 @@ export class SchedulerService {
     return session;
   }
 
+  /** Fails open: a check error must not block a run that may still succeed. */
+  private async creatorClaudeReconnectRequired(schedule: Schedule): Promise<boolean> {
+    if (!this.config.claudeReconnectRequired) return false;
+    try {
+      return await this.config.claudeReconnectRequired(
+        String(getCurrentTenantId()),
+        schedule.created_by as UserID
+      );
+    } catch (error) {
+      this.logWorkEvent('warn', 'claude_login_check_failed', {
+        schedule_id: schedule.schedule_id,
+        error_code: structuredLogErrorCode(error),
+      });
+      return false;
+    }
+  }
+
   /**
    * Resolve creator's unix_username for scheduled session execution.
    *
@@ -866,21 +892,24 @@ export class SchedulerService {
         `Schedule ${schedule.schedule_id} references missing branch ${schedule.branch_id}`
       );
     }
+    // Fire-time half of the write gate: the creator must still be a workspace member and branch Manager.
+    const permissionRevoked = async () => {
+      if (!manual) await this.advanceScheduleCursor(schedule, now);
+      return new ScheduleNotReadyError(
+        'schedule_permission_revoked',
+        `Schedule creator ${schedule.created_by} no longer has Manager access to branch ${schedule.branch_id}`
+      );
+    };
     const creatorAccess = await this.withTenantDatabase(() =>
       this.branchRepo.resolveUserAccess(branch, schedule.created_by)
     );
-    if (!['session', 'prompt', 'all'].includes(creatorAccess.can)) {
-      if (!manual) await this.advanceScheduleCursor(schedule, now);
-      throw new ScheduleNotReadyError(
-        'schedule_permission_revoked',
-        `Schedule creator ${schedule.created_by} no longer has Collaborator access to branch ${schedule.branch_id}`
-      );
-    }
+    if (creatorAccess.can !== 'all') throw await permissionRevoked();
+    const { creator, unixUsername } = await this.resolveCreatorUnixUsername(schedule);
+    if (!hasMinimumRole(creator.role, ROLES.MEMBER)) throw await permissionRevoked();
     // Prepare all configuration outside the admission transaction. The only
     // work performed while the schedule row is locked is existing/busy checks
     // and the session insert.
     const renderedPrompt = renderSchedulePrompt(schedule.prompt, branch, schedule, scheduledRunAt);
-    const { creator, unixUsername } = await this.resolveCreatorUnixUsername(schedule);
     let resolvedConfig: Awaited<ReturnType<typeof resolveScheduleAgenticToolConfig>>;
     try {
       resolvedConfig = await this.withTenantDatabase(() =>
@@ -911,6 +940,23 @@ export class SchedulerService {
       ))
     ) {
       throw new BadRequest(`${resolvedConfig.activeTool} is disabled for this workspace`);
+    }
+    if (
+      resolvedConfig.activeTool === 'claude-code' &&
+      (await this.creatorClaudeReconnectRequired(schedule))
+    ) {
+      if (manual) {
+        throw new ScheduleNotReadyError(
+          'schedule_claude_reconnect_required',
+          'Your Claude login needs to be reconnected. Reconnect Claude in Settings, then run this schedule again.'
+        );
+      }
+      this.logWorkEvent('info', 'occurrence_skipped_reconnect_required', {
+        schedule_id: schedule.schedule_id,
+        scheduled_run_at: scheduledRunAt,
+      });
+      await this.advanceScheduleCursor(schedule, now);
+      return null;
     }
     // Native Codex auth cannot be projected safely into branch-owned state.
     // Resolve it before admission so a rejected scheduled run cannot leave an
@@ -1444,7 +1490,20 @@ export class SchedulerService {
             session.sdk_home_scope
           )
         );
-        if (!authority.allowed) {
+        // Recovery can run long after admission, so repeat the Manager + member half of the gate too.
+        const currentBranch = await this.withTenantDatabase(() =>
+          this.branchRepo.findById(session.branch_id)
+        );
+        const creatorAccess = currentBranch
+          ? await this.withTenantDatabase(() =>
+              this.branchRepo.resolveUserAccess(currentBranch, session.created_by as UUID)
+            )
+          : undefined;
+        if (
+          !authority.allowed ||
+          creatorAccess?.can !== 'all' ||
+          !hasMinimumRole(creator?.role, ROLES.MEMBER)
+        ) {
           throw new PermanentScheduledInitializationError(
             'schedule_permission_revoked' as Exclude<
               SchedulerInitializationFailureCode,

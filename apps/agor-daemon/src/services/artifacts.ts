@@ -74,6 +74,7 @@ import { AGOR_RUNTIME_SOURCE } from '../utils/agor-runtime-source.js';
 import { ensureBranchWorkspaceAccess } from '../utils/branch-workspace-path.js';
 import { emitServiceEvent } from '../utils/emit-service-event.js';
 import { resolveDelegatedExecutionHomeKey } from '../utils/executor-delegated-home.js';
+import { assertManagedBranchPath } from '../utils/managed-branch-path.js';
 import { resolveOwnerHomeStore, resolveSandboxStoragePaths } from '../utils/sandbox-context.js';
 import {
   detectLegacyFormat,
@@ -327,6 +328,12 @@ export class ArtifactsService extends DrizzleService<Artifact, Partial<Artifact>
    * same mount family. Keep this caller-specific resolver local until a shared
    * helper can preserve each path's DB/tenant contract with integration tests.
    */
+  /** Revalidate the stored branch path against the active tenant's branch root. */
+  private branchWorkspacePath(branch: Branch, params: ArtifactParams): string {
+    const tenantId = params.tenant?.tenant_id ?? getCurrentTenantId();
+    return assertManagedBranchPath(branch.path, tenantId ? String(tenantId) : undefined);
+  }
+
   private async resolveExecutorSandboxMounts(
     branch: Branch,
     userId: UserID,
@@ -621,7 +628,7 @@ export class ArtifactsService extends DrizzleService<Artifact, Partial<Artifact>
           branchId: branch.branch_id,
           subpath: data.subpath,
           publishData: data,
-          cwd: branch.path,
+          cwd: this.branchWorkspacePath(branch, params),
           principalBranchAccess: branchFsAccess,
           ...sandboxMounts,
         },
@@ -736,7 +743,8 @@ export class ArtifactsService extends DrizzleService<Artifact, Partial<Artifact>
     if (!resolvedName) {
       throw new Error('name is required when creating a new artifact');
     }
-    const resolvedBoardId = (data.board_id ?? existing?.board_id) as BoardID | undefined;
+    // A republish stays on the artifact's stored board (moves go through updateMetadata), so authorize that board.
+    const resolvedBoardId = (existing ? existing.board_id : data.board_id) as BoardID | undefined;
     if (!resolvedBoardId) {
       throw new Error('boardId is required when creating a new artifact');
     }
@@ -745,6 +753,13 @@ export class ArtifactsService extends DrizzleService<Artifact, Partial<Artifact>
     if (branch.board_id !== resolvedBoardId) {
       throw new Forbidden('Artifact board must match the source branch board');
     }
+    // Branch access lets the executor read files; the board canvas still needs the caller's Board Editor.
+    await this.requireBoardEditor(
+      resolvedBoardId,
+      userId,
+      params?.user?.role as UserRole | undefined,
+      'publish an artifact on this board'
+    );
 
     const isPublic = data.public ?? existing?.public ?? true;
 
@@ -908,11 +923,34 @@ export class ArtifactsService extends DrizzleService<Artifact, Partial<Artifact>
     const newBoardId = updates.board_id ?? oldBoardId;
     const moving = newBoardId !== oldBoardId;
 
+    const placementChanged =
+      updates.x !== undefined ||
+      updates.y !== undefined ||
+      updates.width !== undefined ||
+      updates.height !== undefined;
+
     if (moving) {
       const destBoard = await this.boardRepo.findById(newBoardId);
       if (!destBoard) {
         throw new Error(`Destination board ${newBoardId} not found`);
       }
+    }
+    // Writing the artifact's board objects is a board edit on every board it touches.
+    if (moving || placementChanged) {
+      await this.requireBoardEditor(
+        newBoardId,
+        userId,
+        userRole,
+        'place an artifact on this board'
+      );
+    }
+    if (moving) {
+      await this.requireBoardEditor(
+        oldBoardId,
+        userId,
+        userRole,
+        'move an artifact off this board'
+      );
     }
 
     let currentPlacement: { x: number; y: number; width: number; height: number } | null = null;
@@ -969,12 +1007,6 @@ export class ArtifactsService extends DrizzleService<Artifact, Partial<Artifact>
     if (Object.keys(dbUpdates).length > 0) {
       updated = await this.artifactRepo.update(fullArtifactId, dbUpdates);
     }
-
-    const placementChanged =
-      updates.x !== undefined ||
-      updates.y !== undefined ||
-      updates.width !== undefined ||
-      updates.height !== undefined;
 
     if (moving || placementChanged) {
       const placement = {
@@ -1109,7 +1141,7 @@ export class ArtifactsService extends DrizzleService<Artifact, Partial<Artifact>
           artifactId,
           subpath: options.subpath,
           overwrite: options.overwrite,
-          cwd: branch.path,
+          cwd: this.branchWorkspacePath(branch, params),
           principalBranchAccess: branchFsAccess,
           ...sandboxMounts,
         },
@@ -1420,7 +1452,10 @@ export class ArtifactsService extends DrizzleService<Artifact, Partial<Artifact>
     const { grants, artifact, userId } = input;
 
     if (grants.agor_api_url) {
-      out[GRANT_ENV_VAR_NAMES.agor_api_url] = await getDaemonBaseUrl();
+      // Tenant-scoped in hosted mode: the viewer's API key only authenticates
+      // against their own workspace's host. A hosted tenant with no routing
+      // yet resolves to '' — the key is emitted empty, never the cell origin.
+      out[GRANT_ENV_VAR_NAMES.agor_api_url] = await getDaemonBaseUrl(this.dbRef);
     }
     if (grants.agor_user_email && userId) {
       try {
@@ -1847,7 +1882,7 @@ export class ArtifactsService extends DrizzleService<Artifact, Partial<Artifact>
         params: {
           branchId: branch.branch_id,
           subpath: input.subpath,
-          cwd: branch.path,
+          cwd: this.branchWorkspacePath(branch, params),
           principalBranchAccess: branchFsAccess,
           ...sandboxMounts,
         },
@@ -1889,6 +1924,18 @@ export class ArtifactsService extends DrizzleService<Artifact, Partial<Artifact>
       'react') as SandpackTemplate;
     const requiredEnvVars = sanitizeEnvVarNames(data.sidecar?.required_env_vars);
     return this.validateArtifactFiles(data.files, { template, sandpackConfig, requiredEnvVars });
+  }
+
+  /** Require current Board Editor authority; admins and callers without a user identity keep their existing paths. */
+  private async requireBoardEditor(
+    boardId: string,
+    userId: string | undefined,
+    userRole: UserRole | undefined,
+    action: string
+  ): Promise<void> {
+    if (!userId || (userRole && hasMinimumRole(userRole, ROLES.ADMIN))) return;
+    if (await this.boardRepo.canMutate(boardId, userId as UUID).catch(() => false)) return;
+    throw new Forbidden(`Board Editor or Manager access is required to ${action}`);
   }
 
   private requireExecutorCallback(
@@ -2351,6 +2398,13 @@ export class ArtifactsService extends DrizzleService<Artifact, Partial<Artifact>
     if (!isOwner && !isAdmin) {
       throw new Error("Forbidden: only the artifact's creator or an admin may delete it");
     }
+    // Removing the placement edits the containing board.
+    await this.requireBoardEditor(
+      artifact.board_id,
+      userId,
+      userRole,
+      'delete an artifact from this board'
+    );
 
     const objectId = `artifact-${artifactId}`;
     try {

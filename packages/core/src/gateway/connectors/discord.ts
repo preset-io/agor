@@ -32,12 +32,16 @@ import type {
   GatewayConnectionTestResult,
 } from '../../types/gateway';
 import {
+  discordChannelInScope,
   discordOutboundChannelTarget,
+  discordResponseModeAdmits,
+  discordResponseModeMayAdmit,
   isDiscordDirectMessagesEnabled,
   isDiscordSnowflake,
   isDiscordThreadCoordinates,
   validateDiscordConfig,
 } from '../../types/gateway';
+import { parseGatewayChatCommand } from '../chat-commands';
 import type {
   GatewayConnector,
   GatewayInboundCallback,
@@ -47,6 +51,7 @@ import type {
   GatewaySendReceipt,
   InboundFile,
   InboundMessage,
+  InboundSkippedFile,
 } from '../connector';
 import type { DiscordDeliveryNonce } from '../discord-identifiers';
 import {
@@ -61,7 +66,9 @@ import {
   parseDiscordThreadKey,
 } from '../discord-identifiers';
 import { GatewayListenerError } from '../listener-error';
+import { chunkMarkdown, codePointLength } from '../markdown-chunker';
 import { gatewayFailureCode } from '../provider-error';
+import { GATEWAY_READABLE_MIMES, readableMimeForFilename } from '../readable-files';
 import {
   createDiscordReadBudget,
   type DiscordReadBudget,
@@ -72,6 +79,9 @@ import {
 } from './discord-history';
 
 const DISCORD_MESSAGE_LIMIT = 2000;
+/** Prompt text for a message that carries attachments but no words. */
+const DISCORD_ATTACHMENT_ONLY_TEXT = '(attachments only, no text)';
+const DISCORD_CHANNEL_INFO_CACHE_LIMIT = 1_000;
 const DISCORD_TEXT_CHANNEL_TYPE = DiscordChannelType.GuildText;
 const DISCORD_FORUM_CHANNEL_TYPE = DiscordChannelType.GuildForum;
 const DISCORD_PUBLIC_THREAD_TYPES = new Set<number>([
@@ -79,6 +89,20 @@ const DISCORD_PUBLIC_THREAD_TYPES = new Set<number>([
   DiscordChannelType.PublicThread,
 ]);
 const DISCORD_TEXT_MESSAGE_TYPES = new Set([0, 19]);
+/** Dispatches after which the cached guild record (roles, @everyone permissions) may be stale. */
+const DISCORD_GUILD_CHANGE_EVENTS = new Set<string>([
+  GatewayDispatchEvents.GuildUpdate,
+  GatewayDispatchEvents.GuildRoleCreate,
+  GatewayDispatchEvents.GuildRoleUpdate,
+  GatewayDispatchEvents.GuildRoleDelete,
+]);
+/** Dispatches after which a cached channel record may be stale (e.g. made private). */
+const DISCORD_CHANNEL_CHANGE_EVENTS = new Set<string>([
+  GatewayDispatchEvents.ChannelUpdate,
+  GatewayDispatchEvents.ChannelDelete,
+  GatewayDispatchEvents.ThreadUpdate,
+  GatewayDispatchEvents.ThreadDelete,
+]);
 const DISCORD_NONCE_RECOVERY_WINDOW_MS = 5 * 60_000;
 const DISCORD_ADMINISTRATOR_PERMISSION = PermissionFlagsBits.Administrator;
 const DISCORD_ALL_PERMISSIONS = (1n << 64n) - 1n;
@@ -141,6 +165,15 @@ export function createDiscordRest(token: string, makeRequest?: RESTOptions['make
     rejectOnRateLimit: (data) => /^\/guilds\/[^/]+\/members\/[^/]+$/.test(data.route),
     ...(makeRequest ? { makeRequest } : {}),
   }).setToken(token);
+}
+
+/**
+ * A summon's thread or starter message definitively cannot be verified (gone,
+ * moved, or not a public child of the configured parent). Provider outages
+ * and rate limits surface as their own errors instead, so callers can retry those.
+ */
+export class DiscordThreadUnavailableError extends Error {
+  readonly name = 'DiscordThreadUnavailableError';
 }
 
 export class DiscordDirectMessageError extends Error {
@@ -245,8 +278,10 @@ function snowflake(value: unknown): string | undefined {
 const DISCORD_ATTACHMENT_CDN_HOST = 'cdn.discordapp.com';
 const DISCORD_ATTACHMENT_PATH = /^\/attachments\/\d{17,20}\/\d{17,20}\/.+$/;
 const DISCORD_SIGNED_ATTACHMENT_QUERY = new Set(['ex', 'is', 'hm']);
-const DISCORD_IMAGE_MIMES = new Set(['image/png', 'image/jpeg']);
-
+/**
+ * Attachment types handed to the agent: images and text-like files. Mirrors
+ * the daemon's gateway ingestion allowlist, which re-checks each download.
+ */
 /**
  * Discord attachment URLs are signed CDN URLs, not arbitrary user-provided
  * download targets. Keep the accepted shape narrow so the daemon can fetch
@@ -287,40 +322,56 @@ function discordAttachmentMime(contentType: unknown, filename: string): string |
   }
   const normalized =
     typeof contentType === 'string' ? contentType.split(';')[0].trim().toLowerCase() : '';
-  if (normalized) return DISCORD_IMAGE_MIMES.has(normalized) ? normalized : undefined;
-  const lowerName = filename.toLowerCase();
-  if (lowerName.endsWith('.png')) return 'image/png';
-  if (lowerName.endsWith('.jpg') || lowerName.endsWith('.jpeg')) return 'image/jpeg';
-  return undefined;
+  if (normalized) return GATEWAY_READABLE_MIMES.has(normalized) ? normalized : undefined;
+  return readableMimeForFilename(filename);
 }
 
-/** Normalize the strictly supported live Discord attachment subset. */
-export function extractDiscordInboundFiles(rawAttachments: unknown): InboundFile[] | undefined {
+/**
+ * Split a live message's attachments into files the agent can read and files
+ * that are skipped (with a reason), so a message is never dropped because of
+ * an attachment and the user can be told what was not read. Returns
+ * undefined only when the attachment list itself is malformed.
+ */
+export function partitionDiscordInboundFiles(
+  rawAttachments: unknown,
+  filesEnabled: boolean
+): { files: InboundFile[]; skipped: InboundSkippedFile[] } | undefined {
   if (!Array.isArray(rawAttachments)) return undefined;
   const files: InboundFile[] = [];
+  const skipped: InboundSkippedFile[] = [];
   for (const rawAttachment of rawAttachments) {
     const attachment = asRecord(rawAttachment);
     const id = snowflake(attachment?.id);
     const filename = attachment?.filename;
     const size = attachment?.size;
     const url = attachment?.url;
+    const name =
+      typeof filename === 'string' && filename.length > 0 && filename.length <= 255
+        ? filename
+        : 'attachment';
     if (
       !id ||
-      typeof filename !== 'string' ||
-      filename.length === 0 ||
-      filename.length > 255 ||
+      name !== filename ||
       !Number.isSafeInteger(size) ||
       (size as number) < 0 ||
       typeof url !== 'string' ||
       !isAllowedDiscordAttachmentUrl(url)
     ) {
-      return undefined;
+      skipped.push({ name, reason: 'invalid' });
+      continue;
     }
-    const mimetype = discordAttachmentMime(attachment?.content_type, filename);
-    if (!mimetype) return undefined;
-    files.push({ id, name: filename, mimetype, size: size as number, url_private_download: url });
+    if (!filesEnabled) {
+      skipped.push({ name, reason: 'files_disabled' });
+      continue;
+    }
+    const mimetype = discordAttachmentMime(attachment?.content_type, name);
+    if (!mimetype) {
+      skipped.push({ name, reason: 'unsupported_type' });
+      continue;
+    }
+    files.push({ id, name, mimetype, size: size as number, url_private_download: url });
   }
-  return files;
+  return { files, skipped };
 }
 
 function hasUnsupportedDiscordRichPayload(message: Record<string, unknown>): boolean {
@@ -449,149 +500,9 @@ function parseThreadId(threadId: string): {
   throw new Error(`Invalid Discord thread ID: ${threadId}`);
 }
 
-interface DiscordFenceState {
-  /** Exact info string from the opening fence, without the newline. */
-  info: string;
-}
-
-interface DiscordChunkToken {
-  text: string;
-  stateAfter: DiscordFenceState | null;
-  kind: 'text' | 'open' | 'close';
-}
-
-function codePointLength(value: string): number {
-  return Array.from(value).length;
-}
-
-function fencePrefix(state: DiscordFenceState): string {
-  return `\`\`\`${state.info}\n`;
-}
-
-function tokenizeDiscordMessage(text: string): DiscordChunkToken[] {
-  const codePoints = Array.from(text);
-  const tokens: DiscordChunkToken[] = [];
-  let state: DiscordFenceState | null = null;
-  let offset = 0;
-  while (offset < codePoints.length) {
-    const isFence = codePoints.slice(offset, offset + 3).join('') === '```';
-    if (!isFence) {
-      tokens.push({ text: codePoints[offset], stateAfter: state, kind: 'text' });
-      offset += 1;
-      continue;
-    }
-
-    if (state) {
-      state = null;
-      tokens.push({ text: '```', stateAfter: state, kind: 'close' });
-      offset += 3;
-      continue;
-    }
-
-    const newlineOffset = codePoints.indexOf('\n', offset + 3);
-    const infoEnd = newlineOffset === -1 ? codePoints.length : newlineOffset;
-    const info = codePoints.slice(offset + 3, infoEnd).join('');
-    const tokenEnd = newlineOffset === -1 ? codePoints.length : newlineOffset + 1;
-    state = { info };
-    tokens.push({
-      text: codePoints.slice(offset, tokenEnd).join(''),
-      stateAfter: state,
-      kind: 'open',
-    });
-    offset = tokenEnd;
-  }
-  return tokens;
-}
-
-function renderedDiscordChunkLength(
-  prefix: string,
-  source: string,
-  nextState: DiscordFenceState | null
-): number {
-  return codePointLength(prefix) + codePointLength(source) + (nextState ? 4 : 0);
-}
-
 /** Split text deterministically without ever exceeding Discord's 2000-code-point cap. */
 export function chunkDiscordMessage(text: string, limit = DISCORD_MESSAGE_LIMIT): string[] {
-  if (!Number.isInteger(limit) || limit < 32) throw new Error('Discord chunk limit is too small');
-  if (text.length === 0) return [''];
-
-  const tokens = tokenizeDiscordMessage(text);
-  const chunks: string[] = [];
-  let state: DiscordFenceState | null = null;
-  let tokenOffset = 0;
-
-  while (tokenOffset < tokens.length) {
-    const prefix = state ? fencePrefix(state) : '';
-    if (codePointLength(prefix) >= limit) {
-      throw new Error('Discord chunk limit cannot accommodate a Markdown fence');
-    }
-
-    const startOffset = tokenOffset;
-    let source = '';
-    let nextState: DiscordFenceState | null = state;
-    let maxOffset = tokenOffset;
-    let maxSource = '';
-    let maxState: DiscordFenceState | null = state;
-    while (tokenOffset < tokens.length) {
-      const token = tokens[tokenOffset];
-      const candidateSource = source + token.text;
-      const candidateState = token.stateAfter;
-      if (renderedDiscordChunkLength(prefix, candidateSource, candidateState) > limit) break;
-      source = candidateSource;
-      nextState = candidateState;
-      tokenOffset += 1;
-      maxOffset = tokenOffset;
-      maxSource = source;
-      maxState = nextState;
-    }
-    if (maxOffset === startOffset) {
-      throw new Error('Discord chunk limit cannot accommodate a Markdown fence');
-    }
-
-    // Prefer a readable cut after whitespace, but only at token boundaries and
-    // only when the following token still fits with its full fence prefix.
-    let softOffset = startOffset;
-    let sourceLength = 0;
-    for (let index = startOffset; index < maxOffset; index += 1) {
-      const token = tokens[index];
-      sourceLength += codePointLength(token.text);
-      if ((token.text === '\n' || token.text === ' ') && sourceLength >= Math.floor(limit * 0.6)) {
-        softOffset = index + 1;
-      }
-    }
-    if (softOffset > startOffset && softOffset < maxOffset) {
-      const candidateNextState = tokens[softOffset - 1].stateAfter;
-      const candidatePrefix = candidateNextState ? fencePrefix(candidateNextState) : '';
-      const nextToken = tokens[softOffset];
-      const nextFits =
-        !nextToken ||
-        renderedDiscordChunkLength(candidatePrefix, nextToken.text, nextToken.stateAfter) <= limit;
-      if (nextFits) {
-        tokenOffset = softOffset;
-        source = tokens
-          .slice(startOffset, softOffset)
-          .map((token) => token.text)
-          .join('');
-        nextState = candidateNextState;
-      } else {
-        tokenOffset = maxOffset;
-        source = maxSource;
-        nextState = maxState;
-      }
-    } else {
-      tokenOffset = maxOffset;
-      source = maxSource;
-      nextState = maxState;
-    }
-
-    if (renderedDiscordChunkLength(prefix, source, nextState) > limit) {
-      throw new Error('Discord chunk limit cannot accommodate a Markdown fence');
-    }
-    chunks.push(prefix + source + (nextState ? '\n```' : ''));
-    state = nextState;
-  }
-  return chunks;
+  return chunkMarkdown(text, { limit, measure: codePointLength, label: 'Discord' });
 }
 
 /** Remove only the bot mention forms Discord emits for a message content. */
@@ -623,6 +534,19 @@ function channelKind(
   if (channel?.type === DISCORD_TEXT_CHANNEL_TYPE) return 'text';
   if (isForumChannel(channel)) return 'forum';
   return undefined;
+}
+
+/** Allowed channels given a `starters`/`all` response mode that are not forums. */
+function nonForumResponseModeChannels(
+  config: DiscordGatewayConfig,
+  channels: Array<{ channelId: string; channel: Record<string, unknown> | null }>
+): string[] {
+  return channels
+    .filter(({ channelId, channel }) => {
+      const mode = config.response_modes?.[channelId];
+      return (mode === 'starters' || mode === 'all') && !isForumChannel(channel);
+    })
+    .map(({ channelId }) => channelId);
 }
 
 /** True when outbound is on and its default target is one of these allowed forum channels. */
@@ -661,6 +585,19 @@ function isPublicParentChannel(channel: Record<string, unknown> | null, guildId:
   } catch {
     return false;
   }
+}
+
+/**
+ * Whether @everyone can view a channel, from its guild-level permissions and
+ * the channel's overwrites; a role-gated channel is private even without a deny.
+ */
+function everyoneCanView(
+  guild: Record<string, unknown> | null,
+  channel: Record<string, unknown> | null,
+  guildId: string
+): boolean {
+  const permissions = effectiveChannelPermissions(guild, { roles: [] }, channel, guildId, '');
+  return (permissions & DISCORD_VIEW_CHANNEL_PERMISSION) !== 0n;
 }
 
 function permissionBits(value: unknown): bigint {
@@ -749,6 +686,7 @@ export class DiscordConnector implements GatewayConnector {
   private gateway: DiscordGatewayTransport | null = null;
   private botUserId: string | null = null;
   private readonly channelInfoCache = new Map<string, Record<string, unknown>>();
+  private guildInfo: Record<string, unknown> | null = null;
   private lastSequence = -1;
   private dispatchChain: Promise<void> = Promise.resolve();
   private stopped = false;
@@ -860,7 +798,7 @@ export class DiscordConnector implements GatewayConnector {
       coordinates.parent_channel_id !== parentChannelId ||
       !DISCORD_PUBLIC_THREAD_TYPES.has(thread?.type as number)
     ) {
-      throw new Error(
+      throw new DiscordThreadUnavailableError(
         'Discord provider thread is not a verified public child of the configured parent'
       );
     }
@@ -938,17 +876,64 @@ export class DiscordConnector implements GatewayConnector {
     }
   }
 
-  /** An allowlisted parent channel record, from the listener's cache when present. */
+  /**
+   * Remember a looked-up channel. Response modes can look up many unrelated
+   * channels and threads, so the oldest lookups are evicted past a bound;
+   * allowlisted parents are re-read on demand.
+   */
+  private cacheChannelInfo(channelId: string, channel: Record<string, unknown>): void {
+    this.channelInfoCache.delete(channelId);
+    this.channelInfoCache.set(channelId, channel);
+    while (this.channelInfoCache.size > DISCORD_CHANNEL_INFO_CACHE_LIMIT) {
+      const oldest = this.channelInfoCache.keys().next().value;
+      if (oldest === undefined) break;
+      this.channelInfoCache.delete(oldest);
+    }
+  }
+
+  /** A cached channel lookup, refreshed as most recently used. */
+  private cachedChannelInfo(channelId: string): Record<string, unknown> | undefined {
+    const channel = this.channelInfoCache.get(channelId);
+    if (channel) this.cacheChannelInfo(channelId, channel);
+    return channel;
+  }
+
+  /**
+   * An allowed parent channel record, from the listener's cache when present.
+   * Listed channels are checked at startup; an unlisted one admitted by
+   * `allow_all_public_channels` must be a public parent in the guild.
+   */
   private async getAllowedParentChannel(
     parentChannelId: string
   ): Promise<Record<string, unknown> | null> {
-    if (!configuredChannelIds(this.config).includes(parentChannelId)) return null;
-    const cached = this.channelInfoCache.get(parentChannelId);
-    if (cached) return cached;
-    const parent = await this.getProviderRecord(Routes.channel(parentChannelId));
-    if (parent?.id !== parentChannelId) return null;
-    this.channelInfoCache.set(parentChannelId, parent);
-    return parent;
+    if (!discordChannelInScope(this.config, parentChannelId)) return null;
+    let parent = this.cachedChannelInfo(parentChannelId) ?? null;
+    if (!parent) {
+      parent = await this.getProviderRecord(Routes.channel(parentChannelId));
+      if (parent?.id !== parentChannelId) return null;
+      this.cacheChannelInfo(parentChannelId, parent);
+    }
+    if (configuredChannelIds(this.config).includes(parentChannelId)) return parent;
+    const guildId = configuredString(this.config, 'guild_id');
+    if (parent.guild_id !== guildId || !isPublicParentChannel(parent, guildId)) return null;
+    return everyoneCanView(await this.getGuildInfo(), parent, guildId) ? parent : null;
+  }
+
+  /** The configured guild's record, cached until a guild or role change dispatch. */
+  private async getGuildInfo(): Promise<Record<string, unknown> | null> {
+    this.guildInfo ??= await this.getProviderRecord(
+      Routes.guild(configuredString(this.config, 'guild_id'))
+    );
+    return this.guildInfo;
+  }
+
+  /** Whether a parent channel is allowed; only an unlisted one needs a lookup. */
+  private async isAllowedParentChannel(channelId: string): Promise<boolean> {
+    if (!isDiscordSnowflake(channelId) || !discordChannelInScope(this.config, channelId)) {
+      return false;
+    }
+    if (configuredChannelIds(this.config).includes(channelId)) return true;
+    return (await this.getAllowedParentChannel(channelId)) !== null;
   }
 
   private async verifyExistingPublicThread(
@@ -957,16 +942,20 @@ export class DiscordConnector implements GatewayConnector {
     starterMessageId: string
   ): Promise<VerifiedDiscordThread> {
     const thread = await this.getProviderRecord(Routes.channel(threadChannelId));
-    if (!thread) throw new Error('Discord public thread is inaccessible');
+    if (!thread) throw new DiscordThreadUnavailableError('Discord public thread is inaccessible');
     const verified = await this.verifyPublicThread(thread, parentChannelId, starterMessageId);
     const parent = await this.getAllowedParentChannel(parentChannelId);
-    if (!parent) throw new Error('Discord public thread parent is inaccessible');
+    if (!parent) {
+      throw new DiscordThreadUnavailableError('Discord public thread parent is inaccessible');
+    }
     const starterChannelId = isForumChannel(parent) ? threadChannelId : parentChannelId;
     const starter = await this.getProviderRecord(
       Routes.channelMessage(starterChannelId, starterMessageId)
     );
     if (!starter || starter.id !== starterMessageId || starter.channel_id !== starterChannelId) {
-      throw new Error('Discord public thread starter message is inaccessible or malformed');
+      throw new DiscordThreadUnavailableError(
+        'Discord public thread starter message is inaccessible or malformed'
+      );
     }
     return verified;
   }
@@ -1102,7 +1091,7 @@ export class DiscordConnector implements GatewayConnector {
       ) {
         throw new DiscordDirectMessageError('discord_dm_channel_mismatch');
       }
-    } else if (!configuredChannelIds(this.config).includes(parentChannelId)) {
+    } else if (!(await this.isAllowedParentChannel(parentChannelId))) {
       throw new Error('Discord replies must remain in an allowed channel');
     }
     const explicitReply = metadata?.[DISCORD_METADATA_KEY.replyToMessageId];
@@ -1265,7 +1254,8 @@ export class DiscordConnector implements GatewayConnector {
       parentChannelId = snowflake(thread?.parent_id);
       threadChannelId = parsed.channelId;
     }
-    if (!parentChannelId || !configuredChannelIds(this.config).includes(parentChannelId)) {
+    // Callers pass the result through requireChannelHistoryAccess, which checks an unlisted parent.
+    if (!parentChannelId || !discordChannelInScope(this.config, parentChannelId)) {
       throw new Error(
         'Could not resolve an allowed Discord parent channel for this session; pass discordChannelId.'
       );
@@ -1289,7 +1279,6 @@ export class DiscordConnector implements GatewayConnector {
     kind: 'messages' | 'forum'
   ): Promise<Record<string, unknown>> {
     const guildId = configuredString(this.config, 'guild_id');
-    const allowedChannelIds = configuredChannelIds(this.config);
     const denied = () =>
       new Error(
         `Discord channel ${channelId} is not an allowed channel, or a public thread under one, for this gateway channel.`
@@ -1298,12 +1287,13 @@ export class DiscordConnector implements GatewayConnector {
     const target = await get(Routes.channel(channelId));
     if (!target || target.id !== channelId || target.guild_id !== guildId) throw denied();
     let parent: Record<string, unknown> | null = target;
-    if (!allowedChannelIds.includes(channelId)) {
+    // An in-scope parent that is not listed is held to the public check below.
+    if (!discordChannelInScope(this.config, channelId) || !channelKind(target)) {
       const parentChannelId = snowflake(target.parent_id);
       if (
         !DISCORD_PUBLIC_THREAD_TYPES.has(target.type as number) ||
         !parentChannelId ||
-        !allowedChannelIds.includes(parentChannelId)
+        !discordChannelInScope(this.config, parentChannelId)
       ) {
         throw denied();
       }
@@ -1311,6 +1301,12 @@ export class DiscordConnector implements GatewayConnector {
       if (parent?.id !== parentChannelId || parent.guild_id !== guildId) throw denied();
     }
     if (!isPublicParentChannel(parent, guildId)) throw denied();
+    if (
+      !configuredChannelIds(this.config).includes(String(parent?.id)) &&
+      !everyoneCanView(await get(Routes.guild(guildId)), parent, guildId)
+    ) {
+      throw denied();
+    }
     // Checked after the allowlist so a denial never reveals a channel's kind.
     if (kind === 'messages' && isForumChannel(target)) {
       throw new Error(
@@ -1406,6 +1402,7 @@ export class DiscordConnector implements GatewayConnector {
     metadata?: Record<string, unknown>;
     text?: string;
     files?: InboundFile[];
+    skippedFiles?: InboundSkippedFile[];
     prepareDelivery?: InboundMessage['prepareDelivery'];
   }> {
     const author = asRecord(message.author);
@@ -1437,20 +1434,34 @@ export class DiscordConnector implements GatewayConnector {
 
     const rawContent = typeof message.content === 'string' ? message.content : '';
     const mentioned = hasStructuredDiscordBotMention(message, botUserId);
-    if (!directMessage && !mentioned) return { accepted: false };
+    // Drop unmentioned chatter before any further check or channel lookup
+    // unless a forum response mode could admit it.
+    if (
+      !directMessage &&
+      !mentioned &&
+      !parseGatewayChatCommand(rawContent) &&
+      !discordResponseModeMayAdmit(this.config, { channelId, messageId })
+    ) {
+      return { accepted: false };
+    }
     const rawAttachments = message.attachments;
     if (rawAttachments !== undefined && !Array.isArray(rawAttachments)) {
       return { accepted: false };
     }
     if (hasUnsupportedDiscordRichPayload(message)) return { accepted: false };
+    // Attachments never drop a message: readable files go to the agent and
+    // the rest are reported as skipped so the user can be told.
     let files: InboundFile[] | undefined;
+    let skippedFiles: InboundSkippedFile[] | undefined;
     if (Array.isArray(rawAttachments) && rawAttachments.length > 0) {
-      if (this.config.files !== true) return { accepted: false };
-      files = extractDiscordInboundFiles(rawAttachments);
-      if (!files) return { accepted: false };
+      const partitioned = partitionDiscordInboundFiles(rawAttachments, this.config.files === true);
+      if (!partitioned) return { accepted: false };
+      if (partitioned.files.length > 0) files = partitioned.files;
+      if (partitioned.skipped.length > 0) skippedFiles = partitioned.skipped;
     }
-    const text = stripStructuredDiscordBotMention(rawContent, botUserId);
-    if (!text) return { accepted: false };
+    const strippedText = stripStructuredDiscordBotMention(rawContent, botUserId);
+    if (!strippedText && !files && !skippedFiles) return { accepted: false };
+    const text = strippedText || DISCORD_ATTACHMENT_ONLY_TEXT;
 
     const allowedUsers = Array.isArray(this.config.allowed_user_ids)
       ? this.config.allowed_user_ids.filter((id): id is string => typeof id === 'string')
@@ -1493,6 +1504,7 @@ export class DiscordConnector implements GatewayConnector {
         threadId: buildDiscordDirectMessageThreadKey(channelId, authorId),
         text,
         ...(files ? { files } : {}),
+        ...(skippedFiles ? { skippedFiles } : {}),
         metadata: buildDiscordDirectMessageMetadata({
           channelId,
           messageId,
@@ -1503,29 +1515,46 @@ export class DiscordConnector implements GatewayConnector {
       };
     }
 
-    const configuredChannelIdsList = configuredChannelIds(this.config);
     let isThread = false;
     let parentId: string | undefined;
-    if (!configuredChannelIdsList.includes(channelId)) {
-      let channel = this.channelInfoCache.get(channelId);
-      if (!channel) {
-        try {
+    if (!configuredChannelIds(this.config).includes(channelId)) {
+      let channel = this.cachedChannelInfo(channelId);
+      try {
+        if (!channel) {
           channel = asRecord(await this.transport.rest.get(Routes.channel(channelId))) ?? undefined;
-          if (channel) this.channelInfoCache.set(channelId, channel);
-        } catch {
+          if (channel) this.cacheChannelInfo(channelId, channel);
+        }
+        if (
+          channel &&
+          channel.guild_id === guildId &&
+          DISCORD_PUBLIC_THREAD_TYPES.has(channel.type as number)
+        ) {
+          parentId = snowflake(channel.parent_id);
+          isThread = parentId !== undefined && (await this.isAllowedParentChannel(parentId));
+          if (!isThread) return { accepted: false };
+        } else if (!(await this.isAllowedParentChannel(channelId))) {
           return { accepted: false };
         }
+      } catch {
+        return { accepted: false };
       }
-      parentId = snowflake(channel?.parent_id);
-      isThread =
-        channel?.guild_id === guildId &&
-        DISCORD_PUBLIC_THREAD_TYPES.has(channel?.type as number) &&
-        configuredChannelIdsList.includes(parentId ?? '');
     }
-    if (!configuredChannelIdsList.includes(channelId) && !isThread) return { accepted: false };
+    if (
+      !mentioned &&
+      !(isThread && parseGatewayChatCommand(rawContent)) &&
+      !discordResponseModeAdmits(this.config, {
+        channelId,
+        ...(parentId ? { parentChannelId: parentId } : {}),
+        messageId,
+        isThread,
+      })
+    ) {
+      return { accepted: false };
+    }
 
     const reference = asRecord(message.message_reference);
     const referencedMessageId = snowflake(reference?.message_id);
+
     const threadId = isThread
       ? existingThreadId(parentId!, channelId)
       : messageThreadId(channelId, referencedMessageId ?? messageId);
@@ -1534,6 +1563,7 @@ export class DiscordConnector implements GatewayConnector {
       threadId,
       text,
       ...(files ? { files } : {}),
+      ...(skippedFiles ? { skippedFiles } : {}),
       metadata: buildDiscordInboundMetadata({
         guildId: guildId!,
         channelId,
@@ -1544,6 +1574,7 @@ export class DiscordConnector implements GatewayConnector {
         isThread,
         ...(isThread && parentId ? { parentChannelId: parentId } : {}),
         ...(referencedMessageId ? { replyToMessageId: referencedMessageId } : {}),
+        hasMention: mentioned,
       }),
       prepareDelivery: async (context) =>
         this.prepareInboundDelivery(
@@ -1562,6 +1593,15 @@ export class DiscordConnector implements GatewayConnector {
     payload: GatewayDispatchPayload,
     callback: GatewayInboundCallback
   ): Promise<{ messageId?: string }> {
+    if (DISCORD_GUILD_CHANGE_EVENTS.has(payload.t)) {
+      this.guildInfo = null;
+      return {};
+    }
+    if (DISCORD_CHANNEL_CHANGE_EVENTS.has(payload.t)) {
+      const changedChannelId = snowflake(asRecord(payload.d)?.id);
+      if (changedChannelId) this.channelInfoCache.delete(changedChannelId);
+      return {};
+    }
     if (payload.t !== GatewayDispatchEvents.MessageCreate) return {};
     const message = asRecord(payload.d);
     if (!message) return {};
@@ -1575,6 +1615,9 @@ export class DiscordConnector implements GatewayConnector {
       userId: String(asRecord(message.author)?.id ?? ''),
       timestamp: toIsoTimestamp(message.timestamp),
       ...(result.files && result.files.length > 0 ? { files: result.files } : {}),
+      ...(result.skippedFiles && result.skippedFiles.length > 0
+        ? { skippedFiles: result.skippedFiles }
+        : {}),
       metadata: result.metadata,
       prepareDelivery: result.prepareDelivery,
     };
@@ -1589,6 +1632,7 @@ export class DiscordConnector implements GatewayConnector {
     this.validateForListener();
     this.stopped = false;
     this.dispatchChain = Promise.resolve();
+    this.guildInfo = null;
     const bot = asRecord(await this.transport.rest.get(Routes.user('@me')));
     const botUserId = snowflake(bot?.id);
     if (!botUserId) {
@@ -1654,8 +1698,23 @@ export class DiscordConnector implements GatewayConnector {
         'The default proactive target must be a text channel; forum channels cannot receive proactive messages.'
       );
     }
+    if (
+      nonForumResponseModeChannels(
+        this.config,
+        configuredChannels.map((channel, index) => ({
+          channelId: allowedChannelIds[index]!,
+          channel,
+        }))
+      ).length > 0
+    ) {
+      throw new GatewayListenerError(
+        'discord_response_mode_invalid',
+        'permanent',
+        'Response modes (starters or all) apply to forum channels only; set text channels back to mention.'
+      );
+    }
     configuredChannels.forEach((channel, index) => {
-      if (channel) this.channelInfoCache.set(allowedChannelIds[index], channel);
+      if (channel) this.cacheChannelInfo(allowedChannelIds[index], channel);
     });
     // Discord transport resume is deliberately process-local. Listener
     // ownership and event idempotency remain durable, but transport session
@@ -1692,6 +1751,12 @@ export class DiscordConnector implements GatewayConnector {
     this.gateway.on(WebSocketShardEvents.Dispatch, (payload) => {
       const processDispatch = this.dispatchChain.then(async () => {
         if (this.stopped) return;
+        // A new session restarts sequences and may follow missed changes, so drop cached records too.
+        if (payload.t === GatewayDispatchEvents.Ready) {
+          this.lastSequence = -1;
+          this.guildInfo = null;
+          this.channelInfoCache.clear();
+        }
         const sequence = typeof payload.s === 'number' ? payload.s : undefined;
         if (sequence !== undefined && sequence <= this.lastSequence) return;
         await this.dispatchMessage(payload, callback);
@@ -1846,6 +1911,15 @@ export class DiscordConnector implements GatewayConnector {
                   'One or more allowed channels is not a public text or forum channel, or lacks a required permission: view, history, and thread replies everywhere; send and public-thread creation in text channels.',
               },
             ]),
+        ...(nonForumResponseModeChannels(this.config, channels).length > 0
+          ? [
+              {
+                capability: 'response_modes',
+                reason:
+                  'Response modes (starters or all) apply to forum channels only; set text channels back to mention.',
+              },
+            ]
+          : []),
         ...(forumOutboundTarget
           ? [
               {
@@ -1887,6 +1961,11 @@ export class DiscordConnector implements GatewayConnector {
           : { verification: { status: 'verified' as const, warnings: [] } }),
         failures,
         notVerifiable: [
+          ...(this.config.allow_all_public_channels === true
+            ? [
+                'All public channels are allowed; this probe samples only the listed channels. Each unlisted channel is checked to be public when a message arrives.',
+              ]
+            : []),
           ...(isDiscordDirectMessagesEnabled(this.config)
             ? [
                 'Direct messages are enabled; end-to-end DM delivery cannot be proven by this probe.',

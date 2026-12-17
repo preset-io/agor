@@ -24,17 +24,20 @@ import {
   wrapV1AsV2,
 } from '@agor/core/config';
 import {
+  AmbiguousIdError,
   ArtifactRepository,
   assertTenantWritable,
   attachHiddenTenant,
   BoardCommentsRepository,
   BoardObjectRepository,
+  BoardObjectValidationError,
   BoardRepository,
   type BranchRepository,
   CapabilityPolicyRepository,
   CardRepository,
   getMCPEgressGatewayMode,
   requireCurrentTenantId,
+  retryOnTransientDbError,
   runWithTenantDatabaseScope,
   ScheduleRepository,
   SessionMCPServerRepository,
@@ -60,6 +63,7 @@ import {
   Unavailable,
 } from '@agor/core/feathers';
 import { redactGatewayChannelSecrets } from '@agor/core/gateway';
+import { isValidUUID } from '@agor/core/ids';
 import {
   boardCommentQueryValidator,
   boardObjectQueryValidator,
@@ -80,6 +84,7 @@ import {
   isMCPServerUsableBy,
   isMCPServerUsableInSession,
 } from '@agor/core/mcp';
+import { escapePromptProvenanceSentinels } from '@agor/core/templates/prompt-provenance';
 import type {
   AuthenticatedParams,
   Board,
@@ -135,6 +140,7 @@ import { validateMessageCreate } from './hooks/validate-message-create.js';
 import { coordinateMCPServerMutationAfterWrite } from './mcp-egress/coordination.js';
 import { protectExternalPermissionMessageWrites } from './permissions/permission-message-boundary.js';
 import type { RedisRealtimeRuntime } from './realtime/redis-realtime.js';
+import { BRANCH_REVOCATION_SCOPE } from './realtime/routing.js';
 import type { ArtifactsService } from './services/artifacts.js';
 import {
   publicBoardCommentCreateInput,
@@ -155,14 +161,15 @@ import { resolveWebTerminalCapability } from './terminal-capability.js';
 import { buildSessionCreatedAnalyticsProperties } from './utils/analytics-payloads.js';
 import {
   ensureMinimumRole,
+  rejectNonScalarExternalId,
   requireAdminForEnvConfig,
   requireMinimumRole,
 } from './utils/authorization.js';
+import { authorizeCallerBoard } from './utils/board-route-authorization.js';
 import {
   cacheBranchAccess,
   ensureBranchPermission,
   ensureCanCreateSession,
-  ensureCanModifySchedule,
   ensureCanPromptInSession,
   ensureCanView,
   ensureSessionImmutability,
@@ -172,6 +179,7 @@ import {
   loadSession,
   loadSessionBranch,
   protectGatewaySourceMetadata,
+  protectScheduledRunMetadata,
   resolveSessionContext,
   scopeFindToAccessibleBoardsSql,
   scopeFindToAccessibleBranchesSql,
@@ -182,6 +190,7 @@ import {
   stampCallbackPrincipal,
   validateSessionUnixUsername,
 } from './utils/branch-authorization.js';
+import { classifyBranchBoardMoveInvalidation } from './utils/branch-board-move-invalidation.js';
 import { captureBranchRemovalRealtimeVisibility as captureBranchRemovalVisibility } from './utils/branch-removal-realtime.js';
 import { emitServiceEvent, publishCommittedServiceEvent } from './utils/emit-service-event.js';
 import { bindPrimaryOwnerToCreatedBy, injectCreatedBy } from './utils/inject-created-by.js';
@@ -229,7 +238,7 @@ import {
   recomputeNextRunAt,
   validateScheduleConfig,
 } from './utils/schedule-hooks.js';
-import { createSessionMcpTokenAfterHooks } from './utils/session-mcp-token-hook.js';
+import { createSessionMcpTokenHook } from './utils/session-mcp-token-hook.js';
 import { deferWithSessionQueueTenantScope } from './utils/session-queue-tenant-scope.js';
 import {
   isTerminalQueueProcessingSuppressed,
@@ -242,6 +251,7 @@ import {
   deferWithTenantContext,
   enforceTenantWriteGateForHook,
 } from './utils/tenant-db-scope.js';
+import { visibleBoardEntityPositions } from './utils/visible-board-entity-positions.js';
 import { enforcePublicWriteFields, markWriteDataPrepared } from './utils/write-data-boundary.js';
 import { protectExternalWidgetMessageWrites } from './widgets/message-boundary.js';
 
@@ -560,6 +570,8 @@ export const TENANT_OWNED_SERVICE_PATHS = [
   'kb/indexing/status',
   'kb/indexing/reindex',
   'leaderboard',
+  'branch-counts',
+  'session-counts',
 ];
 
 // These endpoints perform network/process work after their tenant DB reads,
@@ -742,6 +754,10 @@ export function protectExternalTaskCreate(context: HookContext): HookContext {
 
   data.status = TaskStatus.CREATED;
   data.metadata = { source: 'agor' };
+  // The `<agor_prompt_provenance>` tag is reserved on every admitted prompt.
+  // This dormant create/run path writes `full_prompt` without passing the
+  // prompt route, so it applies the same neutralization here.
+  data.full_prompt = escapePromptProvenanceSentinels(data.full_prompt).text;
   return context;
 }
 
@@ -1088,7 +1104,24 @@ export function redactGatewayChannelResultsForTransport(context: HookContext): H
   return context;
 }
 
-export type RealtimeAuthorizationInvalidationMode = 'none' | 'cache' | 'evict';
+/**
+ * `branch` is a targeted revocation for a write that can change only one
+ * branch's effective ACL; see `RealtimeAuthorizationInvalidation.revocationScope`.
+ */
+export type RealtimeAuthorizationInvalidationMode = 'none' | 'cache' | 'branch' | 'evict';
+
+/** Only a successful single-branch write can narrow an invalidation's scope. */
+export function authorizationInvalidationBranchId(
+  context: Pick<HookContext, 'path' | 'params' | 'result'>
+): string | undefined {
+  // The service's validated mutation target, never a caller's proposed scope
+  // field. Bulk/unknown results deliberately stay tenant-wide.
+  const id =
+    context.path === 'branches' && context.result && !Array.isArray(context.result)
+      ? context.result.branch_id
+      : undefined;
+  return typeof id === 'string' && isValidUUID(id) ? id.toLowerCase() : undefined;
+}
 
 const PRIMARY_TEAMMATE_INVALIDATION_MODE = Symbol('primaryTeammateInvalidationMode');
 
@@ -1124,7 +1157,10 @@ export function classifyPrimaryTeammateAuthorizationInvalidation(
  * evict; other revocation-capable writes do the same.
  */
 export function classifyRealtimeAuthorizationInvalidation(
-  context: Pick<HookContext, 'path' | 'method' | 'data'>
+  context: Pick<HookContext, 'path' | 'method' | 'data'> & {
+    params?: HookContext['params'];
+    result?: unknown;
+  }
 ): RealtimeAuthorizationInvalidationMode {
   if (!['create', 'update', 'patch', 'remove'].includes(context.method)) return 'none';
 
@@ -1160,8 +1196,11 @@ export function classifyRealtimeAuthorizationInvalidation(
   if (context.path === 'branches') {
     if (context.method === 'create') return 'none';
     if (context.method === 'remove') return 'evict';
-    return ['board_id', 'permission_binding'].some((field) => Object.hasOwn(data, field))
-      ? 'evict'
+    // Either field can change only this branch's effective ACL. Revoke that
+    // branch's capabilities instead of reconnecting every tenant socket.
+    if (Object.hasOwn(data, 'permission_binding')) return 'branch';
+    return Object.hasOwn(data, 'board_id')
+      ? classifyBranchBoardMoveInvalidation(context.params, context.result)
       : 'none';
   }
 
@@ -1193,6 +1232,33 @@ export function classifyRealtimeAuthorizationInvalidation(
   }
 
   return 'none';
+}
+
+/**
+ * Name the user whose own authority an eviction concerns. User-level changes
+ * (role, credentials, removal) must also retire that user's running agent
+ * executors, whose Feathers projection froze the previous role at handshake.
+ * Other evictions leave executors connected; their branch/board ACL checks hit
+ * the DB on every call.
+ */
+export function realtimeAuthorizationInvalidationSubject(
+  context: Pick<HookContext, 'path' | 'id'> & { result?: unknown },
+  mode: Exclude<RealtimeAuthorizationInvalidationMode, 'none'>
+): { userId?: string } {
+  if (mode !== 'evict' || context.path !== 'users') return {};
+  // The users repository also resolves short-ID prefixes, so prefer the full
+  // user_id from the result over the caller-supplied id.
+  const resultUserId = (context.result as { user_id?: unknown } | null | undefined)?.user_id;
+  const userId = typeof resultUserId === 'string' ? resultUserId : context.id;
+  return typeof userId === 'string' ? { userId } : {};
+}
+
+/** Board object style validation failures are the caller's input, not a server error. */
+function boardObjectValidationAsBadRequest(context: HookContext): HookContext {
+  if (context.error instanceof BoardObjectValidationError) {
+    context.error = new BadRequest(context.error.message);
+  }
+  return context;
 }
 
 export function registerHooks(ctx: RegisterHooksContext): void {
@@ -1389,13 +1455,11 @@ export function registerHooks(ctx: RegisterHooksContext): void {
     jwtSecret,
   });
   const executionMode = resolveExecutionSecurityMode(config);
-  const sessionMcpTokenAfterHooks = createSessionMcpTokenAfterHooks({
+  const sessionMcpTokenGetHook = createSessionMcpTokenHook({
     app,
     config,
-    onGetAttached: (session) =>
+    onAttached: (session) =>
       mcpTokenDebug(`🔄 Resolved MCP token for session ${shortId(session.session_id)}`),
-    onCreateAttached: (session) =>
-      console.log(`🎫 MCP token issued for session ${shortId(session.session_id)}`),
   });
 
   const tenantOwnedServicePaths = TENANT_OWNED_SERVICE_PATHS;
@@ -1485,7 +1549,10 @@ export function registerHooks(ctx: RegisterHooksContext): void {
                 path === 'gateway' ||
                 path === BRANCH_DELETION_REPORT_SERVICE ||
                 path === BRANCH_CLEANUP_REPORT_SERVICE ||
-                (path === 'branches' && context.method === 'clean');
+                (path === 'branches' && context.method === 'clean') ||
+                // Avatar sync opens short tenant units around Slack I/O;
+                // ordinary users CRUD and settings mutations remain scoped.
+                (path === 'users' && context.method === 'syncAvatars');
               return (external ? tenantIdentityAround : tenantDatabaseScopeAround)(context, next);
             },
           ],
@@ -1520,7 +1587,19 @@ export function registerHooks(ctx: RegisterHooksContext): void {
   // (`required_from_auth` still runs the full `registerTenantHooks` path.)
   const registerTenantDatabaseScopeForOwnedServices = (): void => {
     for (const path of tenantOwnedServicePaths) {
-      safeService(path)?.hooks({ around: { all: [tenantDatabaseScopeAround] } });
+      safeService(path)?.hooks({
+        around: {
+          all: [
+            async (context: HookContext, next: () => Promise<void>) => {
+              const scope =
+                path === 'users' && context.method === 'syncAvatars'
+                  ? tenantIdentityAround
+                  : tenantDatabaseScopeAround;
+              return scope(context, next);
+            },
+          ],
+        },
+      });
     }
   };
 
@@ -1542,23 +1621,7 @@ export function registerHooks(ctx: RegisterHooksContext): void {
     mode: 'view' | 'mutate',
     action: string
   ): Promise<HookContext> => {
-    if (!context.params.provider) return context;
-    const user = context.params.user;
-    if (!user) throw new NotAuthenticated('Authentication required');
-    if (user._isServiceAccount || hasMinimumRole(user.role, ROLES.ADMIN)) return context;
-    let allowed = false;
-    if (boardId) {
-      try {
-        allowed =
-          mode === 'view'
-            ? await boardRepository.canView(boardId, user.user_id as UUID)
-            : await boardRepository.canMutate(boardId, user.user_id as UUID);
-      } catch {
-        // Preserve the same non-enumerating denial for missing, foreign-tenant,
-        // and inaccessible boards.
-      }
-    }
-    if (!allowed) throw new Forbidden(`Board resource is unavailable to ${action}`);
+    await authorizeCallerBoard(boardRepository, context.params, boardId, mode, action);
     return context;
   };
 
@@ -1568,11 +1631,21 @@ export function registerHooks(ctx: RegisterHooksContext): void {
       if (!context.params.provider) return context;
       const user = context.params.user;
       if (!user) throw new NotAuthenticated('Authentication required');
-      if (user._isServiceAccount || hasMinimumRole(user.role, ROLES.ADMIN)) return context;
-
       const data = context.data as
         | { board_id?: BoardID; branch_id?: import('@agor/core/types').BranchID }
         | undefined;
+      if (user._isServiceAccount || hasMinimumRole(user.role, ROLES.ADMIN)) {
+        // The bypass skips RBAC, not tenancy: a new placement's board and branch must be in this tenant.
+        if (context.method === 'create') {
+          const [board, branch] = await Promise.all([
+            data?.board_id ? boardRepository.findById(data.board_id).catch(() => null) : null,
+            data?.branch_id ? branchRepository.findById(data.branch_id).catch(() => null) : null,
+          ]);
+          if (!board || !branch) throw new Forbidden(`Board resource is unavailable to ${action}`);
+        }
+        return context;
+      }
+
       if (context.method === 'create') {
         if (!data?.board_id || !data.branch_id) {
           throw new Forbidden(`Board resource is unavailable to ${action}`);
@@ -1611,7 +1684,8 @@ export function registerHooks(ctx: RegisterHooksContext): void {
         typeof context.id === 'string'
           ? await boardCommentsRepository.findVisibleById(user.user_id as UUID, context.id)
           : undefined;
-      if (typeof context.id === 'string' && !existing) {
+      // Every non-create comment method authorizes the stored comment.
+      if (context.method !== 'create' && !existing) {
         throw new Forbidden(`Board resource is unavailable to ${action}`);
       }
       if (existing) context.id = existing.comment_id;
@@ -1687,7 +1761,8 @@ export function registerHooks(ctx: RegisterHooksContext): void {
             ? await cardRepository.findVisibleById(user.user_id as UUID, context.id)
             : await cardRepository.findById(context.id)
           : undefined;
-      if (typeof context.id === 'string' && requiresVisibleResolution && !existing) {
+      // Every non-create card method authorizes the stored card, never only the payload board.
+      if (requiresVisibleResolution && context.method !== 'create' && !existing) {
         throw new Forbidden(`Board resource is unavailable to ${action}`);
       }
       if (existing) context.id = existing.card_id;
@@ -1781,12 +1856,20 @@ export function registerHooks(ctx: RegisterHooksContext): void {
     context: HookContext,
     mode: Exclude<RealtimeAuthorizationInvalidationMode, 'none'>
   ): HookContext => {
+    const affectedBranchId =
+      mode === 'cache' ? undefined : authorizationInvalidationBranchId(context);
+    // A branch-scoped revocation without a validated target fails closed.
+    const branchScoped = mode === 'branch' && affectedBranchId !== undefined;
     deferWithTenantContext(
       context.params,
       async () => {
         app.emit('realtime:authorization-invalidated', {
           tenantId: requireCurrentTenantId(),
-          disconnectSockets: mode === 'evict',
+          // Kept true for branch scope so pre-scope replicas still evict.
+          disconnectSockets: mode !== 'cache',
+          ...(affectedBranchId ? { affectedBranchId } : {}),
+          ...realtimeAuthorizationInvalidationSubject(context, mode),
+          ...(branchScoped ? { revocationScope: BRANCH_REVOCATION_SCOPE } : {}),
         });
       },
       () => console.warn('[realtime] Failed to schedule authorization eviction')
@@ -1980,7 +2063,7 @@ export function registerHooks(ctx: RegisterHooksContext): void {
   // ============================================================================
   safeService('board-objects')?.hooks({
     before: {
-      all: [typedValidateQuery(boardObjectQueryValidator), requireAuth],
+      all: [rejectNonScalarExternalId, typedValidateQuery(boardObjectQueryValidator), requireAuth],
       // Board-objects may reference a branch or may be loose board/card/layout
       // rows. The service composes this marker into an object-specific SQL
       // predicate: branch-bound rows require branch access; loose rows require
@@ -2027,7 +2110,7 @@ export function registerHooks(ctx: RegisterHooksContext): void {
 
   safeService('cards')?.hooks({
     before: {
-      all: [requireAuth],
+      all: [rejectNonScalarExternalId, requireAuth],
       find: [scopeFindToAccessibleBoardsSql(superadminOpts)],
       get: [cardAccess('view', 'view this card')],
       create: [
@@ -2081,7 +2164,7 @@ export function registerHooks(ctx: RegisterHooksContext): void {
 
   safeService('artifacts')?.hooks({
     before: {
-      all: [requireAuth],
+      all: [rejectNonScalarExternalId, requireAuth],
       find: [scopeFindToAccessibleBranchesSql(superadminOpts)],
       create: [requireMinimumRole(ROLES.MEMBER, 'create artifacts'), injectCreatedBy()],
       publishFromExecutor: [requireMinimumRole(ROLES.MEMBER, 'publish artifacts')],
@@ -2089,6 +2172,8 @@ export function registerHooks(ctx: RegisterHooksContext): void {
       patch: [requireMinimumRole(ROLES.MEMBER, 'update artifacts'), ensureArtifactOwnerOrAdmin()],
       remove: [requireMinimumRole(ROLES.MEMBER, 'delete artifacts'), ensureArtifactOwnerOrAdmin()],
     },
+    // Publishing and moving an artifact write its board placement.
+    error: { all: [boardObjectValidationAsBadRequest] },
   } as never);
 
   // Custom REST routes for artifact payload and console
@@ -2311,7 +2396,7 @@ export function registerHooks(ctx: RegisterHooksContext): void {
 
   safeService('board-comments')?.hooks({
     before: {
-      all: [typedValidateQuery(boardCommentQueryValidator), requireAuth],
+      all: [rejectNonScalarExternalId, typedValidateQuery(boardCommentQueryValidator), requireAuth],
       find: [scopeFindToAccessibleBoardsSql(superadminOpts)],
       get: [boardCommentAccess('view', 'view this board comment')],
       create: [
@@ -3091,6 +3176,14 @@ export function registerHooks(ctx: RegisterHooksContext): void {
   };
 
   app.service('users').hooks({
+    around: {
+      all: [
+        async (context: HookContext, next: () => Promise<void>) => {
+          if (context.method === 'syncAvatars') return tenantWriteAdmissionAround(context, next);
+          return next();
+        },
+      ],
+    },
     before: {
       all: [typedValidateQuery(userQueryValidator), authenticateUsersRequestWhenCredentialed],
       find: [
@@ -3168,12 +3261,20 @@ export function registerHooks(ctx: RegisterHooksContext): void {
             | { refreshAvatarFromSettings?: (userId: UserID) => Promise<unknown> }
             | undefined;
           if (avatarService?.refreshAvatarFromSettings) {
-            avatarService.refreshAvatarFromSettings(user.user_id).catch((error: unknown) => {
-              console.warn(
-                `[users/avatar-sync] Failed to refresh avatar for new user ${shortId(user.user_id)}:`,
-                error instanceof Error ? error.message : String(error)
-              );
-            });
+            // Never let fire-and-forget work inherit a transaction that is
+            // about to commit (or refresh a user whose mutation rolls back).
+            deferWithTenantContext(
+              context.params,
+              async () => {
+                await avatarService.refreshAvatarFromSettings!(user.user_id);
+              },
+              (error) => {
+                console.warn(
+                  `[users/avatar-sync] Failed to refresh avatar for new user ${shortId(user.user_id)}:`,
+                  error instanceof Error ? error.message : String(error)
+                );
+              }
+            );
           }
           return context;
         },
@@ -3241,12 +3342,20 @@ export function registerHooks(ctx: RegisterHooksContext): void {
             | { refreshAvatarFromSettings?: (userId: UserID) => Promise<unknown> }
             | undefined;
           if (avatarService?.refreshAvatarFromSettings) {
-            avatarService.refreshAvatarFromSettings(user.user_id).catch((error: unknown) => {
-              console.warn(
-                `[users/avatar-sync] Failed to refresh avatar for updated user ${shortId(user.user_id)}:`,
-                error instanceof Error ? error.message : String(error)
-              );
-            });
+            // Never let fire-and-forget work inherit a transaction that is
+            // about to commit (or refresh a user whose mutation rolls back).
+            deferWithTenantContext(
+              context.params,
+              async () => {
+                await avatarService.refreshAvatarFromSettings!(user.user_id);
+              },
+              (error) => {
+                console.warn(
+                  `[users/avatar-sync] Failed to refresh avatar for updated user ${shortId(user.user_id)}:`,
+                  error instanceof Error ? error.message : String(error)
+                );
+              }
+            );
           }
           return context;
         },
@@ -3289,6 +3398,7 @@ export function registerHooks(ctx: RegisterHooksContext): void {
       return context;
     },
     protectGatewaySourceMetadata,
+    protectScheduledRunMetadata,
     // created_by and unix_username remain immutable identity/history stamps.
     // unix_username is load-bearing for delegated execution-home Sessions;
     // branch-home Sessions deliberately use the current prompt actor instead.
@@ -3314,6 +3424,7 @@ export function registerHooks(ctx: RegisterHooksContext): void {
       create: [
         requireMinimumRole(ROLES.MEMBER, 'create sessions'),
         protectGatewaySourceMetadata,
+        protectScheduledRunMetadata,
         // Stamp session with creator's unix_username (MUST run first). Also
         setSessionUnixUsername(usersRepository, executionMode.unixUserMode),
         async (context: HookContext) => {
@@ -3375,7 +3486,7 @@ export function registerHooks(ctx: RegisterHooksContext): void {
           return context;
         },
       ],
-      get: [sessionMcpTokenAfterHooks.get],
+      get: [sessionMcpTokenGetHook],
       create: [
         async (context) => {
           const session = context.result as Session;
@@ -3386,7 +3497,6 @@ export function registerHooks(ctx: RegisterHooksContext): void {
           );
           return context;
         },
-        sessionMcpTokenAfterHooks.create,
         // TODO: OpenCode session creation moved to executor - implement via IPC if needed
       ],
       patch: [
@@ -3411,12 +3521,15 @@ export function registerHooks(ctx: RegisterHooksContext): void {
               try {
                 const gatewayService = context.app.service('gateway') as unknown as GatewayService;
                 if (terminalTaskId) {
-                  await gatewayService.flushOutboundBuffer(session.session_id, {
-                    taskId: terminalTaskId,
-                  });
+                  await retryOnTransientDbError(() =>
+                    gatewayService.flushOutboundBuffer(session.session_id, {
+                      taskId: terminalTaskId,
+                    })
+                  );
                 }
                 await gatewayService.updateProgress({
                   session_id: session.session_id,
+                  task_id: terminalTaskId,
                   state: 'done',
                 });
               } catch (error) {
@@ -3480,8 +3593,7 @@ export function registerHooks(ctx: RegisterHooksContext): void {
   // ============================================================================
   // Schedules hooks
   // ============================================================================
-  // Schedules inherit RBAC from the parent branch (same model as
-  // sessions).
+  // Schedules spawn unattended runs, so every write needs branch Manager ('all'), like run-now.
 
   const scheduleRepository = new ScheduleRepository(db);
 
@@ -3496,7 +3608,10 @@ export function registerHooks(ctx: RegisterHooksContext): void {
       create: [
         requireMinimumRole(ROLES.MEMBER, 'create schedules'),
         loadBranch(branchRepository, 'branch_id'),
-        ensureCanCreateSession(superadminOpts),
+        // No superadmin bypass: the run executes as the caller, who must really be a Manager.
+        ensureBranchPermission('all', 'create schedules on this branch', {
+          allowSuperadmin: false,
+        }),
         enforcePublicWriteFields('Schedule', SCHEDULE_CREATE_WRITE_FIELDS),
         injectCreatedBy(),
         validateScheduleConfig(),
@@ -3506,7 +3621,7 @@ export function registerHooks(ctx: RegisterHooksContext): void {
       patch: [
         requireMinimumRole(ROLES.MEMBER, 'update schedules'),
         loadScheduleAndBranch(scheduleRepository, branchRepository),
-        ensureCanModifySchedule(superadminOpts),
+        ensureBranchPermission('all', 'modify schedules on this branch', superadminOpts),
         enforcePublicWriteFields('Schedule', SCHEDULE_PATCH_WRITE_FIELDS),
         // The following validators consume the current+patch shape.
         ensureCurrentScheduleLoaded(scheduleRepository),
@@ -3566,6 +3681,7 @@ export function registerHooks(ctx: RegisterHooksContext): void {
       reorderQueued: manageTaskQueueGuards,
       connectExecutor: [requireTaskScopedExecutorRuntimeToken()],
       reportTerminationComplete: [requireTaskScopedExecutorRuntimeToken()],
+      reportExecutorInterruption: [requireTaskScopedExecutorRuntimeToken()],
       reportRuntimeTelemetry: [requireTaskScopedExecutorRuntimeToken()],
       reportSdkHealthFailure: [requireTaskScopedExecutorRuntimeToken()],
       beginOpenCodeCheckpoint: [requireTaskScopedExecutorRuntimeToken()],
@@ -3622,18 +3738,35 @@ export function registerHooks(ctx: RegisterHooksContext): void {
       const id = boardIdentifierFromHookContext(context);
       if (!id) throw new BadRequest('Board ID is required');
 
-      const board = await boardRepository.findBySlugOrId(id);
+      // A canonical UUID is an ID; otherwise exact slug first, else an ID prefix among visible boards.
+      // Hidden, missing and ambiguous identifiers converge on one denial.
+      let board: Board | null = null;
+      try {
+        const bySlug = isValidUUID(id) ? null : await boardRepository.findBySlug(id);
+        board = bySlug
+          ? (await boardRepository.canViewResolved(bySlug, user.user_id as UserID))
+            ? bySlug
+            : null
+          : await boardRepository.findVisibleById(user.user_id as UUID, id);
+      } catch (error) {
+        if (!(error instanceof AmbiguousIdError)) throw error;
+      }
       if (!board) throw new Forbidden(`Board not found: ${id}`);
-      const allowed =
-        mode === 'view'
-          ? await boardRepository.canViewResolved(board, user.user_id as UserID)
-          : await boardRepository.canMutateResolved(board, user.user_id as UserID);
-      if (!allowed) {
-        throw new Forbidden(
-          mode === 'view'
-            ? `You need board access to ${action}`
-            : `You need Board Editor or Manager access to ${action}`
-        );
+      if (
+        mode === 'mutate' &&
+        !(await boardRepository.canMutateResolved(board, user.user_id as UserID))
+      ) {
+        throw new Forbidden(`You need Board Editor or Manager access to ${action}`);
+      }
+      // Hand the service the authorized board's ID, never the raw slug/prefix it would re-resolve differently.
+      if (typeof context.id === 'string') context.id = board.board_id;
+      else if (typeof context.params.route?.id === 'string') {
+        context.params.route = { ...context.params.route, id: board.board_id };
+      } else if (typeof context.data === 'string') {
+        // findBySlug takes an exact slug, which is what the check above matched.
+        if (context.method !== 'findBySlug') context.data = board.board_id;
+      } else if (context.data && typeof context.data === 'object') {
+        context.data = { ...context.data, boardId: board.board_id };
       }
       if (context.path === 'boards' && context.method === 'get' && context.id) {
         // The same tenant transaction and caller authority immediately enter
@@ -3739,7 +3872,7 @@ export function registerHooks(ctx: RegisterHooksContext): void {
 
   safeService('boards')?.hooks({
     before: {
-      all: [typedValidateQuery(boardQueryValidator), requireAuth],
+      all: [rejectNonScalarExternalId, typedValidateQuery(boardQueryValidator), requireAuth],
       find: [scopeFindToAccessibleBoardsSql(superadminOpts)],
       get: [ensureCanViewBoard('view this board')],
       findBySlug: [ensureCanViewBoard('view this board')],
@@ -3783,6 +3916,8 @@ export function registerHooks(ctx: RegisterHooksContext): void {
               objectsCount: Object.keys(result.objects || {}).length,
             });
             // Manually emit 'patched' event for WebSocket broadcasting (ONCE)
+            // The manual commit-bound publish replaces Feathers' default patched event.
+            context.event = null;
             emitServiceEvent(app, {
               path: 'boards',
               event: 'patched',
@@ -3803,6 +3938,8 @@ export function registerHooks(ctx: RegisterHooksContext): void {
             );
             context.result = result;
             // Manually emit 'patched' event for WebSocket broadcasting (ONCE)
+            // The manual commit-bound publish replaces Feathers' default patched event.
+            context.event = null;
             emitServiceEvent(app, {
               path: 'boards',
               event: 'patched',
@@ -3823,6 +3960,8 @@ export function registerHooks(ctx: RegisterHooksContext): void {
             );
             context.result = result;
             // Manually emit 'patched' event for WebSocket broadcasting (ONCE)
+            // The manual commit-bound publish replaces Feathers' default patched event.
+            context.event = null;
             emitServiceEvent(app, {
               path: 'boards',
               event: 'patched',
@@ -3835,6 +3974,62 @@ export function registerHooks(ctx: RegisterHooksContext): void {
             return context;
           }
 
+          if (_action === 'placeZoneEntities') {
+            // One request for a zone's switch to free: every card's shown position plus the zone's size.
+            const { positions, size } = contextData as UnknownJson;
+            const { width, height } = (size ?? {}) as { width?: unknown; height?: unknown };
+            if (!context.id || typeof objectId !== 'string') {
+              throw new BadRequest('placeZoneEntities requires objectId');
+            }
+            if (!Number.isFinite(width) || !Number.isFinite(height)) {
+              throw new BadRequest('placeZoneEntities requires a finite size');
+            }
+            if (!positions || typeof positions !== 'object' || Array.isArray(positions)) {
+              throw new BadRequest('placeZoneEntities requires positions');
+            }
+            const entries = Object.entries(positions as Record<string, unknown>);
+            if (entries.length > 2000) throw new BadRequest('Too many positions');
+            const valid = entries.every(([, position]) => {
+              const { x, y } = (position ?? {}) as { x?: unknown; y?: unknown };
+              return Number.isFinite(x) && Number.isFinite(y);
+            });
+            if (!valid) throw new BadRequest('Each position needs finite x and y');
+            const board = await boardRepository.findBySlugOrId(context.id as string);
+            if (!board) throw new NotFound('Board not found');
+            // Board edit is checked above; a non-admin moves only entities they can see on this board, others are skipped.
+            const user = context.params.user;
+            let allowed = Object.fromEntries(entries) as Record<string, { x: number; y: number }>;
+            if (
+              context.params.provider &&
+              user &&
+              !user._isServiceAccount &&
+              !hasMinimumRole(user.role, ROLES.ADMIN)
+            ) {
+              allowed = await visibleBoardEntityPositions(board.board_id, allowed, (entityId) =>
+                boardObjectsRepository.findVisibleByObjectId(user.user_id as UUID, entityId)
+              );
+            }
+            const result = await boardsService!.placeZoneEntities(
+              board.board_id,
+              objectId,
+              { width: Math.max(1, width as number), height: Math.max(1, height as number) },
+              allowed,
+              context.params
+            );
+            context.result = result.board;
+            // The manual commit-bound publish replaces Feathers' default patched event.
+            context.event = null;
+            emitServiceEvent(app, {
+              path: 'boards',
+              event: 'patched',
+              data: result.board,
+              params: context.params,
+              id: board.board_id,
+            });
+            context.dispatch = result.board;
+            return context;
+          }
+
           if (_action === 'mergeObjectFields' && objects) {
             if (!context.id) throw new Error('Board ID required');
             const result = await boardsService!.mergeBoardObjectFields(
@@ -3843,6 +4038,8 @@ export function registerHooks(ctx: RegisterHooksContext): void {
             );
             context.result = result;
             // Manually emit 'patched' event for WebSocket broadcasting (ONCE)
+            // The manual commit-bound publish replaces Feathers' default patched event.
+            context.event = null;
             emitServiceEvent(app, {
               path: 'boards',
               event: 'patched',
@@ -3864,6 +4061,8 @@ export function registerHooks(ctx: RegisterHooksContext): void {
             );
             context.result = result.board;
             // Manually emit 'patched' event for WebSocket broadcasting
+            // The manual commit-bound publish replaces Feathers' default patched event.
+            context.event = null;
             emitServiceEvent(app, {
               path: 'boards',
               event: 'patched',
@@ -3968,6 +4167,7 @@ export function registerHooks(ctx: RegisterHooksContext): void {
         },
       ],
     },
+    error: { all: [boardObjectValidationAsBadRequest] },
     // biome-ignore lint/suspicious/noExplicitAny: Custom service methods not in default hook map
   } as any);
 

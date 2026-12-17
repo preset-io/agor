@@ -35,7 +35,10 @@ const dbMocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@agor/core/config', () => configMocks);
-vi.mock('@agor/core/db', () => dbMocks);
+vi.mock('@agor/core/db', async (original) => ({
+  ...(await original<typeof import('@agor/core/db')>()),
+  ...dbMocks,
+}));
 vi.mock('./credential-home-identity.js', () => homeMocks);
 
 import { BadRequest, Forbidden, NotAuthenticated } from '@agor/core/feathers';
@@ -61,6 +64,70 @@ describe('ConfigService.resolveApiKey', () => {
     configMocks.resolveApiKey.mockResolvedValue({
       apiKey: 'resolved-test-key',
       source: 'user',
+      useNativeAuth: false,
+    });
+  });
+
+  it('retries only the Task authorization read before resolving an executor credential', async () => {
+    const service = new ConfigService({} as never);
+    const get = vi
+      .fn()
+      .mockRejectedValueOnce(
+        new Error('Failed query: select tasks', {
+          cause: Object.assign(new Error('closed'), { code: 'CONNECTION_CLOSED' }),
+        })
+      )
+      .mockResolvedValue({ created_by: 'creator-1', session_id: 'session-1' });
+    service.app = {
+      service: (name: string) =>
+        name === 'tasks' ? { get } : { get: async () => ({ agentic_tool: 'codex' }) },
+    } as never;
+    await expect(
+      service.resolveApiKey(
+        { taskId: 'task-1' as TaskID, keyName: 'OPENAI_API_KEY', tool: 'codex' },
+        {
+          provider: 'socketio',
+          user: { user_id: 'creator-1' },
+          authentication: {
+            strategy: 'jwt',
+            payload: {
+              type: 'executor-session',
+              purpose: 'executor-task',
+              task_id: 'task-1',
+              session_id: 'session-1',
+            },
+          },
+        } as never
+      )
+    ).resolves.toMatchObject({ source: 'user' });
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(configMocks.resolveApiKey).toHaveBeenCalledOnce();
+  });
+
+  it('includes the resolution policy in the resolve response', async () => {
+    configMocks.resolveApiKey.mockResolvedValueOnce({
+      apiKey: 'resolved-test-key',
+      source: 'tenant',
+      policy: 'tenant_required',
+      useNativeAuth: false,
+    });
+    const service = new ConfigService({} as never);
+    service.app = {
+      service: () => ({ get: vi.fn(async () => ({ created_by: 'creator-1' as UserID })) }),
+    } as never;
+
+    const result = await service.resolveApiKey(
+      { taskId: 'task-1' as TaskID, keyName: 'OPENAI_API_KEY', tool: 'codex' },
+      {
+        provider: 'socketio',
+        user: { user_id: 'executor-service', _isServiceAccount: true },
+      } as never
+    );
+
+    expect(result).toEqual({
+      apiKey: 'resolved-test-key',
+      source: 'tenant',
+      policy: 'tenant_required',
       useNativeAuth: false,
     });
   });
@@ -101,6 +168,96 @@ describe('ConfigService.resolveApiKey', () => {
     ).rejects.toBeInstanceOf(BadRequest);
 
     expect(configMocks.resolveApiKey).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a null body', null],
+    ['an undefined body', undefined],
+    ['a non-object body', 'not-an-object'],
+    ['a body missing taskId', { keyName: 'OPENAI_API_KEY' }],
+    ['a body with a non-string taskId', { taskId: 123, keyName: 'OPENAI_API_KEY' }],
+    ['a body with a whitespace-only taskId', { taskId: '   ', keyName: 'OPENAI_API_KEY' }],
+    ['a body missing keyName', { taskId: 'task-1' }],
+    ['a body with a non-string keyName', { taskId: 'task-1', keyName: 42 }],
+    ['a body with a non-string tool', { taskId: 'task-1', keyName: 'OPENAI_API_KEY', tool: 123 }],
+    [
+      'a body with an unknown tool',
+      { taskId: 'task-1', keyName: 'OPENAI_API_KEY', tool: 'made-up-tool' },
+    ],
+  ])('returns a coded 400 (not an uncoded TypeError) for %s', async (_case, body) => {
+    const service = new ConfigService({} as never);
+
+    const error = await service
+      .resolveApiKey(
+        body as never,
+        {
+          provider: 'socketio',
+          user: { user_id: 'executor-service', _isServiceAccount: true },
+        } as never
+      )
+      .then(
+        () => {
+          throw new Error('expected a rejection');
+        },
+        (err: unknown) => err
+      );
+
+    // Malformed input must surface as a Feathers client error carrying an
+    // HTTP code, never a raw TypeError the metrics layer would bucket as 5xx.
+    expect(error).toBeInstanceOf(BadRequest);
+    expect(error).not.toBeInstanceOf(TypeError);
+    expect((error as { code?: unknown }).code).toBe(400);
+    expect(configMocks.resolveApiKey).not.toHaveBeenCalled();
+  });
+
+  it('distinguishes a missing keyName from an unsupported one in the 400 message', async () => {
+    const service = new ConfigService({} as never);
+    const params = {
+      provider: 'socketio',
+      user: { user_id: 'executor-service', _isServiceAccount: true },
+    } as never;
+
+    const missing = await service.resolveApiKey({ taskId: 'task-1' } as never, params).then(
+      () => undefined,
+      (err: unknown) => err
+    );
+    expect(missing).toBeInstanceOf(BadRequest);
+    expect((missing as Error).message).toMatch(/keyName is required/);
+
+    const unsupported = await service
+      .resolveApiKey({ taskId: 'task-1', keyName: 'NOPE_TOKEN' } as never, params)
+      .then(
+        () => undefined,
+        (err: unknown) => err
+      );
+    expect(unsupported).toBeInstanceOf(BadRequest);
+    expect((unsupported as Error).message).toMatch(/Unsupported API key name/);
+
+    expect(configMocks.resolveApiKey).not.toHaveBeenCalled();
+  });
+
+  it('treats a nullish tool as the documented cross-tool sweep rather than a 400', async () => {
+    const service = new ConfigService({} as never);
+    service.app = {
+      service: () => ({ get: vi.fn(async () => ({ created_by: 'creator-1' as UserID })) }),
+    } as never;
+
+    // A JSON `null` (or absent) tool means "no tool specified" and must fall
+    // through to the sweep fallback, not be rejected as an unknown tool.
+    await expect(
+      service.resolveApiKey(
+        { taskId: 'task-1' as TaskID, keyName: 'OPENAI_API_KEY', tool: null } as never,
+        {
+          provider: 'socketio',
+          user: { user_id: 'executor-service', _isServiceAccount: true },
+        } as never
+      )
+    ).resolves.toMatchObject({ apiKey: 'resolved-test-key', source: 'user' });
+    expect(configMocks.resolveApiKey).toHaveBeenCalledWith('OPENAI_API_KEY', {
+      userId: 'creator-1',
+      db: {},
+      tool: null,
+    });
   });
 
   it('allows an explicit daemon service account and resolves for the task creator', async () => {
@@ -498,7 +655,12 @@ describe('ConfigService.resolveApiKey', () => {
         connection: { CLAUDE_CODE_OAUTH_TOKEN: 'synthetic-access-only' },
         useNativeAuth: false,
       });
-      expect(backend.resolve).toHaveBeenCalledWith('tenant-1', 'actor', expect.any(Function));
+      expect(backend.resolve).toHaveBeenCalledWith(
+        'tenant-1',
+        'actor',
+        expect.any(Function),
+        'task-1'
+      );
       expect(dbMocks.assertRuntimeCredentialAuthority).toHaveBeenCalledWith(
         'task-1',
         expect.objectContaining({ principal_user_id: 'actor', branch_id: 'branch-1' })

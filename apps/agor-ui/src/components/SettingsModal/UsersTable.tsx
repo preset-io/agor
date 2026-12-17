@@ -3,6 +3,7 @@ import { EXECUTION_HOME_KEY_PATTERN } from '@agor/core/types';
 import type {
   AgorClient,
   CreateUserInput,
+  DirectoryUser,
   GatewayChannel,
   Group,
   GroupMembership,
@@ -30,6 +31,7 @@ import {
   Typography,
 } from 'antd';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { type ActionErrorCopy, describeActionError } from '@/utils/connectionErrors';
 import { mapToSortedArray } from '@/utils/mapHelpers';
 import {
   passwordPolicyHelp,
@@ -42,18 +44,18 @@ import {
   useAuthenticatedAuthorityScope,
   useAuthorityOperationGuard,
 } from '../../hooks/useAuthorityOperationGuard';
-import { useThemedMessage } from '../../utils/message';
+import { ActionErrorNotice } from '../CompactNotice';
 import { HighlightMatch } from '../HighlightMatch';
 import { UserIdentityAvatar } from '../UserIdentityAvatar';
-import { AdaptiveSettingsModal } from './AdaptiveSettingsModal';
 import { ResponsiveSettingsHeader } from './ResponsiveSettingsHeader';
 import { ResponsiveTable } from './ResponsiveTable';
 import { SettingsActionGroup } from './SettingsActionGroup';
+import { DrillInFrame, useDrillFormDraft, useSettingsDrill } from './SettingsDrill';
 import { UserAvatarsTab } from './UserAvatarsTab';
 import { UserSettingsModal } from './UserSettingsModal';
 
 interface UsersTableProps {
-  userById: Map<string, User>;
+  userById: Map<string, DirectoryUser>;
   gatewayChannelById?: Map<string, GatewayChannel>;
   client: AgorClient | null;
   currentUser?: User | null;
@@ -61,7 +63,8 @@ interface UsersTableProps {
   onUpdate?: (
     userId: string,
     updates: UpdateUserInput,
-    shouldApply?: () => boolean
+    shouldApply?: () => boolean,
+    options?: { errorShownInline?: boolean }
   ) => void | Promise<void>;
   onDelete?: (userId: string, shouldApply?: () => boolean) => void | Promise<void>;
 }
@@ -75,12 +78,13 @@ export const UsersTable: React.FC<UsersTableProps> = ({
   onUpdate,
   onDelete,
 }) => {
-  const { showError } = useThemedMessage();
   const { config: authConfig, identityContractState } = useAuthConfig();
-  const [createModalOpen, setCreateModalOpen] = useState(false);
-  const [editingUser, setEditingUser] = useState<User | null>(null);
+  // Create user is a drill-in (no stacked modal): the shell footer drives
+  // Save/Cancel and the nav-switch / modal-close guards key on `drill`.
+  const { drill, openDrill, closeDrill } = useSettingsDrill();
   const [groups, setGroups] = useState<Group[]>([]);
   const [memberships, setMemberships] = useState<GroupMembership[]>([]);
+  const [groupsLoadError, setGroupsLoadError] = useState<ActionErrorCopy | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [form] = Form.useForm();
   const isAdmin = hasMinimumRole(currentUser?.role, ROLES.ADMIN);
@@ -93,13 +97,29 @@ export const UsersTable: React.FC<UsersTableProps> = ({
   // biome-ignore lint/correctness/useExhaustiveDependencies: authenticated identity and role intentionally erase password-bearing forms
   useLayoutEffect(() => {
     form.resetFields();
-    setCreateModalOpen(false);
-    setEditingUser(null);
-  }, [currentUser?.role, currentUser?.user_id, form]);
+    closeDrill();
+  }, [currentUser?.role, currentUser?.user_id, form, closeDrill]);
   const externallyManaged =
     authConfig?.identity?.userLifecycle === AgorUserLifecycleAuthority.EXTERNAL;
   const canCreateUsers =
     isAdmin && isIdentityCapabilityAvailable(authConfig, identityContractState, 'create');
+  // Create drill-in is active when the shell's drill targets this section in
+  // create mode (and the caller is allowed to create).
+  const isCreating = canCreateUsers && drill?.mode === 'create';
+  // Edit user also drills in place of the list (embedded UserSettingsModal),
+  // driven by the shell drill state so the breadcrumb + leave-guards apply.
+  // Only self or admin-viewed rows are editable, and both carry the full profile.
+  const editingUser =
+    drill?.mode === 'edit' && drill.recordId
+      ? ((userById.get(drill.recordId) as User | undefined) ?? null)
+      : null;
+  // Reset the form to create defaults each time the drill-in opens.
+  useEffect(() => {
+    if (isCreating) {
+      form.resetFields();
+    }
+  }, [isCreating, form]);
+  const isCreateDirty = useDrillFormDraft(form, isCreating ? drill : null);
   const canDeleteUsers = isIdentityCapabilityAvailable(authConfig, identityContractState, 'delete');
   const passwordRequirements = passwordPolicyRequirements(authConfig?.passwordPolicy);
   const canManageAvatarSettings =
@@ -109,11 +129,11 @@ export const UsersTable: React.FC<UsersTableProps> = ({
     canAssignUserRole(currentUser?.role, option.value)
   );
 
-  const canEditUser = (target: User): boolean =>
+  const canEditUser = (target: DirectoryUser): boolean =>
     currentUser?.user_id === target.user_id ||
     (isAdmin && hasRoleAuthorityOver(currentUser?.role, target.role));
 
-  const canDeleteUser = (target: User): boolean =>
+  const canDeleteUser = (target: DirectoryUser): boolean =>
     !!currentUser &&
     currentUser.user_id !== target.user_id &&
     isAdmin &&
@@ -125,6 +145,7 @@ export const UsersTable: React.FC<UsersTableProps> = ({
     if (!client || !isAdmin) {
       setGroups([]);
       setMemberships([]);
+      setGroupsLoadError(null);
       return;
     }
     try {
@@ -135,13 +156,12 @@ export const UsersTable: React.FC<UsersTableProps> = ({
       if (!operation.isCurrent()) return;
       setGroups(nextGroups as Group[]);
       setMemberships(nextMemberships as GroupMembership[]);
+      setGroupsLoadError(null);
     } catch (error) {
       if (!operation.isCurrent()) return;
-      showError(
-        `Failed to load user groups: ${error instanceof Error ? error.message : String(error)}`
-      );
+      setGroupsLoadError(describeActionError('load groups', error, { idempotent: true }));
     }
-  }, [client, isAdmin, operationGuard, showError]);
+  }, [client, isAdmin, operationGuard]);
 
   useEffect(() => {
     void loadGroups();
@@ -204,7 +224,7 @@ export const UsersTable: React.FC<UsersTableProps> = ({
       );
       if (!operation.isCurrent()) return;
       form.resetFields();
-      setCreateModalOpen(false);
+      closeDrill();
     } catch (error) {
       if (!operation.isCurrent()) return;
       const code = (error as { data?: { code?: unknown } } | undefined)?.data?.code;
@@ -221,7 +241,7 @@ export const UsersTable: React.FC<UsersTableProps> = ({
     }
   };
 
-  const getRoleColor = (role: User['role']) => {
+  const getRoleColor = (role: DirectoryUser['role']) => {
     switch (role) {
       case 'superadmin':
         return 'purple';
@@ -241,7 +261,7 @@ export const UsersTable: React.FC<UsersTableProps> = ({
       title: 'User',
       dataIndex: 'email',
       key: 'email',
-      render: (email: string, user: User) => (
+      render: (email: string, user: DirectoryUser) => (
         <Space>
           <UserIdentityAvatar user={user} size={28} fontSize="20px" />
           <span>
@@ -260,18 +280,25 @@ export const UsersTable: React.FC<UsersTableProps> = ({
         </Typography.Text>
       ),
     },
-    {
-      title: 'Role',
-      dataIndex: 'role',
-      key: 'role',
-      width: 120,
-      render: (role: User['role']) => <Tag color={getRoleColor(role)}>{role.toUpperCase()}</Tag>,
-    },
+    // The daemon returns other users' roles to admins only.
+    ...(isAdmin
+      ? [
+          {
+            title: 'Role',
+            dataIndex: 'role',
+            key: 'role',
+            width: 120,
+            render: (role: DirectoryUser['role']) => (
+              <Tag color={getRoleColor(role)}>{role?.toUpperCase()}</Tag>
+            ),
+          },
+        ]
+      : []),
     {
       title: 'Groups',
       key: 'groups',
       width: 280,
-      render: (_: unknown, user: User) => {
+      render: (_: unknown, user: DirectoryUser) => {
         const userGroupIds = groupsByUser.get(user.user_id) || [];
         if (userGroupIds.length === 0) {
           return <Typography.Text type="secondary">—</Typography.Text>;
@@ -296,7 +323,7 @@ export const UsersTable: React.FC<UsersTableProps> = ({
       title: 'Actions',
       key: 'actions',
       width: 88,
-      render: (_: unknown, user: User) => {
+      render: (_: unknown, user: DirectoryUser) => {
         const showEdit = canEditUser(user);
         const showDelete = canDeleteUser(user);
         if (!showEdit && !showDelete) return null;
@@ -308,7 +335,7 @@ export const UsersTable: React.FC<UsersTableProps> = ({
                 size="small"
                 icon={<EditOutlined />}
                 aria-label={`Edit ${user.email}`}
-                onClick={() => setEditingUser(user)}
+                onClick={() => openDrill({ mode: 'edit', recordId: user.user_id })}
               />
             )}
             {showDelete && (
@@ -335,35 +362,141 @@ export const UsersTable: React.FC<UsersTableProps> = ({
     },
   ];
 
+  // Create user drills in place of the list (no stacked modal). Early-returned
+  // so the Content pane swaps list↔editor; the shared shell footer renders
+  // Create/Cancel and the breadcrumb ("Users ›") backs out via closeDrill.
+  if (isCreating) {
+    return (
+      <DrillInFrame
+        title="Create User"
+        saveLabel="Create"
+        dirty={isCreateDirty}
+        onSave={handleCreate}
+        onBack={() => {
+          form.resetFields();
+          closeDrill();
+        }}
+      >
+        <Form form={form} layout="vertical" style={{ maxWidth: 520 }}>
+          <Form.Item label="Name" name="name" style={{ marginBottom: 24 }}>
+            <Input placeholder="John Doe" />
+          </Form.Item>
+
+          <Form.Item
+            label="Email"
+            name="email"
+            rules={[
+              { required: true, message: 'Please enter an email' },
+              { type: 'email', message: 'Please enter a valid email' },
+            ]}
+          >
+            <Input placeholder="user@example.com" />
+          </Form.Item>
+
+          <Form.Item
+            label="Execution Home Key"
+            name="unix_username"
+            help="Optional transitional home key for delegated execution"
+            rules={[
+              {
+                pattern: EXECUTION_HOME_KEY_PATTERN,
+                message:
+                  'Start with a lowercase letter or underscore; then use lowercase letters, numbers, hyphens, or underscores',
+              },
+              { max: 32, message: 'Execution home key must be 32 characters or less' },
+            ]}
+          >
+            <Input placeholder="johnsmith" maxLength={32} />
+          </Form.Item>
+
+          <Form.Item
+            label="Password"
+            name="password"
+            extra={passwordPolicyHelp(passwordRequirements)}
+            rules={passwordRules(passwordRequirements, { required: true })}
+          >
+            <Input.Password placeholder="••••••••" autoComplete="new-password" />
+          </Form.Item>
+
+          <Form.Item
+            label="Role"
+            name="role"
+            initialValue={ROLES.MEMBER}
+            rules={[{ required: true, message: 'Please select a role' }]}
+          >
+            <Select
+              options={assignableRoleOptions.map((opt) => ({
+                value: opt.value,
+                label: opt.label,
+                title: opt.description,
+              }))}
+            />
+          </Form.Item>
+
+          <Form.Item name="must_change_password" valuePropName="checked" initialValue={false}>
+            <Checkbox>Force password change on first login</Checkbox>
+          </Form.Item>
+        </Form>
+      </DrillInFrame>
+    );
+  }
+
+  // Edit user drills in place of the list (embedded UserSettingsModal).
+  if (editingUser) {
+    return (
+      <UserSettingsModal
+        embedded
+        open
+        onClose={() => {
+          closeDrill();
+          void loadGroups();
+        }}
+        user={editingUser}
+        client={client}
+        currentUser={currentUser}
+        onUpdate={onUpdate}
+      />
+    );
+  }
+
   const usersTable = (
     <div>
       <ResponsiveSettingsHeader
+        title="Users"
         description={
           externallyManaged
             ? 'User accounts and roles are managed by your identity provider.'
             : 'Manage user accounts and permissions.'
         }
-        actions={(compact) => (
-          <Space wrap style={{ width: compact ? '100%' : undefined }}>
-            <Input
-              allowClear
-              placeholder="Search name, email, username, role, or groups"
-              value={searchTerm}
-              onChange={(event) => setSearchTerm(event.target.value)}
-              style={{ width: compact ? '100%' : 320, flex: compact ? '1 1 100%' : undefined }}
-            />
-            {canCreateUsers && (
-              <Button
-                type="primary"
-                icon={<PlusOutlined />}
-                onClick={() => setCreateModalOpen(true)}
-              >
-                New User
-              </Button>
-            )}
-          </Space>
-        )}
+        search={
+          <Input
+            allowClear
+            placeholder="Search name, email, username, role, or groups"
+            value={searchTerm}
+            onChange={(event) => setSearchTerm(event.target.value)}
+          />
+        }
+        count={`${users.length} ${users.length === 1 ? 'user' : 'users'}`}
+        primaryActions={
+          canCreateUsers ? (
+            <Button
+              type="primary"
+              icon={<PlusOutlined />}
+              onClick={() => openDrill({ mode: 'create' })}
+            >
+              New User
+            </Button>
+          ) : undefined
+        }
       />
+
+      {groupsLoadError && (
+        <ActionErrorNotice
+          error={groupsLoadError}
+          action={{ label: 'Try again', onClick: () => void loadGroups() }}
+          style={{ marginBottom: 8 }}
+        />
+      )}
 
       <ResponsiveTable
         dataSource={users}
@@ -372,95 +505,6 @@ export const UsersTable: React.FC<UsersTableProps> = ({
         pagination={false}
         size="small"
         scroll={{ x: 900 }}
-      />
-
-      {/* Create User Modal */}
-      {canCreateUsers && (
-        <AdaptiveSettingsModal
-          title="Create User"
-          open={createModalOpen}
-          onOk={handleCreate}
-          onCancel={() => {
-            form.resetFields();
-            setCreateModalOpen(false);
-          }}
-          okText="Create"
-          width={800}
-        >
-          <Form form={form} layout="vertical" style={{ marginTop: 16 }}>
-            <Form.Item label="Name" name="name" style={{ marginBottom: 24 }}>
-              <Input placeholder="John Doe" />
-            </Form.Item>
-
-            <Form.Item
-              label="Email"
-              name="email"
-              rules={[
-                { required: true, message: 'Please enter an email' },
-                { type: 'email', message: 'Please enter a valid email' },
-              ]}
-            >
-              <Input placeholder="user@example.com" />
-            </Form.Item>
-
-            <Form.Item
-              label="Execution Home Key"
-              name="unix_username"
-              help="Optional transitional home key for delegated execution"
-              rules={[
-                {
-                  pattern: EXECUTION_HOME_KEY_PATTERN,
-                  message:
-                    'Start with a lowercase letter or underscore; then use lowercase letters, numbers, hyphens, or underscores',
-                },
-                { max: 32, message: 'Execution home key must be 32 characters or less' },
-              ]}
-            >
-              <Input placeholder="johnsmith" maxLength={32} />
-            </Form.Item>
-
-            <Form.Item
-              label="Password"
-              name="password"
-              extra={passwordPolicyHelp(passwordRequirements)}
-              rules={passwordRules(passwordRequirements, { required: true })}
-            >
-              <Input.Password placeholder="••••••••" autoComplete="new-password" />
-            </Form.Item>
-
-            <Form.Item
-              label="Role"
-              name="role"
-              initialValue={ROLES.MEMBER}
-              rules={[{ required: true, message: 'Please select a role' }]}
-            >
-              <Select
-                options={assignableRoleOptions.map((opt) => ({
-                  value: opt.value,
-                  label: opt.label,
-                  title: opt.description,
-                }))}
-              />
-            </Form.Item>
-
-            <Form.Item name="must_change_password" valuePropName="checked" initialValue={false}>
-              <Checkbox>Force password change on first login</Checkbox>
-            </Form.Item>
-          </Form>
-        </AdaptiveSettingsModal>
-      )}
-
-      {/* Edit User Modal - reuses UserSettingsModal */}
-      <UserSettingsModal
-        open={!!editingUser}
-        onClose={() => {
-          setEditingUser(null);
-          void loadGroups();
-        }}
-        user={editingUser}
-        client={client}
-        currentUser={currentUser}
-        onUpdate={onUpdate}
       />
     </div>
   );

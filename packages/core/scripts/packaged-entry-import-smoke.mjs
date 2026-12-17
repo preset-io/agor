@@ -20,6 +20,7 @@
  * via `test:packaged`.
  */
 
+import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 
@@ -68,6 +69,30 @@ for (const specifier of specifiers) {
   }
 }
 
+// Entries that read a copied asset beside themselves. Importing succeeds even
+// when the path is wrong (e.g. a `__dirname` shim hoisted into a shared chunk
+// at the package root), so read each asset through its public loader.
+const assetLoaders = [
+  [
+    `${pkg.name}/mcp-catalog`,
+    async (m) => assertNonEmpty(await m.loadCuratedCatalog(), 'curated.yaml entries'),
+  ],
+  [
+    `${pkg.name}/templates/session-context`,
+    async (m) => assertNonEmpty(await m.loadAgorSystemPromptTemplate(), 'agor-system-prompt.md'),
+  ],
+];
+function assertNonEmpty(value, label) {
+  if (!value?.length) throw new Error(`${label} loaded empty`);
+}
+for (const [specifier, check] of assetLoaders) {
+  try {
+    await check(await import(specifier));
+  } catch (error) {
+    failures.push({ specifier: `${specifier} (asset)`, error });
+  }
+}
+
 if (failures.length > 0) {
   for (const { specifier, error } of failures) {
     console.error(`[core] ${specifier} failed to import under Node:\n  ${error?.stack ?? error}\n`);
@@ -76,6 +101,23 @@ if (failures.length > 0) {
   process.exit(1);
 }
 
-console.log(`[core] packaged entry import smoke ok (${specifiers.length} entries)`);
+// Check the browser-safe Teams artifact's build output; source-condition tests
+// cannot detect a mismatched named build output path.
+const teamsSpecifier = `${pkg.name}/gateway/teams-manifest`;
+for (const manifest of [await import(teamsSpecifier)]) {
+  assert.equal(
+    manifest.teamsGatewayCallbackUrl({
+      gatewayChannelId: 'packaged-smoke',
+      callbackOrigin: 'https://example.invalid',
+    }),
+    'https://example.invalid/gateway/teams/packaged-smoke/activities'
+  );
+  assert.equal(
+    manifest.buildTeamsSetupManifest({ appId: 'test-app', gatewayChannelId: 'packaged-smoke' }).id,
+    'test-app'
+  );
+}
+
+console.log(`[core] packaged entry import smoke ok (${specifiers.length} entries; Teams manifest)`);
 // Some entries start timers or open handles at top level; this check is done.
 process.exit(0);

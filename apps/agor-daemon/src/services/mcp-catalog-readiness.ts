@@ -1,4 +1,5 @@
 import { BadRequest, NotAuthenticated } from '@agor/core/feathers';
+import { catalogRelayIssuer } from '@agor/core/mcp-catalog';
 import type {
   AuthenticatedParams,
   Id,
@@ -15,6 +16,10 @@ import {
 import { catalogOAuthConfig } from './mcp-catalog-install-policy.js';
 
 export interface MCPCatalogReadinessDeps {
+  redirectUri?(
+    entry: MCPCatalogEntry,
+    params: AuthenticatedParams
+  ): string | undefined | Promise<string | undefined>;
   listCandidates(userId: UserID, params: AuthenticatedParams): Promise<MCPCatalogServerCandidate[]>;
   isGrantAuthorized(
     candidate: MCPCatalogServerCandidate,
@@ -69,6 +74,13 @@ export class MCPCatalogReadinessService {
     const candidates = inventory.filter(({ server }) =>
       sharing === 'shared' ? !server.owner_user_id : server.owner_user_id === userId
     );
+    // A customer app's callback, an allowlisted DCR provider's stable one, or
+    // the direct callback a provider admin allowlists.
+    const redirectUri =
+      catalogRelayIssuer(entry) || entry.oauth?.redirect_allowlist
+        ? await this.deps.redirectUri?.(entry, params)
+        : undefined;
+    const setup = redirectUri ? { redirect_uri: redirectUri } : {};
     const knownOAuthInstall = candidates.some(
       ({ server }) =>
         server.source === 'catalog' &&
@@ -97,12 +109,14 @@ export class MCPCatalogReadinessService {
         return {
           catalog_key: catalogKey,
           ...sharedAvailability,
+          ...setup,
           state: selection.liveKind === 'catalog_install' ? 'installed_ready' : 'reusable_oauth',
         };
       }
       return {
         catalog_key: catalogKey,
         ...sharedAvailability,
+        ...setup,
         state: 'oauth_required',
         ...(selection.currentCatalog ? { reusable_configuration: true } : {}),
       };

@@ -121,6 +121,25 @@ export interface AgorDaemonSettings {
   /** Maximum expiry for impersonation tokens in ms (default: 3600000 = 1 hour, capped at 1 hour) */
   impersonation_token_expiry_ms?: number;
 
+  /**
+   * Lifetime of browser refresh tokens, in whole seconds. Every refresh issues
+   * a new refresh token with this lifetime, so it is the longest a browser can
+   * stay idle and still be signed in. The access token stays 15 minutes.
+   * Must be an integer from 3600 (1 hour) to 7776000 (90 days).
+   * Default: 2592000 (30 days). Env override: `AGOR_REFRESH_TOKEN_TTL_SECONDS`.
+   */
+  refresh_token_ttl_seconds?: number;
+
+  /**
+   * Absolute lifetime of a session signed in through external launch, in whole
+   * seconds, counted from the launch. Refresh never extends one past it; the user
+   * launches again. Other sign-ins are not limited by it, unless
+   * `external_launch.session_revalidation_url` treats them as launched at refresh. Must be an integer from 3600 (1 hour) to 7776000 (90 days).
+   * Default: 2592000 (30 days), or `refresh_token_ttl_seconds` when that is longer.
+   * Env override: `AGOR_SESSION_MAX_LIFETIME_SECONDS`.
+   */
+  session_max_lifetime_seconds?: number;
+
   /** Allow CORS from Sandpack/CodeSandbox bundler origins (default: true).
    * Enables artifacts on the hosted bundler to call the Agor API. */
   cors_allow_sandpack?: boolean;
@@ -197,6 +216,14 @@ export interface AgorExternalLaunchSettings {
 
   /** Server-to-server exchange endpoint that consumes one-time launch codes. */
   exchange_url?: string;
+
+  /**
+   * Optional server-to-server endpoint that re-checks a launched user's current
+   * membership and role on every browser refresh. A refusal ends the session; if
+   * the issuer is unavailable, refresh continues for at most one hour after it
+   * last confirmed the session.
+   */
+  session_revalidation_url?: string;
 
   /** Expected JWT issuer for returned launch assertions. */
   issuer?: string;
@@ -308,6 +335,13 @@ export const AgorUserLifecycleAuthority = {
 export type AgorUserLifecycleAuthority =
   (typeof AgorUserLifecycleAuthority)[keyof typeof AgorUserLifecycleAuthority];
 
+/** Which system owns user avatars, independently of account lifecycle. */
+export const AgorAvatarAuthority = {
+  INTERNAL: 'internal',
+  EXTERNAL: 'external',
+} as const;
+export type AgorAvatarAuthority = (typeof AgorAvatarAuthority)[keyof typeof AgorAvatarAuthority];
+
 /** Which system owns the effective Agor role. */
 export const AgorRoleAuthority = {
   INTERNAL: 'internal',
@@ -348,12 +382,14 @@ export interface AgorExternalIdentitySettings {
  * Deployment-owned authority contract for user identity.
  *
  * The section is optional. Omitting it preserves Agor's normal local user,
- * role, and password authority. The only external profile supported in v1 is
+ * role, and password authority. The supported external account profile is
  * deliberately coherent: external lifecycle, claim-owned roles, disabled
  * local login, and verified launch-time JIT provisioning.
  */
 export interface AgorIdentitySettings {
   user_lifecycle?: AgorUserLifecycleAuthority;
+  /** Defaults to user_lifecycle. Internal avatars are never projected from launch claims. */
+  avatar_authority?: AgorAvatarAuthority;
   role_authority?: AgorRoleAuthority;
   local_auth?: AgorLocalAuthMode;
   /** Named policy for newly assigned local passwords. Defaults to `secure`. */
@@ -361,7 +397,7 @@ export interface AgorIdentitySettings {
   external?: AgorExternalIdentitySettings;
 }
 
-export const IDENTITY_AUTHORITY_CONTRACT_VERSION = 1 as const;
+export const IDENTITY_AUTHORITY_CONTRACT_VERSION = 2 as const;
 
 /** Stable identifiers returned in externally-managed mutation errors. */
 export const AgorIdentityCapability = {
@@ -370,6 +406,7 @@ export const AgorIdentityCapability = {
   USER_IDENTITY_WRITE: 'users.identity.write',
   USER_ROLE_WRITE: 'users.role.write',
   USER_PASSWORD_WRITE: 'users.password.write',
+  USER_AVATAR_WRITE: 'users.avatar.write',
   USER_AVATAR_SETTINGS_WRITE: 'users.avatar-settings.write',
   USER_SELF_CONFIGURATION_WRITE: 'users.self-configuration.write',
 } as const;
@@ -380,6 +417,7 @@ export type AgorIdentityCapability =
 export interface ResolvedIdentityAuthority {
   contractVersion: typeof IDENTITY_AUTHORITY_CONTRACT_VERSION;
   userLifecycle: AgorUserLifecycleAuthority;
+  avatarAuthority: AgorAvatarAuthority;
   roleAuthority: AgorRoleAuthority;
   localAuth: AgorLocalAuthMode;
   external?: {
@@ -393,6 +431,7 @@ export interface ResolvedIdentityAuthority {
       identityWrite: boolean;
       roleWrite: boolean;
       passwordWrite: boolean;
+      avatarWrite: boolean;
       avatarSettingsWrite: boolean;
       selfConfigurationWrite: true;
     };
@@ -751,6 +790,15 @@ export interface AgorExecutionSettings {
    */
   executor_command_template?: string;
 
+  /** Trusted, synchronous remote containment command. Context is JSON on stdin (no interpolation).
+   * Exit 0 asserts all execution for the exact tenant/task is stopped and cannot start later.
+   * Nonzero/timeout means unknown. Run once; further attempts require explicit user retry.
+   * Uses the launcher's sanitized environment. Not used for local execution.
+   */
+  executor_cleanup_command_template?: string;
+  /** Total cleanup command deadline, 1000..120000ms. Default 30000ms. */
+  executor_cleanup_timeout_ms?: number;
+
   /**
    * Filesystem guarantees provided to every executor invocation.
    *
@@ -769,7 +817,11 @@ export interface AgorExecutionSettings {
    */
   delegated_branch_deletion?: boolean;
 
-  /** A nonzero template launcher may still have submitted remote work. Default: false. */
+  /**
+   * An ordinary nonzero template launcher exit may still have submitted remote
+   * work. Default: false. Signal/null and shell-style >=128 exits are always
+   * ambiguous, irrespective of this assertion; none is OOM evidence.
+   */
   executor_command_nonzero_may_have_dispatched?: boolean;
 
   /**
@@ -1156,6 +1208,21 @@ export interface AgorSecuritySettings {
 
   /** Git config hardening — see {@link AgorGitConfigParametersSettings}. */
   git_config_parameters?: AgorGitConfigParametersSettings;
+
+  /**
+   * Internal HTTPS hosts the daemon may reach despite the outbound private-IP
+   * guard. Exact, case-insensitive host match; every resolved address must be
+   * IPv4 inside that entry's `cidrs` (private or CGNAT ranges only).
+   *
+   * @example
+   * ```yaml
+   * security:
+   *   private_outbound_destinations:
+   *     - host: internal-api.example.internal
+   *       cidrs: [10.200.0.0/24]
+   * ```
+   */
+  private_outbound_destinations?: Array<{ host: string; cidrs: string[] }>;
 }
 
 /**
@@ -1537,6 +1604,14 @@ export interface AgorConfig {
 
   /** Generic external one-time launch-code authentication. */
   external_launch?: AgorExternalLaunchSettings;
+  /**
+   * Optional hosted callback relay. App credentials and user tokens stay in this
+   * runtime. The Cell identity and RS256 signing key come from the existing
+   * `AGOR_CLOUD_CELL_ID` / `AGOR_CLOUD_RUNTIME_*` environment.
+   */
+  mcp_oauth_relay?: {
+    callback_origin: string;
+  };
 
   /** User identity, lifecycle, role, and local-login authority. */
   identity?: AgorIdentitySettings;

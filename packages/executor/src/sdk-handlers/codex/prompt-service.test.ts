@@ -19,6 +19,7 @@
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { renderMCPTokenHeader } from '@agor/core/tools/mcp/http-headers';
 import type { BranchID, SessionUpdate } from '@agor/core/types';
 import type { ThreadEvent } from '@openai/codex-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -47,6 +48,14 @@ const configMocks = vi.hoisted(() => ({
   getDaemonUrl: vi.fn(),
 }));
 
+import { resolveScopedMCPAuthHeaders } from '@agor/core/mcp';
+import {
+  realMcpScoping,
+  shippedAsanaInstall,
+  userEnvBearerInstall,
+} from '../../../test/helpers/real-mcp-scoping.js';
+import { expectSignalQuiescence } from '../../../test/helpers/signal-quiescence.js';
+import { isExecutorCleanupUnverified } from '../../termination-state.js';
 import { CodexTool } from './codex-tool.js';
 import { CodexPromptService, type CodexStreamEvent } from './prompt-service.js';
 
@@ -57,6 +66,9 @@ let mockInstanceCount = 0;
 // Codex.Codex().
 let mockInstanceBaseUrls: Array<string | undefined> = [];
 let mockInstanceConfigs: Array<unknown> = [];
+// Captures the `env` each constructed instance saw. Proves MCP bearer tokens
+// reach the spawned Codex CLI child env and never the executor's process.env.
+let mockInstanceEnvs: Array<Record<string, string> | undefined> = [];
 let mockClosedInstanceIds: number[] = [];
 let mockStreamEvents: Array<Record<string, unknown>> = [];
 let mockStartThreadId: string | undefined = 'mock-thread-id';
@@ -96,12 +108,18 @@ vi.mock('@openai/codex-sdk', () => {
     baseUrl: string | undefined;
     instanceId: number;
 
-    constructor(options: { apiKey?: string; baseUrl?: string; config?: unknown }) {
+    constructor(options: {
+      apiKey?: string;
+      baseUrl?: string;
+      config?: unknown;
+      env?: Record<string, string>;
+    }) {
       this.apiKey = options.apiKey || '';
       this.baseUrl = options.baseUrl;
       this.instanceId = ++mockInstanceCount;
       mockInstanceBaseUrls.push(options.baseUrl);
       mockInstanceConfigs.push(options.config);
+      mockInstanceEnvs.push(options.env);
     }
 
     close() {
@@ -156,6 +174,7 @@ describe('CodexPromptService - SDK Instance Caching (issue #133)', () => {
     mockInstanceCount = 0;
     mockInstanceBaseUrls = [];
     mockInstanceConfigs = [];
+    mockInstanceEnvs = [];
     mockClosedInstanceIds = [];
     mockStreamEvents = [];
     mockStartThreadId = 'mock-thread-id';
@@ -244,6 +263,37 @@ describe('CodexPromptService - SDK Instance Caching (issue #133)', () => {
     expect(mockInstanceCount).toBe(countAfterInit + 2);
   });
 
+  it('rebuilds the Codex client when an MCP bearer rotates but the config is unchanged', async () => {
+    const service = new CodexPromptService(
+      mockMessagesRepo,
+      mockSessionsRepo,
+      mockSessionMCPServerRepo,
+      mockBranchesRepo,
+      undefined, // reposRepo
+      'stable-key',
+      mockDb
+    );
+
+    const countAfterInit = mockInstanceCount;
+    const serviceWithPrivate = service as any;
+    const config = { model_instructions_file: '/tmp/a.md' };
+
+    // First build with a token value.
+    await serviceWithPrivate.ensureCodexClient(config, { AGOR_MCP_S1_AGOR: 'token-v1' });
+    expect(mockInstanceCount).toBe(countAfterInit + 1);
+
+    // Same config AND same token value — cache hit, no new instance.
+    await serviceWithPrivate.ensureCodexClient(config, { AGOR_MCP_S1_AGOR: 'token-v1' });
+    expect(mockInstanceCount).toBe(countAfterInit + 1);
+
+    // Identical config but a ROTATED token value must invalidate the cache.
+    await serviceWithPrivate.ensureCodexClient(config, { AGOR_MCP_S1_AGOR: 'token-v2' });
+    expect(mockInstanceCount).toBe(countAfterInit + 2);
+    // The rebuilt client received the rotated value on its child env only.
+    expect((mockInstanceEnvs.at(-1) as Record<string, string>).AGOR_MCP_S1_AGOR).toBe('token-v2');
+    expect(process.env.AGOR_MCP_S1_AGOR).toBeUndefined();
+  });
+
   it('should handle empty/undefined API keys correctly', async () => {
     const service = new CodexPromptService(
       mockMessagesRepo,
@@ -282,6 +332,7 @@ describe('CodexPromptService - OPENAI_BASE_URL handling', () => {
     mockInstanceCount = 0;
     mockInstanceBaseUrls = [];
     mockInstanceConfigs = [];
+    mockInstanceEnvs = [];
     mockClosedInstanceIds = [];
     delete process.env.OPENAI_BASE_URL;
     vi.clearAllMocks();
@@ -352,6 +403,7 @@ describe('CodexPromptService - prompt flow client initialization', () => {
     mockInstanceCount = 0;
     mockInstanceBaseUrls = [];
     mockInstanceConfigs = [];
+    mockInstanceEnvs = [];
     mockClosedInstanceIds = [];
     mockStreamEvents = [];
     mockStartThreadOptions = [];
@@ -363,6 +415,10 @@ describe('CodexPromptService - prompt flow client initialization', () => {
     // itself may be inside an outer sandbox, which must not rewrite the policy
     // under test into danger-full-access.
     delete process.env.AGOR_OUTER_SANDBOX;
+    // Agor-exported MCP variables in the runner's env would otherwise join the shell policy.
+    for (const key of Object.keys(process.env)) {
+      if (key.startsWith('AGOR_MCP_')) delete process.env[key];
+    }
     vi.clearAllMocks();
   });
 
@@ -833,6 +889,50 @@ describe('CodexPromptService - prompt flow client initialization', () => {
       });
     }
   });
+
+  it('appends the MCP sign-in notice to the per-turn provider prompt', async () => {
+    const service = new CodexPromptService(
+      mockMessagesRepo,
+      mockSessionsRepo,
+      mockSessionMCPServerRepo,
+      mockBranchesRepo,
+      undefined,
+      'test-api-key',
+      mockDb
+    );
+    const serviceWithPrivates = service as any;
+    serviceWithPrivates.ensureCodexInstructionsFile = vi
+      .fn()
+      .mockResolvedValue('/tmp/agor-codex-instructions-flow.md');
+    serviceWithPrivates.buildMcpServersConfig = vi.fn().mockResolvedValue({
+      total: 0,
+      servers: {},
+      signInNotice: '## MCP servers that need sign-in\n- mcpServerId: asana-id, label: "Asana"',
+    });
+    mockSessionsRepo.findById.mockResolvedValue({
+      session_id: 'session-flow',
+      branch_id: 'branch-1',
+      created_at: new Date().toISOString(),
+      sdk_session_id: 'existing-thread',
+      model_config: { model: 'gpt-5.4' },
+    });
+    mockSessionsRepo.update.mockResolvedValue(undefined);
+    mockBranchesRepo.findById.mockResolvedValue({ branch_id: 'branch-1', path: process.cwd() });
+    mockStreamEvents = [
+      {
+        type: 'turn.completed',
+        usage: { input_tokens: 1, cached_input_tokens: 0, output_tokens: 1 },
+      },
+    ];
+
+    for await (const _ of service.promptSessionStreaming('session-flow' as any, 'review')) {
+    }
+
+    const input = mockRunStreamedInputs.at(-1);
+    expect(input).toContain('review');
+    expect(input).toContain('Current Agor session ID: session-flow');
+    expect(input).toContain('- mcpServerId: asana-id, label: "Asana"');
+  });
 });
 
 describe('CodexPromptService - forked sessions', () => {
@@ -840,6 +940,7 @@ describe('CodexPromptService - forked sessions', () => {
     mockInstanceCount = 0;
     mockInstanceBaseUrls = [];
     mockInstanceConfigs = [];
+    mockInstanceEnvs = [];
     mockClosedInstanceIds = [];
     mockStreamEvents = [];
     mockStartThreadOptions = [];
@@ -930,7 +1031,14 @@ describe('CodexPromptService - forked sessions', () => {
           const config = mockInstanceConfigs.at(-1) as {
             model_instructions_file: string;
             mcp_servers: { agor: { url: string; bearer_token_env_var: string } };
+            shell_environment_policy: { set: Record<string, string> };
           };
+          // Config becomes Codex argv; the bearer rides only an env var hidden from shells.
+          expect(JSON.stringify(config)).not.toContain('child-test-token');
+          expect(config.mcp_servers.agor.bearer_token_env_var).toMatch(/^AGOR_MCP_/);
+          expect(
+            config.shell_environment_policy.set[config.mcp_servers.agor.bearer_token_env_var]
+          ).toBe('');
           expect(path.basename(config.model_instructions_file)).toBe(
             'agor-codex-instructions-child-session.md'
           );
@@ -941,9 +1049,11 @@ describe('CodexPromptService - forked sessions', () => {
           expect(config.mcp_servers.agor).toMatchObject({
             http_headers: { 'x-agor-mcp-client': 'codex' },
           });
-          expect(process.env[config.mcp_servers.agor.bearer_token_env_var]).toBe(
-            'child-test-token'
-          );
+          // The bearer reaches ONLY the spawned Codex CLI's own env (F26);
+          // it must never land on the executor's own process.env.
+          const childEnv = mockInstanceEnvs.at(-1) as Record<string, string>;
+          expect(childEnv[config.mcp_servers.agor.bearer_token_env_var]).toBe('child-test-token');
+          expect(process.env[config.mcp_servers.agor.bearer_token_env_var]).toBeUndefined();
           expect(emitted.find((event) => event.type === 'complete')).toMatchObject({
             threadId: 'forked-thread-id',
           });
@@ -1755,6 +1865,7 @@ describe('CodexPromptService - event_msg terminal handling (issue #1749)', () =>
     mockInstanceCount = 0;
     mockInstanceBaseUrls = [];
     mockInstanceConfigs = [];
+    mockInstanceEnvs = [];
     mockClosedInstanceIds = [];
     mockStreamEvents = [];
     mockStartThreadId = 'mock-thread-id';
@@ -2533,7 +2644,7 @@ describe('CodexPromptService - event_msg terminal handling (issue #1749)', () =>
     'runtime failure SENTINEL_RUNTIME',
   ])('keeps real message-only SDK failures unknown and generic: %s', async (message) => {
     const { service } = await makeInitializedStreamingService('existing-thread-id');
-    // 0.160.0 ThreadError has no status/code/context discriminator.
+    // 0.177.4 ThreadError has no status/code/context discriminator.
     const events: ThreadEvent[] = [
       { type: 'error', message },
       { type: 'turn.failed', error: { message } },
@@ -2807,6 +2918,107 @@ describe('CodexPromptService - event_msg terminal handling (issue #1749)', () =>
     expect(emitted.some((e) => e.type === 'stopped')).toBe(true);
   });
 
+  it('does not treat a mid-stream Stop as CLI exit evidence', async () => {
+    const { service, codex } = await makeInitializedStreamingService('existing-thread-id');
+    const abortController = new AbortController();
+    const returned = vi.fn();
+    codex.resumeThread = vi.fn(() => ({
+      id: 'existing-thread-id',
+      run: vi.fn(),
+      runStreamed: vi.fn().mockResolvedValue({
+        events: {
+          [Symbol.asyncIterator]() {
+            return this;
+          },
+          async next() {
+            expect(service.stopTask(testSessionId)).toEqual({ success: true });
+            abortController.abort();
+            return { done: false, value: { type: 'turn.started' } };
+          },
+          // Like the SDK's early return: the child is signalled, not awaited.
+          async return() {
+            returned();
+            return { done: true, value: undefined };
+          },
+        },
+      }),
+    }));
+
+    const emitted = await drain(service, abortController);
+
+    expect(emitted).toContainEqual({ type: 'stopped', threadId: 'existing-thread-id' });
+    expect(returned).toHaveBeenCalledOnce();
+    await expectSignalQuiescence(abortController, false);
+  });
+
+  it('does not treat a turn completion event as CLI exit evidence', async () => {
+    const { service, codex } = await makeInitializedStreamingService('existing-thread-id');
+    const abortController = new AbortController();
+    const returned = vi.fn();
+    const events = [{ type: 'turn.completed', usage: {} }];
+    codex.resumeThread = vi.fn(() => ({
+      id: 'existing-thread-id',
+      run: vi.fn(),
+      runStreamed: vi.fn().mockResolvedValue({
+        events: {
+          [Symbol.asyncIterator]() {
+            return this;
+          },
+          async next() {
+            const value = events.shift();
+            return value ? { done: false, value } : { done: true, value: undefined };
+          },
+          // Like the SDK's early return: the child is signalled, not awaited.
+          async return() {
+            returned();
+            return { done: true, value: undefined };
+          },
+        },
+      }),
+    }));
+
+    const emitted = await drain(service, abortController);
+
+    expect(emitted.some((event) => event.type === 'complete')).toBe(true);
+    expect(returned).toHaveBeenCalledOnce();
+    await expectSignalQuiescence(abortController, false);
+  });
+
+  it('keeps the normal completion result unchanged when cleanup is unverified', async () => {
+    const { service } = await makeInitializedStreamingService('existing-thread-id');
+    const abortController = new AbortController();
+    mockStreamEvents = [
+      { type: 'item.completed', item: { id: 'm1', type: 'agent_message', text: 'done' } },
+      {
+        type: 'turn.completed',
+        usage: { input_tokens: 5, cached_input_tokens: 0, output_tokens: 2 },
+      },
+    ];
+
+    const emitted = await drain(service, abortController);
+
+    expect(abortController.signal.aborted).toBe(false);
+    expect(isExecutorCleanupUnverified(abortController)).toBe(true);
+    expect(emitted.map((event) => event.type)).toEqual(['complete', 'complete']);
+    expect(emitted[0]).toMatchObject({ content: [{ type: 'text', text: 'done' }] });
+    expect(emitted[1]).toMatchObject({
+      threadId: 'existing-thread-id',
+      usage: { input_tokens: 5, output_tokens: 2, total_tokens: 7 },
+      rawSdkEvent: { type: 'turn.completed' },
+    });
+  });
+
+  it('accepts stream exhaustion as CLI exit evidence', async () => {
+    const { service } = await makeInitializedStreamingService('existing-thread-id');
+    const abortController = new AbortController();
+    mockStreamEvents = [{ type: 'turn.started' }];
+
+    await expect(drain(service, abortController)).rejects.toThrow(
+      'Codex ended the turn without a completion event'
+    );
+    await expectSignalQuiescence(abortController, true);
+  });
+
   it('ignores unknown event_msg payload types without throwing', async () => {
     const service = makeStreamingService();
     const serviceWithPrivates = service as any;
@@ -3037,32 +3249,81 @@ describe('CodexPromptService - buildMcpServersConfig', () => {
     ]);
 
     const service = makeService();
+    const { servers, total, mcpEnv } = await (service as any).buildMcpServersConfig(
+      '019e3700-aaaa-bbbb-cccc-dddddddddddd',
+      undefined,
+      { sessionOwnerId }
+    );
+
+    expect(total).toBe(1);
+    expect(servers.userguiding).toMatchObject({
+      url: 'https://example.com/mcp',
+      env_http_headers: {
+        'X-API-Key': 'AGOR_MCP_019e3700aaaabbbbccccdddd_USERGUIDING_HEADER_1',
+        'X-Workspace': 'AGOR_MCP_019e3700aaaabbbbccccdddd_USERGUIDING_HEADER_2',
+      },
+    });
+    expect(servers.userguiding).not.toHaveProperty('headers');
+    expect(servers.userguiding).not.toHaveProperty('http_headers');
+    // Header values ride the returned child-env map, not the executor process.env (F26).
+    expect(mcpEnv.AGOR_MCP_019e3700aaaabbbbccccdddd_USERGUIDING_HEADER_1).toBe('secret-api-key');
+    expect(mcpEnv.AGOR_MCP_019e3700aaaabbbbccccdddd_USERGUIDING_HEADER_2).toBe('workspace-123');
+    expect(process.env.AGOR_MCP_019e3700aaaabbbbccccdddd_USERGUIDING_HEADER_1).toBeUndefined();
+    expect(process.env.AGOR_MCP_019e3700aaaabbbbccccdddd_USERGUIDING_HEADER_2).toBeUndefined();
+  });
+
+  it('sends vendor token headers through env_http_headers, never as a Bearer token', async () => {
+    const pagerDuty = { type: 'bearer' as const, token: 'pd-key', token_prefix: 'Token token=' };
+    const similarweb = { type: 'bearer' as const, token: 'sw-key', token_header: 'api-key' };
+    mcpScopingMocks.getMcpServersForSession.mockResolvedValue([
+      {
+        server: {
+          name: 'pagerduty',
+          transport: 'http',
+          url: 'https://pd.test/mcp',
+          auth: pagerDuty,
+        },
+      },
+      {
+        server: {
+          name: 'similarweb',
+          transport: 'http',
+          url: 'https://sw.test/mcp',
+          auth: similarweb,
+        },
+      },
+    ]);
+    mcpAuthMocks.resolveMCPAuthHeaders.mockImplementation(async (auth) =>
+      renderMCPTokenHeader(auth)
+    );
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const prefix = 'AGOR_MCP_019e3700aaaabbbbccccdddd';
     try {
-      const { servers, total } = await (service as any).buildMcpServersConfig(
+      const { servers, mcpEnv } = await (makeService() as any).buildMcpServersConfig(
         '019e3700-aaaa-bbbb-cccc-dddddddddddd',
         undefined,
-        { sessionOwnerId }
+        { sessionOwnerId, requireMcpServers: true }
       );
-
-      expect(total).toBe(1);
-      expect(servers.userguiding).toMatchObject({
-        url: 'https://example.com/mcp',
-        env_http_headers: {
-          'X-API-Key': 'AGOR_MCP_019e3700aaaabbbbccccdddd_USERGUIDING_HEADER_1',
-          'X-Workspace': 'AGOR_MCP_019e3700aaaabbbbccccdddd_USERGUIDING_HEADER_2',
-        },
+      expect(servers.pagerduty.env_http_headers).toEqual({
+        Authorization: `${prefix}_PAGERDUTY_HEADER_1`,
       });
-      expect(servers.userguiding).not.toHaveProperty('headers');
-      expect(servers.userguiding).not.toHaveProperty('http_headers');
-      expect(process.env.AGOR_MCP_019e3700aaaabbbbccccdddd_USERGUIDING_HEADER_1).toBe(
-        'secret-api-key'
-      );
-      expect(process.env.AGOR_MCP_019e3700aaaabbbbccccdddd_USERGUIDING_HEADER_2).toBe(
-        'workspace-123'
-      );
+      expect(servers.similarweb.env_http_headers).toEqual({
+        'api-key': `${prefix}_SIMILARWEB_HEADER_1`,
+      });
+      for (const server of [servers.pagerduty, servers.similarweb]) {
+        expect(server).not.toHaveProperty('bearer_token_env_var');
+        expect(server.required).toBe(true);
+      }
+      // Rendered header values ride the child-env map, not the executor process.env (F26).
+      expect(mcpEnv[`${prefix}_PAGERDUTY_HEADER_1`]).toBe('Token token=pd-key');
+      expect(mcpEnv[`${prefix}_SIMILARWEB_HEADER_1`]).toBe('sw-key');
+      expect(process.env[`${prefix}_PAGERDUTY_HEADER_1`]).toBeUndefined();
+      expect(process.env[`${prefix}_SIMILARWEB_HEADER_1`]).toBeUndefined();
+      expect(JSON.stringify(warn.mock.calls)).not.toContain('credential_unavailable');
     } finally {
-      delete process.env.AGOR_MCP_019e3700aaaabbbbccccdddd_USERGUIDING_HEADER_1;
-      delete process.env.AGOR_MCP_019e3700aaaabbbbccccdddd_USERGUIDING_HEADER_2;
+      warn.mockRestore();
+      delete process.env[`${prefix}_PAGERDUTY_HEADER_1`];
+      delete process.env[`${prefix}_SIMILARWEB_HEADER_1`];
     }
   });
 
@@ -3215,6 +3476,153 @@ describe('CodexPromptService - buildMcpServersConfig', () => {
       expect(servers[name].required).toBeUndefined();
       expect(servers[name].startup_timeout_ms).toBeUndefined();
     }
+  });
+
+  describe('OAuth servers without a grant', () => {
+    const remote = (name: string, auth: Record<string, unknown>) => ({
+      server: {
+        mcp_server_id: `${name}-id`,
+        name,
+        display_name: name === 'asana' ? 'Asana' : undefined,
+        transport: 'http',
+        url: `https://mcp.${name}.test/mcp`,
+        auth,
+      },
+    });
+    const build = () =>
+      (makeService() as any).buildMcpServersConfig(
+        '019e3700-aaaa-bbbb-cccc-dddddddddddd',
+        undefined,
+        { sessionOwnerId }
+      );
+
+    it.each([
+      ['per-user', { type: 'oauth', oauth_dcr_mode: 'disabled', oauth_client_id: 'customer-app' }],
+      [
+        'shared after a mode switch',
+        {
+          type: 'oauth',
+          oauth_mode: 'shared',
+          oauth_dcr_mode: 'disabled',
+          oauth_client_id: 'customer-app',
+        },
+      ],
+    ])('withholds a %s configured-client server and asks for sign-in', async (_label, auth) => {
+      mcpScopingMocks.getMcpServersForSession.mockResolvedValue([remote('asana', auth)]);
+      const { servers, total, signInNotice } = await build();
+      expect(servers.asana).toBeUndefined();
+      expect(total).toBe(0);
+      expect(signInNotice).toContain('- mcpServerId: asana-id, label: "Asana"');
+      expect(signInNotice).toContain('agor_widgets_request_oauth');
+      expect(signInNotice).toContain('tools are not loaded');
+    });
+
+    it('keeps passing a DCR server through, with the Connect note', async () => {
+      mcpScopingMocks.getMcpServersForSession.mockResolvedValue([remote('dcr', { type: 'oauth' })]);
+      const { servers, total, signInNotice } = await build();
+      expect(servers.dcr).toMatchObject({ url: 'https://mcp.dcr.test/mcp' });
+      expect(servers.dcr.bearer_token_env_var).toBeUndefined();
+      expect(total).toBe(1);
+      expect(signInNotice).toContain('- mcpServerId: dcr-id, label: "dcr"');
+      // Codex skips an optional server that fails to start and carries on;
+      // the agent is still told plainly that it is unavailable.
+      expect(signInNotice).toContain('unavailable until the user connects them');
+      expect(signInNotice).not.toContain('tools are not loaded');
+    });
+
+    it("uses only the acting user's grant: user A gets the server, user B the notice", async () => {
+      const real = await realMcpScoping([await shippedAsanaInstall('per_user')], {
+        grantsByUser: { 'user-a': { 'asana-id': 'Bearer a-token' } },
+      });
+      const buildFor = (forUserId: string) => {
+        mcpScopingMocks.getMcpServersForSession.mockImplementationOnce(
+          real.getMcpServersForSession
+        );
+        vi.mocked(resolveScopedMCPAuthHeaders).mockImplementationOnce(
+          real.resolveScopedMCPAuthHeaders
+        );
+        mcpAuthMocks.resolveMCPAuthHeaders.mockImplementationOnce(real.resolveMCPAuthHeaders);
+        return (makeService() as any).buildMcpServersConfig(
+          '019e3700-aaaa-bbbb-cccc-dddddddddddd',
+          undefined,
+          { forUserId }
+        );
+      };
+
+      const userA = await buildFor('user-a');
+      expect(userA.servers.asana.bearer_token_env_var).toBeDefined();
+      expect(userA.signInNotice).toBeUndefined();
+
+      const userB = await buildFor('user-b');
+      expect(userB.servers.asana).toBeUndefined();
+      expect(userB.signInNotice).toContain('- mcpServerId: asana-id, label: "Asana"');
+      expect(JSON.stringify(userB)).not.toContain('a-token');
+    });
+
+    it('withholds a user-env bearer server, naming the variable, through real scoping', async () => {
+      vi.stubEnv('AGOR_USER_ENV_KEYS', '');
+      const real = await realMcpScoping([userEnvBearerInstall()]);
+      mcpScopingMocks.getMcpServersForSession.mockImplementationOnce(real.getMcpServersForSession);
+      vi.mocked(resolveScopedMCPAuthHeaders).mockImplementationOnce(
+        real.resolveScopedMCPAuthHeaders
+      );
+      mcpAuthMocks.resolveMCPAuthHeaders.mockImplementationOnce(real.resolveMCPAuthHeaders);
+      try {
+        const { servers, signInNotice } = await build();
+        expect(servers.linear).toBeUndefined();
+        expect(signInNotice).toContain('missing environment variables: LINEAR_API_KEY');
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
+    it.each(['per_user', 'shared'] as const)(
+      'withholds the shipped Asana install (%s) through real scoping with the Connect notice',
+      async (mode) => {
+        const real = await realMcpScoping([await shippedAsanaInstall(mode)]);
+        mcpScopingMocks.getMcpServersForSession.mockImplementationOnce(
+          real.getMcpServersForSession
+        );
+        vi.mocked(resolveScopedMCPAuthHeaders).mockImplementationOnce(
+          real.resolveScopedMCPAuthHeaders
+        );
+        mcpAuthMocks.resolveMCPAuthHeaders.mockImplementationOnce(real.resolveMCPAuthHeaders);
+        const { servers, signInNotice } = await build();
+        expect(servers.asana).toBeUndefined();
+        expect(signInNotice).toContain('- mcpServerId: asana-id, label: "Asana"');
+        expect(signInNotice).toContain('agor_widgets_request_oauth');
+        expect(signInNotice).not.toContain('machine (client-credentials)');
+      }
+    );
+
+    it('withholds a configured client whose credential lookup fails, asking to retry', async () => {
+      mcpScopingMocks.getMcpServersForSession.mockResolvedValue([
+        remote('asana', { type: 'oauth', oauth_dcr_mode: 'disabled', oauth_client_id: 'app' }),
+        remote('dcr', { type: 'oauth' }),
+      ]);
+      mcpAuthMocks.resolveMCPAuthHeaders.mockRejectedValue(new Error('authority timed out'));
+      const { servers, signInNotice } = await build();
+      expect(servers.asana).toBeUndefined();
+      expect(signInNotice).toContain("couldn't load the sign-in");
+      expect(signInNotice).toContain('mcpServerId: asana-id');
+      // DCR keeps today's catch behavior: dispatched, no notice.
+      expect(servers.dcr).toMatchObject({ url: 'https://mcp.dcr.test/mcp' });
+      expect(signInNotice).not.toContain('dcr-id');
+    });
+
+    it('adds no notice when the grant is present', async () => {
+      mcpScopingMocks.getMcpServersForSession.mockResolvedValue([
+        remote('asana', { type: 'oauth', oauth_dcr_mode: 'disabled', oauth_client_id: 'app' }),
+      ]);
+      mcpAuthMocks.resolveMCPAuthHeaders.mockResolvedValue({ Authorization: 'Bearer token' });
+      const { servers, signInNotice, mcpEnv } = await build();
+      expect(servers.asana.bearer_token_env_var).toBeDefined();
+      expect(signInNotice).toBeUndefined();
+      // The per-server bearer value rides the returned child-env map, never the
+      // executor's own process.env (F26).
+      expect(mcpEnv[servers.asana.bearer_token_env_var]).toBe('token');
+      expect(process.env[servers.asana.bearer_token_env_var]).toBeUndefined();
+    });
   });
 });
 

@@ -5,6 +5,7 @@ import type {
   Branch,
   CodexApprovalPolicy,
   CodexSandboxMode,
+  DirectoryUser,
   EffortLevel,
   PermissionMode,
   Session,
@@ -12,13 +13,14 @@ import type {
   SessionStopResult,
   SpawnConfig,
   Task,
-  User,
 } from '@agor-live/client';
 import {
   getDefaultPermissionMode,
   hasFullSessionDetails,
+  hasMinimumRole,
   isAgenticToolName,
   mapToCodexPermissionConfig,
+  ROLES,
   SessionStatus,
   TaskStatus,
 } from '@agor-live/client';
@@ -51,12 +53,15 @@ import {
   theme,
 } from 'antd';
 import React from 'react';
+import { getSignedInUserRow } from '@/utils/currentUserAuthority';
 import { getDaemonUrl } from '../../config/daemon';
 import { useAppActions } from '../../contexts/AppActionsContext';
 import { useRecenterMap } from '../../contexts/CanvasNavigationContext';
 import { useConnectionDisabled } from '../../contexts/ConnectionContext';
+import { useIsTouchInput } from '../../hooks/useCanHover';
 import { useConfirmArchiveSession } from '../../hooks/useConfirmArchiveSession';
 import { useIsMobileViewport } from '../../hooks/useIsMobileViewport';
+import { useSessionGenealogyTargets } from '../../hooks/useSessionGenealogyTargets';
 import { useSessionSearch } from '../../hooks/useSessionSearch';
 import { useSharedReactiveSession } from '../../hooks/useSharedReactiveSession';
 import { useAgorStore } from '../../store/agorStore';
@@ -65,6 +70,13 @@ import {
   selectUserAuthenticatedMcpServerIds,
   selectUserById,
 } from '../../store/selectors';
+import { isComposerSendKey } from '../../utils/composerKeys';
+import {
+  formatActionError,
+  notConnectedMessage,
+  unconfirmedMessage,
+  withRawDetail,
+} from '../../utils/connectionErrors';
 import { getContextWindowGradient, selectLatestContextWindow } from '../../utils/contextWindow';
 import { MOBILE_TOUCH_TARGET } from '../../utils/deviceDetection';
 import { mcpServerNeedsAuth } from '../../utils/mcpAuth';
@@ -77,7 +89,7 @@ import {
   readPromptDraftSeed,
   savePromptDraft,
 } from '../../utils/promptDrafts';
-import { getSessionStatusLabel } from '../../utils/sessionStatus';
+import { describeSessionStatus } from '../../utils/sessionStatus';
 import { getSessionDisplayTitle, getSessionTitleStyles } from '../../utils/sessionTitle';
 import { AgentSelectionGrid } from '../AgentSelectionGrid/AgentSelectionGrid';
 import { AutocompleteTextarea } from '../AutocompleteTextarea';
@@ -88,8 +100,9 @@ import { getUrlDisplayLabel } from '../Pill/url-helpers';
 import { ToolIcon } from '../ToolIcon';
 import { UserIdentityAvatar } from '../UserIdentityAvatar';
 import {
+  BlockingAttachmentError,
   buildPromptWithAttachments,
-  getComposerAttachmentFailureMessage,
+  formatComposerUploadError,
   getLatestComposerPromptText,
   isBlockingComposerAttachment,
 } from './composerAttachments';
@@ -119,7 +132,8 @@ export type { PermissionMode };
 
 export interface PromptInputHandle {
   getValue: () => string;
-  clear: () => void;
+  /** Empty the composer, or leave only `remainder` (text typed after a send began). */
+  clear: (remainder?: string) => void;
   insertText: (text: string) => void;
 }
 
@@ -134,14 +148,14 @@ interface PromptInputProps {
   onHasInputChange: (hasInput: boolean) => void;
   /** Kept in sync so memoized children can read the latest value */
   inputValueRef: React.MutableRefObject<string>;
-  /** Called on Enter (without Shift) when there is sendable composer content */
+  /** Called on a send keypress (`isComposerSendKey`) when there is sendable composer content */
   onSubmit: () => void;
   hasExternalInput?: boolean;
   // Forwarded to AutocompleteTextarea
   placeholder?: string;
   autoSize?: { minRows?: number; maxRows?: number };
   client: AgorClient | null;
-  userById: Map<string, User>;
+  userById: Map<string, DirectoryUser>;
   onFilesDrop?: (files: File[]) => void;
   filesDropDisabled?: boolean;
   showFilesDropOverlay?: boolean;
@@ -177,6 +191,8 @@ const PromptInput = React.forwardRef<PromptInputHandle, PromptInputProps>(
     ref
   ) => {
     const isMobile = useIsMobileViewport();
+    const touchInput = useIsTouchInput();
+    const { token } = theme.useToken();
     const [value, setValue] = React.useState(() => getDraft(sessionId));
     const valueRef = React.useRef(value);
     const textareaElementRef = React.useRef<HTMLTextAreaElement | null>(null);
@@ -237,15 +253,16 @@ const PromptInput = React.forwardRef<PromptInputHandle, PromptInputProps>(
       ref,
       () => ({
         getValue: () => textareaElementRef.current?.value ?? valueRef.current,
-        clear: () => {
+        clear: (remainder = '') => {
           untouchedSeedRef.current = false;
           discardDraftSeed(sessionId);
-          valueRef.current = '';
-          inputValueRef.current = '';
+          valueRef.current = remainder;
+          inputValueRef.current = remainder;
           if (textareaElementRef.current) {
-            textareaElementRef.current.value = '';
+            textareaElementRef.current.value = remainder;
           }
-          setValue('');
+          setValue(remainder);
+          // A remainder is re-persisted by the debounced draft save.
           deleteDraft(sessionId);
         },
         insertText: (text: string) => {
@@ -291,14 +308,13 @@ const PromptInput = React.forwardRef<PromptInputHandle, PromptInputProps>(
 
     const handleKeyPress = React.useCallback(
       (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-        if (e.key === 'Enter' && !e.shiftKey) {
-          e.preventDefault();
-          if (valueRef.current.trim() || hasExternalInput) {
-            onSubmit();
-          }
+        if (!isComposerSendKey(e, touchInput)) return;
+        e.preventDefault();
+        if (valueRef.current.trim() || hasExternalInput) {
+          onSubmit();
         }
       },
-      [hasExternalInput, onSubmit]
+      [hasExternalInput, onSubmit, touchInput]
     );
 
     return (
@@ -321,9 +337,20 @@ const PromptInput = React.forwardRef<PromptInputHandle, PromptInputProps>(
         enableKnowledgeMentions
         kbLinkTarget="absolute-route"
         highlightWhenEmpty
-        // Preserve the mobile composer's iOS no-autozoom threshold. The shared
-        // textarea also applies these metrics to its mention highlight overlay.
-        textareaStyle={isMobile ? { fontSize: 16 } : undefined}
+        // Body-size text like desktop; iOS focus zoom is off via the viewport
+        // (preventIosInputZoom). The shared textarea also applies these metrics
+        // to its mention highlight overlay. Block padding makes one line a full
+        // touch-target tall.
+        textareaStyle={
+          isMobile
+            ? {
+                fontSize: token.fontSize,
+                paddingBlock:
+                  (MOBILE_TOUCH_TARGET - 2 * token.lineWidth - token.fontSize * token.lineHeight) /
+                  2,
+              }
+            : undefined
+        }
       />
     );
   }
@@ -345,6 +372,8 @@ export interface SessionPanelProps {
   branch?: Branch | null;
   currentUserId?: string;
   sessionMcpServerIds?: string[];
+  sessionMcpLoadFailed?: boolean;
+  onSessionMcpRetry?: () => void;
   open: boolean;
   onClose: () => void;
   uploadPolicy?: import('@agor/core/types').UploadIngressPolicy;
@@ -356,6 +385,8 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
   branch = null,
   currentUserId,
   sessionMcpServerIds = [],
+  sessionMcpLoadFailed = false,
+  onSessionMcpRetry,
   open,
   onClose,
   uploadPolicy,
@@ -366,7 +397,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
   const mobileHeaderButtonStyle: React.CSSProperties | undefined = isMobileShell
     ? { minWidth: MOBILE_TOUCH_TARGET, minHeight: MOBILE_TOUCH_TARGET }
     : undefined;
-  const { showSuccess, showInfo, showError } = useThemedMessage();
+  const { showInfo, showError, showWarning } = useThemedMessage();
   const connectionDisabled = useConnectionDisabled();
   const recenterMap = useRecenterMap();
 
@@ -534,20 +565,35 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
   const [forceFailTarget, setForceFailTarget] = React.useState<{
     taskId: string;
     terminationRequestedAt: string;
+    recoveryRevision: string;
   } | null>(null);
   const [forceFailConfirmation, setForceFailConfirmation] = React.useState('');
+  const [recoveryFeedback, setRecoveryFeedback] = React.useState<{
+    key: string;
+    text: string;
+  } | null>(null);
   const forceFailInputRef = React.useRef<InputRef | null>(null);
   const reactiveSessionId = session?.session_id ?? null;
   const { state: reactiveSessionState } = useSharedReactiveSession(client, reactiveSessionId, {
     enabled: open,
+    // The open session: background partition reads wait for its first page.
+    foreground: true,
     // ConversationView retains the same lean handle. Keeping the cache key
     // identical collapses duplicate Session bootstrap/reconnect reads while
     // preserving paged history without eager historical tool hydration.
     reactiveOptions: { taskHydration: 'lean' },
   });
+  // Parent, fork, callback and children links resolve without global data.
+  useSessionGenealogyTargets(client, open ? session : null);
 
   const tasks = reactiveSessionState?.tasks || EMPTY_TASKS;
   const queuedTasks = reactiveSessionState?.queuedTasks ?? EMPTY_TASKS;
+  const recoveryTask = [...tasks].reverse().find((task) => task.status === TaskStatus.STOPPING);
+  const recoveryKey = `${session?.session_id}:${recoveryTask?.task_id}:${recoveryTask?.termination_request?.recovery_revision}`;
+  const recoveryError = recoveryFeedback?.key === recoveryKey ? recoveryFeedback.text : null;
+  const setRecoveryError = (text: string | null) =>
+    setRecoveryFeedback(text ? { key: recoveryKey, text } : null);
+
   React.useEffect(() => {
     if (
       forceFailTarget &&
@@ -556,7 +602,9 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
           task.task_id === forceFailTarget.taskId &&
           task.status === TaskStatus.STOPPING &&
           task.sdk_failure?.termination === 'unverified' &&
-          task.termination_request?.requested_at === forceFailTarget.terminationRequestedAt
+          task.termination_request?.requested_at === forceFailTarget.terminationRequestedAt &&
+          (task.termination_request.recovery_revision ?? task.termination_request.requested_at) ===
+            forceFailTarget.recoveryRevision
       )
     ) {
       setForceFailTarget(null);
@@ -752,6 +800,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
     onModelConfigCommit: (config: ModelConfig) => void;
     onSendPrompt: () => void;
     onStop: () => void;
+    onRetryCleanup: () => void;
     onFork: () => void;
     onBtwSend: () => void;
     onSpawnOpen: () => void;
@@ -767,6 +816,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
         footerHandlersRef.current?.onModelConfigCommit(config),
       onSendPrompt: () => footerHandlersRef.current?.onSendPrompt(),
       onStop: () => footerHandlersRef.current?.onStop(),
+      onRetryCleanup: () => footerHandlersRef.current?.onRetryCleanup(),
       onFork: () => footerHandlersRef.current?.onFork(),
       onBtwSend: () => footerHandlersRef.current?.onBtwSend(),
       onSpawnOpen: () => footerHandlersRef.current?.onSpawnOpen(),
@@ -854,11 +904,15 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
           onSubmit={stableFooterHandlers.onSendPrompt}
           hasExternalInput={hasComposerAttachments}
           placeholder={
-            isRunning
-              ? 'Queue here… @ for mentions, : for emoji'
-              : 'Prompt here… @ for mentions, : for emoji'
+            isMobileShell
+              ? isRunning
+                ? 'Queue here…'
+                : 'Prompt here…'
+              : isRunning
+                ? 'Queue here… @ for mentions, : for emoji'
+                : 'Prompt here… @ for mentions, : for emoji'
           }
-          autoSize={{ minRows: 1, maxRows: isMobileShell ? 4 : 10 }}
+          autoSize={{ minRows: 1, maxRows: isMobileShell ? 5 : 10 }}
           client={client}
           userById={userById}
           onFilesDrop={addComposerAttachments}
@@ -924,14 +978,16 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
 
   const handleArchive = () => {
     if (!client || connectionDisabled) {
-      showError('Cannot archive while disconnected from the daemon.');
+      showError(notConnectedMessage('archive the session'));
       return;
     }
 
     confirmArchive(session.session_id, { onArchived: onClose });
   };
 
-  const hasBranchActions = !!branch;
+  // The mobile canvas lives on a separate Board tab, so there is no map to center from here.
+  const showCenterMap = !!branch && !isMobileShell;
+  const hasBranchActions = showCenterMap || !!(onOpenTerminal && branch);
   const canSwitchTool =
     hasActiveAgenticTool && !!branch && !!onChooseAgenticTool && (session.tasks?.length ?? 0) === 0;
   const handleSwitchTool = async (tool: string) => {
@@ -945,7 +1001,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
     }
   };
   const moreMenuItems: MenuProps['items'] = [
-    ...(branch
+    ...(showCenterMap && branch
       ? [
           {
             key: 'center-map',
@@ -1012,6 +1068,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
     }
 
     composerSendInFlightRef.current = sendStartComposerIdentity;
+    let uploadingFiles: File[] | null = null;
     try {
       const sendStartSessionId = session.session_id;
       const value = promptRef.current?.getValue() ?? '';
@@ -1021,21 +1078,23 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
 
       const blockingAttachment = attachmentsAtSendStart.find(isBlockingComposerAttachment);
       if (blockingAttachment) {
-        showError(
-          `${getComposerAttachmentFailureMessage(blockingAttachment)}. Remove failed files before sending.`
-        );
+        showError(new BlockingAttachmentError(blockingAttachment).message);
         return;
       }
 
       if (!onSendPrompt) {
-        showError('Cannot send prompt from this view.');
+        showError("You can't send messages from this view.");
         return;
       }
 
+      uploadingFiles = attachmentsAtSendStart
+        .filter((attachment) => attachment.status !== 'uploaded')
+        .map((attachment) => attachment.file);
       const uploadedFiles = await uploadComposerAttachments(
         attachmentsAtSendStart,
         sendStartSessionId
       );
+      uploadingFiles = null;
       const currentComposerIdentity = composerSessionIdentityRef.current;
       if (
         currentComposerIdentity.ownerId !== sendStartComposerIdentity.ownerId ||
@@ -1073,10 +1132,15 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
       // may have typed identical text and selected different attachments.
       const composerOwnsAdmissionCompletion =
         composerSessionIdentityRef.current === sendStartComposerIdentity;
-      const composerStillOwnsSentText =
-        composerOwnsAdmissionCompletion && promptRef.current?.getValue() === latestValue;
-      if (composerStillOwnsSentText) {
-        promptRef.current?.clear();
+      const textAfterAdmission = composerOwnsAdmissionCompletion
+        ? promptRef.current?.getValue()
+        : undefined;
+      // Typing on after Enter appends to the sent text while admission is
+      // pending. Remove the sent part and keep what was added, so a quick
+      // follow-up never leaves the already-sent prompt in the box.
+      if (textAfterAdmission?.startsWith(latestValue)) {
+        const typedAfterSend = textAfterAdmission.slice(latestValue.length);
+        promptRef.current?.clear(latestValue ? typedAfterSend.trimStart() : typedAfterSend);
         clearComposerAttachments();
         setComposerAttachmentValidationError(null);
       } else {
@@ -1092,12 +1156,69 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
       if (composerOwnsAdmissionCompletion) scrollToBottom?.();
     } catch (error) {
       if (composerSessionIdentityRef.current !== sendStartComposerIdentity) return;
-      console.error('Composer send failed — keeping prompt and files in composer:', error);
-      showError(error instanceof Error ? error.message : 'Failed to send prompt');
+      // The message and files stay in the composer.
+      showError(
+        error instanceof BlockingAttachmentError
+          ? error.message
+          : uploadingFiles
+            ? formatComposerUploadError(uploadingFiles, error)
+            : formatActionError('send your message', error, { idempotent: false })
+      );
     } finally {
       if (composerSendInFlightRef.current === sendStartComposerIdentity) {
         composerSendInFlightRef.current = null;
       }
+    }
+  };
+
+  const canReopenSession =
+    !!currentUserId &&
+    (branch?.primary_owner_user_id === currentUserId ||
+      hasMinimumRole(userById.get(currentUserId)?.role, ROLES.ADMIN));
+  const handleRetryCleanup = async () => {
+    const request = recoveryTask?.termination_request;
+    if (
+      !client ||
+      !session ||
+      !recoveryTask ||
+      !request ||
+      connectionDisabled ||
+      stopRequestInFlight
+    )
+      return;
+    setRecoveryError(null);
+    setStopRequestInFlight(true);
+    try {
+      const result = await requestSessionStop(
+        client,
+        session.session_id,
+        recoveryTask.task_id,
+        undefined,
+        {
+          retry_cleanup: true,
+          expected_task_id: recoveryTask.task_id,
+          termination_requested_at: request.requested_at,
+          recovery_revision: request.recovery_revision ?? request.requested_at,
+        }
+      );
+      if (result.outcome === 'condition_changed')
+        setRecoveryError(
+          'Recovery has already changed. Check the latest status before trying again.'
+        );
+    } catch (error) {
+      const code =
+        typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
+      setRecoveryError(
+        isStopTransportAmbiguous(error)
+          ? 'We could not confirm the cleanup request. Reconnect and check the status before retrying.'
+          : code === 401
+            ? 'Sign in again before retrying cleanup.'
+            : code === 403
+              ? 'You do not have permission to retry cleanup. Ask the session owner or a branch manager for help.'
+              : 'The cleanup request was not accepted. Check the latest status before trying again.'
+      );
+    } finally {
+      setStopRequestInFlight(false);
     }
   };
 
@@ -1115,6 +1236,9 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
       setForceFailTarget({
         taskId: unverifiedTask.task_id,
         terminationRequestedAt: unverifiedTask.termination_request.requested_at,
+        recoveryRevision:
+          unverifiedTask.termination_request.recovery_revision ??
+          unverifiedTask.termination_request.requested_at,
       });
       return;
     }
@@ -1136,7 +1260,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
           task.status === TaskStatus.AWAITING_INPUT
       );
     if (!stopTarget) {
-      showError('Execution state is still syncing. Try again.');
+      showInfo("Couldn't find running work to stop. Refresh to see the latest state.");
       return;
     }
 
@@ -1151,7 +1275,6 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
         showInfo(result.reason ?? 'Stop requested; waiting for executor termination.');
       }
     } catch (error) {
-      console.error('Failed to stop execution:', error);
       const reconciliation = isStopTransportAmbiguous(error)
         ? await reconcileStopTransportFailure(
             () => currentClientRef.current,
@@ -1161,8 +1284,10 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
         : { outcome: 'unresolved' as const };
       if (reconciliation.outcome === 'accepted' || reconciliation.outcome === 'ended') {
         showInfo(reconciliation.reason);
+      } else if (isStopTransportAmbiguous(error)) {
+        showError(withRawDetail(unconfirmedMessage('stop the agent', { idempotent: true }), error));
       } else {
-        showError('Failed to stop execution. You can try again.');
+        showError(formatActionError('stop the agent', error, { idempotent: true }));
       }
     } finally {
       setStopRequestInFlight(false);
@@ -1186,12 +1311,17 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
         confirmation: 'STOP',
         task_id: forceFailTarget.taskId,
         termination_requested_at: forceFailTarget.terminationRequestedAt,
+        recovery_revision: forceFailTarget.recoveryRevision,
       });
       setForceFailTarget(null);
       setForceFailConfirmation('');
     } catch (error) {
-      console.error('Failed to force-fail execution:', error);
-      showError('Failed to force-fail execution. You can try again.');
+      setRecoveryError(
+        withRawDetail(
+          "Couldn't reopen this session. Ask a branch owner or administrator to help.",
+          error
+        )
+      );
     } finally {
       setStopRequestInFlight(false);
     }
@@ -1200,9 +1330,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
   const handleFork = async () => {
     if (!session) return;
     if (composerAttachmentsRef.current.length > 0) {
-      showError(
-        'Attachments are only supported for normal Send for now. Remove attachments to fork.'
-      );
+      showWarning('Remove attachments to fork. Attachments only work with Send.');
       return;
     }
     const value = promptRef.current?.getValue() ?? '';
@@ -1216,8 +1344,8 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
       // Only clear the compose box + draft on success, so a failed fork
       // leaves the typed prompt intact for the user to retry.
       promptRef.current?.clear();
-    } catch (error) {
-      console.error('Fork failed — keeping prompt in compose box:', error);
+    } catch {
+      // The fork handler shows why; the message stays in the compose box.
     }
   };
 
@@ -1230,9 +1358,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
 
   const handleBtwSend = async () => {
     if (composerAttachmentsRef.current.length > 0) {
-      showError(
-        'Attachments are only supported for normal Send for now. Remove attachments to send BTW.'
-      );
+      showWarning('Remove attachments to ask a side question. Attachments only work with Send.');
       return;
     }
     const value = promptRef.current?.getValue() ?? '';
@@ -1241,16 +1367,14 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
     try {
       await onBtwFork?.(session.session_id, promptToSend);
       promptRef.current?.clear();
-    } catch (error) {
-      console.error('BTW fork failed — keeping prompt in compose box:', error);
+    } catch {
+      // The side-question handler shows why; the message stays in the compose box.
     }
   };
 
   const handleSpawnOpen = () => {
     if (composerAttachmentsRef.current.length > 0) {
-      showError(
-        'Attachments are only supported for normal Send for now. Remove attachments to spawn.'
-      );
+      showWarning('Remove attachments to start a subsession. Attachments only work with Send.');
       return;
     }
     setSpawnModalOpen(true);
@@ -1379,6 +1503,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
     onModelConfigCommit: handleModelConfigCommit,
     onSendPrompt: handleSendPrompt,
     onStop: handleStop,
+    onRetryCleanup: handleRetryCleanup,
     onFork: handleFork,
     onBtwSend: handleBtwSend,
     onSpawnOpen: handleSpawnOpen,
@@ -1397,12 +1522,18 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
       latestContextWindow={latestContextWindow}
       footerGradient={footerGradient}
       sessionMcpServerIds={sessionMcpServerIds}
+      sessionMcpLoadFailed={sessionMcpLoadFailed}
+      onSessionMcpRetry={onSessionMcpRetry}
       unauthedMcpServers={unauthedMcpServers}
       mcpServerById={mcpServerById}
       userAuthenticatedMcpServerIds={userAuthenticatedMcpServerIds}
       isRunning={isRunning}
       isStopping={isStopping}
       stopRequestInFlight={stopRequestInFlight}
+      recoveryTask={recoveryTask}
+      recoveryError={recoveryError}
+      canReopenSession={canReopenSession}
+      onRetryCleanup={stableFooterHandlers.onRetryCleanup}
       hasInput={hasInput || hasComposerAttachments}
       composerAttachmentsPresent={hasComposerAttachments}
       composerAttachmentUploading={composerAttachmentUploading}
@@ -1555,7 +1686,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
               <Flex align="center" gap={token.marginXXS} wrap>
                 <Badge status={getStatusColor()} />
                 <Typography.Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
-                  {getSessionStatusLabel(session.status)}
+                  {describeSessionStatus(session).label}
                 </Typography.Text>
                 {session.created_by && session.created_by !== currentUserId && (
                   <>
@@ -1661,15 +1792,33 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
             {totalMatches > 1 && (
               <Space size={2}>
                 <Tooltip title="Previous (Shift+Enter)">
-                  <Button type="text" size="small" icon={<UpOutlined />} onClick={goPrev} />
+                  <Button
+                    type="text"
+                    size="small"
+                    aria-label="Previous match"
+                    icon={<UpOutlined />}
+                    onClick={goPrev}
+                  />
                 </Tooltip>
                 <Tooltip title="Next (Enter)">
-                  <Button type="text" size="small" icon={<DownOutlined />} onClick={goNext} />
+                  <Button
+                    type="text"
+                    size="small"
+                    aria-label="Next match"
+                    icon={<DownOutlined />}
+                    onClick={goNext}
+                  />
                 </Tooltip>
               </Space>
             )}
             <Tooltip title="Close search (Esc)">
-              <Button type="text" size="small" icon={<CloseOutlined />} onClick={closeSearch} />
+              <Button
+                type="text"
+                size="small"
+                aria-label="Close search"
+                icon={<CloseOutlined />}
+                onClick={closeSearch}
+              />
             </Tooltip>
           </div>
         </div>
@@ -1778,9 +1927,9 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
         {sessionFooter}
 
         <Modal
-          title="Force-fail task?"
+          title="Reopen without confirmed cleanup?"
           open={forceFailTarget !== null}
-          okText="Force fail"
+          okText="Reopen anyway"
           cancelText="Cancel"
           keyboard
           mask={{ closable: false }}
@@ -1803,16 +1952,17 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
           <Alert
             type="warning"
             showIcon
-            title="Executor termination is unverified"
-            description="The executor may still be running and writing to this branch. Force-fail changes Agor's durable Task status to failed and makes the Session available again. It cannot prove or guarantee process termination."
+            title="The previous work may still be running"
+            description="This reopens the conversation without stopping the previous work. It may still change files or run commands, and queued prompts may start. Try cleanup first. If it keeps failing, ask for support before overriding this protection."
             style={{ marginBottom: token.marginMD }}
           />
           <Typography.Paragraph>
-            Type <Typography.Text code>STOP</Typography.Text> to continue.
+            Type <Typography.Text code>STOP</Typography.Text> to acknowledge the risk and reopen.
           </Typography.Paragraph>
+          {recoveryError && <Alert type="error" title={recoveryError} />}
           <Input
             ref={forceFailInputRef}
-            aria-label="Type STOP to confirm force-fail"
+            aria-label="Type STOP to reopen without confirmed cleanup"
             value={forceFailConfirmation}
             onChange={(event) => setForceFailConfirmation(event.target.value)}
             onPressEnter={() => {
@@ -1834,9 +1984,6 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
             setAdvancedUploadInitialFiles([]);
           }}
           initialFiles={advancedUploadInitialFiles}
-          onUploadComplete={(files) => {
-            showSuccess(`Uploaded ${files.length} file(s)`);
-          }}
           onInsertMention={(filepath) => {
             promptRef.current?.insertText(`@${filepath}`);
           }}
@@ -1847,7 +1994,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
           open={forkModalOpen}
           action="fork"
           session={session}
-          currentUser={currentUserId ? (userById.get(currentUserId) ?? null) : null}
+          currentUser={getSignedInUserRow(userById, currentUserId) ?? null}
           onConfirm={handleForkModalConfirm}
           onCancel={() => setForkModalOpen(false)}
           client={client}

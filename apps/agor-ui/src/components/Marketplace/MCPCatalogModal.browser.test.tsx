@@ -88,10 +88,10 @@ describe('MCP Catalog real Chromium flows', () => {
     const trigger = screen.getByRole('button', { name: /^MCP servers\./ });
     await userEvent.click(trigger);
     let disclosure = screen.getByRole('dialog', { name: 'Session MCP servers' });
-    await userEvent.click(within(disclosure).getByRole('button', { name: 'Open MCP Catalog' }));
+    await userEvent.click(within(disclosure).getByRole('button', { name: 'Browse catalog' }));
     expect(screen.queryByRole('dialog', { name: 'Session MCP servers' })).not.toBeInTheDocument();
     let modal = await findCatalogModal();
-    await activateTab(/Sessions/);
+    await activateTab(/My Servers/);
     await userEvent.click(within(modal).getByRole('button', { name: 'Close' }));
     await waitFor(() => expect(trigger).toHaveFocus());
     await userEvent.keyboard('{Enter}');
@@ -136,10 +136,6 @@ describe('MCP Catalog real Chromium flows', () => {
       );
     });
     // This flow tests the handoff, not pointer hit-testing during drawer entry.
-    const consent = within(drawer).getByRole('checkbox', { name: /I understand/ });
-    act(() => consent.focus());
-    await userEvent.keyboard(' ');
-    expect(consent).toBeChecked();
     const connect = within(drawer).getByRole('button', { name: /Connect/ });
     await waitFor(() => expect(connect).toBeEnabled());
     await userEvent.click(connect);
@@ -152,27 +148,6 @@ describe('MCP Catalog real Chromium flows', () => {
     expect(document.querySelector('.ant-drawer')).toBeNull();
     expect(api.listenerCount()).toBe(0);
     expect(api.connect).toHaveBeenCalledOnce();
-  });
-
-  it('Sessions tab handoff also tears down the owner', async () => {
-    const api = makeCatalogClient();
-    render(<CatalogHarness client={api.client} />);
-    await userEvent.click(screen.getByRole('button', { name: 'Open MCP Catalog' }));
-    const modal = await findCatalogModal();
-    await screen.findByRole('button', { name: 'Open DeepWiki' });
-    await waitFor(() =>
-      expect(modal.getAnimations().some((animation) => animation.playState === 'running')).toBe(
-        false
-      )
-    );
-    await activateTab(/Sessions/);
-    const destination = await screen.findByRole('button', {
-      name: 'Open session Catalog destination',
-    });
-    await userEvent.click(destination);
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(api.listenerCount()).toBe(0);
-    await waitFor(() => expect(screen.getByTestId('route').textContent).toMatch(/^\/s\//));
   });
 
   it.each(['/catalog/sessions', '/marketplace/credentials'])(
@@ -194,8 +169,6 @@ it('excludes hidden cards, searches, and counts but retains saved connections', 
     'com.vercel/vercel-mcp',
     'com.intercom/mcp',
     'com.squareup/mcp',
-    'com.canva/mcp',
-    'com.dropbox/mcp',
     'com.newrelic/mcp-server',
   ];
   const api = makeCatalogClient([

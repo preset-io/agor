@@ -4,6 +4,7 @@ import { shortId } from '@agor/core/db';
 import {
   getMcpServersForSession,
   listMcpToolsWithPermission,
+  MCPSignInNoticeCollector,
   PERMISSIONS_BLOCKED_WITHOUT_PROMPT,
   resolveScopedMCPAuthHeaders,
   sanitizeMCPExternalError,
@@ -12,8 +13,12 @@ import {
   renderAgorSessionIdentity,
   renderAgorSystemPrompt,
 } from '@agor/core/templates/session-context';
-import { mergeMCPRemoteHeaders } from '@agor/core/tools/mcp/http-headers';
+import {
+  hasPrescribedMCPAuthHeader,
+  mergeMCPRemoteHeaders,
+} from '@agor/core/tools/mcp/http-headers';
 import { MCP_CLIENT_HINT_HEADER, MCP_CLIENT_HINTS } from '@agor/core/types';
+import { writeLogLine } from '@agor/core/utils/logger';
 import { GEMINI_MANUAL_MESSAGE, isGeminiManualMode } from '@agor/core/utils/permission-mode-mapper';
 import type * as GeminiTypes from '@google/gemini-cli-core';
 import type { Part } from '@google/genai';
@@ -30,6 +35,7 @@ import type {
 } from '../../db/feathers-repositories.js';
 import { McpAuthDiagnosticAccumulator } from '../../diagnostics/mcp-auth-diagnostic-accumulator.js';
 import { reportSdkActivity, type SdkActivityCallback } from '../../sdk-watchdog.js';
+import { markExecutorCleanupUnverified } from '../../termination-state.js';
 import type { TokenUsage } from '../../types/token-usage.js';
 import type { PermissionMode, SessionID, TaskID, UserID } from '../../types.js';
 import { resolveContextUserId } from '../base/context-user.js';
@@ -46,6 +52,7 @@ import {
   GEMINI_KEY_MESSAGE,
   GeminiIntegrationError,
   geminiError,
+  geminiFailureLine,
   geminiSessionId,
 } from './runtime.js';
 import { Gemini } from './sdk.js';
@@ -131,8 +138,9 @@ export class GeminiPromptService {
     taskId?: TaskID,
     permissionMode?: PermissionMode,
     onActivity?: SdkActivityCallback,
-    outerAbortSignal?: AbortSignal
+    abortController?: AbortController
   ): AsyncGenerator<GeminiStreamEvent> {
+    const outerAbortSignal = abortController?.signal;
     const controller = new AbortController();
     const abort = () => controller.abort();
     if (outerAbortSignal?.aborted) abort();
@@ -409,16 +417,10 @@ export class GeminiPromptService {
         yield { type: 'stopped' };
         return;
       }
-      // Console is suppressed while the SDK is active. Only fixed local stage
-      // and category labels leave this path; provider text never reaches logs.
-      if (
-        !(error instanceof GeminiIntegrationError) ||
-        error.message === 'Gemini integration error.'
-      ) {
-        process.stderr.write(
-          `Gemini task failure stage=${stage} category=${error instanceof GeminiIntegrationError ? 'integration' : 'local'}\n`
-        );
-      }
+      // Console is suppressed while the SDK is active. Only fixed local stage,
+      // closed category, status and class leave this path; provider text never
+      // reaches logs.
+      writeLogLine('error', geminiFailureLine(stage, error));
       // Local repository, policy, and tool failures can also carry HTTP 401/403.
       // Only the explicit provider boundaries above may classify a credential.
       throw error instanceof GeminiIntegrationError
@@ -427,6 +429,10 @@ export class GeminiPromptService {
     } finally {
       try {
         await disposeGeminiRuntime(config, cleanup);
+      } catch (error) {
+        if (abortController) markExecutorCleanupUnverified(abortController);
+        // biome-ignore lint/correctness/noUnsafeFinally: Preserve the existing disposal rejection after recording cleanup uncertainty.
+        throw error;
       } finally {
         outerAbortSignal?.removeEventListener('abort', abort);
         this.activeControllers.delete(sessionId);
@@ -448,6 +454,10 @@ export class GeminiPromptService {
       );
     // Fetch and configure MCP servers for this session (hierarchical scoping)
     const mcpServersConfig: Record<string, InstanceType<typeof Gemini.MCPServerConfig>> = {};
+    // Gemini answers a 401 by starting its own OAuth flow (Dynamic Client
+    // Registration, then a consent prompt that can wait on stdin), so grantless
+    // DCR servers are withheld too instead of passed through.
+    const signIn = new MCPSignInNoticeCollector({ withholdDynamicRegistration: true });
 
     // Configure Agor MCP server (self-access to daemon) - only if MCP is enabled
     if (this.mcpEnabled !== false) {
@@ -506,14 +516,17 @@ export class GeminiPromptService {
             headers = mergeMCPRemoteHeaders({ custom: server.headers, auth: authHeaders });
             if (
               server.transport !== 'stdio' &&
-              server.auth &&
-              server.auth.type !== 'none' &&
-              !authHeaders?.Authorization
+              !hasPrescribedMCPAuthHeader(server.auth, authHeaders)
             ) {
               authDiagnostics.recordUnavailable();
+              // Withheld, so Gemini never runs its own OAuth discovery / Dynamic
+              // Client Registration against it.
+              if (signIn.recordMissingGrant(scoped)) continue;
             }
           } catch {
             authDiagnostics.recordResolutionFailure();
+            // Same withholding when the credential lookup itself failed.
+            if (server.transport !== 'stdio' && signIn.recordResolutionFailure(scoped)) continue;
           }
 
           const excludeTools = listMcpToolsWithPermission(
@@ -615,7 +628,7 @@ export class GeminiPromptService {
       agents: { overrides: { browser: { enabled: false } } },
       policyEngineConfig: buildGeminiPolicy(Gemini, approvalMode, mcpServersConfig),
       mcpServers: mcpServersConfig,
-      userMemory: await renderAgorSystemPrompt(),
+      userMemory: [await renderAgorSystemPrompt(), signIn.render()].filter(Boolean).join('\n\n'),
       fileFiltering: { respectGitIgnore: true, respectGeminiIgnore: true },
     });
   }

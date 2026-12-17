@@ -26,6 +26,7 @@ import {
 } from '@agor/core/telemetry';
 import { patchConsole } from '@agor/core/utils/logger';
 import { extractDbFilePath } from '@agor/core/utils/path';
+import { configurePrivateOutboundDestinations } from '@agor/core/utils/safe-outbound-fetch';
 import { deriveLoopbackReachableOrigin, UI_MOUNT_PATH } from '@agor/core/utils/url';
 
 patchConsole();
@@ -66,6 +67,7 @@ import {
 import { buildGitConfigParameters } from '@agor/core/git/pure';
 import { registerHandlebarsHelpers } from '@agor/core/templates/handlebars-helpers';
 import type { HookContext, User } from '@agor/core/types';
+import { MCP_OAUTH_RELAY } from '@agor/core/types';
 import cors from 'cors';
 import express from 'express';
 import expressStaticGzip from 'express-static-gzip';
@@ -91,6 +93,7 @@ import { initializeDatabase } from './setup/database.js';
 import { initializeDistributedWorkIdentity } from './setup/distributed-work-identity.js';
 import { warnDeprecatedConfig } from './setup/first-run-admin.js';
 import { resolveMasterSecretIntoEnv } from './setup/master-secret.js';
+import { rejectBrotliRequestBodies } from './setup/request-encoding.js';
 import { securityHeaders } from './setup/security-headers.js';
 import { configureChannels, createSocketIOConfig } from './setup/socketio.js';
 import { setBundledUiFallbackHeaders, setBundledUiStaticHeaders } from './setup/static-assets.js';
@@ -202,6 +205,9 @@ async function startDaemonWithOwnedMetrics(
   // Programmatic startup must cross the same untrusted config boundary as
   // YAML before environment projection reads nested scalar values.
   assertValidRawConfig(config);
+  // Install the validated outbound allowlist before any service can issue an
+  // outbound request through safeOutboundFetch.
+  configurePrivateOutboundDestinations(config.security?.private_outbound_destinations);
 
   // Deployment environment overrides are resolved in memory. Container and
   // Kubernetes entrypoints must never materialize them back into config.yaml.
@@ -561,6 +567,9 @@ async function startDaemonWithOwnedMetrics(
   // Must run after CORS so preflights still get the Access-Control-* headers.
   app.use(securityHeaders({ csp: resolvedSecurity.csp }) as never);
 
+  // Must run before every body parser below.
+  app.use(rejectBrotliRequestBodies() as never);
+
   // CSP violation reporting endpoint. Only mounted when operators opt in via
   // `security.csp.report_uri`. Handler is deliberately minimal: accept POSTs
   // of either shape (`application/csp-report` legacy or
@@ -609,7 +618,47 @@ async function startDaemonWithOwnedMetrics(
   // template payloads). 10MB is the balance: tight enough to bound a single
   // attacker request while allowing real prompts and templates. Multipart uploads bypass this
   // limit (multer parses the body itself) and are capped separately.
-  app.use(express.json({ limit: '10mb' }));
+  // Body-bound Cloud assertion verification must see exact bytes, before the
+  // general JSON parser. This route has its own service authentication, not a
+  // browser/session login bypass, and never reflects callback material.
+  app.use(
+    MCP_OAUTH_RELAY.deliveryPath,
+    ((_req: express.Request, res: express.Response, next: express.NextFunction) => {
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Referrer-Policy', 'no-referrer');
+      next();
+    }) as never,
+    express.raw({ type: 'application/json', limit: '16kb', inflate: false }),
+    ((req: express.Request, res: express.Response) => {
+      const handler = (app as unknown as Record<string, unknown>).mcpOAuthRelayCallbackHandler as
+        | ((req: express.Request, res: express.Response) => Promise<void>)
+        | undefined;
+      if (req.method !== 'POST' || !handler) {
+        res.status(404).end();
+        return;
+      }
+      void handler(req, res);
+    }) as never
+  );
+  app.use(
+    express.json({
+      limit: '10mb',
+      verify: (req, _res, buffer) => {
+        // Teams callbacks have a much tighter provider-facing bound than the
+        // general API. Reject while parsing so an oversized body is never
+        // materialized into req.body before the ingress route can inspect it.
+        if (/^\/gateway\/teams\//i.test(req.url ?? '') && buffer.byteLength > 1_024 * 1_024) {
+          const error = new Error('Teams activity exceeds the 1 MiB limit') as Error & {
+            status?: number;
+            type?: string;
+          };
+          error.status = 413;
+          error.type = 'entity.too.large';
+          throw error;
+        }
+      },
+    })
+  );
   app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
   // --------------------------------------------------------------------------

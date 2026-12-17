@@ -18,7 +18,8 @@ import {
 } from '@agor/core/db';
 import type { Application } from '@agor/core/feathers';
 import { NotFound } from '@agor/core/feathers';
-import type { TenantID } from '@agor/core/types';
+import { resolveEffectiveSessionMcpServers } from '@agor/core/mcp';
+import type { MCPServerID, TenantID } from '@agor/core/types';
 import { SessionStatus } from '@agor/core/types';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { SessionsService } from './sessions.js';
@@ -76,6 +77,16 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)(
     });
 
     it('publishes one tenant-scoped event after commit and rejects a cross-tenant server atomically', async () => {
+      // The lock-order regression requires IDs sharing their timestamp prefix.
+      // Generate both under one instant, then restore the clock before any I/O;
+      // creating them on opposite sides of a UUID timestamp boundary is flaky.
+      let orderedIds: MCPServerID[];
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now());
+      try {
+        orderedIds = [generateId(), generateId()].sort();
+      } finally {
+        clock.mockRestore();
+      }
       const tenantA = `session-mcp-a-${generateId()}` as TenantID;
       const tenantB = `session-mcp-b-${generateId()}` as TenantID;
       const db = createTenantScopedDatabaseProxy(rawDb, {
@@ -104,6 +115,7 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)(
           created_by: user.user_id,
         });
         const server = await new MCPServerRepository(scoped).create({
+          mcp_server_id: orderedIds[0],
           name: `tenant-a-${generateId()}`,
           transport: 'stdio',
           command: 'node',
@@ -159,7 +171,7 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)(
         },
       ]);
 
-      const foreignPrefix = foreignServer.mcp_server_id.replaceAll('-', '').slice(0, 31);
+      const foreignPrefix = String(foreignServer.mcp_server_id).replaceAll('-', '').slice(0, 31);
       for (const foreignId of [foreignServer.mcp_server_id, foreignPrefix]) {
         await expect(
           runWithTenantDatabaseScope(db, tenantA, () =>
@@ -186,6 +198,37 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)(
         owner.server.mcp_server_id,
       ]);
       expect(events).toHaveLength(1);
+
+      // The persisted opt-out must work with the real non-superuser/RLS path,
+      // not only with raw SQLite fixtures or an executor-side empty mock.
+      await runWithTenantDatabaseScope(db, tenantA, async (scoped) => {
+        const links = new SessionMCPServerRepository(scoped);
+        await links.setServers(session.session_id, [], { markSelectionExplicit: true });
+        const stored = await new SessionRepository(scoped).findById(session.session_id);
+        expect(stored?.mcp_selection_explicit).toBe(true);
+        const global = vi.fn(async () => [owner.server]);
+        expect(
+          await resolveEffectiveSessionMcpServers(
+            stored!,
+            await links.listServers(session.session_id),
+            global,
+            owner.user.user_id
+          )
+        ).toEqual([]);
+        expect(global).not.toHaveBeenCalled();
+      });
+      await expect(
+        runWithTenantDatabaseScope(db, tenantB, (scoped) =>
+          new SessionMCPServerRepository(scoped).setServers(session.session_id, [], {
+            markSelectionExplicit: true,
+          })
+        )
+      ).rejects.toThrow();
+      await runWithTenantDatabaseScope(db, tenantA, async (scoped) => {
+        expect(
+          (await new SessionRepository(scoped).findById(session.session_id))?.mcp_selection_explicit
+        ).toBe(true);
+      });
 
       // Foreign-tenant and genuinely deleted default IDs have the same public
       // outcome. Never consult an unscoped inventory to distinguish the two.
@@ -224,8 +267,9 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)(
       // first creator after its first row lock, then prove the second is waiting
       // in PostgreSQL before it can attach anything. Record every acquisition,
       // including alias deduplication; mere absence of a deadlock is not proof.
-      const secondServer = await runWithTenantDatabaseScope(db, tenantA, (scoped) =>
+      await runWithTenantDatabaseScope(db, tenantA, (scoped) =>
         new MCPServerRepository(scoped).create({
+          mcp_server_id: orderedIds[1],
           name: `ordered-${generateId()}`,
           transport: 'stdio',
           command: 'node',
@@ -234,7 +278,6 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)(
           enabled: true,
         })
       );
-      const orderedIds = [owner.server.mcp_server_id, secondServer.mcp_server_id].sort();
       const prefix = (id: string) => id.replaceAll('-', '').slice(0, 31);
       const selections = [
         [orderedIds[0], prefix(orderedIds[1]), orderedIds[1]],

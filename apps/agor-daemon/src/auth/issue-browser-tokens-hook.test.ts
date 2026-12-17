@@ -1,11 +1,13 @@
+import { analyticsLogger } from '@agor/core/analytics';
+import { getCurrentTenantId } from '@agor/core/db';
 import jwt from 'jsonwebtoken';
-import { expect, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import { createIssueBrowserTokensHook } from './issue-browser-tokens-hook';
 import { RUNTIME_JWT_AUDIENCE, RUNTIME_JWT_ISSUER } from './runtime-tokens';
 
 const JWT_SECRET = 'issue-browser-tokens-hook-test-secret';
 const ACCESS_TOKEN_TTL = '15m';
-const REFRESH_TOKEN_TTL = '30d';
+const REFRESH_TOKEN_TTL = 30 * 24 * 60 * 60;
 const ORIGINAL_TOKEN = 'original-machine-token';
 
 function makeHook() {
@@ -13,7 +15,9 @@ function makeHook() {
     jwtSecret: JWT_SECRET,
     accessTokenTtl: ACCESS_TOKEN_TTL,
     refreshTokenTtl: REFRESH_TOKEN_TTL,
+    sessionMaxLifetimeSeconds: 2_592_000,
     tenantClaim: 'tenant_id',
+    staticTenantId: 'default',
   });
 }
 
@@ -27,6 +31,11 @@ function makeUser() {
   };
 }
 
+function presentedPayload(type: string) {
+  const iat = Math.floor(Date.now() / 1000);
+  return { sub: 'user-1', type, iat, exp: iat + 900 };
+}
+
 function makeContext(payloadType?: string, strategy = 'jwt') {
   return {
     params: {},
@@ -35,7 +44,7 @@ function makeContext(payloadType?: string, strategy = 'jwt') {
       user: makeUser(),
       authentication: {
         strategy,
-        ...(payloadType ? { payload: { sub: 'user-1', type: payloadType } } : {}),
+        ...(payloadType ? { payload: presentedPayload(payloadType) } : {}),
       },
     },
   };
@@ -89,6 +98,24 @@ test('local login receives a browser access + refresh token pair', async () => {
   const refreshPayload = verifyToken(result.refreshToken);
   expect(refreshPayload.type).toBe('refresh');
   expect(refreshPayload.sub).toBe('user-1');
+});
+
+test('local login refresh token lives exactly the configured number of seconds', async () => {
+  const hook = createIssueBrowserTokensHook({
+    jwtSecret: JWT_SECRET,
+    accessTokenTtl: ACCESS_TOKEN_TTL,
+    refreshTokenTtl: 604_800,
+    sessionMaxLifetimeSeconds: 2_592_000,
+    tenantClaim: 'tenant_id',
+    staticTenantId: 'default',
+  });
+
+  const result = (await hook(makeContext(undefined, 'local'))).result;
+
+  const refreshPayload = verifyToken(result.refreshToken);
+  expect(Number(refreshPayload.exp) - Number(refreshPayload.iat)).toBe(604_800);
+  const accessPayload = verifyToken(result.accessToken);
+  expect(Number(accessPayload.exp) - Number(accessPayload.iat)).toBe(15 * 60);
 });
 
 test('api-key login (no JWT payload) receives a browser access + refresh token pair', async () => {
@@ -167,4 +194,53 @@ test('result without a user is left untouched', async () => {
   expect(result.accessToken).toBe(ORIGINAL_TOKEN);
   expect(result).not.toHaveProperty('refreshToken');
   expect(result).not.toHaveProperty('user');
+});
+
+afterEach(() => vi.restoreAllMocks());
+
+test('records exactly one local success after token issuance, with trusted tenant identity', async () => {
+  const seen = vi.fn();
+  vi.spyOn(analyticsLogger, 'track').mockImplementation((...args) =>
+    seen(getCurrentTenantId(), ...args)
+  );
+  const context = makeContext(undefined, 'local');
+  context.params = { tenant: { tenant_id: 'tenant-a' } };
+  await makeHook()(context);
+  expect(seen.mock.calls).toEqual([
+    ['tenant-a', 'auth.login_succeeded', { method: 'local' }, { userId: 'user-1' }],
+  ]);
+});
+
+test('records configured static-tenant local sign-ins without inventing a Cloud tenant', async () => {
+  const seen = vi.fn();
+  vi.spyOn(analyticsLogger, 'track').mockImplementation(() => seen(getCurrentTenantId()));
+  await makeHook()(makeContext(undefined, 'local'));
+  expect(seen).toHaveBeenCalledExactlyOnceWith('default');
+  seen.mockClear();
+  const noFallback = createIssueBrowserTokensHook({
+    jwtSecret: JWT_SECRET,
+    accessTokenTtl: ACCESS_TOKEN_TTL,
+    refreshTokenTtl: REFRESH_TOKEN_TTL,
+    sessionMaxLifetimeSeconds: 2_592_000,
+    tenantClaim: 'tenant_id',
+  });
+  await noFallback(makeContext(undefined, 'local'));
+  expect(seen).not.toHaveBeenCalled();
+});
+
+test('does not record JWT revalidation/reconnect, API keys, machine tokens, or failed issuance', async () => {
+  const track = vi.spyOn(analyticsLogger, 'track');
+  for (const context of [
+    makeContext('access'),
+    makeContext('executor-session'),
+    makeContext('service'),
+    makeContext(undefined, 'api-key'),
+    { ...makeContext(undefined, 'local'), params: { provider: 'socketio' } },
+  ]) {
+    await makeHook()(context);
+  }
+  const failed = makeContext(undefined, 'local');
+  delete (failed.result.user as { credential_generation?: number }).credential_generation;
+  await expect(makeHook()(failed)).rejects.toThrow();
+  expect(track).not.toHaveBeenCalled();
 });

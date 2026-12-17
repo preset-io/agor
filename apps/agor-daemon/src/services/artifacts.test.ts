@@ -5,11 +5,11 @@
  * land (filesystem materialization, path-traversal defenses).
  */
 
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import os, { tmpdir } from 'node:os';
 import path from 'node:path';
 import { generateId } from '@agor/core';
-import { getDaemonBaseUrl } from '@agor/core/config';
+import { __resetConfigCacheForTests, getDaemonBaseUrl } from '@agor/core/config';
 import {
   ArtifactRepository,
   artifacts,
@@ -19,8 +19,11 @@ import {
   eq,
   RepoRepository,
   runWithTenantContext,
+  runWithTenantDatabaseScope,
+  runWithTenantDatabaseTransaction,
   SessionRepository,
   shortId,
+  TenantPublicRoutingRepository,
   UsersRepository,
   update,
 } from '@agor/core/db';
@@ -33,8 +36,9 @@ import type {
   SessionID,
   UUID,
 } from '@agor/core/types';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { dbTest } from '../../../../packages/core/src/db/test-helpers';
+import { hostedTenantRouting } from '../../test/hosted-tenant-routing-fixture';
 import { requestExecutor } from '../utils/spawn-executor';
 import { ArtifactsService, escapeEnvValue } from './artifacts';
 
@@ -225,6 +229,23 @@ describe('ArtifactsService executor sandbox ownership', () => {
   };
   const tenant = { tenant_id: 'tenant-a', source: 'auth_claim' } as const;
 
+  // Stored branch paths are revalidated against the deployment config file,
+  // so mirror the fake app's tenant storage layout there.
+  beforeEach(() => {
+    const agorHome = path.join(os.homedir(), '.agor');
+    mkdirSync(agorHome, { recursive: true });
+    writeFileSync(
+      path.join(agorHome, 'config.yaml'),
+      'multi_tenancy:\n  filesystem_isolation_enabled: true\n  tenants_base_folder: /srv/agor-tenants\n'
+    );
+    __resetConfigCacheForTests();
+  });
+
+  afterEach(() => {
+    rmSync(path.join(os.homedir(), '.agor', 'config.yaml'), { force: true });
+    __resetConfigCacheForTests();
+  });
+
   dbTest(
     'passes the authenticated actor home and tenant mounts to publish, validate, and land',
     async ({ db }) => {
@@ -234,7 +255,7 @@ describe('ArtifactsService executor sandbox ownership', () => {
         filesystem_home: '/srv/external-homes/artifact-collaborator',
       });
       await seedUser(db, 'user-owner');
-      const branchPath = '/srv/agor-tenants/tenant-a/worktrees/artifact-branch';
+      const branchPath = '/srv/agor-tenants/tenant-a/worktrees/org/repo/artifact-branch';
       const branch = await seedRepoAndBranch(db, branchPath);
       const service = new ArtifactsService(db, makeFakeApp(perUserSandboxConfig));
       const serviceBranchRepo = (service as unknown as { branchRepo: BranchRepository }).branchRepo;
@@ -294,7 +315,7 @@ describe('ArtifactsService executor sandbox ownership', () => {
       await seedUser(db, 'user-owner');
       const branch = await seedRepoAndBranch(
         db,
-        '/srv/agor-tenants/tenant-a/worktrees/canonical-artifact-branch'
+        '/srv/agor-tenants/tenant-a/worktrees/org/repo/canonical-artifact-branch'
       );
       const service = new ArtifactsService(db, makeFakeApp(perUserSandboxConfig));
       vi.mocked(requestExecutor).mockReset();
@@ -331,7 +352,7 @@ describe('ArtifactsService executor sandbox ownership', () => {
       await seedUser(db, 'user-owner');
       const branch = await seedRepoAndBranch(
         db,
-        '/srv/agor-tenants/tenant-a/worktrees/missing-tenant-artifact-branch'
+        '/srv/agor-tenants/tenant-a/worktrees/org/repo/missing-tenant-artifact-branch'
       );
       const service = new ArtifactsService(db, makeFakeApp(perUserSandboxConfig));
       vi.mocked(requestExecutor).mockReset();
@@ -351,7 +372,7 @@ describe('ArtifactsService executor sandbox ownership', () => {
     await seedUser(db, 'user-owner');
     const branch = await seedRepoAndBranch(
       db,
-      '/srv/agor-tenants/tenant-a/worktrees/conflicting-tenant-artifact-branch'
+      '/srv/agor-tenants/tenant-a/worktrees/org/repo/conflicting-tenant-artifact-branch'
     );
     const service = new ArtifactsService(db, makeFakeApp(perUserSandboxConfig));
     vi.mocked(requestExecutor).mockReset();
@@ -375,7 +396,7 @@ describe('ArtifactsService executor sandbox ownership', () => {
     await seedUser(db, 'user-owner');
     const branch = await seedRepoAndBranch(
       db,
-      '/srv/agor-tenants/tenant-a/worktrees/clone-artifact-branch',
+      '/srv/agor-tenants/tenant-a/worktrees/org/repo/clone-artifact-branch',
       { storageMode: 'clone' }
     );
     const service = new ArtifactsService(db, makeFakeApp(perUserSandboxConfig));
@@ -631,6 +652,85 @@ describe('ArtifactsService.updateMetadata', () => {
     await expect(
       service.updateMetadata(artifact.artifact_id, { name: 'Hijacked' }, 'user-stranger')
     ).rejects.toThrow(/Forbidden/i);
+  });
+
+  dbTest('rejects moving onto a board the owner can only view', async ({ db }) => {
+    const service = new ArtifactsService(db, makeFakeApp());
+    const boardRepo = new BoardRepository(db);
+    const boardA = await seedBoard(db);
+    const artifact = await seedArtifact(db, boardA.board_id, { userId: 'user-owner' });
+    await seedUser(db, 'user-board-owner');
+    // A shared board grants Others only Viewer.
+    const viewOnly = await boardRepo.create({ name: 'View only', created_by: 'user-board-owner' });
+
+    await expect(
+      service.updateMetadata(artifact.artifact_id, { board_id: viewOnly.board_id }, 'user-owner')
+    ).rejects.toThrow(/Board Editor or Manager/);
+    expect((await new ArtifactRepository(db).findById(artifact.artifact_id))?.board_id).toBe(
+      boardA.board_id
+    );
+    expect(
+      (await boardRepo.findById(viewOnly.board_id))?.objects?.[`artifact-${artifact.artifact_id}`]
+    ).toBeUndefined();
+
+    // Admins keep the existing override.
+    const moved = await service.updateMetadata(
+      artifact.artifact_id,
+      { board_id: viewOnly.board_id },
+      'user-admin',
+      'admin'
+    );
+    expect(moved.board_id).toBe(viewOnly.board_id);
+  });
+
+  dbTest('rejects repositioning on a board the owner can only view', async ({ db }) => {
+    const service = new ArtifactsService(db, makeFakeApp());
+    await seedUser(db, 'user-owner');
+    await seedUser(db, 'user-board-owner');
+    const viewOnly = await new BoardRepository(db).create({
+      name: 'View only',
+      created_by: 'user-board-owner',
+    });
+    const artifact = await seedArtifact(db, viewOnly.board_id, { userId: 'user-owner' });
+
+    await expect(
+      service.updateMetadata(artifact.artifact_id, { x: 5 }, 'user-owner')
+    ).rejects.toThrow(/Board Editor or Manager/);
+    // Metadata-only edits stay owner-only and need no board edit.
+    expect(
+      (await service.updateMetadata(artifact.artifact_id, { name: 'Renamed' }, 'user-owner')).name
+    ).toBe('Renamed');
+  });
+
+  dbTest('rejects moving off a board the owner no longer edits', async ({ db }) => {
+    const service = new ArtifactsService(db, makeFakeApp());
+    const boardRepo = new BoardRepository(db);
+    await seedUser(db, 'user-board-owner');
+    // Others are Viewers on a board someone else owns.
+    const source = await boardRepo.create({ name: 'Source', created_by: 'user-board-owner' });
+    const own = await seedBoard(db);
+    const artifact = await seedArtifact(db, source.board_id, { userId: 'user-owner' });
+    const objectKey = `artifact-${artifact.artifact_id}`;
+
+    await expect(
+      service.updateMetadata(artifact.artifact_id, { board_id: own.board_id }, 'user-owner')
+    ).rejects.toThrow(/Board Editor or Manager/);
+    await expect(
+      service.deleteArtifact(artifact.artifact_id, 'user-owner', 'member')
+    ).rejects.toThrow(/Board Editor or Manager/);
+    expect((await boardRepo.findById(source.board_id))?.objects?.[objectKey]).toBeDefined();
+    expect((await boardRepo.findById(own.board_id))?.objects?.[objectKey]).toBeUndefined();
+    expect(await new ArtifactRepository(db).findById(artifact.artifact_id)).not.toBeNull();
+
+    // Admins keep their override for both.
+    await service.updateMetadata(
+      artifact.artifact_id,
+      { board_id: own.board_id },
+      'user-admin',
+      'admin'
+    );
+    await service.deleteArtifact(artifact.artifact_id, 'user-admin', 'admin');
+    expect(await new ArtifactRepository(db).findById(artifact.artifact_id)).toBeNull();
   });
 
   dbTest('rejects move to a nonexistent board without mutating the row', async ({ db }) => {
@@ -907,6 +1007,7 @@ describe('ArtifactsService.getPayload trust + .env synthesis', () => {
 
     expect(payload.files['/.env']).toContain('REACT_APP_AGOR_API_URL="http://[::1]:3030"');
     expect(getDaemonBaseUrl).toHaveBeenCalledOnce();
+    expect(getDaemonBaseUrl).toHaveBeenCalledWith(db);
   });
 
   dbTest(
@@ -2379,5 +2480,239 @@ describe('ArtifactsService.find SQL pushdown', () => {
     // Whole-table fall-through; JS $in matches the orphan AND both branch1 rows.
     expect(repoFindAll).toHaveBeenCalledWith({});
     expect(result.data.map((a) => a.name).sort()).toEqual(['a-branch1', 'a-orphan', 'b-branch1']);
+  });
+});
+
+/**
+ * Hosted cell: the `agor_api_url` grant must name the viewer's own workspace.
+ *
+ * The artifact's API key is minted for the viewer's tenant and personal keys
+ * resolve to a tenant by request Host, so a cell-wide (or other-tenant) origin
+ * sends one workspace's key to another workspace's API.
+ */
+describe('ArtifactsService agor_api_url grant on a hosted cell', () => {
+  const TENANT_A = 'tenant-a';
+  const TENANT_B = 'tenant-b';
+  const ORIGIN_A = 'https://tenant-a.example.test';
+  const ORIGIN_B = 'https://tenant-b.example.test';
+
+  let hosted: Awaited<ReturnType<typeof hostedTenantRouting>> | undefined;
+  afterEach(async () => {
+    vi.mocked(getDaemonBaseUrl).mockReset();
+    vi.mocked(getDaemonBaseUrl).mockImplementation(async () => 'http://localhost:3030');
+    await hosted?.cleanup();
+    hosted = undefined;
+  });
+
+  async function useRealDaemonBaseUrl() {
+    const actual = await vi.importActual<typeof import('@agor/core/config')>('@agor/core/config');
+    vi.mocked(getDaemonBaseUrl).mockImplementation(actual.getDaemonBaseUrl);
+  }
+
+  /** Seed one tenant's API-grant artifact and render it as its author. */
+  async function renderApiGrantArtifact(db: Database, tenantId: string) {
+    const service = new ArtifactsService(db as never, makeFakeApp());
+    return runWithTenantDatabaseScope(db, tenantId, async (scoped) => {
+      const board = await seedBoard(scoped as Database);
+      const created = await new ArtifactRepository(scoped as Database).create({
+        artifact_id: generateId(),
+        board_id: board.board_id,
+        name: `api-grant-${tenantId}`,
+        template: 'react',
+        files: { '/index.js': 'console.log("api")', '/package.json': '{}' },
+        agor_grants: { agor_api_url: true },
+        public: true,
+        created_by: 'user-owner',
+      });
+      const payload = await service.getPayload(created.artifact_id, 'user-owner' as never);
+      return payload.files['/.env'] ?? '';
+    });
+  }
+
+  it("gives each tenant its own public origin, never another tenant's or the cell's", async () => {
+    hosted = await hostedTenantRouting({ tenantId: TENANT_A, origin: ORIGIN_A });
+    const db = hosted.db as unknown as Database;
+    await useRealDaemonBaseUrl();
+
+    expect(await renderApiGrantArtifact(db, TENANT_A)).toContain(
+      `REACT_APP_AGOR_API_URL="${ORIGIN_A}"`
+    );
+
+    // Tenant B launches on the same cell. SQLite keeps a single routing row
+    // (per-tenant rows are Postgres-only, see tenant-public-routing.postgres
+    // .test.ts), so B's launch replaces A's — which also proves the reverse:
+    // a row bound to another tenant is never served.
+    await runWithTenantDatabaseTransaction(hosted.db, TENANT_B, (scoped) =>
+      new TenantPublicRoutingRepository(scoped).observeVerifiedLaunch({
+        public_base_url: ORIGIN_B,
+        assertion_issued_at: 200,
+      })
+    );
+
+    const envB = await renderApiGrantArtifact(db, TENANT_B);
+    expect(envB).toContain(`REACT_APP_AGOR_API_URL="${ORIGIN_B}"`);
+    expect(envB).not.toContain(ORIGIN_A);
+    expect(envB).not.toContain(new URL(hosted.cellBaseUrl).host);
+
+    const envA = await renderApiGrantArtifact(db, TENANT_A);
+    expect(envA).toMatch(/^REACT_APP_AGOR_API_URL=$/m);
+    expect(envA).not.toContain(ORIGIN_B);
+  });
+
+  it('emits the grant empty for a tenant with no routing yet', async () => {
+    hosted = await hostedTenantRouting({ tenantId: TENANT_A, origin: ORIGIN_A });
+    await useRealDaemonBaseUrl();
+
+    const envB = await renderApiGrantArtifact(hosted.db as unknown as Database, TENANT_B);
+
+    expect(envB).toMatch(/^REACT_APP_AGOR_API_URL=$/m);
+    expect(envB).not.toContain(ORIGIN_A);
+    expect(envB).not.toContain(new URL(hosted.cellBaseUrl).host);
+  });
+});
+
+describe('ArtifactsService.publishFromExecutor board authority', () => {
+  dbTest('needs Board Editor even when branch access allows publishing', async ({ db }) => {
+    const service = new ArtifactsService(db, makeFakeApp());
+    await seedUser(db, 'user-owner');
+    await seedUser(db, 'user-board-owner');
+    const boardRepo = new BoardRepository(db);
+    const board = await boardRepo.create({ name: 'View only', created_by: 'user-board-owner' });
+    const repo = await new RepoRepository(db).create({
+      repo_id: generateId() as UUID,
+      slug: `artifact-publish-${generateId()}`,
+      name: 'Artifact Publish Repo',
+      repo_type: 'remote',
+      remote_url: 'https://github.com/test/repo.git',
+      local_path: '/tmp/artifact-publish',
+      default_branch: 'main',
+    });
+    // Others are branch Collaborators but only board Viewers.
+    const branch = await new BranchRepository(db).create({
+      branch_id: generateId() as BranchID,
+      repo_id: repo.repo_id,
+      board_id: board.board_id,
+      name: 'shared-branch',
+      ref: 'refs/heads/shared-branch',
+      branch_unique_id: 1,
+      path: '/tmp/artifact-publish/shared-branch',
+      created_by: 'user-board-owner' as UUID,
+      others_can: 'session',
+    });
+    const executorParams = (userId: string, role: string) => ({
+      provider: 'socketio',
+      user: { user_id: userId, email: `${userId}@test.local`, role },
+      authentication: {
+        strategy: 'jwt',
+        payload: {
+          type: 'executor-session',
+          purpose: 'executor-command',
+          session_id: 'artifact.publish',
+          branch_id: branch.branch_id,
+        },
+      },
+    });
+    const publish = (userId: string, role = 'member') =>
+      service.publishFromExecutor(
+        {
+          files: { '/index.js': 'console.log("hi")' },
+          branch_id: branch.branch_id,
+          board_id: board.board_id,
+          name: 'Planted',
+        },
+        executorParams(userId, role) as never
+      );
+
+    await expect(publish('user-owner')).rejects.toThrow(/Board Editor or Manager/);
+    expect(
+      await new ArtifactRepository(db).findByBoardId(board.board_id, { userId: 'user-owner' })
+    ).toHaveLength(0);
+    expect(Object.keys((await boardRepo.findById(board.board_id))?.objects ?? {})).toHaveLength(0);
+
+    const published = await publish('user-board-owner');
+    expect(
+      (await boardRepo.findById(board.board_id))?.objects?.[`artifact-${published.artifact_id}`]
+    ).toBeDefined();
+  });
+
+  dbTest('authorizes a republish against the board the artifact is on', async ({ db }) => {
+    const service = new ArtifactsService(db, makeFakeApp());
+    await seedUser(db, 'user-owner');
+    await seedUser(db, 'user-board-owner');
+    const boardRepo = new BoardRepository(db);
+    const artifacts = new ArtifactRepository(db);
+    // The artifact owner is only a Viewer on A (Editor lost) and owns B.
+    const boardA = await boardRepo.create({ name: 'A', created_by: 'user-board-owner' });
+    const boardB = await boardRepo.create({ name: 'B', created_by: 'user-owner' });
+    const repo = await new RepoRepository(db).create({
+      repo_id: generateId() as UUID,
+      slug: `artifact-republish-${generateId()}`,
+      name: 'Artifact Republish Repo',
+      repo_type: 'remote',
+      remote_url: 'https://github.com/test/repo.git',
+      local_path: '/tmp/artifact-republish',
+      default_branch: 'main',
+    });
+    const branchOn = (boardId: BoardID, name: string, uniqueId: number) =>
+      new BranchRepository(db).create({
+        branch_id: generateId() as BranchID,
+        repo_id: repo.repo_id,
+        board_id: boardId,
+        name,
+        ref: `refs/heads/${name}`,
+        branch_unique_id: uniqueId,
+        path: `/tmp/artifact-republish/${name}`,
+        created_by: 'user-owner' as UUID,
+        others_can: 'session',
+      });
+    const branchA = await branchOn(boardA.board_id, 'branch-a', 1);
+    const branchB = await branchOn(boardB.board_id, 'branch-b', 2);
+    const onA = await seedArtifact(db, boardA.board_id, { userId: 'user-owner' });
+    const onB = await seedArtifact(db, boardB.board_id, { userId: 'user-owner' });
+    const republish = (artifactId: string, branchId: string, boardId: string) =>
+      service.publishFromExecutor(
+        {
+          files: { '/index.js': 'console.log("replaced")' },
+          branch_id: branchId,
+          board_id: boardId,
+          artifact_id: artifactId,
+        },
+        {
+          provider: 'socketio',
+          user: { user_id: 'user-owner', email: 'user-owner@test.local', role: 'member' },
+          authentication: {
+            strategy: 'jwt',
+            payload: {
+              type: 'executor-session',
+              purpose: 'executor-command',
+              session_id: 'artifact.publish',
+              branch_id: branchId,
+            },
+          },
+        } as never
+      );
+
+    // Naming an editable board B (and a branch on it) neither authorizes nor moves the artifact on A.
+    await expect(republish(onA.artifact_id, branchB.branch_id, boardB.board_id)).rejects.toThrow(
+      /must match the source branch board/
+    );
+    await expect(republish(onA.artifact_id, branchA.branch_id, boardB.board_id)).rejects.toThrow(
+      /Board Editor or Manager/
+    );
+    expect(await artifacts.findById(onA.artifact_id)).toMatchObject({
+      board_id: boardA.board_id,
+      files: onA.files,
+    });
+    expect((await artifacts.findById(onA.artifact_id))?.branch_id ?? null).toBe(
+      onA.branch_id ?? null
+    );
+
+    // An Editor of the stored board still republishes in place.
+    const updated = await republish(onB.artifact_id, branchB.branch_id, boardB.board_id);
+    expect(updated).toMatchObject({
+      board_id: boardB.board_id,
+      branch_id: branchB.branch_id,
+      files: { '/index.js': 'console.log("replaced")' },
+    });
   });
 });

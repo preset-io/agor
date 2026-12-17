@@ -81,6 +81,8 @@ function extractLatestToolUseFromMessage(message: Message): GatewayToolUse | nul
  */
 export const gatewayRouteHook = async (context: HookContext) => {
   const message = context.result as Message;
+  // Launch diagnostics are transcript-only; terminal delivery owns the safe provider notice.
+  if (message.metadata?.is_task_start_failure) return context;
   const gatewayService = context.app.service('gateway') as unknown as GatewayService;
 
   // Determine if message should be routed to gateway
@@ -190,6 +192,9 @@ export const gatewayRouteHook = async (context: HookContext) => {
       {
         session_id: message.session_id,
         message_id: message.message_id,
+        // The reply address travels with the Task, not the Session. Optional
+        // only because messages predating per-message Task attribution exist.
+        task_id: message.task_id,
         message: messageText,
         metadata: message.metadata,
       },

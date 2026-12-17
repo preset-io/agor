@@ -2,7 +2,12 @@
 
 import { AGENTIC_TOOL_DISPLAY_NAMES } from '@agor/agentic-tools';
 import { failureMessageBase, isTaskExecuting, isTerminalTaskStatus } from '@agor/core/types';
-import type { AgenticToolName, AgorClient, StreamingMessageState } from '@agor-live/client';
+import type {
+  AgenticToolName,
+  AgorClient,
+  DirectoryUser,
+  StreamingMessageState,
+} from '@agor-live/client';
 import {
   hasMinimumRole,
   isAgenticToolName,
@@ -17,7 +22,6 @@ import {
   type Task,
   TaskStatus,
   type ToolExecutionState,
-  type User,
 } from '@agor-live/client';
 // TODO: Move normalization to DB or daemon API
 import { FileTextOutlined, GithubOutlined, RobotOutlined } from '@ant-design/icons';
@@ -25,11 +29,13 @@ import { Bubble } from '@ant-design/x';
 import { Alert, Button, Flex, Typography, theme } from 'antd';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { IDENTITY_AVATAR_SIZE } from '../../constants/ui';
+import { useMCPCatalogModal } from '../../contexts/MCPCatalogModalContext';
 import { TaskDetailRetention, useRetainTurnOverlays } from '../../hooks/useTaskDetailRetention';
 import { AgentChain } from '../AgentChain';
 import { AgorAvatar } from '../AgorAvatar';
 import { CompactionBlock } from '../CompactionBlock';
 import { getMessageSpeaker, hasRevealableInlineDetail, MessageBlock } from '../MessageBlock';
+import { historyTextKey } from '../MessageBlock/HistoryMarkdown';
 import { CreatedByTag } from '../metadata/CreatedByTag';
 import {
   ContextWindowPill,
@@ -53,7 +59,7 @@ const { Paragraph } = Typography;
 
 // Default-param `= new Map()` would mint a fresh Map per render and defeat
 // the MessageBlock memos below whenever the prop is omitted.
-const EMPTY_USER_MAP = new Map<string, User>();
+const EMPTY_USER_MAP = new Map<string, DirectoryUser>();
 
 function MetadataList({ children, gap }: { children: React.ReactNode; gap: number }) {
   const items = React.Children.toArray(children).filter((item) => item !== '');
@@ -89,7 +95,7 @@ interface TaskBlockProps {
   task: Task;
   agentic_tool?: string;
   sessionModel?: string;
-  userById?: Map<string, User>;
+  userById?: Map<string, DirectoryUser>;
   currentUserId?: string;
   sessionId?: SessionID | null;
   onPermissionDecision?: (
@@ -198,7 +204,7 @@ function messagesHaveTools(messages: Message[]): boolean {
 function stopRequester(
   task: Task,
   currentUserId: string | undefined,
-  userById: Map<string, User>
+  userById: Map<string, DirectoryUser>
 ): TurnOutcomeContext['stoppedBy'] {
   const request = task.termination_request;
   const byPerson = request?.requested_via === 'ui' || request?.requested_via === 'api';
@@ -210,7 +216,10 @@ function stopRequester(
 
 /** Presentation policy: keep STOPPING output visible until a durable terminal projection arrives. */
 export function shouldRenderLiveTaskProgress(task: Task): boolean {
-  return task.status === TaskStatus.RUNNING || task.status === TaskStatus.STOPPING;
+  return (
+    task.status === TaskStatus.RUNNING ||
+    (task.status === TaskStatus.STOPPING && task.sdk_failure?.termination !== 'unverified')
+  );
 }
 
 export function MCPRecoveryNotice({
@@ -224,6 +233,8 @@ export function MCPRecoveryNotice({
   client?: AgorClient | null;
   canRequestReconnect?: boolean;
 }) {
+  // MCP sign-in lives in the MCP Marketplace (My Servers), not in Settings.
+  const catalog = useMCPCatalogModal();
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string>();
   const [now, setNow] = useState(() => Date.now());
@@ -331,11 +342,11 @@ export function MCPRecoveryNotice({
       message={title}
       description={description}
       action={
-        recovery.action === 'reauthenticate' && recovery.mcp_server_id ? (
+        recovery.action === 'reauthenticate' && recovery.mcp_server_id && catalog ? (
           <Button
             size="small"
             type="primary"
-            href={`/settings/mcp/${encodeURIComponent(recovery.mcp_server_id)}/`}
+            onClick={(event) => catalog.openCatalog(event.currentTarget)}
             aria-label={`Sign in to ${recovery.mcp_server_name ?? 'the affected MCP server'}`}
           >
             Sign in to {recovery.mcp_server_name ?? 'MCP server'}
@@ -1024,7 +1035,7 @@ export const TaskBlock = React.memo<TaskBlockProps>(
           : Array.isArray(message.content) &&
             message.content.some((block) => block.type === 'text' || block.type === 'image'))
     )?.message_id;
-    const promptKey = `task:${task.task_id}:prompt`;
+    const promptKey = historyTextKey(task.task_id, 'prompt');
     // Presentation only, derived from an already-admitted Task. Never insert this
     // into reactive messages or persist it. Reuse MessageBlock so Markdown, copy,
     // avatars and attachments have the same layout before/after message delivery.
@@ -1038,7 +1049,12 @@ export const TaskBlock = React.memo<TaskBlockProps>(
       content_preview: '',
       index: task.message_range?.start_index ?? 0,
       timestamp: task.message_range?.start_timestamp ?? task.created_at,
-      metadata: task.metadata?.is_agor_callback ? { is_agor_callback: true } : undefined,
+      metadata: {
+        ...(task.metadata?.is_agor_callback && { is_agor_callback: true }),
+        ...(task.metadata?.prompt_provenance && {
+          prompt_provenance: task.metadata.prompt_provenance,
+        }),
+      },
     };
     const promptMessageId =
       firstPromptId ?? (task.full_prompt ? fallbackPrompt.message_id : undefined);
@@ -1286,11 +1302,11 @@ export const TaskBlock = React.memo<TaskBlockProps>(
         {/* Keep latest TODO visible even after completion (Claude parity). */}
         <StickyTodoRenderer messages={messages} taskStatus={task.status} />
 
-        {/* Show typing indicator whenever the executor may still be live.
+        {/* Show typing only during active work, not recovery or a failed cleanup.
                       Marked as a conversation block so its unmount at stream
                       end gives search one final structural re-scan that picks
                       up the finished message text. */}
-        {runtimeLive && (
+        {task.status === TaskStatus.RUNNING && (
           <div data-conversation-block style={{ margin: `${token.marginSM}px 0` }}>
             <Bubble
               placement="start"
@@ -1396,7 +1412,7 @@ export const TaskBlock = React.memo<TaskBlockProps>(
         {blocks.map((block) =>
           block.type === 'message' && block.message.type === 'widget_request' ? (
             <div key={block.message.message_id} data-conversation-block={getBlockMarker(block)}>
-              <MessageBlock message={block.message} client={client} />
+              <MessageBlock message={block.message} client={client} viewerUserId={currentUserId} />
             </div>
           ) : null
         )}

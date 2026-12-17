@@ -57,6 +57,8 @@ export { type DatabaseDialect, detectDialectFromUrl, getDatabaseDialect } from '
 export { configureSecretKeyDerivationTracing } from './secret-key-derivation';
 // Session guard utilities (defensive programming for deleted sessions)
 export * from './session-guard';
+// Per-task usage for analytics (undoes session running totals)
+export * from './task-usage';
 // Tenant database lifecycle primitives. Filesystem-backed portability operations
 // live at @agor/core/tenant-portability so importing the daemon's database
 // surface does not implicitly grant host-filesystem capabilities.
@@ -70,6 +72,7 @@ export * from './tenant-scope';
 export * from './tenant-unit-of-work';
 // Tenant write gate (generation-bound per-tenant write freeze)
 export * from './tenant-write-gate';
+export * from './transient-connection-error';
 export * from './user-execution-home';
 // User utilities
 export * from './user-utils';

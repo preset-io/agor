@@ -1,16 +1,17 @@
 import type { ActiveUser, AgorClient, Board, BoardID, Branch, User } from '@agor-live/client';
 import { hasMinimumRole, ROLES } from '@agor-live/client';
-import { BulbOutlined, ExportOutlined, ShopOutlined } from '@ant-design/icons';
+import { BulbOutlined, ExportOutlined, PlusOutlined, ShopOutlined } from '@ant-design/icons';
 import type { MenuProps } from 'antd';
 import { Button, Divider, Layout, Popover, Space, Tag, Tooltip, theme } from 'antd';
 import { type CSSProperties, memo, useMemo } from 'react';
 import { useHref, useNavigate } from 'react-router-dom';
 import { resolveExternalAppLink } from '@/utils/externalAppLink';
 import { mapToArray } from '@/utils/mapHelpers';
-import { useConnectionDisabled } from '../../contexts/ConnectionContext';
+import { useMutationGate } from '../../contexts/ConnectionContext';
 import { useMCPCatalogModal } from '../../contexts/MCPCatalogModalContext';
 import { useTheme } from '../../contexts/ThemeContext';
 import type { NewSessionConfig, SessionCreationResult } from '../../domain/sessionCreation';
+import { useIsTouchInput } from '../../hooks/useCanHover';
 import { useRecentBoards } from '../../hooks/useRecentBoards';
 import { useAgorStore } from '../../store/agorStore';
 import { selectBoardById, selectBranchById, selectUserById } from '../../store/selectors';
@@ -19,6 +20,7 @@ import { BoardTile, getBoardEmoji } from '../BoardTile';
 import { BrandLogo } from '../BrandLogo';
 import { BrandMark } from '../BrandMark';
 import { ConnectionStatus } from '../ConnectionStatus';
+import { CreateMenu, type CreateModalKind } from '../CreateMenu';
 import { GlobalUserMenu } from '../GlobalUserMenu';
 import { MarkdownRenderer } from '../MarkdownRenderer';
 import { buildThemeMenuItems } from '../ThemeSwitcher';
@@ -74,6 +76,8 @@ export interface AppHeaderProps {
   /** Settings-menu link to an external app (e.g. a hosting console), opened in a new tab */
   externalAppLink?: string;
   externalAppLabel?: string;
+  /** Opens the shared create menu's dedicated modal for the picked flow. */
+  onCreate?: (kind: CreateModalKind) => void;
   /** Session-creation seam behind the navbar compose affordance. */
   onCreateSession?: (
     config: NewSessionConfig,
@@ -160,8 +164,10 @@ const AppHeaderInner: React.FC<AppHeaderProps> = ({
   externalAppLink,
   externalAppLabel,
   onCreateSession,
+  onCreate,
 }) => {
   const { token } = theme.useToken();
+  const touchInput = useIsTouchInput();
   const navigate = useNavigate();
   const knowledgeHref = useHref('/knowledge');
   const catalog = useMCPCatalogModal();
@@ -186,7 +192,8 @@ const AppHeaderInner: React.FC<AppHeaderProps> = ({
   // Single source of truth for "is the daemon usable right now?". Captures
   // disconnected, the 1.5s reconnect grace window, and out-of-sync. Don't
   // gate off raw `connected` — it stays true through the grace window.
-  const mutationDisabled = useConnectionDisabled();
+  const mutationGate = useMutationGate();
+  const mutationDisabled = !mutationGate.canMutate;
 
   const externalApp = resolveExternalAppLink(externalAppLink, externalAppLabel);
 
@@ -276,7 +283,8 @@ const AppHeaderInner: React.FC<AppHeaderProps> = ({
                 </div>
               }
               title={instanceLabel}
-              trigger="hover"
+              // A tap emulates hover; on touch the description opens on tap instead.
+              trigger={touchInput ? 'click' : 'hover'}
               placement="bottomLeft"
             >
               <Tag color="cyan" style={{ ...INSTANCE_LABEL_STYLE, cursor: 'help' }}>
@@ -291,7 +299,7 @@ const AppHeaderInner: React.FC<AppHeaderProps> = ({
         <Divider orientation="vertical" style={{ height: 32, margin: '0 8px' }} />
         {/* Disconnected pattern: navbar elements that lead to server-fetching
             or mutating surfaces are *disabled* (not hidden) via
-            useConnectionDisabled (covers disconnect + reconnect grace window
+            useMutationGate (covers disconnect + reconnect grace window
             + out-of-sync). Local-only navigation (BoardSwitcher,
             RecentBoardPills, theme, external doc link, presence display)
             stays fully alive — those never depend on the daemon.
@@ -347,11 +355,31 @@ const AppHeaderInner: React.FC<AppHeaderProps> = ({
           />
         )}
         <AppHeaderGlobalSearch
+          client={presenceClient}
           currentUserId={currentUserId}
           branchById={branchById}
           boardById={boardById}
-          onSettingsClick={onSettingsClick}
         />
+        {onCreate && hasMinimumRole(user?.role, ROLES.MEMBER) && (
+          <Tooltip title={mutationGate.message ?? 'Create new'}>
+            {/* A disabled button fires no hover events, so the wrapper carries the tooltip. */}
+            <span style={{ display: 'inline-flex' }}>
+              <CreateMenu
+                onSelect={onCreate}
+                isAdmin={hasMinimumRole(user?.role, ROLES.ADMIN)}
+                disabled={mutationDisabled}
+              >
+                <Button
+                  type="text"
+                  icon={<PlusOutlined style={{ fontSize: token.fontSizeLG }} />}
+                  aria-label="Create new"
+                  disabled={mutationDisabled}
+                  style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                />
+              </CreateMenu>
+            </span>
+          </Tooltip>
+        )}
         <Tooltip title="Knowledge Base">
           <Button
             type="text"

@@ -23,6 +23,7 @@ import {
   type Board,
   type BranchID,
   getSessionType,
+  getUserPrimaryAgenticTool,
   type Session,
   type SessionID,
   type SpawnConfig,
@@ -37,6 +38,7 @@ import type { SessionBulkArchiveResult, SessionParams } from '../../services/ses
 import { requireActiveAgenticTool } from '../../utils/agentic-tool-runtime.js';
 import { ensureCanPromptTargetSession } from '../../utils/branch-authorization.js';
 import { emitServiceEvent } from '../../utils/emit-service-event.js';
+import { withPromptProvenanceTool } from '../../utils/prompt-provenance.js';
 import {
   resolveBoardId,
   resolveBranchId,
@@ -168,6 +170,10 @@ function compactSessionForMcp(session: Session) {
 }
 
 export function registerSessionTools(server: McpServer, ctx: McpContext): void {
+  const promptProvenanceNotice = ctx.sessionId
+    ? 'The recipient receives a server-stamped provenance block naming the sender session.'
+    : 'The recipient receives a server-stamped provenance block with origin not established.';
+
   // Tool 1: agor_sessions_list
   server.registerTool(
     'agor_sessions_list',
@@ -637,7 +643,7 @@ export function registerSessionTools(server: McpServer, ctx: McpContext): void {
           .array(mcpRequiredId('mcpServerIds[]', 'MCP server'))
           .optional()
           .describe(
-            'MCP server IDs to attach. Overrides parent session inheritance. Omit to inherit from parent. Pass empty array for no MCPs.'
+            'MCP server IDs to attach. A supplied list (including []) is the complete selection: it overrides parent inheritance and enabled global MCP servers are not added. Omit to inherit from parent. Pass empty array for no external MCPs.'
           ),
         modelConfig: modelConfigInputSchema,
         presetId: mcpOptionalNonEmptyString(
@@ -711,7 +717,7 @@ export function registerSessionTools(server: McpServer, ctx: McpContext): void {
           metadata: { system_authored: true },
         },
         {
-          ...ctx.baseServiceParams,
+          ...withPromptProvenanceTool(ctx.baseServiceParams, 'agor_sessions_spawn'),
           provider: undefined,
           route: { id: childSession.session_id },
         }
@@ -722,6 +728,7 @@ export function registerSessionTools(server: McpServer, ctx: McpContext): void {
         taskId: task.task_id,
         status: task.status,
         note: 'Subsession created and prompt execution started in background.',
+        promptProvenance: promptProvenanceNotice,
       });
     }
   );
@@ -756,7 +763,7 @@ export function registerSessionTools(server: McpServer, ctx: McpContext): void {
           .array(mcpRequiredId('mcpServerIds[]', 'MCP server'))
           .optional()
           .describe(
-            'MCP server IDs for subsession mode. Overrides parent inheritance. Omit to inherit from parent. Pass empty array for no MCPs.'
+            'MCP server IDs for subsession mode. A supplied list (including []) is the complete selection: it overrides parent inheritance and enabled global MCP servers are not added. Omit to inherit from parent. Pass empty array for no external MCPs.'
           ),
         modelConfig: modelConfigInputSchema,
         callback: z
@@ -781,16 +788,24 @@ export function registerSessionTools(server: McpServer, ctx: McpContext): void {
           )
         );
       }
+      // Name the delivering tool on the inherited server-stamped origin. The
+      // stamp itself rides on `ctx.baseServiceParams`, so forgetting this line
+      // would only blur a label, never drop the block.
+      const provenanceParams = withPromptProvenanceTool(
+        ctx.baseServiceParams,
+        'agor_sessions_prompt',
+        mode
+      );
       const callbackParams = args.callback
         ? {
-            ...ctx.baseServiceParams,
+            ...provenanceParams,
             _taskCompletionCallback: {
               target_session_id: ctx.sessionId!,
               requested_from_session_id: ctx.sessionId!,
               requested_by_user_id: ctx.userId,
             },
           }
-        : ctx.baseServiceParams;
+        : provenanceParams;
 
       if (mode === 'continue') {
         // The prompt route returns the Task entity directly. Whether it ran
@@ -810,6 +825,7 @@ export function registerSessionTools(server: McpServer, ctx: McpContext): void {
             taskId: task.task_id,
             queue_position: task.queue_position,
             note: 'Session is busy. Prompt has been queued and will execute automatically when the session becomes idle.',
+            promptProvenance: promptProvenanceNotice,
           });
         }
         return textResult({
@@ -817,6 +833,7 @@ export function registerSessionTools(server: McpServer, ctx: McpContext): void {
           taskId: task.task_id,
           status: task.status,
           note: 'Prompt added to existing session and execution started.',
+          promptProvenance: promptProvenanceNotice,
         });
       } else if (mode === 'fork' || mode === 'btw') {
         // Check if the target session's tool supports forking
@@ -889,6 +906,7 @@ export function registerSessionTools(server: McpServer, ctx: McpContext): void {
           taskId: task.task_id,
           status: task.status,
           note,
+          promptProvenance: promptProvenanceNotice,
         });
       } else if (mode === 'subsession') {
         const spawnData: Partial<import('@agor/core/types').SpawnConfig> = {
@@ -920,6 +938,7 @@ export function registerSessionTools(server: McpServer, ctx: McpContext): void {
           taskId: task.task_id,
           status: task.status,
           note: 'Subsession created and prompt execution started.',
+          promptProvenance: promptProvenanceNotice,
         });
       }
 
@@ -1021,7 +1040,7 @@ export function registerSessionTools(server: McpServer, ctx: McpContext): void {
     'agor_sessions_create',
     {
       description:
-        'Create a new session in an existing branch. When called from an MCP session context in the same target branch (the default for branch-local orchestrator agents), the new session is automatically linked to the calling session as its parent — pass `parentSessionId: null` to create an unlinked root session instead. Cross-branch sessions are not genealogy-linked automatically; use callbacks for remote completion routing. Use for starting work on a new task in the same codebase (e.g., new feature branch, separate investigation). MCP servers are inherited from the branch (if configured) or user defaults, or can be overridden via `mcpServerIds`. Model selection falls back to user defaults and can be overridden via `modelConfig` (accepts either a model ID string like "claude-opus-4-6" or a full {mode, model, effort, advisorModel, provider} object — call `agor_models_list` to discover valid model IDs per agenticTool). Supports optional callbacks to notify the creating session when the new session completes.',
+        'Create a new session in an existing branch. Prefer omitting agenticTool unless a specific tool is needed: omission uses the authenticated caller’s saved primary coding agent, not the calling session’s tool. If no primary coding agent is set, creation fails; pass agenticTool explicitly or set the preference. The selected tool uses the caller’s normal saved configuration (user default/preset/workspace default), with explicit overrides handled as usual. When called from an MCP session context in the same target branch (the default for branch-local orchestrator agents), the new session is automatically linked to the calling session as its parent — pass `parentSessionId: null` to create an unlinked root session instead. Cross-branch sessions are not genealogy-linked automatically; use callbacks for remote completion routing. Use for starting work on a new task in the same codebase (e.g., new feature branch, separate investigation). MCP servers are inherited from the branch (if configured) or user defaults plus enabled global servers, or can be overridden via `mcpServerIds` (a supplied list, including [], is the complete selection and excludes global servers). Model selection falls back to user defaults and can be overridden via `modelConfig` (accepts either a model ID string like "claude-opus-4-6" or a full {mode, model, effort, advisorModel, provider} object — call `agor_models_list` to discover valid model IDs per agenticTool). Supports optional callbacks to notify the creating session when the new session completes.',
       inputSchema: z.object({
         branchId: mcpRequiredId(
           'branchId',
@@ -1030,7 +1049,10 @@ export function registerSessionTools(server: McpServer, ctx: McpContext): void {
         ),
         agenticTool: z
           .enum(AGENTIC_TOOL_NAMES)
-          .describe('Which agent to use for this session (required)'),
+          .optional()
+          .describe(
+            'Optional tool override. Omit to use the authenticated caller’s saved primary coding agent and its normal configuration defaults. Fails if omitted and no primary coding agent is set. Specify only when a particular tool is needed.'
+          ),
         title: mcpOptionalNonEmptyString('title', 'Session title (optional)'),
         description: mcpOptionalString('description', 'Session description (optional)'),
         contextFiles: z
@@ -1068,7 +1090,7 @@ export function registerSessionTools(server: McpServer, ctx: McpContext): void {
           .enum(['once', 'persistent'])
           .optional()
           .describe(
-            'Callback firing mode: "persistent" (default) fires on every completion until unlinked, "once" fires on the first completion then auto-disables'
+            'Callback firing mode: "persistent" (default) fires on every completion until unlinked, including turns processing child results. Use it for coordinators: C completes -> B processes -> B completes -> A. "once" is consumed by the first completion, which may only be the delegation turn. No descendant ownership transfer.'
           ),
         parentSessionId: z
           .string()
@@ -1081,7 +1103,7 @@ export function registerSessionTools(server: McpServer, ctx: McpContext): void {
           .array(mcpRequiredId('mcpServerIds[]', 'MCP server'))
           .optional()
           .describe(
-            'Explicit MCP server IDs to attach atomically; an unavailable or unauthorized selection rejects creation. [] selects none. Omit to inherit branch config > user defaults; missing inherited servers are skipped with a warning.'
+            'Explicit MCP server IDs to attach atomically; an unavailable or unauthorized selection rejects creation. A supplied list (including []) is the complete selection, so enabled global MCP servers are not added; [] selects none. Omit to inherit branch config > user defaults plus enabled global servers; missing inherited servers are skipped with a warning.'
           ),
         modelConfig: modelConfigInputSchema,
         codexIncludePlugins: z
@@ -1091,10 +1113,17 @@ export function registerSessionTools(server: McpServer, ctx: McpContext): void {
       }),
     },
     async (args) => {
-      const agenticTool = args.agenticTool as AgenticToolName;
-
-      // Fetch user data to get unix_username
+      // Resolve from the actual caller through the tenant-scoped users service,
+      // never from the parent session owner or the UI's unset-preference fallback.
       const user = await ctx.app.service('users').get(ctx.userId, ctx.baseServiceParams);
+      const agenticTool = args.agenticTool ?? getUserPrimaryAgenticTool(user);
+      if (!agenticTool) {
+        throw new Error(
+          'No primary coding agent is set. Specify agenticTool or choose a Primary coding agent in Settings → Preferences.'
+        );
+      }
+      // Leave configuration materialization to SessionsService so implicit and
+      // explicit tools share user/preset/workspace defaults and policy checks.
 
       // Get branch to extract repo context
       const branch = await ctx.app.service('branches').get(args.branchId, ctx.baseServiceParams);
@@ -1305,7 +1334,11 @@ export function registerSessionTools(server: McpServer, ctx: McpContext): void {
             stream: true,
             metadata: { system_authored: true },
           },
-          { ...ctx.baseServiceParams, provider: undefined, route: { id: session.session_id } }
+          {
+            ...withPromptProvenanceTool(ctx.baseServiceParams, 'agor_sessions_create'),
+            provider: undefined,
+            route: { id: session.session_id },
+          }
         );
       }
 
@@ -1329,6 +1362,7 @@ export function registerSessionTools(server: McpServer, ctx: McpContext): void {
         note: args.initialPrompt
           ? `Session created and initial prompt execution started.${parentNote}${callbackNote}${mcpWarningNote}`
           : `Session created successfully.${parentNote}${callbackNote}${mcpWarningNote}`,
+        ...(initialTask && { promptProvenance: promptProvenanceNotice }),
         ...(remoteRelationship && { remoteRelationship }),
         ...(session.mcp_defaults_skipped && { mcp_defaults_skipped: session.mcp_defaults_skipped }),
       });
@@ -1368,7 +1402,7 @@ export function registerSessionTools(server: McpServer, ctx: McpContext): void {
           .enum(['once', 'persistent'])
           .optional()
           .describe(
-            'Callback mode: "once" fires once then auto-disables, "persistent" fires every time (optional)'
+            'Callback mode: "persistent" fires on every completion, including processing child results; use for multi-hop coordinators. "once" auto-disables after the first completion (even an initial delegation turn). Does not change exact-task callback scope (optional)'
           ),
       }),
     },

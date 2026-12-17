@@ -180,6 +180,7 @@ function makeGitHubHarness(existingMapping: ThreadSessionMap | null = null) {
     findByChannelAndThread: vi.fn(async () => mapping),
     findByThread: vi.fn(async () => null),
     findBySession: vi.fn(async () => mapping),
+    findBySessionAmbiguityAware: vi.fn(async () => ({ mapping, ambiguous: false })),
     findById: vi.fn(async () => mapping),
     updateLastMessage: vi.fn(async () => undefined),
     updateMetadata: vi.fn(async (_id: string, metadata: Record<string, unknown>) => {
@@ -246,6 +247,33 @@ function makeGitHubHarness(existingMapping: ThreadSessionMap | null = null) {
     }),
   };
   const taskRepo = {
+    claimGatewayFailureNotice: vi.fn(async (id: string, token: string) => {
+      const task = tasks.find((task) => task.task_id === id);
+      if (
+        !task ||
+        task.metadata?.gateway_failure_notice ||
+        task.metadata?.gateway_failure_notice_claim
+      )
+        return false;
+      task.metadata = {
+        ...task.metadata,
+        gateway_failure_notice_claim: {
+          token,
+          expires_at: new Date(Date.now() + 300_000).toISOString(),
+        },
+      };
+      return true;
+    }),
+    settleGatewayFailureNotice: vi.fn(async (id: string, token: string, delivered: boolean) => {
+      const task = tasks.find((task) => task.task_id === id);
+      if (task?.metadata?.gateway_failure_notice_claim?.token !== token) return false;
+      task.metadata = {
+        ...task.metadata,
+        gateway_failure_notice_claim: undefined,
+        gateway_failure_notice: delivered ? new Date().toISOString() : undefined,
+      };
+      return true;
+    }),
     findById: vi.fn(
       async (taskId: string) => tasks.find((task) => task.task_id === taskId) ?? null
     ),
@@ -400,7 +428,7 @@ describe('GatewayService GitHub integration', () => {
           }),
         },
       }),
-      { _agenticConfigResolved: true }
+      { _agenticConfigResolved: true, _skipMcpDefaults: true }
     );
 
     const [promptData, promptParams] = harness.promptCreate.mock.calls[0];
@@ -867,7 +895,7 @@ describe('GatewayService GitHub integration', () => {
       })
     );
 
-    expect(harness.threadMapRepo.findBySession).toHaveBeenCalledOnce();
+    expect(harness.threadMapRepo.findBySessionAmbiguityAware).not.toHaveBeenCalled();
     expect(harness.messagesRepo.findByTaskId).not.toHaveBeenCalled();
     expect(harness.channelRepo.findById).not.toHaveBeenCalled();
   });

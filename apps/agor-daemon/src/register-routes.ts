@@ -1,5 +1,15 @@
 import { resolveClaudeOAuthCapability } from '@agor/core/config';
-import { getPostgresSqlState, isPostgresDatabaseHandle } from '@agor/core/db';
+import {
+  getPostgresSqlState,
+  isPostgresDatabaseHandle,
+  retryOnTransientDbError,
+} from '@agor/core/db';
+import {
+  BRANCH_WORKSPACE_NOTIFICATION_DISMISS_SERVICE,
+  PRODUCT_ANALYTICS_SERVICE,
+} from '@agor/core/types';
+import { BranchWorkspaceNotificationService } from './services/branch-workspace-notification';
+import { ProductAnalyticsService } from './services/product-analytics.js';
 import { sandboxManagedCredentialIsolationAvailable } from './utils/sandbox-wrap.js';
 /**
  * Authentication & Custom REST Routes Registration
@@ -25,7 +35,9 @@ import {
   resolveIdentityAuthority,
   resolveMultiTenancyConfig,
   resolvePasswordPolicyRequirements,
+  resolveRefreshTokenTtlSeconds,
   resolveSdkWatchdogConfig,
+  resolveSessionMaxLifetimeSeconds,
   resolveTeammateFrameworkRepoUrl,
   resolveTenantContext,
 } from '@agor/core/config';
@@ -38,6 +50,8 @@ import {
   generateId,
   getCurrentTenantId,
   getMCPEgressGatewayMode,
+  isScheduledInitialTaskRevoked,
+  isTransientDbConnectionError,
   MCPCatalogCandidateRepository,
   MCPServerRepository,
   MessagesRepository,
@@ -75,7 +89,9 @@ import {
   isMCPServerUsableBy,
   MCP_RUNTIME_PROVIDER_CAPABILITIES,
   mcpRuntimeProviderCapability,
+  resolveEffectiveSessionMcpServers,
 } from '@agor/core/mcp';
+import { escapePromptProvenanceSentinels } from '@agor/core/templates/prompt-provenance';
 import type {
   AuthenticatedParams,
   BoardComment,
@@ -128,10 +144,12 @@ import {
   UPLOAD_REQUEST_ID_HEADER,
 } from '@agor/core/types';
 import { isNotFoundError } from '@agor/core/utils/errors';
+import { type LogContext, runWithLogContext } from '@agor/core/utils/log-context';
 import type { NextFunction, Request, Response } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import jwt from 'jsonwebtoken';
 import { z } from 'zod';
+import { createApiKeyMembershipCheck } from './auth/api-key-membership-check.js';
 import {
   gatewaySlackUploadExecutorCommandId,
   uploadMaterializeExecutorCommandId,
@@ -143,7 +161,14 @@ import {
   matchesTaskExecutorRuntimeScope,
 } from './auth/executor-runtime-scope.js';
 import { createIssueBrowserTokensHook } from './auth/issue-browser-tokens-hook.js';
-import { createLaunchAuthService, resolvePublicLaunchAuthSettings } from './auth/launch-auth.js';
+import {
+  createLaunchAuthService,
+  createLaunchProjectionSerializer,
+  createLaunchSessionRevalidator,
+  launchSessionsAreRevalidated,
+  resolveLaunchConnectionBounds,
+  resolvePublicLaunchAuthSettings,
+} from './auth/launch-auth.js';
 import { createRefreshTokenService } from './auth/refresh-token-service.js';
 import {
   issueRuntimeToken,
@@ -198,8 +223,15 @@ import {
   deliverPermissionDecision,
   type PermissionDecisionSubmission,
 } from './permissions/deliver-permission-decision.js';
+import { userScopedAuthorizationInvalidation } from './realtime/routing.js';
+import { registerTeamsGatewayIngressRoute } from './routes/teams-gateway-ingress.js';
 import { publicBoardCommentRepositionInput } from './services/board-comments.js';
 import type { GatewayService } from './services/gateway.js';
+import {
+  type GatewayAdmissionFenceParams,
+  gatewayAdmissionFenceFromParams,
+  requiresGatewayAdmissionFence,
+} from './services/gateway-authority.js';
 import { authorizeCatalogCaller } from './services/mcp-catalog-access.js';
 import { createMCPCatalogConnectService } from './services/mcp-catalog-connect.js';
 import { createMCPCatalogStartSessionService } from './services/mcp-catalog-start-session.js';
@@ -225,7 +257,7 @@ import {
   markLocalAuthenticationLookup,
 } from './services/users.js';
 import { resolveWebTerminalCapability } from './terminal-capability.js';
-import { forceFailUnverifiedTask } from './termination-coordinator.js';
+import { beginExecutorTermination, forceFailUnverifiedTask } from './termination-coordinator.js';
 import { createFeathersTracingHook } from './tracing/feathers.js';
 import {
   REMOVED_AGENTIC_TOOL_RUNTIME_MESSAGE,
@@ -236,6 +268,7 @@ import { buildAuthRateLimitKey } from './utils/auth-rate-limit-key.js';
 import {
   ensureMinimumRole,
   registerAuthenticatedRoute as registerAuthenticatedRouteUnscoped,
+  rejectNonScalarExternalId,
   requireMinimumRole,
 } from './utils/authorization.js';
 import { authorizeBranchArchiveDelete } from './utils/branch-archive-delete-authorization.js';
@@ -273,6 +306,10 @@ import { runPromptAdmissionTransaction } from './utils/prompt-admission-transact
 import { promptDatabaseErrorAround } from './utils/prompt-database-error.js';
 import { resolvePromptOrigin } from './utils/prompt-origin.js';
 import {
+  type McpPromptProvenanceStamp,
+  resolvePromptProvenance,
+} from './utils/prompt-provenance.js';
+import {
   buildPromptTaskMetadata,
   type InternalPromptTaskMetadataInput,
 } from './utils/prompt-task-metadata.js';
@@ -296,6 +333,13 @@ import {
 } from './utils/task-initial-message.js';
 import { buildTaskLaunchState } from './utils/task-launch-state.js';
 import { normalizeMessageSource, runExistingTask } from './utils/task-runner.js';
+import {
+  MAX_TASK_START_RETRIES,
+  planTaskStartRetry,
+  type SubmitPrompt,
+  submitTaskStartRetry,
+  wasExecutorSpawnAttempted,
+} from './utils/task-start-recovery.js';
 import { isAgenticToolEnabledForTenant } from './utils/tenant-agentic-tool-validation.js';
 import { createTenantScopedAuthenticatedRouteRegistrar } from './utils/tenant-authenticated-route.js';
 import {
@@ -389,7 +433,7 @@ export class AgorLocalStrategy extends LocalStrategy {
 /**
  * Extended Params with route ID parameter.
  */
-export interface RouteParams extends Params {
+export interface RouteParams extends Params, GatewayAdmissionFenceParams {
   route?: {
     id?: string;
     messageId?: string;
@@ -399,6 +443,15 @@ export interface RouteParams extends Params {
   user?: User;
   /** Trusted internal callback request, populated by MCP tooling only. */
   _taskCompletionCallback?: NonNullable<TaskMetadata['completion_callback']>;
+  /**
+   * Trusted prompt-origin stamp, populated by the MCP request layer only.
+   *
+   * Set on `McpContext.baseServiceParams`, so it reaches this route for every
+   * MCP-originated prompt without any tool opting in. Nothing on the wire can
+   * produce it: the matching `metadata.prompt_provenance` key is stripped from
+   * caller input unconditionally.
+   */
+  _promptProvenance?: McpPromptProvenanceStamp;
 }
 
 /**
@@ -771,13 +824,18 @@ export function createRegisteredMCPCatalogConnectService(
       const userId = params.user?.user_id as UserID | undefined;
       if (!userId) return false;
       const read = async () => {
+        // Verify against the full saved row: the candidate projection redacts
+        // configured client secrets, which the grant binding covers.
+        const server = await new MCPServerRepository(db).findById(candidate.server.mcp_server_id);
+        if (!server) return false;
+        // Same subject rule as execution: a Shared server's grant is the
+        // shared one; otherwise only the caller's own per-user grant.
         const grant = await new UserMCPOAuthTokenRepository(db).getCatalogGrantAuthority(
-          userId,
-          candidate.server.mcp_server_id
+          server.auth?.oauth_mode === 'shared' ? null : userId,
+          server.mcp_server_id
         );
         return Boolean(
-          grant?.has_access_token &&
-            (await isMCPOAuthGrantAuthorizedForServer(db, candidate.server, grant))
+          grant?.has_access_token && (await isMCPOAuthGrantAuthorizedForServer(db, server, grant))
         );
       };
       return runInTenantDatabaseScope(params, read);
@@ -876,6 +934,30 @@ export function createUploadAuthMiddleware(input: {
   };
 }
 
+/** Called only after the Stop route's session lifecycle authorization and in trusted tenant scope. */
+export async function resolveCleanupRetryTarget(input: {
+  sessionId: SessionID;
+  body: Record<string, unknown>;
+  findTask: (taskId: string) => Promise<Task>;
+}): Promise<{ taskId: TaskID; requestedAt: string; revision: string }> {
+  const body = input.body;
+  if (
+    !isCanonicalFullUuid(body.expected_task_id) ||
+    typeof body.termination_requested_at !== 'string' ||
+    typeof body.recovery_revision !== 'string'
+  ) {
+    throw new BadRequest('An exact task and recovery request are required.');
+  }
+  const task = await input.findTask(body.expected_task_id as string);
+  if (task.session_id !== input.sessionId)
+    throw new Forbidden('This task belongs to another session.');
+  return {
+    taskId: task.task_id,
+    requestedAt: body.termination_requested_at,
+    revision: body.recovery_revision,
+  };
+}
+
 export async function authorizeForceFailRoute(input: {
   session: Pick<Session, 'session_id' | 'branch_id'>;
   params: RouteParams;
@@ -952,6 +1034,7 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
   } = ctx;
 
   registerExecutorResponseRoutes(app);
+  registerTeamsGatewayIngressRoute({ app, db });
 
   // Health and launch auth share the exact startup-resolved provider. The
   // public DTO is immutable and contains no verification or exchange secrets.
@@ -1015,6 +1098,18 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
     deferWithTenantContext(params, fn);
   }
 
+  /**
+   * deferInFreshTenantScope with the deferred work's own log context, so its
+   * lines never carry the scheduling caller's identity.
+   */
+  function deferInFreshTenantLogScope(
+    params: RouteParams,
+    logContext: LogContext,
+    fn: () => Promise<void>
+  ): void {
+    deferWithTenantContext(params, () => runWithLogContext(logContext, fn));
+  }
+
   const registerAuthenticatedRoute = createTenantScopedAuthenticatedRouteRegistrar({
     db,
     config,
@@ -1072,13 +1167,19 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
   const tenantTokenClaim = multiTenancy.auth_claim ?? 'tenant_id';
 
   // Access token TTL — short by design. The /authentication/refresh route
-  // (and the after-hook below) issues a 30-day refresh token so users stay
-  // logged in across browser restarts; the access token itself stays
+  // (and the after-hook and /auth/launch below) issues a refresh token so users
+  // stay logged in across browser restarts; the access token itself stays
   // short-lived so that a leaked one expires quickly. Both the auth-service
   // config AND the refresh endpoint MUST use this constant — if they drift,
   // the refresh path silently downgrades the security of the auth path.
   const ACCESS_TOKEN_TTL = '15m';
-  const REFRESH_TOKEN_TTL = '30d';
+  // Refresh token TTL in seconds (jsonwebtoken reads a numeric expiresIn as
+  // seconds). Comes from `daemon.refresh_token_ttl_seconds` or
+  // AGOR_REFRESH_TOKEN_TTL_SECONDS, validated at config load. All three issuers
+  // below MUST use this one value so login, launch and refresh never disagree.
+  const REFRESH_TOKEN_TTL_SECONDS = resolveRefreshTokenTtlSeconds(config);
+  // Absolute lifetime of a launched browser session, counted from the launch.
+  const SESSION_MAX_LIFETIME_SECONDS = resolveSessionMaxLifetimeSeconds(config);
 
   app.set('authentication', {
     secret: jwtSecret,
@@ -1112,6 +1213,7 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
       sessionTokenService,
       executorRevocationFence: getOrCreateExecutorConnectionRevocationFence(app),
       multiTenancy,
+      ...resolveLaunchConnectionBounds(externalLaunchProvider, SESSION_MAX_LIFETIME_SECONDS),
     })
   );
   authentication.register('local', new AgorLocalStrategy());
@@ -1124,7 +1226,7 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
   // Initialize API key strategy with dependencies
   const { UserApiKeysRepository } = await import('@agor/core/db');
   const userApiKeysRepo = new UserApiKeysRepository(db);
-  apiKeyStrategy.setDependencies(userApiKeysRepo, usersService);
+  apiKeyStrategy.setDependencies(userApiKeysRepo, usersService, db);
 
   // SECURITY: Rate-limit the authentication + refresh endpoints.
   //
@@ -1195,8 +1297,12 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
         createIssueBrowserTokensHook({
           jwtSecret,
           accessTokenTtl: ACCESS_TOKEN_TTL,
-          refreshTokenTtl: REFRESH_TOKEN_TTL,
+          refreshTokenTtl: REFRESH_TOKEN_TTL_SECONDS,
+          sessionMaxLifetimeSeconds: SESSION_MAX_LIFETIME_SECONDS,
+          pinReauthenticatedAccessExpiry: launchSessionsAreRevalidated(externalLaunchProvider),
           tenantClaim: tenantTokenClaim,
+          staticTenantId:
+            multiTenancy.mode === 'static' ? multiTenancy.static_tenant_id : undefined,
           debug: authEventDebug,
         }),
       ],
@@ -1206,6 +1312,16 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
   // ============================================================================
   // One-time launch-code authentication endpoint
   // ============================================================================
+
+  const onLaunchAuthorizationInvalidated = (tenantId: string, userId: UserID) => {
+    app.emit('realtime:authorization-invalidated', {
+      tenantId,
+      disconnectSockets: true,
+      userId,
+    });
+  };
+  // Launch and refresh-time revalidation project the same identities through one queue.
+  const serializeLaunchProjection = createLaunchProjectionSerializer();
 
   // biome-ignore lint/suspicious/noExplicitAny: Feathers Application vs Express middleware overload
   app.use('/auth/launch', authRateLimiter as any);
@@ -1217,14 +1333,11 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
       provider: externalLaunchProvider,
       jwtSecret,
       accessTokenTtl: ACCESS_TOKEN_TTL,
-      refreshTokenTtl: REFRESH_TOKEN_TTL,
+      refreshTokenTtl: REFRESH_TOKEN_TTL_SECONDS,
+      sessionMaxLifetimeSeconds: SESSION_MAX_LIFETIME_SECONDS,
       usersService,
-      onAuthorizationInvalidated: (tenantId) => {
-        app.emit('realtime:authorization-invalidated', {
-          tenantId,
-          disconnectSockets: true,
-        });
-      },
+      onAuthorizationInvalidated: onLaunchAuthorizationInvalidated,
+      serializeProjection: serializeLaunchProjection,
     })
   );
 
@@ -1239,14 +1352,37 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
   // Refresh token endpoint
   // ============================================================================
 
+  const revalidateLaunchSession = createLaunchSessionRevalidator({
+    db,
+    config,
+    provider: externalLaunchProvider,
+    serializeProjection: serializeLaunchProjection,
+    // A refusal or a role change found at revalidation only concerns that user's sockets.
+    onAuthorizationInvalidated: (tenantId, userId) => {
+      app.emit(
+        'realtime:authorization-invalidated',
+        userScopedAuthorizationInvalidation(tenantId, userId)
+      );
+    },
+  });
+  const apiKeyMembershipCheck = revalidateLaunchSession
+    ? createApiKeyMembershipCheck({
+        revalidate: revalidateLaunchSession,
+        tenantClaim: tenantTokenClaim,
+      })
+    : undefined;
+  apiKeyStrategy.setMembershipCheck(apiKeyMembershipCheck);
+
   app.use(
     '/authentication/refresh',
     createRefreshTokenService({
       jwtSecret,
       accessTokenTtl: ACCESS_TOKEN_TTL,
-      refreshTokenTtl: REFRESH_TOKEN_TTL,
+      refreshTokenTtl: REFRESH_TOKEN_TTL_SECONDS,
+      sessionMaxLifetimeSeconds: SESSION_MAX_LIFETIME_SECONDS,
       tenantClaim: tenantTokenClaim,
       usersService,
+      revalidateLaunchSession,
     })
   );
 
@@ -1364,6 +1500,14 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
       create: [requireAuth],
     },
   });
+
+  registerAuthenticatedRoute(
+    app,
+    PRODUCT_ANALYTICS_SERVICE,
+    new ProductAnalyticsService(),
+    { create: { role: ROLES.VIEWER, action: 'record product analytics' } },
+    requireAuth
+  );
 
   // ============================================================================
   // Message streaming routes
@@ -1651,6 +1795,9 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
     const isCallback = task.metadata?.is_agor_callback === true;
     const messageMetadata: Message['metadata'] = {};
     if (isCallback) messageMetadata.is_agor_callback = true;
+    if (task.metadata?.prompt_provenance) {
+      messageMetadata.prompt_provenance = task.metadata.prompt_provenance;
+    }
     if (input.messageSource === 'gateway' || input.messageSource === 'agor') {
       messageMetadata.source = input.messageSource;
     }
@@ -1810,9 +1957,9 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
    *     during executor startup loses the prompt from the chat transcript
    *     even though `tasks.full_prompt` still has the text. Gated by
    *     `config.execution.daemon_writes_user_message` (kill switch).
-   *   - `task.metadata.is_agor_callback` / `task.metadata.source` are
-   *     re-stamped onto the new message so the UI's callback styling
-   *     (`MessageBlock.tsx`) survives the queue → run transition.
+   *   - `task.metadata.is_agor_callback` / `task.metadata.source` /
+   *     `task.metadata.prompt_provenance` are copied onto the new message so
+   *     callback styling and prompt origin (`MessageBlock.tsx`) survive the queue → run transition.
    *   - Spawn failures synthesise a `type:'system'` error message so the
    *     chat surfaces *why* the assistant didn't respond, instead of silently
    *     leaving a ghost task in FAILED with no transcript trace.
@@ -1820,6 +1967,69 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
    * Both repository admission paths append session.tasks atomically before
    * entering this post-commit launch path.
    */
+  /**
+   * Re-admit a prompt whose launch lost its database connection (see
+   * task-start-recovery.ts). When it cannot be re-admitted, announce the
+   * failure; gateway turn-end delivery skips Tasks planned for a retry.
+   */
+  async function recoverFailedTaskStart(taskId: TaskID, sessionId: SessionID): Promise<void> {
+    const tenantId = getCurrentTenantId();
+    if (!tenantId) return;
+    try {
+      const failed = await retryOnTransientDbError(() =>
+        inCurrentTenantDatabaseScope(() => new TaskRepository(db).findById(taskId))
+      );
+      const plan = failed && planTaskStartRetry(failed);
+      if (!failed || !plan) throw new Error('Task start is no longer retryable');
+      await new Promise((resolve) => setTimeout(resolve, 2_000 * plan.attempt));
+      const user = await inCurrentTenantDatabaseScope(() =>
+        new UsersRepository(db).findById(failed.created_by)
+      );
+      if (!user) throw new Error('Task actor no longer exists');
+      const promptService = app.service('/sessions/:id/prompt') as unknown as {
+        create: SubmitPrompt;
+      };
+      const retry = await retryOnTransientDbError(() =>
+        submitTaskStartRetry(promptService.create.bind(promptService), user, failed, plan, tenantId)
+      );
+      await retryOnTransientDbError(() =>
+        inCurrentTenantDatabaseScope(async () => {
+          const repo = new TaskRepository(db);
+          const latest = await repo.findById(taskId);
+          if (latest?.metadata?.startup_recovery)
+            await repo.update(taskId, {
+              metadata: {
+                ...latest.metadata,
+                startup_recovery: { ...latest.metadata.startup_recovery, status: 'readmitted' },
+              },
+            });
+        })
+      ).catch(() => console.warn('[task.start_recovery] Failed to record re-admission outcome'));
+      console.warn(
+        `[task.start_recovery] task=${shortId(taskId)} lost its database connection at launch; re-admitted as ${shortId(retry.task_id)} (retry ${plan.attempt} of ${MAX_TASK_START_RETRIES})`
+      );
+    } catch (error) {
+      console.error(
+        `[task.start_recovery] task=${shortId(taskId)} not re-admitted sqlstate=${getPostgresSqlState(error) ?? 'unknown'}`
+      );
+      await inCurrentTenantDatabaseScope(async () => {
+        const repo = new TaskRepository(db);
+        const latest = await repo.findById(taskId);
+        if (latest?.metadata?.startup_recovery)
+          await repo.update(taskId, {
+            metadata: {
+              ...latest.metadata,
+              startup_recovery: { ...latest.metadata.startup_recovery, status: 'abandoned' },
+            },
+          });
+      }).catch(() => undefined);
+      const gateway = app.service('gateway') as unknown as GatewayService;
+      await retryOnTransientDbError(() =>
+        gateway.flushOutboundBuffer(sessionId, { taskId, ignoreStartRetry: true })
+      ).catch(() => console.warn(`[task.start_recovery] task=${shortId(taskId)} notice failed`));
+    }
+  }
+
   async function spawnTaskExecutor(
     task: Task,
     options: {
@@ -1921,149 +2131,211 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
     const updatedTask = dispatchClaim.task;
     if (admittedLaunch) recordDispatchClaim(getDaemonMetrics(app), dispatchClaim);
 
-    // Alt D — write the user-message row before spawning. Gated by kill switch.
-    // The executor's createUserMessage has a skip-if-exists guard so a duplicate
-    // write is harmless if the daemon path is enabled.
-    // Prefer task.metadata.source (set when the task was queued) over the
-    // request's messageSource — the latter applies only to this drain tick.
-    if (stableInitialMessageId) {
-      await reconcileStableInitialUserMessage(updatedTask, params, stableInitialMessageId, {
-        messageStartIndex,
-        startTimestamp,
-        messageSource: runtimeMessageSource,
-      });
-    } else {
-      await ensureInitialUserMessage(task, params, {
-        messageStartIndex,
-        startTimestamp,
-        messageSource: runtimeMessageSource,
-      });
-    }
-
-    // Both admission paths have committed the Session projection. Re-apply
-    // status through Feathers for existing hooks/realtime, but never overwrite
-    // its authoritative task list from a preflight snapshot.
-    await runWithTenantDatabaseScope(db, tenantId, () =>
-      app.service('sessions').patch(
-        task.session_id,
-        {
-          status: SessionStatus.RUNNING,
-          ready_for_prompt: false,
-        },
-        params
-      )
-    );
-
-    // Tag the bytes shipped to the executor with `[Prompted by: ...]` when a
-    // non-owner is prompting. The prompter identity comes from `task.created_by`
-    // (NOT `params.user`): every persisted Task row requires `created_by`
-    // (`createPending` for the prompt/queue/callback paths and `create` for
-    // pre-created tasks run via `/tasks/:id/run`), so it survives the queue
-    // / hook / drain hop intact. `params.user` can drop on hook-triggered drains
-    // that don't carry `queued_by_user_id` and is therefore not authoritative.
-    // See `./utils/build-prompter-prefix.ts` for the helper + tests.
-    const { prompt: promptForExecutor } = await buildPrompterPrefixedPrompt({
-      rawPrompt: task.full_prompt,
-      sessionCreatedBy: session.created_by,
-      prompterUserId: task.created_by,
-      usersRepo: bindRepositoryToTenantUnitOfWork(db, new UsersRepository(db)),
-    });
-
-    const useStreaming = options.stream !== false;
+    const launchOptions = {
+      permissionMode:
+        task.metadata?.launch_options?.permissionMode ??
+        options.permissionMode ??
+        session.permission_config?.mode,
+      stream: task.metadata?.launch_options?.stream ?? options.stream !== false,
+    };
+    const useStreaming = launchOptions.stream;
     const sessionId = task.session_id;
     const taskId = task.task_id;
-    const promptOrigin = resolvePromptOrigin(updatedTask, session);
 
     // Background spawn + failure handling. Returning the patched Task to the
     // caller before this resolves matches the previous behavior — the HTTP
     // response should not block on the executor process being live.
     // deferInFreshTenantScope uses a fresh DB connection and tenant RLS scope
-    // instead of inheriting a stale committed transaction.
-    deferInFreshTenantScope(params, async () => {
+    // instead of inheriting a stale committed transaction. The log context
+    // names the Task's own prompter: a drained Task may run inside another
+    // caller's request, whose user must not be inherited.
+    const dispatchLogContext = { session_id: sessionId, task_id: taskId, user_id: task.created_by };
+    // The first transcript row remains synchronous, but every fallible step
+    // after the dispatch claim shares the same deferred failure settlement.
+    try {
+      // Alt D — write the user-message row before spawning. Gated by kill switch.
+      // The executor's createUserMessage has a skip-if-exists guard so a duplicate
+      // write is harmless if the daemon path is enabled.
+      // Prefer task.metadata.source (set when the task was queued) over the
+      // request's messageSource — the latter applies only to this drain tick.
+      if (stableInitialMessageId) {
+        await reconcileStableInitialUserMessage(updatedTask, params, stableInitialMessageId, {
+          messageStartIndex,
+          startTimestamp,
+          messageSource: runtimeMessageSource,
+        });
+      } else {
+        await ensureInitialUserMessage(task, params, {
+          messageStartIndex,
+          startTimestamp,
+          messageSource: runtimeMessageSource,
+        });
+      }
+    } catch (error) {
+      deferInFreshTenantLogScope(params, dispatchLogContext, () => failLaunchStart(error));
+      return updatedTask;
+    }
+
+    deferInFreshTenantLogScope(params, dispatchLogContext, async () => {
       try {
+        // Admission already committed the projection. Publish the current row,
+        // never re-apply RUNNING after Stop acquired the turn lock.
+        const projection = await runWithTenantDatabaseScope(db, tenantId, async () => {
+          const current = await bindRepositoryToTenantUnitOfWork(
+            db,
+            new TaskRepository(db)
+          ).findById(taskId);
+          if (current?.status !== TaskStatus.DISPATCHING) return null;
+          return sessionsRepository.findById(sessionId);
+        });
+        if (!projection) return;
+        emitServiceEvent(app, {
+          path: 'sessions',
+          event: 'patched',
+          data: projection,
+          params,
+          id: sessionId,
+        });
+
+        // Tag the bytes shipped to the executor with `[Prompted by: ...]` when a
+        // non-owner is prompting. The prompter identity comes from `task.created_by`
+        // (NOT `params.user`): every persisted Task row requires `created_by`
+        // (`createPending` for the prompt/queue/callback paths and `create` for
+        // pre-created tasks run via `/tasks/:id/run`), so it survives the queue
+        // / hook / drain hop intact. `params.user` can drop on hook-triggered drains
+        // that don't carry `queued_by_user_id` and is therefore not authoritative.
+        // See `./utils/build-prompter-prefix.ts` for the helper + tests.
+        const { prompt: promptForExecutor } = await buildPrompterPrefixedPrompt({
+          rawPrompt: task.full_prompt,
+          sessionCreatedBy: session.created_by,
+          prompterUserId: task.created_by,
+          usersRepo: bindRepositoryToTenantUnitOfWork(db, new UsersRepository(db)),
+        });
+
         console.log(
           `🚀 [Daemon] Routing ${session.agentic_tool} to Feathers/WebSocket executor (task ${shortId(taskId)})`
         );
 
-        await sessionsService.executeTask(
-          sessionId,
-          {
-            taskId,
-            prompt: promptForExecutor,
-            permissionMode: options.permissionMode,
-            stream: useStreaming,
-            messageSource: runtimeMessageSource,
-            promptOrigin,
-          },
-          params
+        // A dropped database connection during launch preparation rolls back
+        // with the dead socket and the pool reconnects, so the launch is
+        // repeated in place, never after the executor spawn was reached.
+        await retryOnTransientDbError(
+          () =>
+            sessionsService.executeTask(
+              sessionId,
+              {
+                taskId,
+                prompt: promptForExecutor,
+                permissionMode: launchOptions.permissionMode,
+                stream: useStreaming,
+                messageSource: runtimeMessageSource,
+                promptOrigin: resolvePromptOrigin(updatedTask, session),
+              },
+              params
+            ),
+          { shouldRetry: (error) => !wasExecutorSpawnAttempted(error) }
         );
 
         console.log(
           `✅ [Daemon] Executor spawned for session ${shortId(sessionId)}, waiting for task completion`
         );
       } catch (error) {
-        const errorMessage = error instanceof Error ? error.message : String(error);
-        // This is a daemon-owned lifecycle transition. Preserve the authenticated
-        // actor and trusted tenant context for hooks/publication, but do not send
-        // the originating transport provider back through server-managed write
-        // guards: external callers cannot finalize Task or Message state.
-        const failureParams = { ...params, provider: undefined };
-        console.error(
-          `❌ [Daemon] Executor spawn failed for session=${shortId(sessionId)} task=${shortId(taskId)} agent=${session.agentic_tool} unix_username=${session.unix_username ?? 'null'}: ${errorMessage}`,
-          error
-        );
-        await patchUnlessRemoved(
+        await failLaunchStart(error);
+      }
+    });
+
+    async function failLaunchStart(error: unknown): Promise<void> {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      // This is a daemon-owned lifecycle transition. Preserve the authenticated
+      // actor and trusted tenant context for hooks/publication, but do not send
+      // the originating transport provider back through server-managed write
+      // guards: external callers cannot finalize Task or Message state.
+      const failureParams = { ...params, provider: undefined };
+      console.error(
+        `❌ [Daemon] Executor spawn failed for session=${shortId(sessionId)} task=${shortId(taskId)} agent=${session.agentic_tool} unix_username=${session.unix_username ?? 'null'}: ${errorMessage}`,
+        error
+      );
+      // Without this write the Task stays dispatching and new gateway
+      // prompts queue silently behind it, so it retries the same errors.
+      const completedAt = new Date().toISOString();
+      const recoveryCandidate: Task = {
+        ...updatedTask,
+        status: TaskStatus.FAILED,
+        metadata: {
+          ...updatedTask.metadata,
+          startup_recovery: {
+            status: 'pending',
+            expires_at: new Date(Date.now() + 60_000).toISOString(),
+            launch_options: launchOptions,
+          },
+        },
+      };
+      // An unspecified native mode cannot be replayed against a potentially
+      // broader Session default. Only a pinned effective mode is reproducible.
+      const recoveryMetadata =
+        launchOptions.permissionMode !== undefined &&
+        !session.scheduled_from_branch &&
+        !wasExecutorSpawnAttempted(error) &&
+        isTransientDbConnectionError(error) &&
+        planTaskStartRetry(recoveryCandidate)
+          ? recoveryCandidate.metadata
+          : { ...updatedTask.metadata, startup_recovery: undefined };
+      await retryOnTransientDbError(() =>
+        patchUnlessRemoved(
           app,
           'tasks',
           taskId,
           {
             status: TaskStatus.FAILED,
-            completed_at: new Date().toISOString(),
+            completed_at: completedAt,
             error_message: errorMessage,
+            metadata: recoveryMetadata,
           },
           'Task',
           failureParams
-        );
+        )
+      );
 
-        // Synthesize a system message so the chat surfaces *why* the agent
-        // didn't respond. Without this the transcript shows only the user
-        // prompt and silence even though the task list reads FAILED.
-        try {
-          // Recompute the next index instead of trusting `messageStartIndex
-          // + 1` — the daemon-write user-message above is wrapped in a
-          // try/catch and may have been swallowed, leaving a gap at
-          // `messageStartIndex`. countMessages always reports the live row
-          // count, so it lands the system error at the true tail whether
-          // the user-message row exists or not (no gap, no collision).
-          const errorContent = `⚠️ The agent failed to start.\n\n${errorMessage}`;
-          await appendSystemMessage({
+      // Synthesize a system message so the chat surfaces *why* the agent
+      // didn't respond. Without this the transcript shows only the user
+      // prompt and silence even though the task list reads FAILED.
+      try {
+        // Recompute the next index instead of trusting `messageStartIndex
+        // + 1` — the daemon-write user-message above is wrapped in a
+        // try/catch and may have been swallowed, leaving a gap at
+        // `messageStartIndex`. countMessages always reports the live row
+        // count, so it lands the system error at the true tail whether
+        // the user-message row exists or not (no gap, no collision).
+        const errorContent = `⚠️ The agent failed to start.\n\n${errorMessage}`;
+        // Deferred work carries tenant identity only; open the DB unit here.
+        await inCurrentTenantDatabaseScope(() =>
+          appendSystemMessage({
             app,
             db,
             sessionId,
             taskId,
             content: errorContent,
             role: MessageRole.ASSISTANT,
-            metadata: { is_meta: true },
+            metadata: { is_meta: true, is_task_start_failure: true },
             params: failureParams,
-          });
-        } catch (sysErr) {
-          console.warn(
-            '[Daemon] Failed to write system error message after spawn failure:',
-            sysErr
-          );
-        }
-
-        try {
-          app.service('tasks').emit('failed', {
-            task_id: taskId,
-            session_id: sessionId,
-            error_message: errorMessage,
-          });
-        } catch (emitErr) {
-          console.warn('[Daemon] Failed to emit tasks:failed event:', emitErr);
-        }
+          })
+        );
+      } catch (sysErr) {
+        console.warn('[Daemon] Failed to write system error message after spawn failure:', sysErr);
       }
-    });
+
+      try {
+        app.service('tasks').emit('failed', {
+          task_id: taskId,
+          session_id: sessionId,
+          error_message: errorMessage,
+        });
+      } catch (emitErr) {
+        console.warn('[Daemon] Failed to emit tasks:failed event:', emitErr);
+      }
+
+      await recoverFailedTaskStart(taskId, sessionId);
+    }
 
     return updatedTask;
   }
@@ -2178,6 +2450,46 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
           );
         }
 
+        // The provenance sentinel is reserved on EVERY admitted prompt, not
+        // only the stamped ones. That is what makes the tag mean something: it
+        // can then appear in delivered text only where Agor put it, so a
+        // caller cannot type a convincing block of its own and a recipient
+        // does not have to judge which one is real.
+        //
+        // Escape rather than refuse. Rejecting would make Agor's own design
+        // notes unquotable over `agor_sessions_prompt` and would lose a
+        // legitimate message to punish a string. It is logged, because a body
+        // carrying the reserved tag is either a quotation or an attempt, and
+        // both are worth seeing.
+        const escapedBody = escapePromptProvenanceSentinels(data.prompt);
+        if (escapedBody.escaped > 0) {
+          console.warn(
+            `[Prompt] Neutralized ${escapedBody.escaped} reserved provenance sentinel(s) in a prompt body for session ${shortId(id)}`
+          );
+        }
+
+        // Server-stamped prompt provenance. An MCP-originated prompt carries
+        // the caller's authenticated Session identity on `params`, never in
+        // `data`, so no caller can set, suppress, or imitate the block.
+        //
+        // Two deliberate exclusions. A `provider`-carrying transport is a
+        // browser/REST caller, not an Agor session relaying on someone's
+        // behalf, and must never be able to hand this route a stamp.
+        // Idempotent producers (a durable `idempotencyTaskId`, e.g. widget
+        // auto-resume) reconcile on exact prompt text across more than one
+        // call path, so a per-caller block would break their convergence
+        // rather than attest anything - and none of them relays caller text.
+        const promptProvenanceStamp =
+          !params.provider && !data.idempotencyTaskId ? params._promptProvenance : undefined;
+        const provenance = promptProvenanceStamp
+          ? resolvePromptProvenance({
+              stamp: promptProvenanceStamp,
+              body: escapedBody.text,
+              escapedSentinels: escapedBody.escaped,
+            })
+          : undefined;
+        const admittedPrompt = provenance?.prompt ?? escapedBody.text;
+
         const reconcileDurablyDispatchedTask = async (): Promise<Task | null> => {
           if (!data.idempotencyTaskId) return null;
           const prior = await taskRepo.findById(data.idempotencyTaskId);
@@ -2186,7 +2498,7 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
             throw new Conflict(`Task identity ${data.idempotencyTaskId} is already in use`);
           }
           const expectedCreator = params.user?.user_id ?? session.created_by;
-          if (prior.created_by !== expectedCreator || prior.full_prompt !== data.prompt) {
+          if (prior.created_by !== expectedCreator || prior.full_prompt !== admittedPrompt) {
             throw new Conflict(`Task identity ${data.idempotencyTaskId} is already in use`);
           }
           if (isTaskPendingDispatch(prior)) return null;
@@ -2280,14 +2592,29 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
               throw new Conflict(`Task identity ${data.idempotencyTaskId} is already in use`);
             }
 
+            // A fenced gateway provider never admits a Task without its event fence.
+            const admissionFence = gatewayAdmissionFenceFromParams(params);
+            if (
+              !admissionFence &&
+              requiresGatewayAdmissionFence(data.metadata?.gateway_task_source?.channel_type)
+            ) {
+              throw new Forbidden('Gateway Task admission requires its provider event fence');
+            }
             const taskMetadata = buildPromptTaskMetadata(data.metadata, messageSource, createdBy, {
               trustedInternalMetadata: !params.provider,
             });
+            taskMetadata.launch_options = {
+              permissionMode: data.permissionMode,
+              stream: data.stream !== false,
+            };
             if (data.idempotencyTaskId) {
               taskMetadata.initial_message_id = data.idempotencyTaskId as MessageID;
             }
             if (params._taskCompletionCallback) {
               taskMetadata.completion_callback = params._taskCompletionCallback;
+            }
+            if (provenance) {
+              taskMetadata.prompt_provenance = provenance.metadata;
             }
             // A preflight hint avoids preparation for known-busy sessions. The
             // repository rechecks queue/active work under its durable locks.
@@ -2312,14 +2639,30 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
                 }
                 const admissionSession = (await sessionsService.get(id, params)) as Session;
                 await assertCurrentPromptAuthority(operationDb, admissionSession);
+                // An already-admitted initial Task is re-checked at its launch fence instead.
+                if (
+                  !prior &&
+                  data.idempotencyTaskId &&
+                  (await isScheduledInitialTaskRevoked(operationDb, {
+                    sessionId: id,
+                    taskId: data.idempotencyTaskId,
+                    principalUserId: createdBy,
+                  }))
+                ) {
+                  throw new Forbidden(
+                    "This schedule's creator no longer has Manager access to its branch"
+                  );
+                }
+                if (admissionFence) await admissionFence(operationDb);
                 return new TaskRepository(operationDb).createPending({
                   task_id: data.idempotencyTaskId,
                   session_id: id as SessionID,
-                  full_prompt: data.prompt,
+                  full_prompt: admittedPrompt,
                   created_by: createdBy,
                   status: TaskStatus.QUEUED,
                   metadata: Object.keys(taskMetadata).length > 0 ? taskMetadata : undefined,
                   dispatchIfIdle: preparedLaunch?.updates,
+                  retryOfTaskId: taskMetadata.startup_retry?.previous_task_id,
                 });
               }
             );
@@ -3280,6 +3623,8 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
                 app,
                 taskId: target.task.task_id,
                 terminationRequestedAt: target.terminationRequestedAt,
+                recoveryRevision:
+                  typeof body.recovery_revision === 'string' ? body.recovery_revision : undefined,
                 confirmation: target.confirmation,
                 params,
               })
@@ -3301,6 +3646,52 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
           });
           triggerPreservedQueue();
           return result;
+        }
+
+        if (body.retry_cleanup === true) {
+          const tasksService = app.service('tasks') as unknown as TasksServiceImpl;
+          const { target, retry } = await runInFreshTerminationTenantWriteDatabase(async () => {
+            const target = await resolveCleanupRetryTarget({
+              sessionId: session.session_id,
+              body,
+              findTask: (taskId) => app.service('tasks').get(taskId, params),
+            });
+            const retry = await tasksService.retryTermination(
+              target.taskId,
+              target.requestedAt,
+              target.revision,
+              { ...params, provider: undefined }
+            );
+            return { target, retry };
+          });
+          const taskId = target.taskId;
+          if (!retry?.termination_request)
+            return {
+              success: false,
+              outcome: 'condition_changed',
+              reason: 'Recovery has already changed. Check the latest session status.',
+              stoppedTaskId: taskId,
+            };
+          // The retry marker commits before this begins; realtime owns progress, not a long UI request.
+          await beginExecutorTermination({
+            app,
+            taskId,
+            cause: retry.termination_request.cause,
+            errorMessage:
+              retry.termination_request.error_message ?? 'The agent stopped responding.',
+            params,
+            remoteConnectDeadlineExpired: true,
+            allowUnownedLocalContainment: true,
+            runInFreshTenantWriteDatabase: runInFreshTerminationTenantWriteDatabase,
+          });
+          return {
+            success: false,
+            outcome: 'pending',
+            status: SessionStatus.STOPPING,
+            pendingCode: 'coordination_in_progress',
+            reason: 'Retrying cleanup.',
+            stoppedTaskId: taskId,
+          };
         }
 
         const stopReason = typeof body.reason === 'string' ? body.reason : undefined;
@@ -3355,9 +3746,12 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
       async find(params: RouteParams) {
         const sessionId = params.route?.id;
         if (!sessionId) throw new Error('Session ID required');
+        // Queued Tasks carry full prompts: require Session view through the hooked service.
+        const { query: _query, ...readParams } = params;
+        const session = await app.service('sessions').get(sessionId, readParams);
 
         const taskQueueRepo = new TaskRepository(db);
-        const queued = await taskQueueRepo.findQueued(sessionId as SessionID);
+        const queued = await taskQueueRepo.findQueued(session.session_id);
 
         return {
           total: queued.length,
@@ -3737,24 +4131,32 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
     requireAuth
   );
 
-  // The OAuth lane. The browser has finished the provider flow and is asking
-  // the daemon to check; it supplies no server id and no payload worth
-  // trusting, so everything that decides the outcome is read server-side from
-  // the pinned widget params and the persisted grant.
+  // The OAuth lane. The browser has finished the provider flow (or a catalog
+  // connect) and is asking the daemon to check; nothing it supplies is
+  // trusted, so everything that decides the outcome is read server-side from
+  // the pinned widget params, the server row, and the persisted grant.
   registerLongAuthenticatedRoute(
     app,
     '/widgets/:id/oauth-resolve',
     {
-      async create(data: { attempt_id?: unknown } | undefined, params: RouteParams) {
+      async create(
+        data: { attempt_id?: unknown; mcp_server_id?: unknown } | undefined,
+        params: RouteParams
+      ) {
         const widgetId = params.route?.id;
         if (!widgetId) throw new Error('Widget ID required');
         if (!params.user?.user_id) {
           throw new NotAuthenticated('Authentication required to resolve a widget');
         }
         const attemptId = typeof data?.attempt_id === 'string' ? data.attempt_id : undefined;
+        const mcpServerId =
+          typeof data?.mcp_server_id === 'string' ? data.mcp_server_id : undefined;
         return resolveWidget(
           widgetId,
-          { kind: 'oauth_callback', evidence: { attempt_id: attemptId } },
+          {
+            kind: 'oauth_callback',
+            evidence: { attempt_id: attemptId, mcp_server_id: mcpServerId },
+          },
           { user_id: params.user.user_id as UUID, role: params.user.role as string | undefined },
           widgetResolverDeps
         );
@@ -4334,6 +4736,30 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
     requireAuth
   );
 
+  registerAuthenticatedRoute(
+    app,
+    BRANCH_WORKSPACE_NOTIFICATION_DISMISS_SERVICE,
+    new BranchWorkspaceNotificationService(db),
+    { create: { role: ROLES.VIEWER, action: 'dismiss branch workspace notifications' } },
+    requireAuth
+  );
+  app.service(BRANCH_WORKSPACE_NOTIFICATION_DISMISS_SERVICE).hooks({
+    after: {
+      create: [
+        async (context: HookContext) => {
+          emitServiceEvent(app, {
+            path: 'branches',
+            event: 'patched',
+            data: context.result,
+            params: context.params,
+            id: (context.result as import('@agor/core/types').Branch).branch_id,
+          });
+          return context;
+        },
+      ],
+    },
+  });
+
   app.use('/branches/:id/clean', {
     async create(data: unknown, params: RouteParams) {
       if (
@@ -4353,6 +4779,30 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
   app.service('/branches/:id/clean').hooks({
     around: { all: [tenantIdentityAround, tenantWriteAdmissionAround] },
     before: { create: [requireAuth, requireMinimumRole(ROLES.MEMBER, 'clean branches')] },
+  });
+
+  // Administrator recovery for a fenced deletion with no containment evidence.
+  app.use('/branches/:id/release-deletion', {
+    async create(data: unknown, params: RouteParams) {
+      if (
+        !params.route?.id ||
+        !data ||
+        typeof data !== 'object' ||
+        Array.isArray(data) ||
+        Object.keys(data).length
+      )
+        throw new BadRequest('Deletion release accepts an empty body and branch route ID only');
+      return branchesService.forceReleaseDeletion(
+        params.route.id as import('@agor/core/types').BranchID,
+        params
+      );
+    },
+  });
+  app.service('/branches/:id/release-deletion').hooks({
+    around: { all: [tenantIdentityAround, tenantWriteAdmissionAround] },
+    before: {
+      create: [requireAuth, requireMinimumRole(ROLES.ADMIN, 'release fenced branch deletions')],
+    },
   });
 
   // Explicit, metadata-only retirement: same tenant/write boundary as cleanup.
@@ -5337,26 +5787,21 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
           usableByUserId: credentialUserId,
           $limit: 1000,
         };
-        const globalResult = includeGlobal
-          ? await mcpService.find({
-              ...params,
-              provider: undefined,
-              query: globalQuery,
-            })
-          : [];
-        const globalServers = Array.isArray(globalResult) ? globalResult : globalResult.data;
-        const servers = (
-          includeGlobal
-            ? [
-                ...new Map(
-                  [...globalServers, ...sessionServers].map((server) => [
-                    server.mcp_server_id,
-                    server,
-                  ])
-                ).values(),
-              ]
-            : sessionServers
-        ).filter((server) => isMCPServerUsableBy(server, credentialUserId));
+        const servers = await resolveEffectiveSessionMcpServers(
+          session,
+          sessionServers,
+          async () => {
+            const globalResult = includeGlobal
+              ? await mcpService.find({
+                  ...params,
+                  provider: undefined,
+                  query: globalQuery,
+                })
+              : [];
+            return Array.isArray(globalResult) ? globalResult : globalResult.data;
+          },
+          credentialUserId
+        );
         return !(params as RouteParams & { _forceMcpRuntimeRedaction?: boolean })
           ._forceMcpRuntimeRedaction &&
           shouldExposeMCPServerSecrets(params, {
@@ -6565,7 +7010,10 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
           envVarNames: configuredEnvVarNames,
           setMcpServers: async (serverIds) => {
             try {
-              await sessionMCPServersService.setServers(session.session_id, serverIds, params);
+              // Initialization completes creation: its selection is explicit intent.
+              await sessionMCPServersService.setServers(session.session_id, serverIds, params, {
+                markSelectionExplicit: true,
+              });
             } catch (error) {
               if (isMCPServerNotUsableError(error)) {
                 throw new Forbidden('An MCP server is private to another user');
@@ -6852,7 +7300,10 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
   if (config.daemon?.mcpEnabled !== false) {
     const { setupMCPRoutes } = await import('./mcp/server.js');
     const toolSearchEnabled = config.daemon?.mcpToolSearch !== false;
-    setupMCPRoutes(app, db, toolSearchEnabled, config, { serverVersion: AGOR_VERSION });
+    setupMCPRoutes(app, db, toolSearchEnabled, config, {
+      serverVersion: AGOR_VERSION,
+      apiKeyMembershipCheck,
+    });
     console.log(
       `✅ MCP server enabled at POST /mcp${toolSearchEnabled ? ' (tool search mode)' : ''}`
     );
@@ -6890,7 +7341,8 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
       all: aroundAll,
     },
     before: {
-      all: [enforcePasswordChange],
+      // Every service's record hooks only ever see scalar IDs from transports.
+      all: [rejectNonScalarExternalId, enforcePasswordChange],
     },
   });
 

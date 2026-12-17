@@ -22,6 +22,32 @@ const state = vi.hoisted(() => ({
   events: [] as SDK.ServerGeminiStreamEvent[][],
 }));
 vi.mock('../../config.js', () => ({ getDaemonUrl: vi.fn(async () => 'http://localhost:3030') }));
+vi.mock('@agor/core/utils/logger', async (original) => ({
+  ...(await original<typeof import('@agor/core/utils/logger')>()),
+  writeLogLine: vi.fn(),
+}));
+const mcp = vi.hoisted(() => ({
+  servers: [] as unknown[],
+  authorization: undefined as string | undefined,
+  lookupFails: false,
+  real: undefined as Awaited<ReturnType<typeof realMcpScoping>> | undefined,
+}));
+vi.mock('@agor/core/mcp', async (original) => ({
+  ...(await original<typeof import('@agor/core/mcp')>()),
+  getMcpServersForSession: vi.fn(async (...args: unknown[]) => {
+    if (mcp.real) return mcp.real.getMcpServersForSession(...(args as [never, never, never]));
+    return mcp.servers.map((server) => ({
+      server,
+      source: 'global',
+      oauthAuthResolution: 'unavailable',
+    }));
+  }),
+  resolveScopedMCPAuthHeaders: vi.fn(async (...args: unknown[]) => {
+    if (mcp.real) return mcp.real.resolveScopedMCPAuthHeaders(...(args as [never]));
+    if (mcp.lookupFails) throw new Error('authority timed out');
+    return mcp.authorization ? { Authorization: mcp.authorization } : undefined;
+  }),
+}));
 vi.mock('./runtime.js', async (original) => ({
   ...(await original<typeof import('./runtime.js')>()),
   enterGeminiRuntime: vi.fn(async () => async () => {}),
@@ -97,6 +123,15 @@ vi.mock('@agor/core/agentic-integrations', () => ({
   })),
 }));
 
+import { getMcpServersForSession, resolveScopedMCPAuthHeaders } from '@agor/core/mcp';
+import { renderMCPTokenHeader } from '@agor/core/tools/mcp/http-headers';
+import { writeLogLine } from '@agor/core/utils/logger';
+import {
+  realMcpScoping,
+  shippedAsanaInstall,
+  userEnvBearerInstall,
+} from '../../../test/helpers/real-mcp-scoping.js';
+import { expectSignalQuiescence } from '../../../test/helpers/signal-quiescence.js';
 import { GeminiPromptService, resolveGeminiInvocationModel } from './prompt-service.js';
 import { findGeminiRecording } from './runtime.js';
 import { Gemini } from './sdk.js';
@@ -122,15 +157,26 @@ function service(key: string | undefined = 'fake-key') {
 async function collect(
   s = service(),
   mode: 'autoEdit' | 'default' | 'ask' | 'plan' | 'yolo' | undefined = 'autoEdit',
-  signal?: AbortSignal
+  controller?: AbortController
 ) {
   const events = [];
-  for await (const e of s.promptSessionStreaming(id, 'hello', undefined, mode, undefined, signal))
+  for await (const e of s.promptSessionStreaming(
+    id,
+    'hello',
+    undefined,
+    mode,
+    undefined,
+    controller
+  ))
     events.push(e);
   return events;
 }
 beforeEach(async () => {
   vi.clearAllMocks();
+  mcp.servers = [];
+  mcp.authorization = undefined;
+  mcp.lookupFails = false;
+  mcp.real = undefined;
   state.events = [];
   state.streamError = undefined;
   vi.mocked(findGeminiRecording).mockResolvedValue(undefined);
@@ -209,6 +255,78 @@ describe('Gemini prompt boundary', () => {
       usage: { input_tokens: 4, output_tokens: 2 },
     });
     expect(state.dispose).toHaveBeenCalledOnce();
+  });
+  it('hands the Agor bearer to the in-process SDK without exporting it to tools', async () => {
+    vi.mocked(sessions.findById).mockResolvedValue({
+      branch_id: 'branch',
+      created_by: 'owner',
+      model_config: { model: 'gemini-3.8-flash' },
+      mcp_token: 'gemini-agor-token',
+    } as never);
+    state.events = [[event('content', 'answer'), event('finished', {})]];
+    await collect(
+      new GeminiPromptService(
+        messages,
+        sessions,
+        'fake-key',
+        branches,
+        undefined,
+        undefined,
+        undefined,
+        true
+      )
+    );
+    const { mcpServers } = state.config.mock.calls[0][0];
+    expect(mcpServers.agor.headers).toMatchObject({ Authorization: 'Bearer gemini-agor-token' });
+    // Gemini's shell tool runs from this process, whose env never carries the bearer.
+    expect(JSON.stringify(process.env)).not.toContain('gemini-agor-token');
+  });
+  it('treats vendor token header recipes as resolved MCP auth', async () => {
+    vi.mocked(getMcpServersForSession).mockResolvedValueOnce([
+      {
+        server: {
+          name: 'pagerduty',
+          transport: 'http',
+          url: 'https://pd.example.com/mcp',
+          auth: { type: 'bearer', token: 'pd-key', token_prefix: 'Token token=' },
+        },
+      },
+      {
+        server: {
+          name: 'similarweb',
+          transport: 'http',
+          url: 'https://sw.example.com/mcp',
+          auth: { type: 'bearer', token: 'sw-key', token_header: 'api-key' },
+        },
+      },
+    ] as never);
+    const render = (async ({ server }: { server: { auth: { token: string } } }) =>
+      renderMCPTokenHeader(server.auth)) as never;
+    vi.mocked(resolveScopedMCPAuthHeaders)
+      .mockImplementationOnce(render)
+      .mockImplementationOnce(render);
+    state.events = [[event('content', 'answer'), event('finished', {})]];
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      await collect(
+        new GeminiPromptService(
+          messages,
+          sessions,
+          'fake-key',
+          branches,
+          undefined,
+          {} as never,
+          {} as never,
+          false
+        )
+      );
+      const { mcpServers } = state.config.mock.calls[0][0];
+      expect(mcpServers.pagerduty.headers).toEqual({ Authorization: 'Token token=pd-key' });
+      expect(mcpServers.similarweb.headers).toEqual({ 'api-key': 'sw-key' });
+      expect(JSON.stringify(warn.mock.calls)).not.toContain('credential_unavailable');
+    } finally {
+      warn.mockRestore();
+    }
   });
   it('records every tool result and sums model turns, keeping last context usage', async () => {
     state.events = [
@@ -347,17 +465,23 @@ describe('Gemini prompt boundary', () => {
     expect(tasksService.patch).not.toHaveBeenCalled();
   });
   it('does not classify a local Forbidden error as a rejected provider key', async () => {
-    const diagnostic = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
     vi.mocked(messages.getNextIndexBySessionId).mockRejectedValueOnce(
       Object.assign(new Error('private repository detail'), { status: 403 })
     );
-    try {
-      await expect(collect()).rejects.toThrow('Gemini integration error.');
-      expect(diagnostic).toHaveBeenCalledWith('Gemini task failure stage=history category=local\n');
-      expect(JSON.stringify(diagnostic.mock.calls)).not.toContain('private repository detail');
-    } finally {
-      diagnostic.mockRestore();
-    }
+    await expect(collect()).rejects.toThrow('Gemini integration error.');
+    expect(vi.mocked(writeLogLine).mock.calls).toEqual([
+      ['error', '[gemini.failure] stage=history category=local'],
+    ]);
+  });
+  it('emits exactly one [gemini.failure] line for a failing stream, without provider text', async () => {
+    state.events = [
+      [event('error', { error: { status: 401, message: 'SECRET-provider AIza-key' } })],
+    ];
+    await expect(collect()).rejects.toThrow('Gemini rejected the API key.');
+    expect(vi.mocked(writeLogLine).mock.calls).toEqual([
+      ['error', '[gemini.failure] stage=generation category=authentication http_status=401'],
+    ]);
+    expect(JSON.stringify(vi.mocked(writeLogLine).mock.calls)).not.toContain('SECRET');
   });
   it('does not classify a local SDK-iteration Forbidden error as a rejected provider key', async () => {
     state.streamError = Object.assign(new Error('private local detail'), { status: 403 });
@@ -398,6 +522,26 @@ describe('Gemini prompt boundary', () => {
     state.streamError = new Gemini.UnauthorizedError('private provider detail');
     await expect(collect()).rejects.toThrow('Gemini rejected the API key.');
   });
+  it.each([false, true])(
+    'does not turn successful cancellation into teardown evidence (disposeFails=%s)',
+    async (disposeFails) => {
+      const controller = new AbortController();
+      const promptService = service();
+      state.events = [[event('tool_call_request', { callId: 'c', name: 'read_file', args: {} })]];
+      state.schedule.mockImplementationOnce(async () => {
+        expect(promptService.stopTask(id)).toEqual({ success: true });
+        controller.abort();
+        return [];
+      });
+      if (disposeFails) state.dispose.mockRejectedValueOnce(new Error('dispose failed'));
+      const execution = collect(promptService, 'autoEdit', controller);
+      if (disposeFails) await expect(execution).rejects.toThrow('Gemini integration error.');
+      else await execution;
+      expect(state.dispose).toHaveBeenCalledOnce();
+      await expectSignalQuiescence(controller, !disposeFails);
+    }
+  );
+
   it('stops during a tool without sending another turn', async () => {
     const abort = new AbortController();
     state.events = [[event('tool_call_request', { callId: 'c', name: 'read_file', args: {} })]];
@@ -405,7 +549,7 @@ describe('Gemini prompt boundary', () => {
       abort.abort();
       return [];
     });
-    await collect(service(), 'autoEdit', abort.signal);
+    await collect(service(), 'autoEdit', abort);
     expect(state.prompts).toHaveBeenCalledOnce();
   });
   it('warns only when prior messages exist and history is unavailable', async () => {
@@ -451,5 +595,108 @@ describe('retired models', () => {
     expect(() => resolveGeminiInvocationModel({ model_config: { model: 'gemini-3-pro' } })).toThrow(
       'retired'
     );
+  });
+});
+
+describe('Gemini MCP servers without an OAuth grant', () => {
+  const remote = (name: string, auth: Record<string, unknown>) => ({
+    mcp_server_id: `${name}-id`,
+    name,
+    display_name: name === 'asana' ? 'Asana' : undefined,
+    transport: 'http',
+    url: `https://mcp.${name}.test/mcp`,
+    auth,
+  });
+  async function configure() {
+    state.events = [[event('content', 'answer'), event('finished', {})]];
+    const s = new GeminiPromptService(
+      messages,
+      sessions,
+      'fake-key',
+      branches,
+      undefined,
+      {} as never,
+      {} as never,
+      false
+    );
+    await collect(s);
+    return state.config.mock.calls[0][0] as {
+      mcpServers: Record<string, unknown>;
+      userMemory: string;
+    };
+  }
+
+  it('withholds a configured-client server and asks for sign-in', async () => {
+    mcp.servers = [
+      remote('asana', {
+        type: 'oauth',
+        oauth_mode: 'shared',
+        oauth_dcr_mode: 'disabled',
+        oauth_client_id: 'customer-app',
+      }),
+    ];
+    const config = await configure();
+    expect(config.mcpServers.asana).toBeUndefined();
+    expect(config.userMemory).toContain('- mcpServerId: asana-id, label: "Asana"');
+    expect(config.userMemory).toContain('agor_widgets_request_oauth');
+    expect(config.userMemory).toContain('tools are not loaded');
+  });
+
+  it('withholds a grantless DCR server too: Gemini would start its own OAuth flow', async () => {
+    mcp.servers = [remote('dcr', { type: 'oauth' })];
+    const config = await configure();
+    expect(config.mcpServers.dcr).toBeUndefined();
+    expect(config.userMemory).toContain('- mcpServerId: dcr-id, label: "dcr"');
+    expect(config.userMemory).toContain('unavailable until the user connects them');
+  });
+
+  it('withholds a bearer server whose user-env token is unset, through real scoping', async () => {
+    vi.stubEnv('AGOR_USER_ENV_KEYS', '');
+    mcp.real = await realMcpScoping([userEnvBearerInstall()]);
+    try {
+      const config = await configure();
+      expect(config.mcpServers.linear).toBeUndefined();
+      expect(config.userMemory).toContain('missing environment variables: LINEAR_API_KEY');
+      expect(config.userMemory).toContain('agor_widgets_request_env_vars');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it.each(['per_user', 'shared'] as const)(
+    'withholds the shipped Asana install (%s) through real scoping with the Connect notice',
+    async (mode) => {
+      mcp.real = await realMcpScoping([await shippedAsanaInstall(mode)]);
+      const config = await configure();
+      expect(config.mcpServers.asana).toBeUndefined();
+      expect(config.userMemory).toContain('- mcpServerId: asana-id, label: "Asana"');
+      expect(config.userMemory).toContain('agor_widgets_request_oauth');
+      expect(config.userMemory).not.toContain('machine (client-credentials)');
+    }
+  );
+
+  it('withholds a configured client whose credential lookup fails, asking to retry', async () => {
+    mcp.servers = [
+      remote('asana', { type: 'oauth', oauth_dcr_mode: 'disabled', oauth_client_id: 'app' }),
+      remote('dcr', { type: 'oauth' }),
+    ];
+    mcp.lookupFails = true;
+    const config = await configure();
+    expect(config.mcpServers.asana).toBeUndefined();
+    expect(config.userMemory).toContain("couldn't load the sign-in");
+    expect(config.userMemory).toContain('mcpServerId: asana-id');
+    // Withheld on Gemini too, which would otherwise start its own OAuth flow.
+    expect(config.mcpServers.dcr).toBeUndefined();
+    expect(config.userMemory).toContain('mcpServerId: dcr-id');
+  });
+
+  it('adds no notice when the grant is present', async () => {
+    mcp.servers = [
+      remote('asana', { type: 'oauth', oauth_dcr_mode: 'disabled', oauth_client_id: 'app' }),
+    ];
+    mcp.authorization = 'Bearer token';
+    const config = await configure();
+    expect(config.mcpServers.asana).toMatchObject({ headers: { Authorization: 'Bearer token' } });
+    expect(config.userMemory).not.toContain('need sign-in');
   });
 });

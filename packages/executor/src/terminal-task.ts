@@ -1,21 +1,21 @@
 /**
  * Terminal-status helpers for the executor's fail-safe paths.
  *
- * The executor has four fail-safe paths that try to mark a task terminal —
- * the top-level catch in `AgorExecutor.start()`, the SIGTERM/SIGINT
- * shutdown handler, the `uncaughtException` handler, and the
+ * The executor has three fail-safe paths that try to mark a task terminal —
+ * the top-level catch in `AgorExecutor.start()`, the `uncaughtException` handler, and the
  * `unhandledRejection` handler. The SDK handler (`base-executor`) is
  * the authoritative writer for terminal state and stamps a richer payload
  * (timing, `git_state.sha_at_end`, normalized SDK responses). If that
  * inner path already ran, the fail-safe paths must NOT redundantly emit a
  * second `'patched'` event — that's the bug the UI saw as
  * "chime plays twice".
+ * Signals instead request fenced containment and never use this fallback.
  *
  * Lives outside `index.ts` so the helper and its constant don't pollute
  * the package's public surface, and so the unit tests don't have to
  * import from the file that bootstraps the executor.
  */
-import { shortId } from '@agor/core/db';
+import { retryOnTransientDbError, shortId } from '@agor/core/db';
 import type { Task } from '@agor/core/types';
 import { TaskStatus } from '@agor/core/types';
 import type { AgorClient } from './services/feathers-client.js';
@@ -63,17 +63,20 @@ export async function tryMarkTaskTerminal(
   errorMessage?: string
 ): Promise<void> {
   try {
-    const current = (await client.service('tasks').get(taskId)) as Task;
-    if (TERMINAL_STATUSES.has(current.status)) {
-      console.log(
-        `[executor] Task ${shortId(taskId)} already terminal (${current.status}), skipping ${status} patch`
-      );
-      return;
-    }
-    await client.service('tasks').patch(taskId, {
-      status,
-      completed_at: new Date().toISOString(),
-      ...(errorMessage ? { error_message: errorMessage } : {}),
+    // Read-then-patch is safe to repeat: the read sees a terminal write that landed.
+    await retryOnTransientDbError(async () => {
+      const current = (await client.service('tasks').get(taskId)) as Task;
+      if (TERMINAL_STATUSES.has(current.status)) {
+        console.log(
+          `[executor] Task ${shortId(taskId)} already terminal (${current.status}), skipping ${status} patch`
+        );
+        return;
+      }
+      await client.service('tasks').patch(taskId, {
+        status,
+        completed_at: new Date().toISOString(),
+        ...(errorMessage ? { error_message: errorMessage } : {}),
+      });
     });
   } catch (patchError) {
     console.error('[executor] Failed to update task status:', patchError);

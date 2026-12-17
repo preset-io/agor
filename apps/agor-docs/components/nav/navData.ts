@@ -2,6 +2,7 @@ import {
   BookOpen,
   Bot,
   Braces,
+  CalendarDays,
   Cloud,
   Command,
   HelpCircle,
@@ -135,6 +136,12 @@ export const NAV_MENUS: NavMenu[] = [
             icon: Newspaper,
           },
           {
+            label: 'Events',
+            desc: 'Live demos and Q&A with the team.',
+            href: '/events',
+            icon: CalendarDays,
+          },
+          {
             label: 'Talk to us',
             desc: 'Book time with the team.',
             href: '/contact',
@@ -214,6 +221,7 @@ export const NAV_MENUS: NavMenu[] = [
 export const NAV_LINKS: Array<{ label: string; href: string }> = [
   { label: 'Docs', href: '/guide' },
   { label: 'Blog', href: '/blog' },
+  { label: 'About', href: '/about' },
 ];
 
 export const isExternal = (href: string) => /^https?:\/\//.test(href);

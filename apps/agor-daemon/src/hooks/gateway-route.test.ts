@@ -23,6 +23,20 @@ function contextFor(message: Partial<Message>, routeMessageAfterCommit: ReturnTy
 }
 
 describe('gatewayRouteHook', () => {
+  it('keeps the launch diagnostic in the transcript but out of provider delivery', async () => {
+    const route = vi.fn();
+    await gatewayRouteHook(
+      contextFor(
+        {
+          metadata: { is_meta: true, is_task_start_failure: true },
+          content: 'The agent failed to start: private database diagnostic',
+        },
+        route
+      )
+    );
+    expect(route).not.toHaveBeenCalled();
+  });
+
   it('passes assistant Message identity to the legacy after-commit route', async () => {
     const routeMessageAfterCommit = vi.fn();
     const context = contextFor({ message_id: 'assistant-1' }, routeMessageAfterCommit);
@@ -31,6 +45,24 @@ describe('gatewayRouteHook', () => {
 
     expect(routeMessageAfterCommit).toHaveBeenCalledWith(
       expect.objectContaining({ message_id: 'assistant-1', message: 'final response' }),
+      context.params
+    );
+  });
+
+  it('carries the Message\u2019s Task so the reply is addressed, not guessed', async () => {
+    // Outbound routing resolves the destination from the Task, because a
+    // Session can be mapped to more than one thread and is therefore not an
+    // address.
+    const routeMessageAfterCommit = vi.fn();
+    const context = contextFor(
+      { message_id: 'assistant-1', task_id: 'task-dm' },
+      routeMessageAfterCommit
+    );
+
+    await gatewayRouteHook(context);
+
+    expect(routeMessageAfterCommit).toHaveBeenCalledWith(
+      expect.objectContaining({ task_id: 'task-dm' }),
       context.params
     );
   });

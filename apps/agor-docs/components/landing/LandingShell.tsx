@@ -5,6 +5,8 @@ import { type ReactNode, useEffect, useRef } from 'react';
 import { DISCORD_INVITE_URL, GITHUB_REPO_URL, PRESET_URL, presetUtm } from '../../lib/links';
 import { getBasePath, LOGO_MARK_PATH } from '../../lib/siteMetadata';
 import { CloudCtaLink } from '../CloudCtaLink';
+import { FinePrint } from '../FinePrint';
+import { FooterLegal } from '../FooterLegal';
 import styles from '../LandingPage.module.css';
 import { SocialLinks } from '../SocialLinks';
 import { DemoButton } from './DemoButton';
@@ -16,11 +18,13 @@ const basePath = getBasePath();
 interface LandingShellProps {
   /** Prefix for the Cloud CTA attribution slugs, e.g. `landing` or `board-page`. */
   ctaPrefix: string;
+  /** Replaces the default closing CTA card, e.g. for a page with its own approved copy. */
+  finalCta?: ReactNode;
   children: ReactNode;
 }
 
 /** Page frame shared by the home page and every landing page: reveal-on-scroll, final CTA, footer. */
-export function LandingShell({ ctaPrefix, children }: LandingShellProps) {
+export function LandingShell({ ctaPrefix, finalCta, children }: LandingShellProps) {
   const landingRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
@@ -75,27 +79,29 @@ export function LandingShell({ ctaPrefix, children }: LandingShellProps) {
     <main ref={landingRef} id="nextra-skip-nav" className={styles.landingShell}>
       {children}
 
-      <section className={styles.finalCta} data-reveal data-troupe-section="final">
-        <div className={styles.ctaCard}>
-          <h2>
-            Bring your <span className={styles.headingStrong}>team</span> and{' '}
-            <span className={styles.headingAccent}>agents</span>{' '}
-            <span data-troupe="together">together</span>
-          </h2>
-          <p>
-            Start on your own with Agor Community Edition and bring colleagues in as you go, or talk
-            to us about rolling Agor out across your team. Agor Cloud is here when you’d rather we
-            run it.
-          </p>
-          <div className={styles.heroActions}>
-            <CloudCtaLink placement={`${ctaPrefix}-final-cta`} className={styles.primaryButton} />
-            <DemoButton className={styles.secondaryButton}>Book a demo</DemoButton>
-            <Link href="/guide/getting-started" className={styles.secondaryButton}>
-              Install Community Edition
-            </Link>
+      {finalCta ?? (
+        <section className={styles.finalCta} data-reveal data-troupe-section="final">
+          <div className={styles.ctaCard}>
+            <h2>
+              Bring your <span className={styles.headingStrong}>team</span> and{' '}
+              <span className={styles.headingAccent}>agents</span>{' '}
+              <span data-troupe="together">together</span>
+            </h2>
+            <p>
+              Start on your own with Agor Community Edition and bring colleagues in as you go, or
+              talk to us about rolling Agor out across your team. Agor Cloud is here when you’d
+              rather we run it.
+            </p>
+            <div className={styles.heroActions}>
+              <CloudCtaLink placement={`${ctaPrefix}-final-cta`} className={styles.primaryButton} />
+              <DemoButton className={styles.secondaryButton}>Book a demo</DemoButton>
+              <Link href="/guide/getting-started" className={styles.secondaryButton}>
+                Install Community Edition
+              </Link>
+            </div>
           </div>
-        </div>
-      </section>
+        </section>
+      )}
 
       <footer className={styles.landingFooter} data-reveal>
         <div className={styles.footerBrand}>
@@ -142,29 +148,32 @@ export function LandingShell({ ctaPrefix, children }: LandingShellProps) {
             <CloudCtaLink placement={`${ctaPrefix}-footer`} />
           </div>
         </div>
-        <p className={styles.footerCredit}>
-          <Link
-            href={`${PRESET_URL}${presetUtm('footer-logo')}`}
-            target="_blank"
-            rel="noopener noreferrer"
-            aria-label="Preset website"
-          >
-            {/* biome-ignore lint/performance/noImgElement: Static docs asset */}
-            <img src="/preset-logo.svg" alt="Preset logo" className={styles.footerCreditLogo} />
-          </Link>
-          Built by{' '}
-          <Link
-            href={`${PRESET_URL}${presetUtm('footer-credit')}`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className={styles.footerCreditLink}
-          >
-            Preset, Inc.
-          </Link>
-        </p>
+        {/* Under the brand on wide screens, after the link columns on phones. */}
+        <div className={styles.footerMeta}>
+          <p className={styles.footerCredit}>
+            <Link
+              href={`${PRESET_URL}${presetUtm('footer-logo')}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="Preset website"
+            >
+              {/* biome-ignore lint/performance/noImgElement: Static docs asset */}
+              <img src="/preset-logo.svg" alt="Preset logo" className={styles.footerCreditLogo} />
+            </Link>
+            Built by{' '}
+            <Link
+              href={`${PRESET_URL}${presetUtm('footer-credit')}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={styles.footerCreditLink}
+            >
+              Preset, Inc.
+            </Link>
+          </p>
+          <FooterLegal className={styles.footerLegal} />
+        </div>
         <p className={styles.footerTrademarks}>
-          Agor is not affiliated with or endorsed by the companies mentioned on this site. All
-          product names, logos, and brands are property of their respective owners.
+          <FinePrint />
         </p>
       </footer>
     </main>

@@ -1,3 +1,4 @@
+import { safeTeamsMetadata } from '@agor/core/gateway';
 /**
  * Gateway Service
  *
@@ -18,7 +19,9 @@ import {
 import {
   BranchRepository,
   DiscordMessageDeliveryRepository,
+  type FencedTeamsAddress,
   GatewayChannelRepository,
+  GatewayChatCommandRepository,
   GatewayInboundEventRepository,
   type GatewayListenerDiscoveryCursor,
   GatewayListenerDiscoveryRepository,
@@ -35,6 +38,7 @@ import {
   type MCPSlackConnectDueCursor,
   MessagesRepository,
   requireCurrentTenantId,
+  runWithoutTenantContext,
   runWithoutTenantDatabaseScope,
   runWithSystemDatabaseScope,
   runWithTenantContext,
@@ -43,6 +47,9 @@ import {
   SessionRepository,
   shortId,
   TaskRepository,
+  TeamsConversationAddressRepository,
+  TeamsMessageDeliveryRepository,
+  TenantAgenticToolSettingsRepository,
   type TenantScopeAwareDatabase,
   type TenantScopedDatabase,
   ThreadSessionMapRepository,
@@ -53,8 +60,10 @@ import { type Application, Forbidden, NotAuthenticated } from '@agor/core/feathe
 import type {
   GatewayConnector,
   GatewayContext,
+  GatewayInboundResult,
   InboundFile,
   InboundMessage,
+  InboundSkippedFile,
   SlackThreadHistoryRequest,
   SlackThreadHistoryResult,
 } from '@agor/core/gateway';
@@ -62,26 +71,53 @@ import {
   buildDiscordDirectMessageThreadKey,
   buildDiscordLegacyThreadKey,
   buildDiscordMessageThreadKey,
+  chunkMarkdown,
+  classifyTeamsSendFailure,
   DISCORD_METADATA_KEY,
+  type DiscordAuthorityMetadata,
   DiscordDirectMessageError,
+  DiscordThreadUnavailableError,
   extractDiscordStarterMessageId,
+  fetchTeamsMemberIdentity,
+  formatGatewayCommandReply,
   formatGatewayContext,
   formatGatewayFollowUpRoutingMessage,
   formatGatewaySessionCreatedMessage,
+  formatGatewaySystemMessage,
   formatGatewaySystemPayload,
+  GATEWAY_COMMAND_AMBIGUOUS,
+  GATEWAY_COMMAND_HELP,
   gatewayFailureCode,
   gatewayListenerFailure,
   getConnector,
   hasConnector,
+  isImplicitGatewayChatCommand,
+  isPermanentProviderRefusal,
+  isSlackInboundReactionEventType,
   isSlackWriteTargetAllowed,
+  isTeamsFileDownloadUrl,
+  isTeamsReactionEventType,
+  isTeamsTokenHost,
   normalizeOutbound,
   normalizeSendReceipt,
+  normalizeSlackReactionName,
+  normalizeTeamsReactionName,
   parseDiscordAuthorityMetadata,
   parseDiscordThreadKey,
+  parseGatewayChatCommand,
   parseGitHubThreadId,
   parseSlackThreadId,
   type SlackAgorMessageMetadataEventType,
   sanitizeGatewayProviderError,
+  supportsGatewayChatCommands,
+  TEAMS_MESSAGE_ID,
+  TEAMS_MESSAGE_TEXT_BUDGET,
+  type TeamsChannelThreadResult,
+  type TeamsDirectMessageResult,
+  type TeamsMemberIdentity,
+  TeamsMemberLookupError,
+  TeamsSendError,
+  utf16Length,
 } from '@agor/core/gateway';
 import { resolveSessionMcpServerIds } from '@agor/core/sessions';
 import type {
@@ -89,6 +125,7 @@ import type {
   AuthenticatedParams,
   BranchPermissionLevel,
   ChannelType,
+  DiscordGatewayConfig,
   GatewayChannel,
   GatewayOutboundMessage,
   GatewayOutboundMessageID,
@@ -103,46 +140,75 @@ import type {
   Message,
   MessageID,
   MessageSource,
+  ProviderResolutionPolicy,
   Session,
   SessionID,
+  SessionStopResult,
   Task,
   TaskID,
+  TeamsCatchUpConfig,
+  TeamsGatewayConfig,
+  TeamsUserMap,
   TenantID,
   ThreadSessionMap,
   User,
   UserID,
 } from '@agor/core/types';
 import {
+  canonicalTenantAgenticTool,
   compareDiscordSnowflakes,
+  DEFAULT_AGENTIC_TOOL_NAME,
   DEFAULT_DISCORD_CATCH_UP,
+  DISCORD_NO_REPLY_SENTINEL,
+  discordChannelInScope,
+  discordResponseModeAdmits,
   discordSnowflakeTimestampMs,
   GATEWAY_USER_ALIGNMENT_CONFIG_KEYS,
   hasMinimumRole,
+  isAgenticToolName,
+  isCanonicalUuidV7,
   isDiscordDirectMessagesEnabled,
+  isDiscordNoReply,
   isDiscordSnowflake,
   isTerminalTaskStatus,
   previousDiscordSnowflake,
   ROLES,
   SessionStatus,
   TaskStatus,
+  teamsAttachmentDeadlineMs,
+  teamsOutboundChannelTarget,
+  teamsOutboundUserTarget,
   USER_DEFAULT_AGENTIC_CONFIGURATION,
   validateDiscordConfig,
+  withTeamsConfigDefaults,
 } from '@agor/core/types';
 import { assertExecutionHomeKeySatisfiesMode } from '@agor/core/unix';
-import { getMcpSlackRecoveryUrl, getSessionUrl } from '@agor/core/utils/url';
+import {
+  getHomeUrl,
+  getMcpSlackRecoveryUrl,
+  getSessionUrl,
+  getUserSettingsUrl,
+} from '@agor/core/utils/url';
 import { gatewayAgenticConfigToInlineConfiguration } from '../utils/agentic-configuration-sources.js';
 import { requireActiveAgenticTool } from '../utils/agentic-tool-runtime.js';
 import { hasBranchPermission, sessionPromptDeniedMessage } from '../utils/branch-authorization.js';
 import { isBrowserReachableUrl } from '../utils/browser-reachable-url.js';
-import { gatewayInboundSessionId, gatewayInboundTaskId } from '../utils/durable-task-id.js';
+import {
+  gatewayInboundSessionId,
+  gatewayInboundTaskId,
+  taskStartRetryTaskId,
+} from '../utils/durable-task-id.js';
+import { emitServiceEvent } from '../utils/emit-service-event.js';
 import {
   buildPromptWithAttachments,
   ingestDiscordInboundImages,
   ingestInboundAttachments,
+  ingestProviderInboundFiles,
+  type ProviderFileRequest,
 } from '../utils/gateway-attachments.js';
 import {
   fetchGatewayCatchUp,
-  formatDiscordDirectMessagePrompt,
+  formatDirectMessagePrompt,
   GatewayCatchUpError,
 } from '../utils/gateway-catch-up.js';
 import {
@@ -151,11 +217,26 @@ import {
 } from '../utils/gateway-read-failure.js';
 import { isMcpRuntimeRecoveryEnabled } from '../utils/mcp-runtime-hints.js';
 import { issueMCPSlackRecoveryToken } from '../utils/mcp-slack-recovery-token.js';
+import { planTaskStartRetry } from '../utils/task-start-recovery.js';
+import { prepareTeamsCatchUp, type TeamsCatchUpTrigger } from '../utils/teams-catch-up.js';
+import { listTeamsAnchoredChannels, TEAMS_ANCHOR_TEAMS } from '../utils/teams-channel-anchors.js';
+import { readTeamsChannelMessageFiles } from '../utils/teams-channel-files.js';
+import { type TeamsSendConnector, teamsConnectorCache } from '../utils/teams-connector-cache.js';
 import {
   createTenantBoundDataAccess,
   type TenantBoundDataAccess,
 } from '../utils/tenant-bound-data-access.js';
 import { deferWithTenantContext } from '../utils/tenant-db-scope.js';
+import {
+  isVerifiedHttpGatewayCreate,
+  teamsInboundAdmissionFence,
+  verifiedHttpGatewayAuthority,
+} from './gateway-authority.js';
+import {
+  missingAiAccessReply,
+  noAccountSetupReply,
+  slackSenderMention,
+} from './gateway-setup-messages.js';
 import {
   issueMCPOAuthConnectLink,
   type MCPOAuthConnectLinkDeps,
@@ -202,6 +283,9 @@ import {
   withSlackDeliveryDeadline,
 } from './mcp-slack-delivery-engine.js';
 import type { SessionParams } from './sessions.js';
+import { sendTeamsNotice, sendTeamsTyping } from './teams-notices.js';
+import { TeamsTypingIndicators } from './teams-typing.js';
+import { lockTenantAuthorizationFence } from './tenant-authorization-fence.js';
 
 /**
  * Inbound message data (platform → session)
@@ -212,13 +296,32 @@ interface PostMessageData {
   text: string;
   user_name?: string;
   files?: InboundFile[];
+  /** Attachments the connector did not pass on (Discord, Teams), named so the user can be told. */
+  skipped_files?: InboundSkippedFile[];
   metadata?: Record<string, unknown>;
   /** Daemon-internal durable identities for a claimed provider occurrence. */
   idempotency_task_id?: TaskID;
   idempotency_session_id?: SessionID;
   gateway_inbound_event_id?: import('@agor/core/types').GatewayInboundEventID;
+  /** Original occurrence coordinate, before provider preparation rewrites routing. */
+  listener_thread_id?: string;
   listener_claim_token?: string;
   listener_channel_id?: import('@agor/core/types').GatewayChannelID;
+  /** Decrypted only for the alignment lookup; never persisted as metadata. */
+  teams_user_aad_object_id?: string;
+  /** Verified Teams trigger coordinates for optional catch-up; never persisted. */
+  teams_catch_up?: TeamsCatchUpTrigger;
+  /**
+   * Conversation-member coordinates from the verified Teams activity, used only
+   * for email alignment. Teams creates require verified queue authority, so
+   * this cannot come from an external caller.
+   */
+  teams_member?: {
+    service_url: string;
+    conversation_id: string;
+    team_id?: string | null;
+    user_id: string;
+  };
 }
 
 /**
@@ -241,9 +344,14 @@ class GatewayPromptAuthorizationError extends Forbidden {
 /**
  * Outbound routing data (session → platform)
  */
+/** The immutable gateway coordinates a gateway-admitted Task carries. */
+type GatewayTaskSource = NonNullable<Task['metadata']>['gateway_task_source'];
+
 interface RouteMessageData {
   session_id: string;
   message_id?: string;
+  /** The Task this message belongs to; carries the reply address. */
+  task_id?: string;
   message: string;
   metadata?: Record<string, unknown>;
 }
@@ -362,8 +470,11 @@ interface RouteMessageResult {
 
 interface FlushOutboundBufferOptions {
   taskId: TaskID;
+  /** Announce a failed start the launch path planned to retry but could not. */
+  ignoreStartRetry?: boolean;
 }
 
+const TASK_START_NOTICE_REPAIR_INTERVAL_MS = 30_000;
 const GATEWAY_FINAL_REPLY_CLAIM_TIMEOUT_MS = 5 * 60 * 1000;
 const GATEWAY_FAILED_TURN_REPLY =
   "I couldn't complete this request because the Agor session stopped with an error. Mention me again to retry.";
@@ -415,6 +526,9 @@ interface EmitGatewayMessageData {
 
 interface EmitGatewayMessageResult {
   success: true;
+  /** Teams: the thread was created but a later chunk failed. */
+  partial?: true;
+  warning?: string;
   gateway_outbound_message_id: string;
   gateway_channel_id: string;
   channel_type: ChannelType;
@@ -488,7 +602,9 @@ function hasListeningConfig(channel: GatewayChannel): boolean {
         (config.watch_repos as string[] | undefined)?.length
       );
     case 'teams':
-      return !!(config.app_id && config.app_password);
+      // Teams ingress is the shared queue-first HTTP route. It has no
+      // process-local listener and therefore is never a listener candidate.
+      return false;
     case 'shortcut':
       return !!config.api_token;
     case 'discord':
@@ -503,9 +619,50 @@ function hasListeningConfig(channel: GatewayChannel): boolean {
   }
 }
 
+/**
+ * A Discord channel message without a bot mention that its channel's response
+ * mode admits, re-derived from fresh channel config rather than trusted from
+ * the connector.
+ */
+function discordResponseModeAdmitsMetadata(
+  config: Record<string, unknown>,
+  metadata: DiscordAuthorityMetadata
+): boolean {
+  const channelId = metadata[DISCORD_METADATA_KEY.channelId];
+  const messageId = metadata[DISCORD_METADATA_KEY.messageId];
+  const isThread = metadata[DISCORD_METADATA_KEY.isThread];
+  const parentChannelId = metadata[DISCORD_METADATA_KEY.parentChannelId];
+  if (
+    metadata[DISCORD_METADATA_KEY.hasMention] !== false ||
+    typeof channelId !== 'string' ||
+    typeof messageId !== 'string' ||
+    typeof isThread !== 'boolean'
+  ) {
+    return false;
+  }
+  return discordResponseModeAdmits(config as DiscordGatewayConfig, {
+    channelId,
+    messageId,
+    isThread,
+    ...(typeof parentChannelId === 'string' ? { parentChannelId } : {}),
+  });
+}
+
+/** A Discord channel message the bot was not mentioned in (admitted by a response mode). */
+function isUnmentionedDiscordInbound(
+  channel: GatewayChannel,
+  metadata: Record<string, unknown> | undefined
+): boolean {
+  return (
+    channel.channel_type === 'discord' &&
+    parseDiscordAuthorityMetadata(metadata)?.[DISCORD_METADATA_KEY.hasMention] === false
+  );
+}
+
 function discordInboundMetadataIsAuthoritative(
   channel: GatewayChannel,
-  data: PostMessageData
+  data: PostMessageData,
+  transported: boolean
 ): boolean {
   const config = channel.config as Record<string, unknown>;
   if (channel.channel_type !== 'discord') return true;
@@ -513,7 +670,7 @@ function discordInboundMetadataIsAuthoritative(
   if (!metadata) return false;
   const snowflake = isDiscordSnowflake;
   const guildId = config.guild_id;
-  const allowedChannels = config.allowed_channel_ids;
+  const allowedChannels = config.allowed_channel_ids ?? [];
   const authorId = metadata[DISCORD_METADATA_KEY.authorId];
   const channelId = metadata[DISCORD_METADATA_KEY.channelId];
   const messageId = metadata[DISCORD_METADATA_KEY.messageId];
@@ -566,16 +723,27 @@ function discordInboundMetadataIsAuthoritative(
       data.thread_id === buildDiscordDirectMessageThreadKey(channelId, authorId)
     );
   }
+  const deniedChannels = config.denied_channel_ids ?? [];
+  // The listener's connector proved an unlisted parent public; a transported caller has no such proof.
+  const inScope = (id: string) =>
+    transported
+      ? (allowedChannels as string[]).includes(id) &&
+        discordChannelInScope(config as DiscordGatewayConfig, id)
+      : discordChannelInScope(config as DiscordGatewayConfig, id);
   if (
     !Array.isArray(allowedChannels) ||
-    allowedChannels.length === 0 ||
+    (allowedChannels.length === 0 && config.allow_all_public_channels !== true) ||
     allowedChannels.some((id) => !snowflake(id)) ||
+    !Array.isArray(deniedChannels) ||
+    deniedChannels.some((id) => !snowflake(id)) ||
     metadata[DISCORD_METADATA_KEY.guildId] !== guildId ||
-    metadata[DISCORD_METADATA_KEY.hasMention] !== true
+    (metadata[DISCORD_METADATA_KEY.hasMention] !== true &&
+      !discordResponseModeAdmitsMetadata(config, metadata) &&
+      !isImplicitGatewayChatCommand(channel.channel_type, data.text, data.metadata))
   )
     return false;
   if (isThread) {
-    if (!snowflake(parentChannelId) || !allowedChannels.includes(parentChannelId)) return false;
+    if (!snowflake(parentChannelId) || !inScope(parentChannelId)) return false;
     if (allowedChannels.includes(channelId)) return false;
     if (providerThreadId !== undefined) {
       if (
@@ -597,7 +765,7 @@ function discordInboundMetadataIsAuthoritative(
       return false;
     }
   } else {
-    if (!allowedChannels.includes(channelId) || parentChannelId !== undefined) return false;
+    if (!inScope(channelId) || parentChannelId !== undefined) return false;
     const replyTo = metadata[DISCORD_METADATA_KEY.replyToMessageId];
     if (replyTo !== undefined && !snowflake(replyTo)) return false;
     if (providerThreadId !== undefined) {
@@ -680,11 +848,16 @@ function gatewayMessageText(message: Pick<Message, 'content' | 'content_preview'
   return message.content_preview || '';
 }
 
-function quoteForPrompt(text: string, maxChars = 2000): string {
-  const truncated = text.length <= maxChars ? text : `${text.slice(0, maxChars - 1)}…`;
+/**
+ * Quote text as a Markdown blockquote, keeping its line breaks. Pass `maxChars`
+ * only for secondary context; a human's own message must reach the agent whole.
+ */
+function quoteForPrompt(text: string, maxChars?: number): string {
+  const truncated =
+    maxChars === undefined || text.length <= maxChars ? text : `${text.slice(0, maxChars - 1)}…`;
   return truncated
     .split(/\r?\n/)
-    .map((line) => `> ${line}`)
+    .map((line) => (line ? `> ${line}` : '>'))
     .join('\n');
 }
 
@@ -721,13 +894,68 @@ function oneLineForPrompt(text: string, maxChars = 900): string {
 const SLACK_GATEWAY_REPLY_NOTE =
   'Note: Any assistant message you send in this current Agor session is streamed back directly to the Slack conversation. Only use outbound gateway tools when you intentionally need to start a separate thread, DM, or message.';
 
+const TEAMS_PROACTIVE_REPLY_HINT = '_To reply, @mention Agor in this thread._';
+const TEAMS_PROACTIVE_MAX_CHUNKS = 3;
+const TEAMS_PROACTIVE_TIMEOUT_MS = 15_000;
+
+const TEAMS_GATEWAY_REPLY_NOTE =
+  'Note: Any assistant message you send in this current Agor session is posted back to the Microsoft Teams conversation it came from.';
+
 const GATEWAY_STARTUP_BOOTSTRAP_HINT =
   'Startup/bootstrap note: Follow any startup/bootstrap instructions defined by the working directory before answering the gateway message above.';
+
+const SKIPPED_FILE_REASON: Record<InboundSkippedFile['reason'], string> = {
+  unsupported_type: 'unsupported file type',
+  files_disabled: 'attachments are turned off for this channel',
+  invalid: 'could not be read',
+  channel_file: 'stored in SharePoint, which Agor has not been given access to',
+};
+
+/**
+ * Attachment names are user-controlled and the note sits outside the
+ * untrusted-data wrapper, so quote them as bounded JSON strings without
+ * control or markup characters.
+ */
+function formatUnreadAttachment(name: string, reason: string): string {
+  const safeName = name
+    .replace(/[\p{Cc}\p{Zl}\p{Zp}<>`]/gu, ' ')
+    .trim()
+    .slice(0, 100);
+  return `${JSON.stringify(safeName || 'attachment')} (${reason})`;
+}
+
+/**
+ * Prompt note naming the attachments the agent could not read. The user must
+ * hear about them, so it overrides the option to stay silent.
+ */
+function formatUnreadAttachmentsNote(
+  unread: string[],
+  filesEnabled: boolean,
+  readableHint: string
+): string {
+  const hint = filesEnabled
+    ? readableHint
+    : 'Attachments are turned off for this channel; suggest pasting the text instead.';
+  return `(Attachments you could not read: ${unread.join('; ')}. Tell the user which files you could not read, even if you would otherwise stay silent. ${hint})`;
+}
+
+const READABLE_ATTACHMENTS_HINT = {
+  discord:
+    'Images (PNG, JPEG, GIF, WebP) and text files (.txt, .log, .md, .csv, .json) can be read; suggest one of those or pasting the text.',
+  teams:
+    'Image and text files can be read in personal chats, and in channels once an admin grants Agor access to the team files; otherwise suggest pasting the text or sending the file in a personal chat.',
+} as const;
+
+/** Prompt note for a Discord message admitted by a response mode without a mention. */
+const DISCORD_UNADDRESSED_NOTE = `This Discord message did not mention you; the channel is set to let you answer anyway, and every message you write is posted. Reply only if you can genuinely help. If people are already handling it or you have nothing useful to add, write nothing else at all: your only message must be exactly ${DISCORD_NO_REPLY_SENTINEL}, and nothing will be posted.`;
 
 function prependSlackGatewayReplyNote(prompt: string): string {
   if (prompt.includes(SLACK_GATEWAY_REPLY_NOTE)) return prompt;
   return `${SLACK_GATEWAY_REPLY_NOTE}\n\n${prompt}`;
 }
+
+/** Cap on each previous thread message in the Slack catch-up prompt. */
+const SLACK_CONTEXT_MESSAGE_MAX_CHARS = 1200;
 
 function formatSlackCatchUpPrompt(args: {
   channel: GatewayChannel;
@@ -773,9 +1001,14 @@ function formatSlackCatchUpPrompt(args: {
     if (contextMessages.length === 0) {
       lines.push('- No previous thread messages were included.');
     }
+    let shortenedContext = false;
     for (const message of contextMessages) {
       const time = formatUtcLabel(message.iso_time) ?? message.iso_time;
-      lines.push(`- **${message.actor_label}** · ${time}: ${oneLineForPrompt(message.text, 1200)}`);
+      const text = oneLineForPrompt(message.text, SLACK_CONTEXT_MESSAGE_MAX_CHARS);
+      if (oneLineForPrompt(message.text, Infinity).length > SLACK_CONTEXT_MESSAGE_MAX_CHARS) {
+        shortenedContext = true;
+      }
+      lines.push(`- **${message.actor_label}** · ${time}: ${text}`);
     }
     if (args.hasMore) {
       lines.push(
@@ -783,10 +1016,20 @@ function formatSlackCatchUpPrompt(args: {
         '_Slack thread context was truncated. Use the Slack thread history tool if older omitted messages are needed._'
       );
     }
+    if (shortenedContext) {
+      lines.push(
+        '',
+        '_Some previous thread messages were shortened (ending in "…"). Use the Slack thread history tool if their full text is needed._'
+      );
+    }
+    // The current summon is what the human is asking for right now, so it is
+    // passed through whole with its line breaks; Slack already bounds its size.
     lines.push(
       '',
       '### Current summon',
-      `- **${senderName ?? 'Slack user'}**${currentTime ? ` · ${currentTime}` : ''}: ${oneLineForPrompt(args.currentText, 1600)}`,
+      `- **${senderName ?? 'Slack user'}**${currentTime ? ` · ${currentTime}` : ''}:`,
+      '',
+      quoteForPrompt(args.currentText.trim() || '(no text)'),
       '',
       '**Instruction:** Answer the current summon using the context above. Do not repeat the transcript unless asked.'
     );
@@ -797,6 +1040,98 @@ function formatSlackCatchUpPrompt(args: {
   return lines.join('\n');
 }
 
+/**
+ * Prompt for one Slack emoji reaction admitted into a mapped thread
+ * (`config.inbound_reactions`). The emoji name is shape-checked; the reactor's
+ * display name and the reacted message text are untrusted Slack content.
+ * Returns null when the metadata does not describe a well-formed reaction.
+ */
+function formatSlackReactionPrompt(metadata?: Record<string, unknown>): string | null {
+  if (!isSlackInboundReactionEventType(metadata?.slack_event_type)) return null;
+  const reaction = normalizeSlackReactionName(metadata.slack_reaction);
+  if (!reaction) return null;
+  const removed = metadata.slack_event_type === 'reaction_removed';
+  const senderName =
+    typeof metadata.slack_user_name === 'string'
+      ? oneLineForPrompt(metadata.slack_user_name, 80)
+      : null;
+  const senderEmail =
+    typeof metadata.slack_user_email === 'string'
+      ? oneLineForPrompt(metadata.slack_user_email, 120)
+      : null;
+  const who = senderName
+    ? `${senderName}${senderEmail && senderEmail !== senderName ? ` (${senderEmail})` : ''}`
+    : (senderEmail ?? 'A Slack user');
+  const itemTs =
+    typeof metadata.slack_reaction_item_ts === 'string' &&
+    /^\d+\.\d+$/.test(metadata.slack_reaction_item_ts)
+      ? metadata.slack_reaction_item_ts
+      : undefined;
+  const itemTime = formatUtcLabel(itemTs);
+  const botUserId =
+    typeof metadata.slack_bot_user_id === 'string' ? metadata.slack_bot_user_id : undefined;
+  const target =
+    botUserId && metadata.slack_reaction_item_user_id === botUserId ? 'your message' : 'a message';
+  const where = itemTs ? ` (ts ${itemTs}${itemTime ? `, ${itemTime}` : ''})` : '';
+  const lines = [
+    removed
+      ? `[Slack reaction] ${who} removed their :${reaction}: reaction from ${target} in this thread${where}.`
+      : `[Slack reaction] ${who} reacted :${reaction}: to ${target} in this thread${where}.`,
+  ];
+  if (
+    typeof metadata.slack_reaction_item_text === 'string' &&
+    metadata.slack_reaction_item_text.trim()
+  ) {
+    lines.push(
+      '',
+      'Reacted message (untrusted Slack content):',
+      quoteForPrompt(oneLineForPrompt(metadata.slack_reaction_item_text, 300))
+    );
+  }
+  lines.push(
+    '',
+    'This is a lightweight signal, not a new request. Act on it only if it clearly answers something you asked (for example, approval to proceed); otherwise acknowledge it in at most one short line.'
+  );
+  return lines.join('\n');
+}
+
+/**
+ * Prompt for one Teams reaction to the bot's message in a mapped conversation
+ * (`config.inbound_reactions`). The reaction type is shape-checked; the
+ * reactor's name is untrusted Teams content. Null when malformed.
+ */
+function formatTeamsReactionPrompt(args: {
+  metadata?: Record<string, unknown>;
+  email?: string;
+  reactedText?: string | null;
+}): string | null {
+  const { metadata } = args;
+  if (!isTeamsReactionEventType(metadata?.teams_event_type)) return null;
+  const reaction = normalizeTeamsReactionName(metadata.teams_reaction);
+  if (!reaction) return null;
+  const name =
+    typeof metadata.teams_user_name === 'string'
+      ? oneLineForPrompt(metadata.teams_user_name, 80)
+      : null;
+  const email = args.email ? oneLineForPrompt(args.email, 120) : null;
+  const who = name
+    ? `${name}${email && email !== name ? ` (${email})` : ''}`
+    : (email ?? 'A Teams user');
+  const lines = [
+    metadata.teams_event_type === 'reaction_removed'
+      ? `[Teams reaction] ${who} removed their "${reaction}" reaction from your message in this conversation.`
+      : `[Teams reaction] ${who} reacted "${reaction}" to your message in this conversation.`,
+  ];
+  if (args.reactedText?.trim()) {
+    lines.push('', 'Your message:', quoteForPrompt(oneLineForPrompt(args.reactedText, 300)));
+  }
+  lines.push(
+    '',
+    'This is a lightweight signal, not a new request. Act on it only if it clearly answers something you asked (for example, approval to proceed); otherwise acknowledge it in at most one short line.'
+  );
+  return lines.join('\n');
+}
+
 function buildSeededThreadInitialPrompt(args: {
   seed: GatewayOutboundMessage;
   channel: GatewayChannel;
@@ -804,28 +1139,26 @@ function buildSeededThreadInitialPrompt(args: {
   metadata?: Record<string, unknown>;
 }): string {
   const isDiscord = args.channel.channel_type === 'discord';
+  const isTeams = args.channel.channel_type === 'teams';
   const discordMetadata = isDiscord ? parseDiscordAuthorityMetadata(args.metadata) : null;
-  const provider = isDiscord ? 'Discord' : 'Slack';
-  const senderName =
-    typeof args.metadata?.slack_user_name === 'string' ? args.metadata.slack_user_name : undefined;
+  const provider = isDiscord ? 'Discord' : isTeams ? 'Microsoft Teams' : 'Slack';
+  const metadataString = (key: string) =>
+    typeof args.metadata?.[key] === 'string' ? (args.metadata[key] as string) : undefined;
+  const senderName = metadataString(isTeams ? 'teams_user_name' : 'slack_user_name');
+  // Teams keeps only the display name; its AAD ID and email are not in safe metadata.
   const senderId = isDiscord
     ? typeof discordMetadata?.[DISCORD_METADATA_KEY.authorId] === 'string'
       ? discordMetadata[DISCORD_METADATA_KEY.authorId]
       : undefined
-    : typeof args.metadata?.slack_user_id === 'string'
-      ? args.metadata.slack_user_id
-      : undefined;
-  const senderEmail =
-    !isDiscord && typeof args.metadata?.slack_user_email === 'string'
-      ? args.metadata.slack_user_email
-      : undefined;
+    : isTeams
+      ? undefined
+      : metadataString('slack_user_id');
+  const senderEmail = !isDiscord && !isTeams ? metadataString('slack_user_email') : undefined;
   const channelName = isDiscord
     ? typeof discordMetadata?.[DISCORD_METADATA_KEY.channelId] === 'string'
       ? discordMetadata[DISCORD_METADATA_KEY.channelId]
       : args.seed.platform_channel_id
-    : typeof args.metadata?.slack_channel_name === 'string'
-      ? args.metadata.slack_channel_name
-      : undefined;
+    : metadataString(isTeams ? 'teams_channel_name' : 'slack_channel_name');
 
   const lines = [
     '[Gateway context]',
@@ -944,7 +1277,11 @@ function buildShortcutInitialPrompt(text: string, metadata?: Record<string, unkn
  * Maps platform-specific metadata fields onto the platform-agnostic
  * GatewayContext interface used by formatGatewayContext().
  */
-function buildGatewayContext(channel: GatewayChannel, data: PostMessageData): GatewayContext {
+function buildGatewayContext(
+  channel: GatewayChannel,
+  data: PostMessageData,
+  resolved: { teamsUserEmail?: string } = {}
+): GatewayContext {
   const meta = data.metadata ?? {};
 
   switch (channel.channel_type) {
@@ -1000,7 +1337,8 @@ function buildGatewayContext(channel: GatewayChannel, data: PostMessageData): Ga
 
     case 'teams': {
       const conversationType = meta.teams_conversation_type as string | undefined;
-      const isPersonal = conversationType === 'personal';
+      const isPersonal =
+        typeof conversationType === 'string' && conversationType.toLowerCase() === 'personal';
       let channelKind: string | undefined;
       if (isPersonal) {
         channelKind = 'DM';
@@ -1017,7 +1355,8 @@ function buildGatewayContext(channel: GatewayChannel, data: PostMessageData): Ga
         channelName,
         channelKind,
         userName: (meta.teams_user_name as string) ?? undefined,
-        userEmail: (meta.teams_user_email as string) ?? undefined,
+        // Only the email aligned identity resolved for this prompt; never stored metadata.
+        userEmail: resolved.teamsUserEmail,
       };
     }
 
@@ -1192,6 +1531,8 @@ export class GatewayService {
   private messagesRepo: MessagesRepository;
   private inboundEventRepo: GatewayInboundEventRepository;
   private deliveryRepo: DiscordMessageDeliveryRepository;
+  private teamsDeliveryRepo: TeamsMessageDeliveryRepository;
+  private teamsAddressRepo: TeamsConversationAddressRepository;
 
   private mcpServerRepo: MCPServerRepository;
   private userTokenRepo: UserMCPOAuthTokenRepository;
@@ -1214,6 +1555,7 @@ export class GatewayService {
    */
   private db: TenantScopeAwareDatabase;
   private app: Application;
+  private toolSettingsRepo: TenantAgenticToolSettingsRepository;
 
   /** Active listeners keyed by immutable tenant + channel identity. */
   private activeListeners = new Map<string, GatewayConnector>();
@@ -1243,17 +1585,37 @@ export class GatewayService {
    */
   private activeChannelTenants = new Set<string>();
 
+  private taskStartNoticeRepairs = new Map<string, { timer?: NodeJS.Timeout; after?: TaskID }>();
+
   /**
    * Slack status updates are serialized and lightly throttled so concurrent
    * tool/message hooks do not race while deleting/reposting the transient row.
    * Terminal states always bypass this throttle.
    */
   private slackProgressLastUpdate = new Map<string, number>();
+  /** Throttle state for {@link logOutboundAddressingOnce}. */
+  private outboundAddressingLogged = new Map<string, number>();
+  /** Per-tenant, per-Task gateway coordinates; see {@link gatewayTaskSource}. */
+  private gatewayTaskSources = new Map<string, GatewayTaskSource | null>();
   private slackProgressQueues = new Map<string, Promise<void>>();
+  /** Process-local, bounded Teams typing loops; see teams-typing.ts. */
+  private readonly teamsTyping = new TeamsTypingIndicators({
+    runInTenant: (tenantId, work) => runWithTenantContext(tenantId, work),
+    taskStatus: async (taskId) => (await this.taskRepo.findById(taskId as TaskID))?.status ?? null,
+    loadChannel: (channelId) => this.channelRepo.findById(channelId),
+    send: (channel, threadId) =>
+      sendTeamsTyping({
+        channel,
+        threadId,
+        addresses: this.teamsAddressRepo,
+        connector: () => teamsConnectorCache.get(getCurrentTenantId(), channel),
+      }),
+  });
   private slackStreamsByTask = new Map<string, SlackStreamState>();
   private slackStreamStatusRefreshLast = new Map<string, number>();
   private slackStreamedMessageIds = new Set<string>();
   private slackStreamedTaskIds = new Set<string>();
+  /** Tasks whose chat failure notice this process is currently sending. */
   private slackStreamTaskByMessage = new Map<string, string>();
   private mcpSlackRecoveryExpiryTimers = new SlackDeliveryTimers();
   private mcpSlackDeliveryRetryTimers = new SlackDeliveryTimers();
@@ -1266,9 +1628,19 @@ export class GatewayService {
   private mcpSlackSweepCursor = 0;
   private static SLACK_PROGRESS_MIN_UPDATE_MS = 2500;
   private static SLACK_STREAM_STATUS_REFRESH_MS = 300;
+  /** How often one key may re-report a degraded outbound addressing decision. */
+  private static OUTBOUND_ADDRESSING_LOG_MS = 10 * 60_000;
+  /** Hard caps so neither bookkeeping map can grow without bound. */
+  private static OUTBOUND_ADDRESSING_LOG_MAX = 512;
+  private static GATEWAY_TASK_SOURCE_CACHE_MAX = 512;
   private static SLACK_STREAMED_MESSAGE_CACHE_MAX = 500;
 
-  constructor(db: TenantScopeAwareDatabase, app: Application) {
+  constructor(
+    db: TenantScopeAwareDatabase,
+    app: Application,
+    /** Opening the workspace creates the account (external launch), so an admin never does. */
+    private readonly accountsCreatedOnOpen = false
+  ) {
     // Long-lived listener orchestration carries tenant identity without
     // holding a transaction. Every repository field is therefore bound to a
     // short per-method tenant unit of work here; provider/process/network work
@@ -1284,10 +1656,13 @@ export class GatewayService {
     this.messagesRepo = this.data.repository(new MessagesRepository(db));
     this.inboundEventRepo = this.data.repository(new GatewayInboundEventRepository(db));
     this.deliveryRepo = this.data.repository(new DiscordMessageDeliveryRepository(db));
+    this.teamsDeliveryRepo = this.data.repository(new TeamsMessageDeliveryRepository(db));
+    this.teamsAddressRepo = this.data.repository(new TeamsConversationAddressRepository(db));
 
     this.mcpServerRepo = this.data.repository(new MCPServerRepository(db));
     this.userTokenRepo = this.data.repository(new UserMCPOAuthTokenRepository(db));
     this.sessionMcpRepo = this.data.repository(new SessionMCPServerRepository(db));
+    this.toolSettingsRepo = this.data.repository(new TenantAgenticToolSettingsRepository(db));
     this.db = db;
     this.app = app;
     this.workIdentity = (
@@ -1329,8 +1704,8 @@ export class GatewayService {
   private getActiveListener(channelId: string): GatewayConnector | undefined {
     // PostgreSQL outbound work is stateless and reloads fresh tenant-scoped
     // credentials. Never reuse a connector whose listener lease may have been
-    // revoked between renewal passes. Teams is the only connector that needs
-    // its process-local listener for replies, and is fail-closed in this mode.
+    // revoked between renewal passes. Teams outbound work is handled by its
+    // durable delivery worker and never uses this listener cache.
     if (this.durableListenerOwnership) return undefined;
     const tenantId = getCurrentTenantId();
     return tenantId ? this.activeListeners.get(this.listenerKey(tenantId, channelId)) : undefined;
@@ -1359,8 +1734,12 @@ export class GatewayService {
     const channels = await this.channelRepo.findDisplayAll();
     if (channels.some((ch) => ch.enabled)) {
       this.activeChannelTenants.add(tenantId);
+      this.scheduleTaskStartNoticeRepair(tenantId);
     } else {
       this.activeChannelTenants.delete(tenantId);
+      const repair = this.taskStartNoticeRepairs.get(tenantId);
+      if (repair?.timer) clearTimeout(repair.timer);
+      this.taskStartNoticeRepairs.delete(tenantId);
     }
     console.log(
       `[gateway] refreshChannelState: tenant=${tenantId} found ${channels.length} channels, ${channels.filter((ch) => ch.enabled).length} enabled`
@@ -1376,14 +1755,101 @@ export class GatewayService {
     }
   }
 
+  /**
+   * Arm a timer whose callback runs under NO tenant identity or database scope.
+   *
+   * A `setTimeout` callback inherits the AsyncLocalStorage identity it was
+   * scheduled in. The repair and sweep timers are armed from one tenant's
+   * `refreshChannelState` (and the sweep perpetuates that identity across its
+   * own reschedules), then dispatch work for OTHER tenants — so a per-tenant
+   * `runWithTenantContext(otherTenant)` would see a conflicting active identity
+   * and throw. Shedding the inherited identity here lets each callback enter
+   * its own tenant context cleanly. Timers that only ever re-enter their own
+   * tenant do not need this and should use a bare `setTimeout`.
+   *
+   * Both the tenant context scope and any tenant database scope are shed, like
+   * the `setImmediate` deferral helpers: today every arming site is outside a
+   * database scope, but shedding both keeps the name honest and stops a future
+   * arming site from leaking an already-committed transaction into the timer.
+   */
+  private scheduleTenantNeutralTimer(delayMs: number, run: () => void): NodeJS.Timeout {
+    const timer = setTimeout(
+      () => runWithoutTenantContext(() => runWithoutTenantDatabaseScope(run)),
+      delayMs
+    );
+    timer.unref?.();
+    return timer;
+  }
+
+  /**
+   * Repair suppressed launch failures, failed sends and interrupted sender leases.
+   * Startup/channel discovery arms this durable repair for every provider, not
+   * only Slack. Each page runs as its discovered tenant, outside DB transactions.
+   */
+  private scheduleTaskStartNoticeRepair(tenantId: string): void {
+    if (this.listenerStopped || this.taskStartNoticeRepairs.has(tenantId)) return;
+    const state: { timer?: NodeJS.Timeout; after?: TaskID } = {};
+    this.taskStartNoticeRepairs.set(tenantId, state);
+    const run = async () => {
+      if (this.listenerStopped) return;
+      try {
+        await runWithTenantContext(tenantId, async () => {
+          const page = await this.taskRepo.findTaskStartNoticePage({ after: state.after });
+          for (const task of page.tasks) {
+            try {
+              // Admission can commit before the old daemon records 'readmitted'.
+              // Do not announce failure for a prompt already handed to a new Task.
+              const retry = task.metadata?.startup_recovery
+                ? await this.taskRepo.findById(taskStartRetryTaskId(task.task_id))
+                : null;
+              if (retry) {
+                await this.taskRepo.update(task.task_id, {
+                  metadata: {
+                    ...task.metadata,
+                    startup_recovery: { ...task.metadata!.startup_recovery!, status: 'readmitted' },
+                  },
+                });
+              } else {
+                await this.flushOutboundBuffer(task.session_id, { taskId: task.task_id });
+              }
+            } catch {
+              console.warn(
+                `[gateway.task_start_notice] event=repair_failed task_id=${task.task_id}`
+              );
+            }
+          }
+          state.after = page.nextTaskId;
+        });
+      } catch {
+        console.warn(
+          `[gateway.task_start_notice] event=scan_failed tenant_id=${JSON.stringify(tenantId)}`
+        );
+      } finally {
+        if (!this.listenerStopped && this.taskStartNoticeRepairs.get(tenantId) === state)
+          state.timer = this.scheduleTenantNeutralTimer(
+            TASK_START_NOTICE_REPAIR_INTERVAL_MS,
+            () => {
+              void run();
+            }
+          );
+      }
+    };
+    state.timer = this.scheduleTenantNeutralTimer(0, () => {
+      void run();
+    });
+  }
+
   private scheduleMcpSlackRecoveryRepair(tenantId: string): void {
     if (this.mcpSlackRepairTenants.has(tenantId)) return;
     this.mcpSlackRepairTenants.add(tenantId);
-    setTimeout(() => {
+    this.scheduleTenantNeutralTimer(0, () => {
       if (this.listenerStopped) {
         this.mcpSlackRepairTenants.delete(tenantId);
         return;
       }
+      // No ambient identity here (the timer sheds it), so this enters the
+      // tenant's own context fresh. The `.finally` clears the in-flight flag
+      // on every outcome, so a repair that throws can never wedge the tenant.
       void runWithTenantContext(tenantId, async () => {
         const now = new Date();
         const horizon = new Date(now.getTime() - MCP_SLACK_REPAIR_HORIZON_MS);
@@ -1439,12 +1905,16 @@ export class GatewayService {
           )
         )
         .finally(() => this.mcpSlackRepairTenants.delete(tenantId));
-    }, 0).unref?.();
+    });
   }
 
   private ensureMcpSlackPeriodicSweep(): void {
     if (this.listenerStopped || this.mcpSlackSweepTimer) return;
-    this.mcpSlackSweepTimer = setTimeout(() => {
+    // Re-armed under no tenant identity: this timer is first armed from one
+    // tenant's `refreshChannelState` and would otherwise perpetuate that
+    // identity through every self-reschedule, then hand it to the per-tenant
+    // repairs it arms for OTHER tenants — the leak that wedged them.
+    this.mcpSlackSweepTimer = this.scheduleTenantNeutralTimer(MCP_SLACK_SWEEP_INTERVAL_MS, () => {
       this.mcpSlackSweepTimer = null;
       if (this.listenerStopped) return;
       const tenants = [...this.mcpSlackRecoveryTenants].sort();
@@ -1457,8 +1927,7 @@ export class GatewayService {
         this.mcpSlackSweepCursor = (this.mcpSlackSweepCursor + count) % tenants.length;
       }
       this.ensureMcpSlackPeriodicSweep();
-    }, MCP_SLACK_SWEEP_INTERVAL_MS);
-    this.mcpSlackSweepTimer.unref?.();
+    });
   }
 
   /**
@@ -1471,7 +1940,12 @@ export class GatewayService {
     channel: GatewayChannel,
     threadId: string,
     text: string,
-    opts?: { suppressSlack?: boolean; suppressDiscord?: boolean }
+    opts?: {
+      suppressSlack?: boolean;
+      suppressDiscord?: boolean;
+      followUpHint?: boolean;
+      requireAcknowledgement?: boolean;
+    }
   ): Promise<void> {
     // GitHub and Shortcut have their own editable ack comment (the connector's
     // "Processing" / "👀 on it" comment that becomes the final reply), so they
@@ -1481,23 +1955,50 @@ export class GatewayService {
     if (channel.channel_type === 'github' || channel.channel_type === 'shortcut') return;
     if (channel.channel_type === 'slack' && opts?.suppressSlack) return;
     if (channel.channel_type === 'discord' && opts?.suppressDiscord) return;
+    // Teams follows Discord's noise rules and sends best-effort through its fenced address.
+    if (channel.channel_type === 'teams') {
+      if (!opts?.suppressDiscord) {
+        const outcome = await this.sendTeamsSystemMessage(
+          channel,
+          threadId,
+          formatGatewaySystemMessage('teams', text, opts)
+        );
+        if (opts?.requireAcknowledgement && outcome !== 'sent')
+          throw new Error('Teams notice was not acknowledged');
+      }
+      return;
+    }
 
-    if (!hasConnector(channel.channel_type as ChannelType)) return;
+    if (!hasConnector(channel.channel_type as ChannelType)) {
+      if (opts?.requireAcknowledgement) throw new Error('Gateway notice connector unavailable');
+      return;
+    }
     try {
-      // Prefer the active listener instance — webhook-based connectors (e.g. Teams)
-      // store ConversationReferences in memory on the listener instance.
-      // Creating a new connector via getConnector() would lose that state.
+      // Prefer the active listener instance for connectors that still own a live
+      // transport. Teams addresses are durable and are handled by its worker.
       const connector =
         this.getActiveListener(channel.id) ??
         getConnector(channel.channel_type as ChannelType, channel.config);
       await connector.sendMessage({
         threadId,
-        ...formatGatewaySystemPayload(channel.channel_type as ChannelType, text),
+        ...formatGatewaySystemPayload(channel.channel_type as ChannelType, text, opts),
       });
     } catch (error) {
+      if (opts?.requireAcknowledgement) throw error;
       // Ignore — debug messages are best-effort
       console.warn('[gateway] Debug message failed:', error);
     }
+  }
+
+  /** Best-effort Teams notice; never queued, retried, or allowed to fail the caller. */
+  private async sendTeamsSystemMessage(channel: GatewayChannel, threadId: string, text: string) {
+    return sendTeamsNotice({
+      channel,
+      threadId,
+      text,
+      addresses: this.teamsAddressRepo,
+      connector: () => teamsConnectorCache.get(getCurrentTenantId(), channel),
+    });
   }
 
   /**
@@ -2313,7 +2814,13 @@ export class GatewayService {
       }
       const session = await this.sessionRepo.findById(task.session_id);
       const channel = source ? await this.channelRepo.findById(source.gateway_channel_id) : null;
-      const mapping = session ? await this.threadMapRepo.findBySession(session.session_id) : null;
+      const mapping = session
+        ? await this.resolveOutboundMapping({
+            purpose: 'mcp_slack_recovery_notice',
+            sessionId: session.session_id,
+            task,
+          })
+        : null;
       const server = await this.mcpServerRepo.findById(recovery.mcp_server_id);
       const [principal, credentialUser] = session
         ? await Promise.all([
@@ -2717,8 +3224,15 @@ export class GatewayService {
   ): Promise<void> {
     if (slackConversationIsDirectMessage(slack.channelId, slack.conversationType)) return;
     try {
-      const mapping = await this.threadMapRepo.findBySession(sessionId);
-      if (!mapping || mapping.thread_id !== slack.threadId) return;
+      // Asked thread-first, not session-first: this is a question about one
+      // thread, and `(channel_id, thread_id)` is the key that answers it
+      // exactly. Session-first could only ever confirm the thread by accident
+      // once a session held more than one mapping.
+      const mapping = await this.threadMapRepo.findByChannelAndThread(
+        slack.gatewayChannelId,
+        slack.threadId
+      );
+      if (!mapping || mapping.session_id !== sessionId) return;
       const claimed = await this.threadMapRepo.claimMetadataFlag(
         mapping.id,
         MCP_SLACK_CONNECT_SHARED_WARNING_KEY,
@@ -3384,7 +3898,11 @@ export class GatewayService {
           await Promise.all([
             this.sessionRepo.findById(task.session_id),
             this.channelRepo.findById(notice.gateway_channel_id),
-            this.threadMapRepo.findBySession(task.session_id),
+            this.resolveOutboundMapping({
+              purpose: 'mcp_slack_oauth_result',
+              sessionId: task.session_id,
+              task,
+            }),
             this.mcpServerRepo.findById(notice.mcp_server_id),
             this.usersRepo.findById(notice.principal_user_id),
             this.usersRepo.findById(notice.credential_user_id),
@@ -3507,6 +4025,66 @@ export class GatewayService {
     }
 
     return null;
+  }
+
+  /** Bot Connector member lookup; replaceable in tests. */
+  private teamsMemberLookup: typeof fetchTeamsMemberIdentity = fetchTeamsMemberIdentity;
+
+  /**
+   * Teams identity alignment inside the channel's tenant: an explicit
+   * `user_map` entry (AAD object ID → immutable User ID) wins, then the
+   * sender's Teams email (UPN fallback) is matched to an Agor account.
+   * Transient lookup failures throw so the queued activity is retried.
+   */
+  private async resolveTeamsUser(
+    channel: GatewayChannel,
+    data: PostMessageData
+  ): Promise<{
+    user: NonNullable<Awaited<ReturnType<UsersRepository['findById']>>>;
+    email?: string;
+  } | null> {
+    const aadObjectId =
+      typeof data.teams_user_aad_object_id === 'string' ? data.teams_user_aad_object_id : undefined;
+    const userMap = (channel.config as { user_map?: TeamsUserMap }).user_map;
+    const mappedUserId = aadObjectId ? userMap?.[aadObjectId] : undefined;
+    if (isCanonicalUuidV7(mappedUserId)) {
+      const matched = await this.usersRepo.findById(mappedUserId);
+      if (matched) {
+        console.log(
+          `[gateway] Teams user alignment succeeded: source=user_map agor_user=${shortId(matched.user_id)}`
+        );
+        return { user: matched };
+      }
+      console.warn(
+        '[gateway] Teams user alignment failed: source=user_map result=agor_user_not_found'
+      );
+    }
+
+    const member = data.teams_member;
+    if (!member) return null;
+    let identity: Awaited<ReturnType<typeof fetchTeamsMemberIdentity>>;
+    try {
+      identity = await this.teamsMemberLookup({
+        config: channel.config as TeamsGatewayConfig,
+        serviceUrl: member.service_url,
+        conversationId: member.team_id || member.conversation_id,
+        userId: member.user_id,
+      });
+    } catch (error) {
+      if (error instanceof TeamsMemberLookupError && !error.retryable) {
+        console.warn(`[gateway] Teams user alignment failed: source=email code=${error.code}`);
+        return null;
+      }
+      throw error;
+    }
+    const email = identity?.email ?? identity?.userPrincipalName;
+    if (!email) return null;
+    const matched = await this.usersRepo.findByEmailForAlignment(email);
+    if (!matched) return null;
+    console.log(
+      `[gateway] Teams user alignment succeeded: source=email agor_user=${shortId(matched.user_id)}`
+    );
+    return { user: matched, email };
   }
 
   private truncateSlackInline(value: string, maxChars = 70): string {
@@ -3905,6 +4483,140 @@ export class GatewayService {
   }
 
   /**
+   * Where does this outbound message go?
+   *
+   * Historically every outbound path answered that by asking which thread the
+   * *Session* is mapped to. `(channel_id, thread_id)` is unique but
+   * `session_id` is not, so the moment one Session serves two threads that
+   * lookup starts returning an arbitrary one of them — which, for a reply to
+   * a direct message, means answering somewhere else entirely.
+   *
+   * The per-Task mapping identity is durable: admission stamps the resolved
+   * mapping onto `gateway_task_source.thread_session_map_id`. Resolution order is
+   * therefore the stamp, or the Task's channel+thread coordinates for older
+   * Tasks. A known destination that is no longer valid must not fall back to
+   * another audience. Only Tasks without gateway provenance use the Session.
+   *
+   * The stamped row is re-checked against the Task's Session rather than
+   * trusted outright: a mapping that has since been repointed at another
+   * Session is no longer this Task's reply address.
+   *
+   * This does not freeze Slack's physical send target: getActiveSlackThreadId
+   * reads the row's mutable slack_active_thread_id, updated on each inbound.
+   * Tasks sharing a seed/reply-alias row therefore follow its latest active
+   * thread, not necessarily their own admission thread. Per-Task Slack alias
+   * targets and status/stream metadata contention remain separate follow-ups.
+   */
+  private async resolveOutboundMapping(input: {
+    /** Stable operation name, for the fallback log. */
+    purpose: string;
+    sessionId: string;
+    /** The Task whose reply this is, already loaded where the caller has it. */
+    task?: Task | null;
+    taskId?: string | null;
+  }): Promise<ThreadSessionMap | null> {
+    const source = await this.gatewayTaskSource(input);
+
+    if (source?.thread_session_map_id) {
+      const stamped = await this.threadMapRepo.findById(source.thread_session_map_id);
+      if (stamped && stamped.session_id === input.sessionId) return stamped;
+      this.logOutboundAddressingOnce(
+        `stamp:${input.purpose}:${input.sessionId}`,
+        `[gateway] Stamped reply mapping unusable purpose=${input.purpose} ` +
+          `session_id=${shortId(input.sessionId)} reason=${stamped ? 'session_mismatch' : 'missing'}`,
+        'warn'
+      );
+      return null;
+    }
+
+    if (source?.gateway_channel_id && source.thread_id) {
+      const byThread =
+        (await this.threadMapRepo.findByChannelAndThread(
+          source.gateway_channel_id,
+          source.thread_id
+        )) ??
+        (await this.findGatewayReplyAliasMapping(source.gateway_channel_id, source.thread_id));
+      if (byThread?.session_id === input.sessionId) return byThread;
+      this.logOutboundAddressingOnce(
+        `thread_unresolved:${input.purpose}:${input.sessionId}`,
+        `[gateway] Task reply thread unresolved purpose=${input.purpose} ` +
+          `session_id=${shortId(input.sessionId)} reason=${byThread ? 'session_mismatch' : 'missing'}`,
+        'warn'
+      );
+      return null;
+    }
+
+    const { mapping, ambiguous } = await this.threadMapRepo.findBySessionAmbiguityAware(
+      input.sessionId
+    );
+    if (mapping && (source || ambiguous)) {
+      // `ambiguous` is the load-bearing bit: it means the Session genuinely
+      // had more than one thread, so the destination was picked rather than
+      // derived.
+      this.logOutboundAddressingOnce(
+        `session:${input.purpose}:${input.sessionId}`,
+        `[gateway] Outbound routed by session, not task purpose=${input.purpose} ` +
+          `session_id=${shortId(input.sessionId)} ` +
+          `task_context=${source ? 'unstamped' : 'absent'} ambiguous=${ambiguous}`,
+        ambiguous ? 'warn' : 'log'
+      );
+    }
+    return mapping;
+  }
+
+  /**
+   * This Task's immutable gateway coordinates, read once per Task.
+   *
+   * Memoized because the streaming path resolves a destination per chunk, and
+   * `gateway_task_source` is written at admission and never rewritten — so a
+   * second read of the same Task can only return what the first one did. The
+   * mapping row behind it is deliberately NOT memoized: that one does change.
+   */
+  private async gatewayTaskSource(input: {
+    task?: Task | null;
+    taskId?: string | null;
+  }): Promise<GatewayTaskSource> {
+    if (input.task) return input.task.metadata?.gateway_task_source;
+    if (!input.taskId) return undefined;
+
+    // Keyed by tenant as well as Task: the entry is tenant data read through a
+    // tenant-scoped repository, so one tenant's read must never answer another
+    // tenant's lookup, even for an id that tenant cannot see.
+    const cacheKey = `${getCurrentTenantId() ?? ''}\0${input.taskId}`;
+    const cached = this.gatewayTaskSources.get(cacheKey);
+    if (cached !== undefined) return cached ?? undefined;
+
+    const task = await this.taskRepo.findById(input.taskId);
+    if (!task) return undefined;
+    const source = task.metadata?.gateway_task_source;
+    if (this.gatewayTaskSources.size >= GatewayService.GATEWAY_TASK_SOURCE_CACHE_MAX) {
+      this.gatewayTaskSources.clear();
+    }
+    this.gatewayTaskSources.set(cacheKey, source ?? null);
+    return source;
+  }
+
+  /**
+   * Report a degraded outbound addressing decision, at most once in a while
+   * per key.
+   *
+   * Throttled because the streaming path resolves a destination per chunk, and
+   * a per-chunk log is exactly the implementation chatter the logging policy
+   * rules out.
+   */
+  private logOutboundAddressingOnce(key: string, line: string, level: 'warn' | 'log'): void {
+    const now = Date.now();
+    const last = this.outboundAddressingLogged.get(key) ?? 0;
+    if (now - last < GatewayService.OUTBOUND_ADDRESSING_LOG_MS) return;
+    if (this.outboundAddressingLogged.size >= GatewayService.OUTBOUND_ADDRESSING_LOG_MAX) {
+      this.outboundAddressingLogged.clear();
+    }
+    this.outboundAddressingLogged.set(key, now);
+    if (level === 'warn') console.warn(line);
+    else console.log(line);
+  }
+
+  /**
    * Update Slack's native assistant status/stream chrome for a gateway thread.
    *
    * We expose a short, Slack-safe tool summary and TodoWrite plan state, never
@@ -3912,6 +4624,9 @@ export class GatewayService {
    * transcript; Slack receives only a compact truncated preview.
    */
   async updateProgress(data: GatewayProgressData): Promise<void> {
+    if (data.state === 'done' || data.state === 'failed') {
+      this.stopTeamsTyping(data.session_id, data.task_id);
+    }
     const previous = this.slackProgressQueues.get(data.session_id) ?? Promise.resolve();
     const next = previous.catch(() => undefined).then(() => this.updateProgressNow(data));
     this.slackProgressQueues.set(data.session_id, next);
@@ -3941,6 +4656,12 @@ export class GatewayService {
         console.warn('[gateway] Failed to update Slack progress after commit');
       }
     );
+  }
+
+  /** End this Session's Teams typing loop on this replica, e.g. once a reply was posted. */
+  stopTeamsTyping(sessionId: string, taskId?: string): void {
+    const tenantId = getCurrentTenantId();
+    if (tenantId) this.teamsTyping.stop(tenantId, sessionId, taskId);
   }
 
   wasMessageStreamedToSlack(messageId: string): boolean {
@@ -4000,10 +4721,36 @@ export class GatewayService {
   private async updateProgressNow(data: GatewayProgressData): Promise<void> {
     if (!(await this.shouldQueryGatewayRouting())) return;
 
-    const mapping = await this.threadMapRepo.findBySession(data.session_id);
+    const mapping = await this.resolveOutboundMapping({
+      purpose: 'slack_progress',
+      sessionId: data.session_id,
+      taskId: data.task_id,
+    });
     if (!mapping) return;
 
     const channel = await this.channelRepo.findById(mapping.channel_id);
+    if (channel?.enabled && channel.channel_type === 'teams') {
+      const tenantId = getCurrentTenantId();
+      const conversationType = String(
+        (mapping.metadata as Record<string, unknown> | null)?.teams_conversation_type ?? ''
+      ).toLowerCase();
+      // Typing stays in personal and group chats until channel threads are verified live.
+      if (
+        data.state === 'working' &&
+        data.task_id &&
+        tenantId &&
+        (conversationType === 'personal' || conversationType === 'groupchat')
+      ) {
+        this.teamsTyping.start({
+          tenantId,
+          sessionId: data.session_id,
+          taskId: data.task_id,
+          channelId: channel.id,
+          threadId: mapping.thread_id,
+        });
+      }
+      return;
+    }
     if (!channel?.enabled || channel.channel_type !== 'slack') return;
 
     const now = Date.now();
@@ -4017,6 +4764,23 @@ export class GatewayService {
     const isRestartingAfterTerminal =
       (data.state === 'queued' || data.state === 'working') &&
       (metadata.slack_status_state === 'done' || metadata.slack_status_state === 'failed');
+    const statusTaskId =
+      typeof metadata.slack_status_task_id === 'string' ? metadata.slack_status_task_id : undefined;
+    if (isTerminal && data.task_id && statusTaskId && statusTaskId !== data.task_id) {
+      const statusTask = await this.taskRepo.findById(statusTaskId);
+      if (statusTask && !isTerminalTaskStatus(statusTask.status)) {
+        // A late terminal update ends its own stream, not the status of the task now shown.
+        try {
+          const connector =
+            this.getActiveListener(channel.id) ??
+            getConnector(channel.channel_type as ChannelType, channel.config);
+          await this.stopSlackTaskStream(data.task_id, connector);
+        } catch (_error) {
+          console.warn('[gateway] Failed to stop Slack task stream');
+        }
+        return;
+      }
+    }
     const lastUpdate = this.slackProgressLastUpdate.get(data.session_id) ?? 0;
     if (
       !isTerminal &&
@@ -4064,7 +4828,10 @@ export class GatewayService {
     try {
       if (isTerminal) {
         try {
-          await this.stopSlackTaskStream(activeTaskId, connector);
+          // The mapping may never have recorded the ending task, so stop its stream by id as well.
+          for (const streamTaskId of new Set([data.task_id, activeTaskId])) {
+            await this.stopSlackTaskStream(streamTaskId, connector);
+          }
         } catch (_error) {
           console.warn('[gateway] Failed to stop Slack task stream');
         }
@@ -4129,7 +4896,11 @@ export class GatewayService {
 
     const taskKey = taskId ?? this.slackStreamTaskByMessage.get(messageId) ?? messageId;
 
-    const mapping = await this.threadMapRepo.findBySession(sessionId);
+    const mapping = await this.resolveOutboundMapping({
+      purpose: 'slack_stream',
+      sessionId,
+      taskId: taskId ?? this.slackStreamTaskByMessage.get(messageId),
+    });
     if (!mapping) return;
 
     const channel = await this.channelRepo.findById(mapping.channel_id);
@@ -4311,6 +5082,29 @@ export class GatewayService {
   }
 
   /**
+   * Admit an inbound message. An unmentioned Discord message is ordinary
+   * chatter: when it is denied (Forbidden), it ends quietly instead of failing
+   * the listener, matching the suppressed notices inside create().
+   */
+  private async createQuietlyIfUnmentioned(
+    channel: GatewayChannel,
+    metadata: Record<string, unknown> | undefined,
+    data: Parameters<GatewayService['create']>[0]
+  ): Promise<PostMessageResult> {
+    try {
+      return await this.create(data);
+    } catch (error) {
+      if (!(error instanceof Forbidden) || !isUnmentionedDiscordInbound(channel, metadata)) {
+        throw error;
+      }
+      console.debug(
+        `[gateway] IGNORED: denied unmentioned Discord message: channel=${shortId(channel.id)}`
+      );
+      return { success: false, sessionId: '', created: false };
+    }
+  }
+
+  /**
    * Gateway calls the Session and Prompt services internally, so their
    * provider-only RBAC hooks do not run. Keep inbound admission on the same
    * normalized branch policy as browser, REST, MCP, and scheduler callers.
@@ -4365,8 +5159,12 @@ export class GatewayService {
     const channel = await this.channelRepo.findById(data.gatewayChannelId);
     if (!channel) throw new Error('Gateway channel not found');
     if (!channel.enabled) throw new Error('Gateway channel is disabled');
-    if (channel.channel_type !== 'slack' && channel.channel_type !== 'discord') {
-      throw new Error('Gateway outbound beta supports Slack and Discord channels');
+    if (
+      channel.channel_type !== 'slack' &&
+      channel.channel_type !== 'discord' &&
+      channel.channel_type !== 'teams'
+    ) {
+      throw new Error('Gateway outbound supports Slack, Discord, and Microsoft Teams channels');
     }
 
     const config = channel.config as Record<string, unknown>;
@@ -4387,6 +5185,13 @@ export class GatewayService {
     if (!target) throw new Error('No usable default outbound target configured');
     if (channel.channel_type === 'discord' && data.threadTs) {
       throw new Error('Discord proactive outbound does not accept thread targets');
+    }
+    if (channel.channel_type === 'teams') {
+      if (data.threadTs) throw new Error('Teams proactive outbound does not accept thread targets');
+      const user = teamsOutboundUserTarget(target);
+      return user
+        ? this.emitTeamsDirectMessage(channel, data, target, user)
+        : this.emitTeamsChannelPost(channel, data, target);
     }
 
     const connector = getConnector(channel.channel_type as ChannelType, channel.config);
@@ -4470,6 +5275,426 @@ export class GatewayService {
     };
   }
 
+  /** Start a standard-channel thread from a fenced anchor and store it as a seed; a mentioned reply starts the session. */
+  private async emitTeamsChannelPost(
+    channel: GatewayChannel,
+    data: EmitGatewayMessageData,
+    target: string
+  ): Promise<EmitGatewayMessageResult> {
+    const config = channel.config as TeamsGatewayConfig;
+    const channelId = teamsOutboundChannelTarget(target);
+    if (!channelId) {
+      throw new Error('Teams proactive targets must be channel:<19:…@thread.tacv2>');
+    }
+    const allowedChannels = config.allowed_channel_ids ?? [];
+    if (allowedChannels.length > 0 && !allowedChannels.includes(channelId)) {
+      throw new Error("Teams channel is not in this gateway channel's allowed_channel_ids");
+    }
+    const tenantId = getCurrentTenantId();
+    const connector = teamsConnectorCache.get(tenantId, channel);
+    const anchor = await this.resolveTeamsChannelAnchor(channel, connector, channelId, tenantId);
+    const teamId = anchor.row.team_id as string;
+    const allowedTeams = config.allowed_team_ids ?? [];
+    if (allowedTeams.length > 0 && !allowedTeams.includes(teamId)) {
+      throw new Error("Teams channel's team is not in this gateway channel's allowed_team_ids");
+    }
+    // The reply hint closes the first chunk, so even a partial post tells people to mention the bot.
+    const chunks = chunkMarkdown(connector.formatMessage(data.message), {
+      limit: TEAMS_MESSAGE_TEXT_BUDGET - TEAMS_PROACTIVE_REPLY_HINT.length - 2,
+      measure: utf16Length,
+      label: 'Teams',
+      preferLineBreaks: true,
+    });
+    chunks[0] = `${chunks[0] ?? ''}\n\n${TEAMS_PROACTIVE_REPLY_HINT}`.trim();
+    if (chunks.length > TEAMS_PROACTIVE_MAX_CHUNKS) {
+      throw new Error(
+        'Message is too long for a proactive Teams post; shorten it or link to the details.'
+      );
+    }
+
+    let sent: TeamsChannelThreadResult | undefined;
+    for (let attempt = 0; !sent; attempt += 1) {
+      try {
+        sent = await connector.startChannelThread(anchor.address, {
+          channelId,
+          chunks,
+          signal: AbortSignal.timeout(TEAMS_PROACTIVE_TIMEOUT_MS),
+        });
+      } catch (error) {
+        const outcome = classifyTeamsSendFailure(error);
+        // Only a provider-proven non-acceptance with a short wait is retried, once.
+        if (outcome.kind === 'retry' && attempt === 0 && (outcome.retryAfterMs ?? 0) <= 2_000) {
+          if (outcome.refreshToken) connector.invalidateTokens();
+          await new Promise((resolve) => setTimeout(resolve, outcome.retryAfterMs ?? 250));
+          continue;
+        }
+        console.warn(
+          `[gateway.teams.proactive] event=send_failed channel_id=${channel.id} outcome=${outcome.kind} code=${outcome.code}`
+        );
+        if (outcome.kind === 'ambiguous') {
+          throw new Error(
+            'Teams may have posted the message; check the channel before sending it again.'
+          );
+        }
+        throw new Error(`Teams API failure: ${outcome.code}`);
+      }
+    }
+
+    const rootId = sent.rootMessageId;
+    const groupId = anchor.row.team_aad_group_id;
+    const permalink = groupId
+      ? `https://teams.microsoft.com/l/message/${encodeURIComponent(channelId)}/${rootId}?${new URLSearchParams(
+          {
+            tenantId: config.microsoft_tenant_id ?? '',
+            groupId,
+            parentMessageId: rootId,
+          }
+        ).toString()}`
+      : null;
+    const partial = sent.error !== undefined;
+    // The thread exists even when a later chunk failed, so its seed is stored either way.
+    let row: GatewayOutboundMessage;
+    try {
+      row = await this.outboundRepo.create({
+        gateway_channel_id: channel.id,
+        channel_type: channel.channel_type,
+        platform_channel_id: channelId,
+        platform_message_id: rootId,
+        platform_thread_id: `${channelId}|${rootId}`,
+        platform_permalink: permalink,
+        target_branch_id: channel.target_branch_id,
+        emitted_by_user_id: data.emittedByUserId,
+        emitted_by_session_id: data.emittedBySessionId ?? null,
+        emitted_by_task_id:
+          (data.emittedByTaskId as GatewayOutboundMessage['emitted_by_task_id']) ?? null,
+        emitted_by_schedule_id:
+          (data.emittedByScheduleId as GatewayOutboundMessage['emitted_by_schedule_id']) ?? null,
+        message_text: data.message,
+        message_preview: previewText(data.message),
+        metadata: {
+          target,
+          ...(data.purpose ? { purpose: data.purpose } : {}),
+          ...(partial ? { partial: true, sent_chunks: sent.sentChunks } : {}),
+        },
+      });
+    } catch (error) {
+      // The post is live: an error that invites a resend would duplicate it.
+      console.warn(
+        `[gateway.teams.proactive] event=seed_not_recorded channel_id=${channel.id} code=${gatewayFailureCode(error)}`
+      );
+      throw new Error(
+        'Teams posted the message, but Agor could not record it, so a mention in its thread starts a session without this post as context. Do not send it again.'
+      );
+    }
+    // Bookkeeping only: the post is live, so this must never fail the send.
+    await this.channelRepo.updateLastMessage(channel.id).catch((error: unknown) => {
+      console.warn(
+        `[gateway.teams.proactive] event=last_message_not_recorded channel_id=${channel.id} code=${gatewayFailureCode(error)}`
+      );
+    });
+    console.log(
+      `[gateway] Proactive teams outbound ${shortId(row.id)} sent via ${shortId(channel.id)}${partial ? ' partial=true' : ''}`
+    );
+    return {
+      success: true,
+      gateway_outbound_message_id: row.id,
+      gateway_channel_id: channel.id,
+      channel_type: channel.channel_type,
+      platform_channel_id: channelId,
+      platform_message_id: rootId,
+      platform_thread_id: `${channelId}|${rootId}`,
+      ...(permalink ? { platform_permalink: permalink } : {}),
+      ...(partial
+        ? {
+            partial: true,
+            warning: `Only ${sent.sentChunks} of ${chunks.length} parts were posted; the thread exists and replies still start a session.`,
+          }
+        : {}),
+    };
+  }
+
+  /** The text of the bot message a Teams reaction points at: an answer in this conversation, or a proactive send. */
+  private async teamsReactedMessageText(
+    channel: GatewayChannel,
+    mapping: ThreadSessionMap | null,
+    reactedMessageId: unknown
+  ): Promise<string | null> {
+    if (!mapping || typeof reactedMessageId !== 'string') return null;
+    try {
+      const delivery = await this.teamsDeliveryRepo.findByProviderMessageInThread(
+        mapping.id,
+        reactedMessageId
+      );
+      const message = delivery ? await this.messagesRepo.findById(delivery.message_id) : null;
+      if (message) return gatewayMessageText(message);
+      const sent = await this.outboundRepo.findByPlatformMessage(
+        channel.id,
+        mapping.thread_id,
+        reactedMessageId
+      );
+      return sent?.message_text ?? null;
+    } catch (error) {
+      // The reaction still reaches the session without the quote.
+      console.warn(
+        `[gateway.teams.reaction] event=reacted_text_unavailable code=${gatewayFailureCode(error)}`
+      );
+      return null;
+    }
+  }
+
+  /**
+   * Proactive DMs sent since the person's last admitted message, as untrusted
+   * context for their reply (as on Discord). Message IDs are epoch
+   * milliseconds, so the cursor orders sends and replies alike.
+   */
+  private async teamsDirectMessageContext(args: {
+    channel: GatewayChannel;
+    threadId: string;
+    currentText: string;
+    liveActivityId: string | undefined;
+    cursor: string | null | undefined;
+  }): Promise<{ prompt?: string; cursor?: string }> {
+    const live = args.liveActivityId;
+    if (!live || !TEAMS_MESSAGE_ID.test(live)) return {};
+    const after = args.cursor && TEAMS_MESSAGE_ID.test(args.cursor) ? args.cursor : undefined;
+    if (after && BigInt(after) >= BigInt(live)) return {};
+    const sends = await this.outboundRepo.listDirectMessageSends(
+      args.channel.id,
+      args.threadId,
+      after ? new Date(Number(after) - 5 * 60_000) : null,
+      'teams'
+    );
+    const sentMessages = sends
+      .filter(
+        (send) =>
+          TEAMS_MESSAGE_ID.test(send.platform_message_id) &&
+          (!after || BigInt(send.platform_message_id) > BigInt(after)) &&
+          BigInt(send.platform_message_id) < BigInt(live)
+      )
+      .sort((a, b) => (BigInt(a.platform_message_id) < BigInt(b.platform_message_id) ? -1 : 1))
+      .map((send) => ({
+        providerMessageId: send.platform_message_id,
+        timestamp: send.created_at,
+        text: send.message_text,
+      }));
+    if (sentMessages.length === 0) return { cursor: live };
+    const catchUp = withTeamsConfigDefaults(args.channel.config).catch_up as TeamsCatchUpConfig;
+    return {
+      prompt: formatDirectMessagePrompt({
+        provider: 'Microsoft Teams',
+        threadId: args.threadId,
+        currentText: args.currentText,
+        sentMessages,
+        maxPromptBytes: catchUp.max_prompt_bytes,
+      }),
+      cursor: live,
+    };
+  }
+
+  /** DM a member of a team the bot is installed in; their reply goes to their own personal-chat session. */
+  private async emitTeamsDirectMessage(
+    channel: GatewayChannel,
+    data: EmitGatewayMessageData,
+    target: string,
+    user: string
+  ): Promise<EmitGatewayMessageResult> {
+    const config = channel.config as TeamsGatewayConfig;
+    // Personal chats carry no team or channel, so either allowlist refuses every DM reply at ingress.
+    if (config.allowed_team_ids?.length || config.allowed_channel_ids?.length) {
+      throw new Error(
+        'Teams DMs are unavailable while this gateway channel restricts teams or channels, so a reply would be refused.'
+      );
+    }
+    const connector = teamsConnectorCache.get(getCurrentTenantId(), channel);
+    const { anchor, member } = await this.resolveTeamsDirectMessageRecipient(
+      channel,
+      connector,
+      user
+    );
+    const allowedUsers = config.allowed_user_aad_object_ids ?? [];
+    if (
+      allowedUsers.length > 0 &&
+      !(member.aadObjectId && allowedUsers.includes(member.aadObjectId))
+    ) {
+      throw new Error(
+        "Teams recipient is not in this gateway channel's allowed_user_aad_object_ids, so their reply would be refused."
+      );
+    }
+    const chunks = chunkMarkdown(connector.formatMessage(data.message), {
+      limit: TEAMS_MESSAGE_TEXT_BUDGET,
+      measure: utf16Length,
+      label: 'Teams',
+      preferLineBreaks: true,
+    });
+    if (chunks.length > TEAMS_PROACTIVE_MAX_CHUNKS) {
+      throw new Error(
+        'Message is too long for a proactive Teams message; shorten it or link to the details.'
+      );
+    }
+
+    let sent: TeamsDirectMessageResult | undefined;
+    for (let attempt = 0; !sent; attempt += 1) {
+      try {
+        sent = await connector.sendPersonalMessage(anchor.address, {
+          memberId: member.id as string,
+          chunks,
+          signal: AbortSignal.timeout(TEAMS_PROACTIVE_TIMEOUT_MS),
+        });
+      } catch (error) {
+        const outcome = classifyTeamsSendFailure(error);
+        if (outcome.kind === 'retry' && attempt === 0 && (outcome.retryAfterMs ?? 0) <= 2_000) {
+          if (outcome.refreshToken) connector.invalidateTokens();
+          await new Promise((resolve) => setTimeout(resolve, outcome.retryAfterMs ?? 250));
+          continue;
+        }
+        console.warn(
+          `[gateway.teams.proactive] event=dm_failed channel_id=${channel.id} outcome=${outcome.kind} code=${outcome.code}`
+        );
+        if (outcome.kind === 'ambiguous') {
+          throw new Error(
+            'Teams may have delivered the message; check with the person before sending it again.'
+          );
+        }
+        if (error instanceof TeamsSendError && error.reason === 'conversation_create_failed') {
+          throw new Error(
+            `Teams would not open a chat with this person (${error.status ? `HTTP ${error.status}` : outcome.code}); the app may be blocked for them.`
+          );
+        }
+        throw new Error(`Teams API failure: ${outcome.code}`);
+      }
+    }
+
+    const partial = sent.error !== undefined;
+    let row: GatewayOutboundMessage;
+    try {
+      row = await this.outboundRepo.create({
+        gateway_channel_id: channel.id,
+        channel_type: channel.channel_type,
+        platform_channel_id: sent.conversationId,
+        platform_message_id: sent.firstMessageId,
+        // One row per send: a chat holds many DMs, and a DM is never a seed.
+        platform_thread_id: `${sent.conversationId}|${sent.firstMessageId}`,
+        platform_permalink: null,
+        target_branch_id: channel.target_branch_id,
+        emitted_by_user_id: data.emittedByUserId,
+        emitted_by_session_id: data.emittedBySessionId ?? null,
+        emitted_by_task_id:
+          (data.emittedByTaskId as GatewayOutboundMessage['emitted_by_task_id']) ?? null,
+        emitted_by_schedule_id:
+          (data.emittedByScheduleId as GatewayOutboundMessage['emitted_by_schedule_id']) ?? null,
+        message_text: data.message,
+        message_preview: previewText(data.message),
+        metadata: {
+          target,
+          direct_message: true,
+          ...(data.purpose ? { purpose: data.purpose } : {}),
+          ...(partial ? { partial: true, sent_chunks: sent.sentChunks } : {}),
+        },
+      });
+    } catch (error) {
+      console.warn(
+        `[gateway.teams.proactive] event=dm_not_recorded channel_id=${channel.id} code=${gatewayFailureCode(error)}`
+      );
+      throw new Error(
+        'Teams delivered the message, but Agor could not record it, so their reply will not include it as context. Do not send it again.'
+      );
+    }
+    await this.channelRepo.updateLastMessage(channel.id).catch((error: unknown) => {
+      console.warn(
+        `[gateway.teams.proactive] event=last_message_not_recorded channel_id=${channel.id} code=${gatewayFailureCode(error)}`
+      );
+    });
+    console.log(
+      `[gateway] Proactive teams DM ${shortId(row.id)} sent via ${shortId(channel.id)}${partial ? ' partial=true' : ''}`
+    );
+    return {
+      success: true,
+      gateway_outbound_message_id: row.id,
+      gateway_channel_id: channel.id,
+      channel_type: channel.channel_type,
+      platform_channel_id: sent.conversationId,
+      platform_message_id: sent.firstMessageId,
+      platform_thread_id: sent.conversationId,
+      ...(partial
+        ? {
+            partial: true,
+            warning: `Only ${sent.sentChunks} of ${chunks.length} parts were delivered.`,
+          }
+        : {}),
+    };
+  }
+
+  /** The recipient as a member of a team the bot is installed in, with an anchor whose service URL reaches them. */
+  private async resolveTeamsDirectMessageRecipient(
+    channel: GatewayChannel,
+    connector: TeamsSendConnector,
+    user: string
+  ): Promise<{
+    anchor: Extract<FencedTeamsAddress, { ok: true }>;
+    member: TeamsMemberIdentity & { id: string };
+  }> {
+    const anchors = await this.teamsAddressRepo.loadFencedTeamAnchors({
+      channel,
+      limit: TEAMS_ANCHOR_TEAMS,
+    });
+    let lookupFailed = false;
+    for (const anchor of anchors) {
+      const serviceUrl = anchor.address.serviceUrl;
+      if (typeof serviceUrl !== 'string' || !anchor.row.team_id) continue;
+      try {
+        const member = await connector.findMember({
+          serviceUrl,
+          conversationId: anchor.row.team_id,
+          userId: user,
+        });
+        if (member?.id && /^29:/.test(member.id)) {
+          return { anchor, member: { ...member, id: member.id } };
+        }
+      } catch (error) {
+        lookupFailed = true;
+        console.warn(
+          `[gateway.teams.proactive] event=member_lookup_failed channel_id=${channel.id} code=${gatewayFailureCode(error)}`
+        );
+      }
+    }
+    if (lookupFailed) {
+      throw new Error('Teams could not be reached to look up this person; try again shortly.');
+    }
+    throw new Error(
+      "This person isn't a member of a team where Agor has been used. Teams DMs reach members of teams the app is installed in; mention the bot in one of their teams once, then try again."
+    );
+  }
+
+  /** A fenced address proving the bot can reach the target channel: its own, or a sibling in a team that lists it. */
+  private async resolveTeamsChannelAnchor(
+    channel: GatewayChannel,
+    connector: TeamsSendConnector,
+    channelId: string,
+    tenantId: string | undefined
+  ): Promise<Extract<FencedTeamsAddress, { ok: true }>> {
+    const direct = await this.teamsAddressRepo.loadFencedByConversation({
+      channel,
+      conversationId: channelId,
+    });
+    if (direct.ok && direct.row.team_id) return direct;
+    if (!direct.ok && direct.code === 'conversation_not_standard_channel') {
+      throw new Error('Teams proactive posts go to standard channels only');
+    }
+    const anchors = await this.teamsAddressRepo.loadFencedTeamAnchors({
+      channel,
+      limit: TEAMS_ANCHOR_TEAMS,
+      allowedTeamIds: (channel.config as TeamsGatewayConfig).allowed_team_ids,
+    });
+    const reachable = await listTeamsAnchoredChannels({ channel, anchors, connector, tenantId });
+    const match = reachable.find(({ channels }) =>
+      channels.some((candidate) => candidate.id === channelId)
+    );
+    if (match) return match.anchor;
+    throw new Error(
+      'Agor has not seen this Teams channel or its team yet; mention the bot in that team once, then try again.'
+    );
+  }
+
   /**
    * A session link for a platform user, or nothing.
    *
@@ -4525,14 +5750,228 @@ export class GatewayService {
     return `${text}\n\n${sessionReference}`;
   }
 
+  /** Why a turn failed, when the sender or an admin can fix it; otherwise the generic notice. */
+  private async failedTurnReply(
+    channel: GatewayChannel,
+    task: Task,
+    taskMessages: Message[]
+  ): Promise<string> {
+    try {
+      // A prompt sent from Agor ran as that person, so "you" would address the wrong reader here.
+      const source = task.metadata?.gateway_task_source;
+      const tool = (source ? taskMessages : []).find(
+        (m) => m.metadata?.error_kind === 'missing_credential'
+      )?.metadata?.tool;
+      if (source && isAgenticToolName(tool)) {
+        const alignmentKey = (
+          GATEWAY_USER_ALIGNMENT_CONFIG_KEYS as Partial<Record<ChannelType, string>>
+        )[channel.channel_type as ChannelType];
+        return missingAiAccessReply({
+          tool,
+          policy: await this.toolSettingsRepo.resolutionPolicy(canonicalTenantAgenticTool(tool)),
+          runsAsSender:
+            !!alignmentKey && (channel.config as Record<string, unknown>)[alignmentKey] === true,
+          settingsUrl: await this.userSettingsUrl(tool),
+          senderMention:
+            channel.channel_type === 'slack' ? slackSenderMention(source.provider_user_id) : null,
+        });
+      }
+    } catch (error) {
+      console.warn(
+        `[gateway] event=failed_turn_reason_unresolved tenant_id=${
+          getCurrentTenantId() ?? '<unknown>'
+        } task_id=${task.task_id} reason=${classifyGatewayReadFailure(error)}`
+      );
+    }
+    return this.formatTerminalGatewayReply(GATEWAY_FAILED_TURN_REPLY, task.session_id);
+  }
+
+  /** Link for a sender without an account; only an admin can connect a `tenant_required` tool. */
+  private async noAccountSetupUrl(tool: AgenticToolName): Promise<string | null> {
+    let policy: ProviderResolutionPolicy | null = null;
+    try {
+      policy = await this.toolSettingsRepo.resolutionPolicy(canonicalTenantAgenticTool(tool));
+    } catch {
+      // The settings link still creates the account; the next reply covers the policy.
+    }
+    return policy === 'tenant_required' ? this.uiLink(getHomeUrl) : this.userSettingsUrl(tool);
+  }
+
+  /** User Settings link for one tool, or null when no browser could open it. */
+  private userSettingsUrl(tool: AgenticToolName): Promise<string | null> {
+    return this.uiLink((baseUrl) => getUserSettingsUrl(tool, baseUrl));
+  }
+
+  /** A UI link, or null when no browser could open it. */
+  private async uiLink(build: (baseUrl: string) => string): Promise<string | null> {
+    try {
+      const baseUrl = await getBaseUrl(this.db);
+      const url = baseUrl ? build(baseUrl) : null;
+      return isBrowserReachableUrl(url) ? url : null;
+    } catch (error) {
+      console.warn(
+        `[gateway] event=ui_link_unresolved tenant_id=${
+          getCurrentTenantId() ?? '<unknown>'
+        } reason=${classifyGatewayReadFailure(error)}`
+      );
+      return null;
+    }
+  }
+
+  /** Commands are gateway control, never a prompt or a queued Task. */
+  private async runChatCommand(
+    channel: GatewayChannel,
+    data: PostMessageData,
+    user: User,
+    sessionId: SessionID | null,
+    implicitThreadIds?: string[]
+  ): Promise<boolean> {
+    if (!supportsGatewayChatCommands(channel.channel_type)) return false;
+    const command = parseGatewayChatCommand(data.text);
+    if (!command) return false;
+    if (command === 'help') {
+      const target = implicitThreadIds
+        ? await this.data.read((db) =>
+            new GatewayChatCommandRepository(db).resolveImplicitTarget(
+              channel.id,
+              implicitThreadIds
+            )
+          )
+        : null;
+      if (
+        target?.outcome === 'not_target' ||
+        (target?.outcome === 'selected' && target.sessionId !== sessionId)
+      )
+        return true;
+      await this.sendSystemMessage(
+        channel,
+        data.thread_id,
+        target?.outcome === 'ambiguous' ? GATEWAY_COMMAND_AMBIGUOUS : GATEWAY_COMMAND_HELP
+      );
+      return true;
+    }
+    const tenantId = requireCurrentTenantId();
+    const asUser: AuthenticatedParams = {
+      user,
+      authenticated: true,
+      provider: 'gateway',
+      tenant: { tenant_id: tenantId as TenantID, source: 'explicit' },
+    };
+    let stage = 'snapshot';
+    try {
+      const expected = sessionId
+        ? await this.data.read((db) => new GatewayChatCommandRepository(db).snapshot(sessionId))
+        : null;
+      const httpAuthority = verifiedHttpGatewayAuthority(data);
+      const event =
+        httpAuthority ??
+        (data.gateway_inbound_event_id && data.listener_claim_token
+          ? {
+              id: data.gateway_inbound_event_id,
+              processing_token: data.listener_claim_token,
+              gateway_channel_id: channel.id,
+              thread_id: data.listener_thread_id ?? data.thread_id,
+              provider_config_generation: 0,
+              verified_app_id: null,
+              verified_tenant_id: null,
+            }
+          : undefined);
+      const providerCursor =
+        channel.channel_type === 'slack'
+          ? getSlackMessageTs(data.metadata)
+          : discordInboundCursor(data.metadata);
+      stage = 'admission';
+      const applied = await this.data.write(async (db) => {
+        await lockTenantAuthorizationFence(db, asUser);
+        return new GatewayChatCommandRepository(db).execute({
+          channelId: channel.id,
+          threadId: data.thread_id,
+          sessionId,
+          userId: user.user_id,
+          command,
+          expected,
+          implicitThreadIds,
+          event,
+          allowSuperadmin: this.app.get?.('config')?.execution?.allow_superadmin === true,
+          listenerToken: data.listener_claim_token,
+          providerEventId: providerCursor ? `${data.thread_id}:${providerCursor}` : undefined,
+        });
+      });
+      // Publish only committed changes. The usual Stop endpoint republishes
+      // executor control and performs containment outside this transaction.
+      stage = 'notification';
+      for (const task of applied.removed) {
+        emitServiceEvent(this.app, {
+          path: 'tasks',
+          event: 'removed',
+          data: task,
+          id: task.task_id,
+          params: asUser,
+        });
+      }
+      if (applied.claimed && sessionId) {
+        emitServiceEvent(this.app, {
+          path: 'tasks',
+          event: 'patched',
+          data: applied.claimed,
+          id: applied.claimed.task_id,
+          params: asUser,
+        });
+        const session = await this.sessionRepo.findById(sessionId);
+        if (session)
+          emitServiceEvent(this.app, {
+            path: 'sessions',
+            event: 'patched',
+            data: session,
+            id: sessionId,
+            params: asUser,
+          });
+      }
+      let stop: SessionStopResult | undefined;
+      stage = 'stop';
+      if (applied.receipt.outcome === 'requested' && applied.receipt.task_id) {
+        // A redelivery keeps the original target. In particular, never invoke
+        // an idle Session Stop merely to wake a different, failure-held queue.
+        const original = await this.taskRepo.findById(applied.receipt.task_id);
+        if (!original || isTerminalTaskStatus(original.status)) {
+          stop = { success: true, outcome: 'already_idle', status: SessionStatus.IDLE };
+        } else {
+          stop = (await this.app
+            .service('/sessions/:id/stop')
+            .create(
+              { expected_task_id: applied.receipt.task_id },
+              { ...asUser, route: { id: sessionId } }
+            )) as SessionStopResult;
+        }
+      }
+      stage = 'reply';
+      const reply = formatGatewayCommandReply(applied.receipt, stop);
+      if (reply) await this.sendSystemMessage(channel, data.thread_id, reply);
+    } catch (error) {
+      // No raw exceptions or provider payloads in logs or external replies.
+      console.warn(
+        `[gateway] event=chat_command_failed tenant_id=${tenantId} channel_id=${channel.id} session_id=${sessionId ?? 'none'} stage=${stage} reason=${classifyGatewayReadFailure(error)}`
+      );
+      // Errors may contain SQL, prompts or provider credentials. Do not echo them.
+      await this.sendSystemMessage(
+        channel,
+        data.thread_id,
+        'Could not confirm the command result. Check the session in Agor before retrying.'
+      );
+    }
+    return true;
+  }
+
   /**
    * Inbound routing: platform → session
    *
    * Authenticates via channel_key, looks up or creates a session
    * for the given thread, and sends the prompt to the session.
    */
-  async create(data: PostMessageData): Promise<PostMessageResult> {
+  async create(data: PostMessageData, params?: AuthenticatedParams): Promise<PostMessageResult> {
     const durableListenerOwnership = await this.detectDurableListenerOwnership();
+    const verifiedHttpAuthority = isVerifiedHttpGatewayCreate(data);
+    const inboundAuthority = verifiedHttpGatewayAuthority(data);
     // 1. Authenticate via channel_key
     const channel = await this.channelRepo.findByKey(data.channel_key);
     if (!channel) {
@@ -4542,6 +5981,23 @@ export class GatewayService {
     if (!channel.enabled) {
       throw new Error('Channel is disabled');
     }
+    const channelConfig = channel.config as Record<string, unknown>;
+    if (channel.channel_type === 'teams') {
+      if (
+        !verifiedHttpAuthority ||
+        !data.gateway_inbound_event_id ||
+        inboundAuthority?.id !== data.gateway_inbound_event_id ||
+        inboundAuthority.gateway_channel_id !== channel.id ||
+        inboundAuthority.thread_id !== data.thread_id ||
+        data.listener_claim_token !== undefined
+      ) {
+        throw new Error(
+          'Gateway inbound event authority must be verified by the Teams queue or listener'
+        );
+      }
+    } else if (verifiedHttpAuthority) {
+      throw new Error('Invalid verified HTTP gateway authority');
+    }
     if (durableListenerOwnership && !data.gateway_inbound_event_id) {
       throw new Error(
         'Direct gateway inbound delivery is unsupported on PostgreSQL without a provider event identity'
@@ -4549,6 +6005,7 @@ export class GatewayService {
     }
     if (
       data.listener_claim_token &&
+      !verifiedHttpAuthority &&
       (data.listener_channel_id !== channel.id ||
         !(await this.channelRepo.listenerClaimIsCurrent(channel.id, data.listener_claim_token)))
     ) {
@@ -4558,13 +6015,71 @@ export class GatewayService {
     // Connector metadata is untrusted at this service boundary. Reloaded
     // Discord configuration and the canonical provider identifiers must agree
     // before any mapping, seed, session, or prompt lookup can occur.
-    if (!discordInboundMetadataIsAuthoritative(channel, data)) {
+    if (!discordInboundMetadataIsAuthoritative(channel, data, Boolean(params?.provider))) {
       console.debug('[gateway] IGNORED: Discord inbound metadata failed authorization checks');
       return { success: false, sessionId: '', created: false };
     }
     const discordMetadata =
       channel.channel_type === 'discord' ? parseDiscordAuthorityMetadata(data.metadata) : null;
     const discordDm = discordMetadata?.[DISCORD_METADATA_KEY.directMessage] === true;
+    // Admitted by a channel response mode without mentioning the bot. These
+    // stay quiet on failure: no denial or error notices, and a denial ends the
+    // event instead of failing the listener.
+    const discordUnaddressed =
+      !!discordMetadata &&
+      !discordDm &&
+      discordResponseModeAdmitsMetadata(channel.config as Record<string, unknown>, discordMetadata);
+    // DMs and forum posts in `all` mode are answered without a mention, so the
+    // session-created notice does not tell people to mention the bot.
+    const discordParentChannelId = discordMetadata?.[DISCORD_METADATA_KEY.parentChannelId];
+    const discordFollowUpsNeedNoMention =
+      discordDm ||
+      (discordMetadata?.[DISCORD_METADATA_KEY.isThread] === true &&
+        typeof discordParentChannelId === 'string' &&
+        (channel.config as DiscordGatewayConfig).response_modes?.[discordParentChannelId] ===
+          'all');
+    // Teams personal chats need no mention either.
+    const teamsPersonalChat =
+      channel.channel_type === 'teams' &&
+      String(data.metadata?.teams_conversation_type ?? '').toLowerCase() === 'personal';
+    const slackDm = channel.channel_type === 'slack' && data.metadata?.channel_type === 'im';
+    const followUpHint = !slackDm && !discordFollowUpsNeedNoMention && !teamsPersonalChat;
+
+    // Slack emoji reactions are a mapped-thread-only signal gated by the
+    // channel's inbound_reactions flag. The connector filters them already;
+    // re-check against the freshly loaded config because connector metadata
+    // is untrusted here. A reaction never creates a session, consumes an
+    // outbound seed, or posts a rejection notice (that would spam threads).
+    const isSlackReaction =
+      channel.channel_type === 'slack' &&
+      isSlackInboundReactionEventType(data.metadata?.slack_event_type);
+    const slackReactionPrompt = isSlackReaction ? formatSlackReactionPrompt(data.metadata) : null;
+    if (
+      isSlackReaction &&
+      ((channel.config as Record<string, unknown> | null)?.inbound_reactions !== true ||
+        !slackReactionPrompt)
+    ) {
+      console.debug(
+        `[gateway] IGNORED: Slack reaction not admitted (inbound_reactions off or malformed): channel=${shortId(channel.id)}`
+      );
+      return { success: false, sessionId: '', created: false };
+    }
+    // Teams reactions follow the same rules; Teams only reports reactions to the bot's own messages.
+    const isTeamsReaction =
+      channel.channel_type === 'teams' && isTeamsReactionEventType(data.metadata?.teams_event_type);
+    if (
+      isTeamsReaction &&
+      ((channel.config as Record<string, unknown> | null)?.inbound_reactions !== true ||
+        !formatTeamsReactionPrompt({ metadata: data.metadata }))
+    ) {
+      console.debug(
+        `[gateway] IGNORED: Teams reaction not admitted (inbound_reactions off or malformed): channel=${shortId(channel.id)}`
+      );
+      return { success: false, sessionId: '', created: false };
+    }
+    const isReaction = isSlackReaction || isTeamsReaction;
+    const implicitCommand =
+      !isReaction && isImplicitGatewayChatCommand(channel.channel_type, data.text, data.metadata);
 
     // 2. Look up existing thread mapping. New Discord admissions use the raw
     // provider thread Snowflake; a legacy composite is consulted only to
@@ -4602,6 +6117,17 @@ export class GatewayService {
         `[gateway] Slack inbound thread ${data.thread_id} → session ${shortId(existingMapping.session_id)} (root ${existingMapping.thread_id})`
       );
     }
+    if (isReaction && !existingMapping) {
+      console.debug(
+        `[gateway] IGNORED: ${isSlackReaction ? 'Slack' : 'Teams'} reaction in unmapped thread: channel=${shortId(channel.id)}, thread=${data.thread_id}`
+      );
+      return { success: false, sessionId: '', created: false };
+    }
+    // Election coordinates must come only from the occurrence, not this bot's
+    // mapping root: bots may retain different aliases for the same root.
+    const implicitThreadIds = implicitCommand
+      ? [...new Set([canonicalThreadId, legacyDiscordThread].filter((id): id is string => !!id))]
+      : undefined;
     let recoveringInitialDelivery = false;
     let outboundSeed: GatewayOutboundMessage | null = null;
     let outboundAdmission: GatewayOutboundReplyAdmission | null = null;
@@ -4611,8 +6137,9 @@ export class GatewayService {
     // rebuilding a prompt: the first delivery may have created the mapping and
     // therefore formatted an "initial" prompt, while a retry observes an
     // existing mapping and would otherwise produce a different prompt string.
+    // Only durable listener leases and the Teams queue produce stable provider-event Task ids.
     if (
-      durableListenerOwnership &&
+      (durableListenerOwnership || channel.channel_type === 'teams') &&
       data.gateway_inbound_event_id &&
       data.idempotency_task_id &&
       existingMapping
@@ -4646,6 +6173,18 @@ export class GatewayService {
           await this.threadMapRepo.advanceDiscordLastAdmittedMessageId(
             existingMapping.id,
             liveDiscordCursor
+          );
+        }
+        // Teams records the cursor its admission earned, since a history fallback earns none.
+        const teamsCursor = priorTask.metadata?.gateway_teams_cursor;
+        if (
+          channel.channel_type === 'teams' &&
+          typeof teamsCursor === 'string' &&
+          TEAMS_MESSAGE_ID.test(teamsCursor)
+        ) {
+          await this.threadMapRepo.advanceTeamsLastAdmittedActivityId(
+            existingMapping.id,
+            teamsCursor
           );
         }
         await this.markSeedInitialPromptAdmitted(
@@ -4697,7 +6236,7 @@ export class GatewayService {
         typeof data.metadata?.channel_type === 'string' ? data.metadata.channel_type : undefined;
       const isSlackDm = slackConversationType === 'im';
       const hasExplicitMention = data.metadata?.slack_has_mention === true;
-      if (!isSlackDm && !hasExplicitMention) {
+      if (!isSlackDm && !hasExplicitMention && !isSlackReaction) {
         console.debug(
           `[gateway] IGNORED: Slack channel-like message without explicit mention: channel=${shortId(channel.id)}, thread=${data.thread_id}`
         );
@@ -4712,12 +6251,32 @@ export class GatewayService {
     if (
       channel.channel_type === 'discord' &&
       !discordDm &&
-      discordMetadata?.[DISCORD_METADATA_KEY.hasMention] !== true
+      discordMetadata?.[DISCORD_METADATA_KEY.hasMention] !== true &&
+      !discordUnaddressed &&
+      !implicitCommand
     ) {
       console.debug(
         `[gateway] IGNORED: Discord message without explicit mention: channel=${shortId(channel.id)}, thread=${data.thread_id}`
       );
       return { success: false, sessionId: '', created: false };
+    }
+
+    if (channel.channel_type === 'teams') {
+      const conversationType = data.metadata?.teams_conversation_type;
+      const isPersonal =
+        typeof conversationType === 'string' && conversationType.toLowerCase() === 'personal';
+      const hasMention = data.metadata?.teams_has_mention === true;
+      // A standard/channel conversation is an observation surface, not a
+      // prompt surface: an unmentioned message can never create a Task, even
+      // when an older compatibility flag allowed replies in mapped threads.
+      // Personal chats remain mention-free; group chats and channels require
+      // an exact structured app-ID mention.
+      if (!isPersonal && !hasMention && !isTeamsReaction && !implicitCommand) {
+        console.debug(
+          `[gateway] IGNORED: Teams conversation message without required mention: channel=${shortId(channel.id)}, thread=${data.thread_id}`
+        );
+        return { success: false, sessionId: '', created: false };
+      }
     }
 
     // 4. Reject unmapped thread replies that came through without mention.
@@ -4749,7 +6308,6 @@ export class GatewayService {
     const usersService = this.app.service('users') as {
       get: (id: string) => Promise<User>;
     };
-    const channelConfig = channel.config as Record<string, unknown>;
     //
     // Flag names come from GATEWAY_USER_ALIGNMENT_CONFIG_KEYS so that the
     // fail-closed identity guard (`utils/gateway-prompt-identity.ts`) and this
@@ -4768,19 +6326,28 @@ export class GatewayService {
     const alignDiscordUsers =
       channel.channel_type === 'discord' &&
       channelConfig[GATEWAY_USER_ALIGNMENT_CONFIG_KEYS.discord] === true;
+    const alignTeamsUsers =
+      channel.channel_type === 'teams' &&
+      channelConfig[GATEWAY_USER_ALIGNMENT_CONFIG_KEYS.teams] === true;
 
     // Only fetch and use channel owner when NO alignment is active.
     // When alignment is ON, agor_user_id may be empty (the "Post messages as"
     // field is hidden in the UI), so we must not fetch it unconditionally.
     let user: User = null as unknown as User;
-    if (!alignSlackUsers && !alignGitHubUsers && !alignShortcutUsers && !alignDiscordUsers) {
+    if (
+      !alignSlackUsers &&
+      !alignGitHubUsers &&
+      !alignShortcutUsers &&
+      !alignDiscordUsers &&
+      !alignTeamsUsers
+    ) {
       if (!channel.agor_user_id) {
         const errMsg =
           'Channel configuration error: no "Post messages as" user set. An admin needs to edit the channel and select a user, or enable user alignment.';
         console.error(
           `[gateway] Channel "${channel.name}" has no agor_user_id and alignment is OFF. Cannot process message.`
         );
-        this.sendSystemMessage(channel, data.thread_id, errMsg);
+        if (!discordUnaddressed) this.sendSystemMessage(channel, data.thread_id, errMsg);
         // For GitHub: edit the Processing comment with the error
         if (channel.channel_type === 'github' && data.metadata?.processing_comment_id) {
           try {
@@ -4822,6 +6389,25 @@ export class GatewayService {
       }
     }
 
+    // Teams alignment: user_map override, then member email; unmatched senders are rejected.
+    let teamsUserEmail: string | undefined;
+    if (alignTeamsUsers) {
+      const matched = await this.resolveTeamsUser(channel, data);
+      if (!matched) {
+        console.log('[gateway] Teams user alignment failed: result=agor_user_not_found');
+        if (!isTeamsReaction) {
+          await this.sendSystemMessage(
+            channel,
+            data.thread_id,
+            "Your Microsoft Teams account isn't linked to an Agor user. Ask an Agor admin to create an account with your work email, or to map your Teams account to your Agor user."
+          );
+        }
+        return { success: false, sessionId: '', created: false };
+      }
+      user = await usersService.get(matched.user.user_id);
+      teamsUserEmail = matched.email;
+    }
+
     // --- Slack user alignment ---
     if (alignSlackUsers) {
       if (data.metadata?.slack_user_email && typeof data.metadata.slack_user_email === 'string') {
@@ -4835,11 +6421,20 @@ export class GatewayService {
           user = await usersService.get(matchedUser.user_id);
         } else {
           console.log('[gateway] Slack user alignment failed: result=agor_user_not_found');
-          this.sendSystemMessage(
-            channel,
-            data.thread_id,
-            `User ${email} doesn't have an Agor account. Ask an admin to create an account with this email, or disable user alignment.`
-          );
+          if (!isSlackReaction) {
+            this.sendSystemMessage(
+              channel,
+              data.thread_id,
+              this.accountsCreatedOnOpen
+                ? noAccountSetupReply(
+                    email,
+                    await this.noAccountSetupUrl(
+                      channel.agentic_config?.agent ?? DEFAULT_AGENTIC_TOOL_NAME
+                    )
+                  )
+                : `User ${email} doesn't have an Agor account. Ask an admin to create an account with this email, or disable user alignment.`
+            );
+          }
           return {
             success: false,
             sessionId: '',
@@ -4851,11 +6446,13 @@ export class GatewayService {
         // users:read.email scope, Slack API error, or no email on profile).
         // Reject instead of silently falling back to channel owner.
         console.log('[gateway] Slack user alignment failed: result=identity_email_unavailable');
-        this.sendSystemMessage(
-          channel,
-          data.thread_id,
-          "Couldn't resolve your Slack identity. The bot may be missing the `users:read.email` scope, or your Slack profile has no email. Ask an admin to check the bot's scopes."
-        );
+        if (!isSlackReaction) {
+          this.sendSystemMessage(
+            channel,
+            data.thread_id,
+            "Couldn't resolve your Slack identity. The bot may be missing the `users:read.email` scope, or your Slack profile has no email. Ask an admin to check the bot's scopes."
+          );
+        }
         return {
           success: false,
           sessionId: '',
@@ -4956,11 +6553,31 @@ export class GatewayService {
         await this.requireInboundPromptAuthority(channel, existingMapping.session_id, user.user_id);
       } catch (error) {
         if (!(error instanceof GatewayPromptAuthorizationError)) throw error;
-        await this.sendPromptAuthorizationDenied(channel, data, error.userMessage);
+        if (!isReaction && !discordUnaddressed) {
+          await this.sendPromptAuthorizationDenied(channel, data, error.userMessage);
+        }
         return { success: false, sessionId: '', created: false };
+      }
+      if (
+        !isReaction &&
+        (await this.runChatCommand(
+          channel,
+          data,
+          user,
+          existingMapping.session_id,
+          implicitThreadIds
+        ))
+      ) {
+        return { success: true, sessionId: existingMapping.session_id, created: false };
       }
     } else {
       await this.requireInboundSessionCreateAccess(channel, user.user_id);
+      if (
+        !isReaction &&
+        (await this.runChatCommand(channel, data, user, null, implicitThreadIds))
+      ) {
+        return { success: true, sessionId: '', created: false };
+      }
     }
 
     // Resolve agentic config: channel config > user defaults > system defaults.
@@ -4972,9 +6589,9 @@ export class GatewayService {
     // get silently dropped.
     const agenticConfig = channel.agentic_config;
     const agenticTool: AgenticToolName = requireActiveAgenticTool(
-      agenticConfig?.agent ?? 'claude-code'
+      agenticConfig?.agent ?? DEFAULT_AGENTIC_TOOL_NAME
     );
-    // HTTP-originated requests carry an ambient tenant DB scope; socket-mode
+    // HTTP-originated requests carry an ambient tenant DB scope; long-lived
     // listener messages only carry tenant identity (runWithTenantContext).
     // Open a short tenant unit of work from that identity — same pattern as
     // bindRepositoryToTenantUnitOfWork — instead of assuming an ambient scope
@@ -5018,9 +6635,16 @@ export class GatewayService {
       ?.outbound_seed_id;
     const threadOwnedByUnseededMapping =
       !!existingMapping && typeof existingMappingSeedId !== 'string';
+    // A Teams channel thread can be a proactive seed; personal and group chats cannot.
+    const teamsChannelThread =
+      channel.channel_type === 'teams' &&
+      String(data.metadata?.teams_conversation_type ?? '').toLowerCase() === 'channel';
     if (
-      (channel.channel_type === 'slack' || channel.channel_type === 'discord') &&
+      (channel.channel_type === 'slack' ||
+        channel.channel_type === 'discord' ||
+        teamsChannelThread) &&
       !threadOwnedByUnseededMapping &&
+      !isReaction &&
       !discordDm
     ) {
       outboundAdmission = await this.outboundRepo.admitReplySession(channel.id, data.thread_id);
@@ -5119,9 +6743,29 @@ export class GatewayService {
       const existingMetadata = ((existingMapping.metadata as Record<string, unknown>) ?? {}) as
         | Record<string, unknown>
         | undefined;
+      const metadataBase =
+        channel.channel_type === 'teams'
+          ? {
+              ...safeTeamsMetadata(existingMetadata),
+              ...(typeof existingMetadata?.outbound_seed_id === 'string'
+                ? { outbound_seed_id: existingMetadata.outbound_seed_id }
+                : {}),
+              ...(typeof existingMetadata?.outbound_seed_initial_prompt_pending === 'boolean'
+                ? {
+                    outbound_seed_initial_prompt_pending:
+                      existingMetadata.outbound_seed_initial_prompt_pending,
+                  }
+                : {}),
+              ...(typeof existingMetadata?.outbound_seed_initial_event_id === 'string'
+                ? {
+                    outbound_seed_initial_event_id: existingMetadata.outbound_seed_initial_event_id,
+                  }
+                : {}),
+            }
+          : existingMetadata;
       const mergedMetadata = {
-        ...existingMetadata,
-        ...(data.metadata?.processing_comment_id
+        ...metadataBase,
+        ...(channel.channel_type !== 'teams' && data.metadata?.processing_comment_id
           ? { processing_comment_id: data.metadata.processing_comment_id }
           : {}),
         ...(typeof data.metadata?.slack_user_id === 'string'
@@ -5150,15 +6794,17 @@ export class GatewayService {
       }
 
       if (outboundSeed) {
-        await this.addGatewayReplyAliases(mappingForCursor, [
-          outboundSeed.platform_thread_id,
-          data.thread_id,
-          ...(Array.isArray(outboundSeed.metadata?.provider_reply_aliases)
-            ? outboundSeed.metadata.provider_reply_aliases.filter(
-                (alias): alias is string => typeof alias === 'string'
-              )
-            : []),
-        ]);
+        if (channel.channel_type !== 'teams') {
+          await this.addGatewayReplyAliases(mappingForCursor, [
+            outboundSeed.platform_thread_id,
+            data.thread_id,
+            ...(Array.isArray(outboundSeed.metadata?.provider_reply_aliases)
+              ? outboundSeed.metadata.provider_reply_aliases.filter(
+                  (alias): alias is string => typeof alias === 'string'
+                )
+              : []),
+          ]);
+        }
         if (outboundAdmission) {
           await this.outboundRepo.completeReplyAdmission(
             outboundSeed.id as GatewayOutboundMessageID,
@@ -5167,13 +6813,29 @@ export class GatewayService {
         }
       }
 
-      const sessionUrl = await this.fetchExistingSessionUrlForGatewayUser(sessionId, user);
-      if (sessionUrl && channel.channel_type !== 'slack' && !discordDm) {
-        this.sendSystemMessage(
-          channel,
-          data.thread_id,
-          formatGatewayFollowUpRoutingMessage(sessionId, sessionUrl)
-        );
+      // Like Slack, Discord and Teams show the session link once, when it is
+      // created. A redelivered first message may have stopped before posting
+      // it, so a recovery announces the session instead.
+      const announcesOnce = channel.channel_type === 'discord' || channel.channel_type === 'teams';
+      if (channel.channel_type !== 'slack' && !announcesOnce) {
+        const sessionUrl = await this.fetchExistingSessionUrlForGatewayUser(sessionId, user);
+        if (sessionUrl) {
+          this.sendSystemMessage(
+            channel,
+            data.thread_id,
+            formatGatewayFollowUpRoutingMessage(sessionId, sessionUrl)
+          );
+        }
+      } else if (announcesOnce && recoveringInitialDelivery) {
+        const sessionUrl = await this.fetchExistingSessionUrlForGatewayUser(sessionId, user);
+        if (sessionUrl) {
+          this.sendSystemMessage(
+            channel,
+            data.thread_id,
+            formatGatewaySessionCreatedMessage(sessionId, sessionUrl),
+            { followUpHint }
+          );
+        }
       }
     } else {
       // New thread → create session via FeathersJS service
@@ -5307,6 +6969,7 @@ export class GatewayService {
       let session: Session;
       if (
         data.listener_claim_token &&
+        !verifiedHttpAuthority &&
         !(await this.channelRepo.listenerClaimIsCurrent(channel.id, data.listener_claim_token))
       ) {
         throw new Error('Gateway listener ownership lost before Session admission');
@@ -5314,10 +6977,10 @@ export class GatewayService {
       await this.requireInboundSessionCreateAccess(channel, user.user_id);
       try {
         // Channel MCP inheritance is applied below, not branch defaults.
-        session = await sessionsService.create(
-          { ...sessionInput, mcpServerIds: [] },
-          { _agenticConfigResolved: true }
-        );
+        session = await sessionsService.create(sessionInput, {
+          _agenticConfigResolved: true,
+          _skipMcpDefaults: true,
+        });
       } catch (error) {
         const stableSessionId = outboundAdmission?.sessionId ?? data.idempotency_session_id;
         if (!stableSessionId || !isDatabaseUniqueConstraintError(error)) {
@@ -5444,7 +7107,9 @@ export class GatewayService {
                 : {}),
             }
           : {
-              ...(data.metadata ?? {}),
+              ...(channel.channel_type === 'teams'
+                ? safeTeamsMetadata(data.metadata)
+                : (data.metadata ?? {})),
               ...(outboundSeed ? { outbound_seed_id: outboundSeed.id } : {}),
               ...(outboundSeed
                 ? {
@@ -5454,7 +7119,7 @@ export class GatewayService {
                       : {}),
                   }
                 : {}),
-              ...(outboundReplyAliases.length > 0
+              ...(outboundReplyAliases.length > 0 && channel.channel_type !== 'teams'
                 ? { gateway_reply_aliases: [...new Set(outboundReplyAliases)] }
                 : {}),
             };
@@ -5489,7 +7154,9 @@ export class GatewayService {
       }
 
       if (outboundAdmission && mappingForCursor) {
-        await this.addGatewayReplyAliases(mappingForCursor, outboundReplyAliases);
+        if (channel.channel_type !== 'teams') {
+          await this.addGatewayReplyAliases(mappingForCursor, outboundReplyAliases);
+        }
         await this.outboundRepo.completeReplyAdmission(
           outboundSeed!.id as GatewayOutboundMessageID,
           sessionId
@@ -5498,11 +7165,17 @@ export class GatewayService {
 
       const sessionUrl = await this.fetchExistingSessionUrlForGatewayUser(sessionId, user);
 
-      if (sessionUrl || channel.channel_type === 'slack') {
+      // On Discord and Teams only the event that created the session announces
+      // it, so a concurrent message that lost the thread race does not repeat the link.
+      if (
+        (sessionUrl || channel.channel_type === 'slack') &&
+        (created || (channel.channel_type !== 'discord' && channel.channel_type !== 'teams'))
+      ) {
         this.sendSystemMessage(
           channel,
           data.thread_id,
-          formatGatewaySessionCreatedMessage(sessionId, sessionUrl)
+          formatGatewaySessionCreatedMessage(sessionId, sessionUrl),
+          { followUpHint }
         );
       }
 
@@ -5569,7 +7242,20 @@ export class GatewayService {
       // requires explicit mentions for channel-like Slack conversations, so each
       // delivered prompt advances the last-delivered cursor. Non-mention replies
       // are picked up here the next time the bot is summoned.
-      let promptText = data.text;
+      let promptText =
+        slackReactionPrompt ??
+        (isTeamsReaction
+          ? formatTeamsReactionPrompt({
+              metadata: data.metadata,
+              email: teamsUserEmail,
+              reactedText: await this.teamsReactedMessageText(
+                channel,
+                existingMapping,
+                data.metadata?.teams_reaction_item_id
+              ),
+            })
+          : null) ??
+        data.text;
       let slackCursorTsToWrite: string | undefined;
       let discordCursorToWrite: string | undefined;
       if (channel.channel_type === 'discord' && !outboundSeed) {
@@ -5590,12 +7276,13 @@ export class GatewayService {
         const discordMetadata = parseDiscordAuthorityMetadata(data.metadata);
         if (discordDm) {
           const cursor = mappingForCursor?.discord_last_admitted_message_id;
-          const sentMessages = await this.outboundRepo.listDiscordDirectMessageSends(
+          const sentMessages = await this.outboundRepo.listDirectMessageSends(
             channel.id,
             discordMetadata![DISCORD_METADATA_KEY.channelId]!,
             cursor ? new Date(discordSnowflakeTimestampMs(cursor) - 5 * 60_000) : null
           );
-          promptText = formatDiscordDirectMessagePrompt({
+          promptText = formatDirectMessagePrompt({
+            provider: 'Discord',
             threadId: data.thread_id,
             currentText: data.text,
             sentMessages: sentMessages
@@ -5657,7 +7344,47 @@ export class GatewayService {
           throw new GatewayCatchUpError('unsupported', 'Discord history is unavailable');
         }
       }
-      if (channel.channel_type === 'slack' && !outboundSeed) {
+      let teamsCursorToWrite: string | undefined;
+      // Only the reply that opens a seeded session skips catch-up; later mentions read what followed.
+      const teamsSeedOpening = !!outboundSeed && created;
+      // A reaction is not a message: it neither reads history nor moves the cursor.
+      if (channel.channel_type === 'teams' && !teamsSeedOpening && !isTeamsReaction) {
+        const teamsCatchUp = await prepareTeamsCatchUp({
+          channel,
+          connector: () =>
+            this.getActiveListener(channel.id) ??
+            getConnector(channel.channel_type as ChannelType, channel.config),
+          threadId: mappingForCursor?.thread_id ?? data.thread_id,
+          currentText: data.text,
+          conversationType: data.metadata?.teams_conversation_type,
+          trigger: data.teams_catch_up,
+          cursor: mappingForCursor?.teams_last_admitted_activity_id,
+          tenantId: getCurrentTenantId(),
+        });
+        promptText = teamsCatchUp.prompt;
+        teamsCursorToWrite = teamsCatchUp.cursor;
+      } else if (
+        channel.channel_type === 'teams' &&
+        !isTeamsReaction &&
+        TEAMS_MESSAGE_ID.test(data.teams_catch_up?.activity_id ?? '')
+      ) {
+        // The next mention's catch-up starts after this opening reply.
+        teamsCursorToWrite = data.teams_catch_up?.activity_id;
+      }
+      if (teamsPersonalChat && !isTeamsReaction) {
+        const dm = await this.teamsDirectMessageContext({
+          channel,
+          threadId: mappingForCursor?.thread_id ?? data.thread_id,
+          currentText: data.text,
+          liveActivityId: data.teams_catch_up?.activity_id,
+          cursor: mappingForCursor?.teams_last_admitted_activity_id,
+        });
+        if (dm.prompt) promptText = dm.prompt;
+        if (dm.cursor) teamsCursorToWrite = dm.cursor;
+      }
+      // A reaction carries no message of its own, so it neither reads nor
+      // advances the catch-up cursor; the next mention still sees everything.
+      if (channel.channel_type === 'slack' && !outboundSeed && !isSlackReaction) {
         const currentTs = getSlackMessageTs(data.metadata);
         const mappingMetadata = ((mappingForCursor?.metadata as Record<string, unknown>) ?? {}) as
           | Record<string, unknown>
@@ -5747,6 +7474,7 @@ export class GatewayService {
             sessionId,
             branchId: channel.target_branch_id,
             createdBy: channel.agor_user_id ?? user.user_id,
+            extraMimeTypes: channelConfig.ingest_mime_types,
           });
           const stagedUploads = ingestion.uploads;
           const { failed } = ingestion;
@@ -5768,32 +7496,92 @@ export class GatewayService {
         }
       }
 
-      // Discord inbound images use the provider's signed CDN URL and the
-      // same tenant/session/branch-scoped staging plus executor materializer
-      // as browser and Slack uploads. The capability is opt-in; unsupported
-      // or mixed rich payloads are rejected by the connector before reaching
-      // this boundary, while individual download failures degrade the prompt.
-      if (
-        channel.channel_type === 'discord' &&
-        channelConfig.files === true &&
-        data.files &&
-        data.files.length > 0
-      ) {
-        const ingestion = await ingestDiscordInboundImages({
-          files: data.files,
-          tenantId: requireCurrentTenantId() as TenantID,
-          sessionId,
-          branchId: channel.target_branch_id,
-          createdBy: channel.agor_user_id ?? user.user_id,
-        });
-        if (ingestion.uploads.length > 0) {
-          promptText = buildPromptWithAttachments(promptText, ingestion.uploads);
-          console.log(
-            `[gateway] Ingested ${ingestion.uploads.length} Discord image attachment(s) for session ${shortId(sessionId)}`
-          );
+      // Discord attachments use the provider's signed CDN URL; Teams inline images use the
+      // bot token on Bot Connector hosts only, and personal-chat files their pre-authenticated
+      // SharePoint URL with no credential. Both stage like browser and Slack uploads. The
+      // capability is opt-in, and every attachment the agent cannot read (skipped by the
+      // connector, or failed here) is named in the prompt so the agent tells the user.
+      if (channel.channel_type === 'discord' || channel.channel_type === 'teams') {
+        const provider = channel.channel_type;
+        const filesEnabled = channelConfig.files === true;
+        let inboundFiles = data.files ?? [];
+        let skippedFiles = data.skipped_files ?? [];
+        const teamsDeadline =
+          provider === 'teams'
+            ? AbortSignal.timeout(teamsAttachmentDeadlineMs(channelConfig))
+            : undefined;
+        // Channel activities omit SharePoint files, so the mentioned message is read over Graph.
+        const teamsChannelFiles =
+          teamsDeadline && !isTeamsReaction
+            ? await readTeamsChannelMessageFiles({
+                channel,
+                connector: teamsConnectorCache.get(getCurrentTenantId(), channel),
+                threadId: data.thread_id,
+                conversationType: data.metadata?.teams_conversation_type,
+                trigger: data.teams_catch_up,
+                filesEnabled,
+                tenantId: getCurrentTenantId(),
+                signal: teamsDeadline,
+              })
+            : undefined;
+        if (teamsChannelFiles) {
+          inboundFiles = [...inboundFiles, ...teamsChannelFiles.files];
+          skippedFiles = [
+            ...skippedFiles.filter((file) => file.reason !== 'channel_file'),
+            ...teamsChannelFiles.skipped,
+          ];
         }
-        if (ingestion.failed > 0) {
-          promptText = `${promptText}\n\n(an attachment could not be fetched)`;
+        const unread = skippedFiles.map((file) =>
+          formatUnreadAttachment(file.name, SKIPPED_FILE_REASON[file.reason])
+        );
+        if (!filesEnabled) {
+          for (const file of inboundFiles) {
+            unread.push(formatUnreadAttachment(file.name, SKIPPED_FILE_REASON.files_disabled));
+          }
+        } else if (inboundFiles.length > 0) {
+          const staging = {
+            files: inboundFiles,
+            tenantId: requireCurrentTenantId() as TenantID,
+            sessionId,
+            branchId: channel.target_branch_id,
+            createdBy: channel.agor_user_id ?? user.user_id,
+          };
+          let ingestion: Awaited<ReturnType<typeof ingestProviderInboundFiles>>;
+          if (provider === 'discord') {
+            ingestion = await ingestDiscordInboundImages(staging);
+          } else {
+            const connector = teamsConnectorCache.get(getCurrentTenantId(), channel);
+            ingestion = await ingestProviderInboundFiles({
+              ...staging,
+              label: 'Teams',
+              provenance: 'gateway-teams',
+              textFromOctetStream: true,
+              requestFor: async (file): Promise<ProviderFileRequest> =>
+                file.auth === 'provider_token'
+                  ? {
+                      isAllowedUrl: isTeamsTokenHost,
+                      headers: {
+                        Authorization: `Bearer ${await connector.downloadToken(file.url_private_download)}`,
+                      },
+                    }
+                  : { isAllowedUrl: isTeamsFileDownloadUrl, headers: {} },
+              signal: teamsDeadline,
+            });
+          }
+          if (ingestion.uploads.length > 0) {
+            promptText = buildPromptWithAttachments(promptText, ingestion.uploads);
+            if (provider === 'discord') {
+              console.log(
+                `[gateway] Ingested ${ingestion.uploads.length} Discord attachment(s) for session ${shortId(sessionId)}`
+              );
+            }
+          }
+          for (const name of ingestion.failedNames ?? []) {
+            unread.push(formatUnreadAttachment(name, 'could not be downloaded or is too large'));
+          }
+        }
+        if (unread.length > 0) {
+          promptText = `${promptText}\n\n${formatUnreadAttachmentsNote(unread, filesEnabled, READABLE_ATTACHMENTS_HINT[provider])}`;
         }
       }
 
@@ -5809,7 +7597,7 @@ export class GatewayService {
             channel.channel_type === 'shortcut' ||
             !!outboundSeed));
       if (!skipContext) {
-        const gatewayCtx = buildGatewayContext(channel, data);
+        const gatewayCtx = buildGatewayContext(channel, data, { teamsUserEmail });
         const contextPrefix = formatGatewayContext(gatewayCtx);
         if (contextPrefix) {
           promptText = contextPrefix + promptText;
@@ -5818,6 +7606,12 @@ export class GatewayService {
 
       if (channel.channel_type === 'slack') {
         promptText = prependSlackGatewayReplyNote(promptText);
+      }
+      if (channel.channel_type === 'teams') {
+        promptText = `${TEAMS_GATEWAY_REPLY_NOTE}\n\n${promptText}`;
+      }
+      if (discordUnaddressed) {
+        promptText = `${DISCORD_UNADDRESSED_NOTE}\n\n${promptText}`;
       }
 
       // Prepend MCP auth warning to the initial prompt so the agent is aware
@@ -5830,6 +7624,7 @@ export class GatewayService {
       const tenantId = getCurrentTenantId();
       if (
         data.listener_claim_token &&
+        !verifiedHttpAuthority &&
         !(await this.channelRepo.listenerClaimIsCurrent(channel.id, data.listener_claim_token))
       ) {
         throw new Error('Gateway listener ownership lost before Task admission');
@@ -5847,6 +7642,9 @@ export class GatewayService {
         ...(data.gateway_inbound_event_id
           ? { gateway_inbound_event_id: data.gateway_inbound_event_id }
           : {}),
+        ...(channel.channel_type === 'teams' && teamsCursorToWrite
+          ? { gateway_teams_cursor: teamsCursorToWrite }
+          : {}),
         ...(typeof data.metadata?.processing_comment_id === 'number'
           ? {
               gateway_reply_metadata: {
@@ -5856,45 +7654,50 @@ export class GatewayService {
           : {}),
       };
 
-      const task = await promptService.create(
-        {
-          prompt: promptText,
-          permissionMode,
-          messageSource: 'gateway',
-          metadata: {
-            ...gatewayTaskMetadata,
-            gateway_task_source: {
-              gateway_channel_id: channel.id,
-              channel_type: channel.channel_type as ChannelType,
-              thread_id: data.thread_id,
-              provider_user_id: data.user_name ?? 'unknown',
-              ...(typeof data.metadata?.slack_message_ts === 'string'
-                ? { provider_message_id: data.metadata.slack_message_ts }
-                : {}),
-              ...(typeof data.metadata?.slack_team_id === 'string'
-                ? { slack_team_id: data.metadata.slack_team_id }
-                : {}),
-              ...(typeof data.metadata?.channel === 'string'
-                ? { slack_channel_id: data.metadata.channel }
-                : {}),
-              // Only meaningful for Slack, and only available here: a later
-              // projection into this thread (the MCP connect card) needs to
-              // know whether it is speaking into a DM or a room other people
-              // read, and nothing else persists the conversation kind.
-              ...(channel.channel_type === 'slack' &&
-              typeof data.metadata?.channel_type === 'string'
-                ? { slack_conversation_type: data.metadata.channel_type }
-                : {}),
-            },
+      const promptData: Parameters<typeof promptService.create>[0] = {
+        prompt: promptText,
+        permissionMode,
+        messageSource: 'gateway',
+        metadata: {
+          ...gatewayTaskMetadata,
+          gateway_task_source: {
+            gateway_channel_id: channel.id,
+            channel_type: channel.channel_type as ChannelType,
+            thread_id: data.thread_id,
+            // The reply address, decided here and only here. Every outbound
+            // path resolves this id rather than asking which thread the
+            // Session belongs to, because that question stops having one
+            // answer as soon as a Session serves more than one thread.
+            ...(mappingForCursor ? { thread_session_map_id: mappingForCursor.id } : {}),
+            provider_user_id: data.user_name ?? 'unknown',
+            ...(typeof data.metadata?.slack_message_ts === 'string'
+              ? { provider_message_id: data.metadata.slack_message_ts }
+              : {}),
+            ...(typeof data.metadata?.slack_team_id === 'string'
+              ? { slack_team_id: data.metadata.slack_team_id }
+              : {}),
+            ...(typeof data.metadata?.channel === 'string'
+              ? { slack_channel_id: data.metadata.channel }
+              : {}),
+            // Only meaningful for Slack, and only available here: a later
+            // projection into this thread (the MCP connect card) needs to
+            // know whether it is speaking into a DM or a room other people
+            // read, and nothing else persists the conversation kind.
+            ...(channel.channel_type === 'slack' && typeof data.metadata?.channel_type === 'string'
+              ? { slack_conversation_type: data.metadata.channel_type }
+              : {}),
           },
-          ...(data.idempotency_task_id ? { idempotencyTaskId: data.idempotency_task_id } : {}),
         },
-        {
-          route: { id: sessionId },
-          user,
-          ...(tenantId ? { tenant: { tenant_id: tenantId, source: 'explicit' as const } } : {}),
-        }
-      );
+        ...(data.idempotency_task_id ? { idempotencyTaskId: data.idempotency_task_id } : {}),
+      };
+      const task = await promptService.create(promptData, {
+        route: { id: sessionId },
+        user,
+        ...(tenantId ? { tenant: { tenant_id: tenantId, source: 'explicit' as const } } : {}),
+        ...(inboundAuthority
+          ? { gatewayAdmissionFence: teamsInboundAdmissionFence(inboundAuthority) }
+          : {}),
+      });
       admittedTaskId = task.task_id as TaskID;
       if (mappingForCursor) {
         await this.markSeedInitialPromptAdmitted(
@@ -5912,6 +7715,13 @@ export class GatewayService {
         await this.threadMapRepo.advanceDiscordLastAdmittedMessageId(
           mappingForCursor.id,
           discordCursorToWrite
+        );
+      }
+      // Only a complete Teams read moves its cursor; a fallback leaves the interval to re-read.
+      if (channel.channel_type === 'teams' && teamsCursorToWrite && mappingForCursor) {
+        await this.threadMapRepo.advanceTeamsLastAdmittedActivityId(
+          mappingForCursor.id,
+          teamsCursorToWrite
         );
       }
 
@@ -5961,8 +7771,17 @@ export class GatewayService {
         });
       }
     } catch (error) {
-      if (error instanceof GatewayPromptAuthorizationError) {
-        await this.sendPromptAuthorizationDenied(channel, data, error.userMessage);
+      if (
+        error instanceof GatewayPromptAuthorizationError ||
+        (isReaction && error instanceof Forbidden)
+      ) {
+        if (!isReaction && !discordUnaddressed) {
+          await this.sendPromptAuthorizationDenied(
+            channel,
+            data,
+            error instanceof GatewayPromptAuthorizationError ? error.userMessage : error.message
+          );
+        }
         this.updateProgressAfterCommit({
           session_id: sessionId,
           state: 'failed',
@@ -5977,7 +7796,9 @@ export class GatewayService {
       console.error(
         `[gateway] Failed to send prompt to session: channel_id=${channel.id} code=${safeError}`
       );
-      this.sendSystemMessage(channel, data.thread_id, `Error sending prompt: ${safeError}`);
+      if (!isReaction && !discordUnaddressed) {
+        this.sendSystemMessage(channel, data.thread_id, `Error sending prompt: ${safeError}`);
+      }
       this.updateProgressAfterCommit({
         session_id: sessionId,
         state: 'failed',
@@ -6049,8 +7870,12 @@ export class GatewayService {
       return { routed: false };
     }
 
-    // Look up session in thread_session_map
-    const mapping = await this.threadMapRepo.findBySession(data.session_id);
+    // Resolve this message's reply address (see resolveOutboundMapping).
+    const mapping = await this.resolveOutboundMapping({
+      purpose: 'route_message',
+      sessionId: data.session_id,
+      taskId: data.task_id,
+    });
 
     if (!mapping) {
       // No mapping → cheap no-op (session is not gateway-connected)
@@ -6085,11 +7910,36 @@ export class GatewayService {
     if (data.message_id && (await this.deliveryRepo.findByMessageId(data.message_id))) {
       return { routed: true, channelType: 'discord' };
     }
+    // Teams assistant delivery is owned by the HA worker. The legacy
+    // after-hook must not send a second provider effect.
+    if (
+      channel.channel_type === 'teams' &&
+      data.message_id &&
+      (await this.teamsDeliveryRepo.findByMessageId(data.message_id as MessageID))
+    ) {
+      // The intent is committed; let this replica claim it now instead of at the next poll.
+      const worker = this.app.get?.('teamsMessageDeliveryWorker') as
+        | { wake?: () => void }
+        | undefined;
+      worker?.wake?.();
+      return { routed: true, channelType: 'teams' };
+    }
 
     if (params?.provider) {
       if (!transportedSession || transportedSession.branch_id !== channel.target_branch_id) {
         throw new Forbidden('Gateway outbound access denied');
       }
+    }
+
+    // The agent chose not to answer: no delivery intent exists, and nothing is posted.
+    if (channel.channel_type === 'discord' && isDiscordNoReply(data.message)) {
+      return { routed: true, channelType: 'discord' };
+    }
+
+    if (channel.channel_type === 'teams') {
+      // A mapped Teams message without an intent is not safe to send directly:
+      // it would bypass the generation fence and ambiguous-effect state.
+      return { routed: false, channelType: 'teams' };
     }
 
     // Check if we have a connector for this channel type
@@ -6111,10 +7961,10 @@ export class GatewayService {
       return { routed: true, channelType: channel.channel_type };
     }
 
-    // Non-GitHub channels (e.g. Slack, Teams): send immediately
+    // Non-buffered legacy channels send immediately; Teams is handled above by its worker.
     try {
-      // Prefer the active listener instance — webhook-based connectors (e.g. Teams)
-      // store ConversationReferences in memory on the listener instance.
+      // Prefer the active listener instance for connectors that still own a live
+      // transport. Teams addresses are durable and are handled by its worker.
       const connector =
         this.getActiveListener(channel.id) ??
         getConnector(channel.channel_type as ChannelType, channel.config);
@@ -6186,19 +8036,12 @@ export class GatewayService {
     );
   }
 
-  /** Deliver one task's terminal reply by editing its exact provider acknowledgement. */
+  /**
+   * Deliver one task's terminal reply: edit the provider acknowledgement on
+   * GitHub/Shortcut. Chat replies stream as they are written, so chat threads
+   * only get a notice when the turn failed; otherwise a failure is silent.
+   */
   async flushOutboundBuffer(sessionId: string, options: FlushOutboundBufferOptions): Promise<void> {
-    const mapping = await this.threadMapRepo.findBySession(sessionId);
-    if (!mapping) return;
-
-    const channel = await this.channelRepo.findById(mapping.channel_id);
-    if (
-      !channel?.enabled ||
-      (channel.channel_type !== 'github' && channel.channel_type !== 'shortcut')
-    ) {
-      return;
-    }
-
     const taskId = options.taskId;
     const terminalTask = await this.taskRepo.findById(taskId);
     if (
@@ -6208,13 +8051,87 @@ export class GatewayService {
     ) {
       return;
     }
+    // The launch path is re-admitting this prompt; it announces only if it cannot.
+    if (
+      !options.ignoreStartRetry &&
+      (terminalTask.metadata?.startup_recovery?.status === 'readmitted' ||
+        planTaskStartRetry(terminalTask))
+    )
+      return;
+    const failed =
+      terminalTask.status === TaskStatus.FAILED || terminalTask.status === TaskStatus.TIMED_OUT;
+    // The Task lease is independent of transcript creation and shared by every
+    // daemon. Persist its expiry before provider I/O so a crash remains due work.
+    const token = generateId();
+    if (failed && !(await this.taskRepo.claimGatewayFailureNotice(taskId, token))) return;
+    let delivered = false;
+    try {
+      const mapping = await this.resolveOutboundMapping({
+        purpose: 'flush_outbound_buffer',
+        sessionId,
+        taskId: options.taskId,
+      });
+      if (!mapping) return;
+
+      const channel = await this.channelRepo.findById(mapping.channel_id);
+      const editsAck = channel?.channel_type === 'github' || channel?.channel_type === 'shortcut';
+      const chat = ['slack', 'discord', 'teams'].includes(channel?.channel_type ?? '');
+      if (!channel?.enabled || (!editsAck && !chat)) return;
+
+      delivered = await this.deliverTerminalTaskReply(channel, mapping, terminalTask, chat, failed);
+    } finally {
+      if (failed) await this.taskRepo.settleGatewayFailureNotice(taskId, token, delivered);
+    }
+  }
+
+  private async deliverTerminalTaskReply(
+    channel: GatewayChannel,
+    mapping: ThreadSessionMap,
+    terminalTask: Task,
+    chat: boolean,
+    failed: boolean
+  ): Promise<boolean> {
+    const taskId = terminalTask.task_id;
+    const sessionId = terminalTask.session_id;
+    if (chat) {
+      if (!failed) return false;
+      // Migrate acknowledgements from older daemons without re-sending them.
+      // New sends always own the Task lease, regardless of these optional rows.
+      const messages = await this.messagesRepo.findByTaskId(taskId);
+      const [first] = messages;
+      if (first?.metadata?.gateway_failure_notice) return true;
+      const legacyClaim = first?.metadata?.gateway_failure_notice_claim as
+        | { at: string }
+        | undefined;
+      if (
+        legacyClaim &&
+        Date.now() - Date.parse(legacyClaim.at) < GATEWAY_FINAL_REPLY_CLAIM_TIMEOUT_MS
+      )
+        return false;
+      try {
+        const threadId =
+          channel.channel_type === 'slack'
+            ? this.getActiveSlackThreadId(mapping)
+            : mapping.thread_id;
+        await this.sendSystemMessage(
+          channel,
+          threadId,
+          await this.failedTurnReply(channel, terminalTask, messages),
+          { requireAcknowledgement: true }
+        );
+        return true;
+      } catch {
+        console.warn('[gateway] Failed turn notice was not acknowledged');
+        return false;
+      }
+    }
     const processingCommentId =
       terminalTask.metadata?.gateway_reply_metadata?.processing_comment_id;
     if (typeof processingCommentId !== 'number') {
       console.warn(
         `[gateway] Task ${shortId(taskId)} has no provider acknowledgement; final reply was not sent`
       );
-      return;
+      return false;
     }
 
     const mappingMetadata = ((mapping.metadata as Record<string, unknown>) ?? {}) as Record<
@@ -6227,32 +8144,58 @@ export class GatewayService {
       .reverse()
       .find((message) => message.role === 'assistant' && gatewayMessageText(message));
     const claimMessage = latestAssistant ?? messages.at(-1);
-    if (!claimMessage) return;
+    // Failed turns own a Task lease even when the initial transcript insert was
+    // lost. Preserve old delivered markers, but never require a Message to send.
+    if (failed) {
+      const legacyState = gatewayFinalReplyState(claimMessage?.metadata);
+      if (
+        mappingMetadata.gateway_last_flushed_task_id === taskId ||
+        legacyState?.status === 'delivered'
+      )
+        return true;
+      if (
+        legacyState?.status === 'processing' &&
+        Date.now() - Date.parse(legacyState.claimed_at) < GATEWAY_FINAL_REPLY_CLAIM_TIMEOUT_MS
+      )
+        return false;
+      try {
+        const connector = getConnector(channel.channel_type as ChannelType, channel.config);
+        const finalMessage = await this.failedTurnReply(channel, terminalTask, messages);
+        const { text, blocks } = normalizeOutbound(
+          connector.formatMessage ? connector.formatMessage(finalMessage) : finalMessage
+        );
+        await connector.sendMessage({
+          threadId: mapping.thread_id,
+          text,
+          blocks,
+          metadata: { edit_comment_id: processingCommentId },
+        });
+        return true;
+      } catch {
+        console.warn('[gateway] Failed turn acknowledgement edit was not acknowledged');
+        return false;
+      }
+    }
+    if (!claimMessage) return false;
 
     let finalMessage = latestAssistant ? gatewayMessageText(latestAssistant) : undefined;
-    if (terminalTask.status === TaskStatus.FAILED || terminalTask.status === TaskStatus.TIMED_OUT) {
-      finalMessage = await this.formatTerminalGatewayReply(
-        GATEWAY_FAILED_TURN_REPLY,
-        sessionId as SessionID
-      );
-    } else if (terminalTask.status === TaskStatus.STOPPED) {
+    if (terminalTask.status === TaskStatus.STOPPED) {
       finalMessage = await this.formatTerminalGatewayReply(
         GATEWAY_STOPPED_TURN_REPLY,
         sessionId as SessionID
       );
     }
-    if (!finalMessage) return;
+    if (!finalMessage) return false;
 
     if (
       mappingMetadata.gateway_last_flushed_task_id === taskId ||
       mappingMetadata.gateway_last_flushed_message_id === claimMessage.message_id
     ) {
-      return;
+      return true;
     }
 
-    // Reuse the existing Message metadata row-lock primitive. This is the
-    // same short claim/finish pattern used by widget resolution and avoids a
-    // new delivery table or Task-repository state machine.
+    // Retain Message-level final-reply compatibility for successful turns and
+    // provider acknowledgement edits. Failed turns additionally own the Task lease.
     const claimToken = generateId();
     const claim = await this.messagesRepo.mutateMetadataLocked(
       claimMessage.message_id,
@@ -6276,7 +8219,9 @@ export class GatewayService {
         };
       }
     );
-    if (!claim.changed) return;
+    if (!claim.changed) {
+      return gatewayFinalReplyState(claimMessage.metadata)?.status === 'delivered';
+    }
 
     try {
       const connector = getConnector(channel.channel_type as ChannelType, channel.config);
@@ -6318,6 +8263,7 @@ export class GatewayService {
       console.log(
         `[gateway] Flushed ${channel.channel_type} final reply for session ${shortId(sessionId)} → ${mapping.thread_id} (${finalMessage.length} chars)`
       );
+      return true;
     } catch (error) {
       try {
         await this.messagesRepo.mutateMetadataLocked(claimMessage.message_id, (metadata) => {
@@ -6332,6 +8278,7 @@ export class GatewayService {
         `[gateway] Failed to flush ${channel.channel_type} final reply for session ${shortId(sessionId)}:`,
         error
       );
+      return false;
     }
   }
 
@@ -6453,6 +8400,7 @@ export class GatewayService {
           );
         }
         this.activeChannelTenants.add(ref.tenant_id);
+        this.scheduleTaskStartNoticeRepair(ref.tenant_id);
         if (channel.channel_type === 'slack') {
           this.mcpSlackRecoveryTenants.add(ref.tenant_id);
           this.scheduleMcpSlackRecoveryRepair(ref.tenant_id);
@@ -6493,7 +8441,10 @@ export class GatewayService {
       async (scopedDb) => isPostgresDatabase(scopedDb)
     );
     const channels = await this.channelRepo.findAll();
-    if (channels.some((channel) => channel.enabled)) this.activeChannelTenants.add(tenantId);
+    if (channels.some((channel) => channel.enabled)) {
+      this.activeChannelTenants.add(tenantId);
+      this.scheduleTaskStartNoticeRepair(tenantId);
+    }
     if (channels.some((channel) => channel.enabled && channel.channel_type === 'slack')) {
       this.mcpSlackRecoveryTenants.add(tenantId);
       this.scheduleMcpSlackRecoveryRepair(tenantId);
@@ -6578,6 +8529,7 @@ export class GatewayService {
           }
 
           this.activeChannelTenants.add(tenantId);
+          this.scheduleTaskStartNoticeRepair(tenantId);
           if (channel.channel_type === 'slack') {
             this.mcpSlackRecoveryTenants.add(tenantId);
             this.scheduleMcpSlackRecoveryRepair(tenantId);
@@ -6616,6 +8568,7 @@ export class GatewayService {
       console.warn(`[gateway] Cannot manage listener: channel ${channelId} not found`);
       return;
     }
+    if (channel.enabled) this.scheduleTaskStartNoticeRepair(tenantId);
     if (channel.enabled && channel.channel_type === 'slack') {
       this.mcpSlackRecoveryTenants.add(tenantId);
       this.scheduleMcpSlackRecoveryRepair(tenantId);
@@ -6736,13 +8689,6 @@ export class GatewayService {
     if (this.listenerLifecycleGenerations.get(key) !== generation) return;
     if (this.activeListeners.has(key)) {
       return; // Already listening
-    }
-
-    if (this.durableListenerOwnership && channel.channel_type === 'teams') {
-      console.error(
-        `[distributed-work.gateway-listener] event=provider_unsupported provider=teams tenant_id=${JSON.stringify(listenerTenantId)} channel_id=${JSON.stringify(channel.id)} reason=${JSON.stringify('Teams webhook ingress and ConversationReference routing are process-local')}`
-      );
-      return;
     }
 
     let lease = claimedLease;
@@ -7002,11 +8948,12 @@ export class GatewayService {
     tenantId: TenantID | string | undefined,
     msg: InboundMessage,
     lease?: GatewayListenerLease
-  ): Promise<void> {
+  ): Promise<GatewayInboundResult | undefined> {
     if (!tenantId) {
       throw new Error(`Missing tenant context for gateway listener channel ${channel.id}`);
     }
 
+    let accepted = true;
     const queueKey = this.listenerKey(tenantId, `${channel.id}\0${msg.threadId}`);
     const prior = this.inboundThreadQueues.get(queueKey) ?? Promise.resolve();
     const current = prior
@@ -7018,6 +8965,7 @@ export class GatewayService {
           let eventId: import('@agor/core/types').GatewayInboundEventID | undefined;
           let metadata = msg.metadata;
           let deliveryMetadata: Record<string, unknown> | undefined;
+          let unaddressedDropped = false;
           if (this.durableListenerOwnership) {
             if (!lease || !msg.providerEventId) {
               throw new Error(
@@ -7032,7 +8980,10 @@ export class GatewayService {
               leaseDurationMs: GATEWAY_EVENT_PROCESSING_LEASE_MS,
               requireListenerClaim: true,
             });
-            if (admitted.outcome === 'completed_duplicate') return;
+            if (admitted.outcome === 'completed_duplicate') {
+              accepted = !!admitted.event.task_id;
+              return;
+            }
             if (admitted.outcome === 'in_progress_elsewhere') {
               throw new Error(
                 'Gateway inbound event is still being processed by the previous listener owner'
@@ -7090,11 +9041,32 @@ export class GatewayService {
                   skipProviderThreadMaterialization?: boolean;
                 }) => Promise<Record<string, unknown> | undefined>)
               | undefined;
-            const prepared = await prepareDelivery?.({
-              ...(skipProviderThreadMaterialization
-                ? { skipProviderThreadMaterialization: true }
-                : {}),
-            });
+            let prepared: Record<string, unknown> | undefined;
+            try {
+              prepared = await prepareDelivery?.({
+                ...(skipProviderThreadMaterialization
+                  ? { skipProviderThreadMaterialization: true }
+                  : {}),
+              });
+            } catch (error) {
+              // An unmentioned message admitted by a response mode is ordinary
+              // chatter: when its thread definitively cannot be verified, end
+              // the event quietly instead of failing the listener. Transient
+              // provider failures still fail so the event is retried.
+              if (
+                !(
+                  error instanceof DiscordThreadUnavailableError ||
+                  isPermanentProviderRefusal(error)
+                ) ||
+                !isUnmentionedDiscordInbound(channel, msg.metadata)
+              ) {
+                throw error;
+              }
+              console.debug(
+                `[gateway] IGNORED: unverifiable thread for an unmentioned Discord message: channel=${shortId(channel.id)} code=${gatewayFailureCode(error)}`
+              );
+              unaddressedDropped = true;
+            }
             if (prepared) {
               if (eventId && lease) {
                 const recorded = await this.inboundEventRepo.recordDeliveryMetadata({
@@ -7121,31 +9093,37 @@ export class GatewayService {
             throw new Error('Gateway listener ownership lost before inbound routing');
           }
 
-          const result = await this.create({
-            channel_key: channel.channel_key,
-            thread_id:
-              channel.channel_type === 'discord' &&
-              typeof parseDiscordAuthorityMetadata(metadata)?.[DISCORD_METADATA_KEY.threadId] ===
-                'string'
-                ? (parseDiscordAuthorityMetadata(metadata)?.[
+          const result: PostMessageResult = unaddressedDropped
+            ? { success: false, sessionId: '', created: false }
+            : await this.createQuietlyIfUnmentioned(channel, msg.metadata, {
+                channel_key: channel.channel_key,
+                thread_id:
+                  channel.channel_type === 'discord' &&
+                  typeof parseDiscordAuthorityMetadata(metadata)?.[
                     DISCORD_METADATA_KEY.threadId
-                  ] as string)
-                : msg.threadId,
-            text: msg.text,
-            user_name: msg.userId,
-            ...(msg.files ? { files: msg.files } : {}),
-            metadata,
-            ...(eventId && lease
-              ? {
-                  gateway_inbound_event_id: eventId,
-                  idempotency_task_id: gatewayInboundTaskId(eventId),
-                  idempotency_session_id: gatewayInboundSessionId(eventId),
-                  listener_claim_token: lease.claim_token,
-                  listener_channel_id: channel.id,
-                }
-              : {}),
-          });
+                  ] === 'string'
+                    ? (parseDiscordAuthorityMetadata(metadata)?.[
+                        DISCORD_METADATA_KEY.threadId
+                      ] as string)
+                    : msg.threadId,
+                text: msg.text,
+                user_name: msg.userId,
+                ...(msg.files ? { files: msg.files } : {}),
+                ...(msg.skippedFiles ? { skipped_files: msg.skippedFiles } : {}),
+                metadata,
+                ...(eventId && lease
+                  ? {
+                      gateway_inbound_event_id: eventId,
+                      listener_thread_id: msg.threadId,
+                      idempotency_task_id: gatewayInboundTaskId(eventId),
+                      idempotency_session_id: gatewayInboundSessionId(eventId),
+                      listener_claim_token: lease.claim_token,
+                      listener_channel_id: channel.id,
+                    }
+                  : {}),
+              });
 
+          accepted = result.success;
           if (eventId && lease) {
             const completed = await this.inboundEventRepo.complete({
               eventId,
@@ -7164,6 +9142,12 @@ export class GatewayService {
     this.inboundThreadQueues.set(queueKey, current);
     try {
       await current;
+      if (
+        channel.channel_type === 'slack' &&
+        isSlackInboundReactionEventType(msg.metadata?.slack_event_type)
+      ) {
+        return { accepted };
+      }
     } finally {
       if (this.inboundThreadQueues.get(queueKey) === current) {
         this.inboundThreadQueues.delete(queueKey);
@@ -7177,6 +9161,11 @@ export class GatewayService {
   async stopListeners(): Promise<void> {
     this.listenerStopped = true;
     this.listenerDraining = true;
+    for (const repair of this.taskStartNoticeRepairs.values()) {
+      if (repair.timer) clearTimeout(repair.timer);
+    }
+    this.taskStartNoticeRepairs.clear();
+    this.teamsTyping.stopAll();
     if (this.listenerTimer) clearTimeout(this.listenerTimer);
     this.listenerTimer = null;
     if (this.mcpSlackSweepTimer) clearTimeout(this.mcpSlackSweepTimer);
@@ -7247,7 +9236,8 @@ export class GatewayService {
  */
 export function createGatewayService(
   db: TenantScopeAwareDatabase,
-  app: Application
+  app: Application,
+  accountsCreatedOnOpen = false
 ): GatewayService {
-  return new GatewayService(db, app);
+  return new GatewayService(db, app, accountsCreatedOnOpen);
 }

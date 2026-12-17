@@ -33,11 +33,34 @@ export default {
       footer: false,
     },
   },
+  // Free setup-call offer (copy and on/off switch in lib/setupOffer.ts): the
+  // hero's "How it works" and the docs callouts link here, with the HubSpot
+  // scheduler inline. Hidden from the sidebar and rendered full-bleed like the
+  // homepage via `theme.layout: 'full'`.
+  'get-started-with-agor': {
+    title: 'Book a setup call',
+    type: 'page',
+    display: 'hidden',
+    theme: {
+      layout: 'full',
+    },
+  },
   // Contact / "Talk to us" landing page. A standalone destination that renders
   // the same HubSpot scheduler as "Book a demo" inline; hidden from the sidebar
   // and rendered full-bleed like the homepage via `theme.layout: 'full'`.
   contact: {
     title: 'Contact',
+    type: 'page',
+    display: 'hidden',
+    theme: {
+      layout: 'full',
+    },
+  },
+  // Live events (registry in lib/events.ts). /events is this page; each event
+  // is app/(docs)/events/[slug]/page.tsx. Hidden from the sidebar and rendered
+  // full-bleed like the contact page.
+  events: {
+    title: 'Events',
     type: 'page',
     display: 'hidden',
     theme: {
@@ -52,9 +75,14 @@ export default {
   // The Preset agent roster (linked from the home radar and the nav); not a
   // spoke in LANDING_PAGES, but framed the same way.
   'agent-roster': landingPageMeta,
+  // Who makes Agor (Preset) and how it started; linked from the island nav.
+  about: landingPageMeta,
   guide: 'Docs',
   blog: 'Blog',
   'api-reference': 'API Reference',
   security: 'Security',
   faq: 'FAQ',
+  // Linked from every footer; hidden from the sidebar.
+  privacy: { title: 'Privacy Policy', display: 'hidden' },
+  terms: { title: 'Terms of Use', display: 'hidden' },
 };

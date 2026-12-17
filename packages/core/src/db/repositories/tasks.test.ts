@@ -13,19 +13,24 @@ import type {
   UUID,
 } from '@agor/core/types';
 import { MessageRole, SessionStatus, TaskStatus } from '@agor/core/types';
+import { eq } from 'drizzle-orm';
 import { describe, expect, vi } from 'vitest';
 import { generateId, toShortId } from '../../lib/ids';
 import type { Database } from '../client';
+import * as databaseWrapper from '../database-wrapper';
 import { runDatabaseTransaction } from '../database-wrapper';
+import { sessions, tasks as tasksTable } from '../schema';
 import { ownedDbTest as dbTest, setTestBranchUserRole } from '../test-helpers';
 import { AmbiguousIdError, EntityNotFoundError, RepositoryError } from './base';
 import { BranchRepository } from './branches';
+import { GatewayChannelRepository } from './gateway-channels';
 import { MCPServerRepository } from './mcp-servers';
 import { MessagesRepository } from './messages';
 import { RepoRepository } from './repos';
 import { SessionMCPServerRepository } from './session-mcp-servers';
 import { SessionRepository } from './sessions';
 import { MISSING_TASK_ACTOR_ERROR, TaskRepository } from './tasks';
+import { ThreadSessionMapRepository } from './thread-session-map';
 import { UsersRepository } from './users';
 
 /**
@@ -81,7 +86,7 @@ async function createSessionWithDeps(db: Database): Promise<UUID> {
     name: 'test-branch',
     ref: 'main',
     branch_unique_id: branchCounter++,
-    path: '/tmp/test/branch',
+    path: `/tmp/test/${generateId()}/branch`,
     created_by: 'test-user' as UUID,
   });
 
@@ -2208,6 +2213,153 @@ describe('TaskRepository.update', () => {
     });
   });
 
+  for (const [taskStatus, sessionStatus] of [
+    [TaskStatus.COMPLETED, SessionStatus.IDLE],
+    [TaskStatus.FAILED, SessionStatus.FAILED],
+    [TaskStatus.STOPPED, SessionStatus.IDLE],
+    [TaskStatus.TIMED_OUT, SessionStatus.TIMED_OUT],
+  ] as const) {
+    dbTest(
+      `atomically projects terminal task status ${taskStatus} onto the owning Session`,
+      async ({ db }) => {
+        const taskRepo = new TaskRepository(db);
+        const sessionRepo = new SessionRepository(db);
+        const sessionId = await createSessionWithDeps(db);
+        const task = await taskRepo.create(
+          createTaskData({
+            session_id: sessionId,
+            status: TaskStatus.RUNNING,
+            executor_connected_at: '2026-08-30T12:00:00.000Z',
+          })
+        );
+        await sessionRepo.update(sessionId, {
+          status: SessionStatus.RUNNING,
+          ready_for_prompt: false,
+          tasks: [task.task_id],
+          scheduled_from_branch: taskStatus === TaskStatus.TIMED_OUT,
+        });
+
+        await taskRepo.updateFromExecutor(task.task_id, { status: taskStatus });
+        await expect(taskRepo.findById(task.task_id)).resolves.toMatchObject({
+          status: taskStatus,
+          completed_at: expect.any(String),
+        });
+        await expect(sessionRepo.findById(sessionId)).resolves.toMatchObject({
+          status: sessionStatus,
+          ready_for_prompt: true,
+        });
+      }
+    );
+  }
+
+  dbTest(
+    'does not let an older terminal Task clobber a newer active Session claim',
+    async ({ db }) => {
+      const taskRepo = new TaskRepository(db);
+      const sessionRepo = new SessionRepository(db);
+      const sessionId = await createSessionWithDeps(db);
+      const older = await taskRepo.create(
+        createTaskData({ session_id: sessionId, status: TaskStatus.RUNNING })
+      );
+      const newer = await taskRepo.create(
+        createTaskData({ session_id: sessionId, status: TaskStatus.RUNNING })
+      );
+      await sessionRepo.update(sessionId, {
+        status: SessionStatus.RUNNING,
+        ready_for_prompt: false,
+        tasks: [older.task_id, newer.task_id],
+      });
+
+      await taskRepo.update(older.task_id, { status: TaskStatus.FAILED });
+
+      await expect(sessionRepo.findById(sessionId)).resolves.toMatchObject({
+        status: SessionStatus.RUNNING,
+        ready_for_prompt: false,
+      });
+    }
+  );
+
+  dbTest(
+    'projects an older executor Task with a termination request despite a newer Task',
+    async ({ db }) => {
+      const taskRepo = new TaskRepository(db);
+      const sessionRepo = new SessionRepository(db);
+      const sessionId = await createSessionWithDeps(db);
+      const older = await taskRepo.create(
+        createTaskData({
+          session_id: sessionId,
+          status: TaskStatus.RUNNING,
+          executor_connected_at: '2026-08-30T12:00:00.000Z',
+          termination_request: {
+            cause: 'sdk_health_failure',
+            requested_at: '2026-08-30T12:01:00.000Z',
+          },
+        })
+      );
+      const newer = await taskRepo.create(
+        createTaskData({ session_id: sessionId, status: TaskStatus.QUEUED })
+      );
+      await sessionRepo.update(sessionId, {
+        status: SessionStatus.RUNNING,
+        ready_for_prompt: false,
+        tasks: [older.task_id, newer.task_id],
+      });
+
+      await taskRepo.updateFromExecutor(older.task_id, { status: TaskStatus.FAILED });
+
+      await expect(taskRepo.findById(older.task_id)).resolves.toMatchObject({
+        status: TaskStatus.FAILED,
+      });
+      await expect(sessionRepo.findById(sessionId)).resolves.toMatchObject({
+        status: SessionStatus.FAILED,
+        ready_for_prompt: true,
+        tasks: [older.task_id, newer.task_id],
+      });
+      await expect(taskRepo.findById(newer.task_id)).resolves.toMatchObject({
+        status: TaskStatus.QUEUED,
+      });
+    }
+  );
+
+  dbTest('rolls back a terminal Task when Session projection affects no rows', async ({ db }) => {
+    const taskRepo = new TaskRepository(db);
+    const sessionRepo = new SessionRepository(db);
+    const sessionId = await createSessionWithDeps(db);
+    const task = await taskRepo.create(
+      createTaskData({
+        session_id: sessionId,
+        status: TaskStatus.RUNNING,
+        executor_connected_at: '2026-08-30T12:00:00.000Z',
+      })
+    );
+    await sessionRepo.update(sessionId, {
+      status: SessionStatus.RUNNING,
+      ready_for_prompt: false,
+      tasks: [task.task_id],
+    });
+    const beforeTask = await taskRepo.findById(task.task_id);
+    const beforeSession = await sessionRepo.findById(sessionId);
+    const realUpdate = databaseWrapper.update;
+    const failedProjection = vi.fn().mockResolvedValue({ rowsAffected: 0 });
+    // Preserve the real transaction and Task write; inject only the defensive
+    // zero-row Session projection result, which cannot naturally occur under
+    // the owning Session lock.
+    const updateSpy = vi.spyOn(databaseWrapper, 'update').mockImplementation((txDb, table) => {
+      if (table !== sessions) return realUpdate(txDb, table);
+      return { set: () => ({ where: () => ({ run: failedProjection }) }) };
+    });
+    try {
+      await expect(
+        taskRepo.updateFromExecutor(task.task_id, { status: TaskStatus.TIMED_OUT })
+      ).rejects.toThrow('Session');
+      expect(failedProjection).toHaveBeenCalledTimes(1);
+    } finally {
+      updateSpy.mockRestore();
+    }
+    await expect(taskRepo.findById(task.task_id)).resolves.toEqual(beforeTask);
+    await expect(sessionRepo.findById(sessionId)).resolves.toEqual(beforeSession);
+  });
+
   dbTest('computes terminal timing at the row-locked mutation boundary', async ({ db }) => {
     const taskRepo = new TaskRepository(db);
     const sessionId = await createSessionWithDeps(db);
@@ -2567,6 +2719,72 @@ describe('TaskRepository.update', () => {
   });
 
   dbTest(
+    'does not bury quiescence committed during an external containment check',
+    async ({ db }) => {
+      const tasks = new TaskRepository(db);
+      const sessions = new SessionRepository(db);
+      const sessionId = await createSessionWithDeps(db);
+      const task = await tasks.create(
+        createTaskData({ session_id: sessionId, status: TaskStatus.RUNNING })
+      );
+      const requested = await tasks.claimTermination({
+        taskId: task.task_id,
+        cause: 'heartbeat_lost',
+        errorMessage: 'Executor heartbeat lost during the task.',
+      });
+      await tasks.claimTerminationCoordination({
+        taskId: task.task_id,
+        claimToken: 'in-flight-cleanup',
+        leaseDurationMs: 30_000,
+        instanceId: 'daemon-a',
+        bootId: 'boot-a',
+      });
+      const report = {
+        task_id: task.task_id,
+        requested_at: requested.task.termination_request!.requested_at,
+      };
+      await tasks.recordExecutorQuiescence(report);
+      const stale = await tasks.settleTermination({
+        taskId: task.task_id,
+        outcome: 'unverified',
+        coordinationToken: 'in-flight-cleanup',
+        expectedExecutorQuiescedAt: null,
+        errorMessage: 'Helper timed out',
+        sdkFailure: {
+          reason: 'termination_unverified',
+          tool: 'codex',
+          detected_at: new Date().toISOString(),
+          termination: 'unverified',
+        },
+      });
+      expect(stale.outcome).toBe('condition_changed');
+      expect(stale.task.termination_request?.executor_quiesced_at).toBeTruthy();
+      expect(stale.task.sdk_failure?.termination).not.toBe('unverified');
+      // Duplicate report stays idempotent, but no stale guard can strand this owner.
+      await tasks.recordExecutorQuiescence(report);
+      const settled = await tasks.settleTermination({
+        taskId: task.task_id,
+        outcome: 'verified_absent',
+        coordinationToken: 'in-flight-cleanup',
+      });
+      expect(settled).toMatchObject({
+        outcome: 'transitioned',
+        task: { status: TaskStatus.FAILED },
+      });
+      await expect(sessions.findById(sessionId)).resolves.toMatchObject({ ready_for_prompt: true });
+      expect(
+        (
+          await tasks.settleTermination({
+            taskId: task.task_id,
+            outcome: 'verified_absent',
+            coordinationToken: 'in-flight-cleanup',
+          })
+        ).outcome
+      ).toBe('terminal');
+    }
+  );
+
+  dbTest(
     'reconciles a late fenced quiescence report after containment was unverified',
     async ({ db }) => {
       const tasks = new TaskRepository(db);
@@ -2690,6 +2908,8 @@ describe('TaskRepository.update', () => {
           taskId: task.task_id,
           outcome: 'unverified',
           coordinationToken: claimToken,
+          expectedExecutorQuiescedAt:
+            (await tasks.findById(task.task_id))?.termination_request?.executor_quiesced_at ?? null,
           errorMessage: 'Executor containment remains unverified.',
           sdkFailure: {
             reason: 'termination_unverified',
@@ -3282,6 +3502,53 @@ function dispatchFields(): TaskLaunchFields {
 }
 
 describe('TaskRepository.createPending', () => {
+  dbTest('rejects retry admission behind a newer Task under the Session fence', async ({ db }) => {
+    const repo = new TaskRepository(db);
+    const sessionId = await createSessionWithDeps(db);
+    const input = createPendingInput({ session_id: sessionId, status: TaskStatus.QUEUED });
+    const original = await repo.createPending(input);
+    await repo.update(original.task_id, { status: TaskStatus.FAILED });
+    await repo.createPending(input);
+    await expect(repo.createPending({ ...input, retryOfTaskId: original.task_id })).rejects.toThrow(
+      'newer Task'
+    );
+  });
+
+  dbTest(
+    'rejects retry admission after a newer dormant Task outside the Session projection',
+    async ({ db }) => {
+      const repo = new TaskRepository(db);
+      const sessionId = await createSessionWithDeps(db);
+      const input = createPendingInput({ session_id: sessionId, status: TaskStatus.QUEUED });
+      const original = await repo.createPending({ ...input, dispatchIfIdle: dispatchFields() });
+      expect(original.status).toBe(TaskStatus.DISPATCHING);
+      await repo.update(original.task_id, { status: TaskStatus.FAILED });
+      await repo.create({
+        session_id: sessionId,
+        created_by: original.created_by,
+        full_prompt: 'newer dormant prompt',
+        status: TaskStatus.CREATED,
+      });
+      await expect(
+        repo.createPending({ ...input, retryOfTaskId: original.task_id })
+      ).rejects.toThrow('newer Task');
+    }
+  );
+
+  dbTest('rejects retry admission with another Session as its parent', async ({ db }) => {
+    const repo = new TaskRepository(db);
+    const sessionId = await createSessionWithDeps(db);
+    const foreign = await repo.createPending(
+      createPendingInput({ session_id: await createSessionWithDeps(db), status: TaskStatus.QUEUED })
+    );
+    await expect(
+      repo.createPending({
+        ...createPendingInput({ session_id: sessionId, status: TaskStatus.QUEUED }),
+        retryOfTaskId: foreign.task_id,
+      })
+    ).rejects.toThrow('newer Task');
+  });
+
   dbTest('directly admits an idle prompt and atomically projects its Session', async ({ db }) => {
     const repo = new TaskRepository(db);
     const sessionId = await createSessionWithDeps(db);
@@ -4123,6 +4390,191 @@ describe('TaskRepository sentinel invariants', () => {
   });
 });
 
+describe('Task failure notice leases', () => {
+  dbTest(
+    'claims across repositories, expires interrupted senders and fences stale acknowledgements',
+    async ({ db }) => {
+      const first = new TaskRepository(db);
+      const second = new TaskRepository(db);
+      const sessionId = await createSessionWithDeps(db);
+      const at = new Date('2026-12-07T12:00:00Z');
+      const task = await first.create(
+        createTaskData({
+          session_id: sessionId,
+          status: TaskStatus.FAILED,
+          executor_connected_at: at.toISOString(),
+          metadata: {
+            gateway_task_source: {
+              gateway_channel_id: 'channel',
+              channel_type: 'slack',
+              thread_id: 'thread',
+              provider_user_id: 'provider-user',
+            },
+          },
+        })
+      );
+      expect(await first.claimGatewayFailureNotice(task.task_id, 'first', at)).toBe(true);
+      expect(await second.claimGatewayFailureNotice(task.task_id, 'second', at)).toBe(false);
+      expect((await first.findTaskStartNoticePage({ now: at })).tasks).toHaveLength(0);
+      const expired = new Date(at.getTime() + 300_001);
+      expect(
+        (await second.findTaskStartNoticePage({ now: expired })).tasks.map((t) => t.task_id)
+      ).toEqual([task.task_id]);
+      expect(await second.claimGatewayFailureNotice(task.task_id, 'second', expired)).toBe(true);
+      expect(await first.settleGatewayFailureNotice(task.task_id, 'first', true, expired)).toBe(
+        false
+      );
+      expect(await first.settleGatewayFailureNotice(task.task_id, 'first', false, expired)).toBe(
+        false
+      );
+      expect(await second.settleGatewayFailureNotice(task.task_id, 'second', false, expired)).toBe(
+        true
+      );
+      expect((await first.findTaskStartNoticePage({ now: expired })).tasks).toHaveLength(1);
+      expect(await first.claimGatewayFailureNotice(task.task_id, 'third', expired)).toBe(true);
+      expect(
+        (await first.findById(task.task_id))?.metadata?.gateway_failure_notice
+      ).toBeUndefined();
+      expect(await first.settleGatewayFailureNotice(task.task_id, 'third', true, expired)).toBe(
+        true
+      );
+      expect((await first.findTaskStartNoticePage({ now: expired })).tasks).toHaveLength(0);
+      expect(await second.claimGatewayFailureNotice(task.task_id, 'fourth', expired)).toBe(false);
+    }
+  );
+});
+
+describe('Task start notice discovery', () => {
+  dbTest(
+    'discovers UI launch failures only in mapped Sessions and retries failed or interrupted notices',
+    async ({ db }) => {
+      const repo = new TaskRepository(db);
+      const sessionId = await createSessionWithDeps(db);
+      const session = await new SessionRepository(db).findById(sessionId);
+      const channel = await new GatewayChannelRepository(db).create({
+        name: 'Notice destination',
+        channel_type: 'slack',
+        enabled: false,
+        created_by: 'test-user' as UserID,
+        target_branch_id: session!.branch_id,
+        config: {},
+      });
+      await new ThreadSessionMapRepository(db).create({
+        channel_id: channel.id,
+        session_id: sessionId,
+        branch_id: session!.branch_id,
+        thread_id: 'C000-1.1',
+      });
+      const now = new Date();
+      const expires = new Date(now.getTime() + 60_000);
+      const metadata: Task['metadata'] = {
+        source: 'agor',
+        startup_recovery: {
+          status: 'pending',
+          expires_at: expires.toISOString(),
+          launch_options: { permissionMode: 'default', stream: true },
+        },
+      };
+      const task = await repo.create(
+        createTaskData({ session_id: sessionId, status: TaskStatus.FAILED, metadata })
+      );
+      const unmapped = await repo.create(
+        createTaskData({
+          session_id: await createSessionWithDeps(db),
+          status: TaskStatus.FAILED,
+          metadata,
+        })
+      );
+      // Even a failed turn-end send must not make an unmapped Session sweepable.
+      await repo.claimGatewayFailureNotice(unmapped.task_id, 'unmapped', now);
+      await repo.settleGatewayFailureNotice(unmapped.task_id, 'unmapped', false, now);
+      expect((await repo.findTaskStartNoticePage({ now })).tasks).toEqual([]);
+      expect(
+        (await repo.findTaskStartNoticePage({ now: expires })).tasks.map((t) => t.task_id)
+      ).toEqual([task.task_id]);
+      expect(await repo.claimGatewayFailureNotice(task.task_id, 'interrupted', expires)).toBe(true);
+      const afterLease = new Date(expires.getTime() + 300_001);
+      expect(
+        (await repo.findTaskStartNoticePage({ now: afterLease })).tasks.map((t) => t.task_id)
+      ).toEqual([task.task_id]);
+      expect(await repo.claimGatewayFailureNotice(task.task_id, 'retry', afterLease)).toBe(true);
+      expect(
+        await repo.settleGatewayFailureNotice(task.task_id, 'interrupted', true, afterLease)
+      ).toBe(false);
+      await repo.settleGatewayFailureNotice(task.task_id, 'retry', false, afterLease);
+      expect(
+        (await repo.findTaskStartNoticePage({ now: afterLease })).tasks.map((t) => t.task_id)
+      ).toEqual([task.task_id]);
+      await repo.claimGatewayFailureNotice(task.task_id, 'delivered', afterLease);
+      await repo.settleGatewayFailureNotice(task.task_id, 'delivered', true, afterLease);
+      expect((await repo.findTaskStartNoticePage({ now: afterLease })).tasks).toEqual([]);
+    }
+  );
+
+  dbTest(
+    'pages expired pending and abandoned launches without hiding later tasks behind undeliverable ones',
+    async ({ db }) => {
+      const repo = new TaskRepository(db);
+      const sessionId = await createSessionWithDeps(db);
+      const now = new Date();
+      const baseMetadata: NonNullable<Task['metadata']> = {
+        gateway_task_source: {
+          gateway_channel_id: 'channel',
+          channel_type: 'slack',
+          thread_id: 'thread',
+          provider_user_id: 'provider-user',
+        },
+        startup_recovery: {
+          status: 'pending',
+          expires_at: new Date(now.getTime() - 1000).toISOString(),
+          launch_options: { permissionMode: 'default', stream: true },
+        },
+      };
+      const create = (metadata: Task['metadata'], extra: Partial<Task> = {}) =>
+        repo.create(
+          createTaskData({
+            session_id: sessionId,
+            status: TaskStatus.FAILED,
+            metadata,
+            ...extra,
+          })
+        );
+      const expired = await create(baseMetadata);
+      const abandoned = await create({
+        ...baseMetadata,
+        startup_recovery: { ...baseMetadata.startup_recovery!, status: 'abandoned' },
+      });
+      await create({
+        ...baseMetadata,
+        startup_recovery: {
+          ...baseMetadata.startup_recovery!,
+          expires_at: new Date(now.getTime() + 60_000).toISOString(),
+        },
+      });
+      await create({
+        ...baseMetadata,
+        startup_recovery: { ...baseMetadata.startup_recovery!, status: 'readmitted' },
+      });
+      await create({ ...baseMetadata, gateway_failure_notice: now.toISOString() });
+      await create({ ...baseMetadata, gateway_task_source: undefined });
+      await create(baseMetadata, { executor_connected_at: now.toISOString() });
+      await create(baseMetadata, { status: TaskStatus.COMPLETED });
+      const first = await repo.findTaskStartNoticePage({ now, limit: 1 });
+      expect(first.tasks.map((t) => t.task_id)).toEqual([expired.task_id]);
+      const second = await repo.findTaskStartNoticePage({ now, limit: 1, after: first.nextTaskId });
+      expect(second.tasks.map((t) => t.task_id)).toEqual([abandoned.task_id]);
+      expect(second.nextTaskId).toBeUndefined();
+      await repo.recordGatewayFailureNotice(expired.task_id);
+      expect((await repo.findTaskStartNoticePage({ now })).tasks.map((t) => t.task_id)).toEqual([
+        abandoned.task_id,
+      ]);
+      await expect(repo.findTaskStartNoticePage({ limit: 101 })).rejects.toThrow(
+        /between 1 and 100/
+      );
+    }
+  );
+});
+
 describe('TaskRepository MCP Slack recovery notice CAS', () => {
   dbTest('allows only one exact single-use claim and rejects stale identities', async ({ db }) => {
     const tasks = new TaskRepository(db);
@@ -4297,14 +4749,368 @@ describe('transcript-independent task queries', () => {
       expect(page.data).toHaveLength(10);
       expect(page.total).toBe(20);
       expect(page.data.every((task) => task.status === TaskStatus.COMPLETED)).toBe(true);
+      // claude-code costUsd is the session's running total, so twenty turns
+      // that each report 1 spent 1; its tokens are per turn and sum.
       expect(await repository.getSessionUsage(sessionId)).toEqual({
         total: 600,
         input: 400,
         output: 200,
         cacheRead: 40,
         cacheCreation: 20,
-        cost: 20,
+        cost: 1,
       });
+    }
+  );
+});
+
+describe('session usage summary', () => {
+  dbTest(
+    'counts a claude-code running cost once, with a reset as a new baseline',
+    async ({ db }) => {
+      const sessionId = await createSessionWithDeps(db);
+      const repository = new TaskRepository(db);
+      const otherSessionId = await createSessionWithDeps(db);
+      for (const [index, costUsd] of [1, 2, 3, 0.5].entries()) {
+        const task = await repository.create(
+          createTaskData({
+            session_id: sessionId,
+            status: TaskStatus.COMPLETED,
+            normalized_sdk_response: {
+              tokenUsage: { totalTokens: 30, inputTokens: 20, outputTokens: 10 },
+              costUsd,
+            },
+          })
+        );
+        await databaseWrapper
+          .update(db, tasksTable)
+          .set({ completed_at: new Date(Date.UTC(2026, 10, 1, index)) })
+          .where(eq(tasksTable.task_id, task.task_id))
+          .run();
+      }
+      await repository.create(
+        createTaskData({
+          session_id: otherSessionId,
+          status: TaskStatus.COMPLETED,
+          normalized_sdk_response: {
+            tokenUsage: { totalTokens: 999, inputTokens: 999, outputTokens: 0 },
+            costUsd: 999,
+          },
+        })
+      );
+
+      // 1, 2, 3 is one running total (3); 0.5 starts a new one. Claude Code
+      // tokens are per task, so they stay summed.
+      expect(await repository.getSessionUsage(sessionId)).toEqual({
+        total: 120,
+        input: 80,
+        output: 40,
+        cacheRead: 0,
+        cacheCreation: 0,
+        cost: 3.5,
+      });
+    }
+  );
+});
+
+describe('executor signal settlement', () => {
+  for (const userStop of [false, true]) {
+    dbTest(
+      `settles an interrupted executor only through containment (user Stop=${userStop})`,
+      async ({ db }) => {
+        const tasks = new TaskRepository(db);
+        const sessions = new SessionRepository(db);
+        const sessionId = await createSessionWithDeps(db);
+        const task = await tasks.create(
+          createTaskData({ session_id: sessionId, status: TaskStatus.RUNNING })
+        );
+        const request = {
+          taskId: task.task_id,
+          cause: 'executor_interrupted' as const,
+          errorMessage: 'Executor received SIGTERM; execution was interrupted.',
+        };
+        const claimed = await tasks.claimTermination(request);
+        const requestedAt = claimed.task.termination_request!.requested_at;
+        expect((await tasks.claimTermination(request)).outcome).toBe('unchanged');
+        await expect(sessions.findById(sessionId)).resolves.toMatchObject({
+          status: SessionStatus.STOPPING,
+          ready_for_prompt: false,
+        });
+        // User cancellation keeps its precedence without changing the request epoch.
+        if (userStop)
+          await tasks.claimTermination({
+            taskId: task.task_id,
+            cause: 'user_stop',
+            errorMessage: 'Stopped by user',
+          });
+        const queued = await tasks.createPending(
+          createPendingInput({ session_id: sessionId, status: TaskStatus.QUEUED })
+        );
+        expect(
+          (
+            await tasks.claimDispatchAndProjectSession(queued.task_id, TaskStatus.QUEUED, {
+              status: TaskStatus.DISPATCHING,
+            })
+          ).outcome
+        ).not.toBe('claimed');
+        await tasks.claimTerminationCoordination({
+          taskId: task.task_id,
+          claimToken: 'signal-claim',
+          leaseDurationMs: 30_000,
+          instanceId: 'daemon-a',
+          bootId: 'boot-a',
+        });
+        // Stale coordinator and stale acknowledgement must not release ownership.
+        expect(
+          await tasks.recordExecutorQuiescence({
+            task_id: task.task_id,
+            requested_at: '2000-01-01T00:00:00.000Z',
+          })
+        ).toBeNull();
+        expect(
+          (
+            await tasks.settleTermination({
+              taskId: task.task_id,
+              outcome: 'verified_absent',
+              coordinationToken: 'stale-claim',
+            })
+          ).outcome
+        ).toBe('condition_changed');
+        await tasks.recordExecutorQuiescence({ task_id: task.task_id, requested_at: requestedAt });
+        const settlement = {
+          taskId: task.task_id,
+          outcome: 'verified_absent' as const,
+          coordinationToken: 'signal-claim',
+        };
+        expect(await tasks.settleTermination(settlement)).toMatchObject({
+          outcome: 'transitioned',
+          task: { status: userStop ? TaskStatus.STOPPED : TaskStatus.FAILED },
+        });
+        expect((await tasks.settleTermination(settlement)).outcome).toBe('terminal');
+        expect((await tasks.claimTermination(request)).outcome).toBe('terminal');
+        await expect(sessions.findById(sessionId)).resolves.toMatchObject({
+          ready_for_prompt: true,
+          status: userStop ? SessionStatus.IDLE : SessionStatus.FAILED,
+        });
+        // Settlement does not replay the failed prompt. A normal queue drainer
+        // may now claim the next, distinct user Task, but not before containment.
+        expect((await tasks.findById(queued.task_id))?.status).toBe(TaskStatus.QUEUED);
+        expect(
+          (
+            await tasks.claimDispatchAndProjectSession(queued.task_id, TaskStatus.QUEUED, {
+              status: TaskStatus.DISPATCHING,
+            })
+          ).outcome
+        ).toBe('claimed');
+      }
+    );
+  }
+});
+
+describe('durable single-attempt cleanup and explicit retry', () => {
+  dbTest(
+    'fences duplicate launch, retries, stale force-release and late settlement',
+    async ({ db }) => {
+      const repo = new TaskRepository(db);
+      const sessionId = await createSessionWithDeps(db);
+      const task = await repo.create(
+        createTaskData({
+          session_id: sessionId,
+          status: TaskStatus.RUNNING,
+          executor_mode: 'templated',
+        })
+      );
+      const requested = await repo.claimTermination({
+        taskId: task.task_id,
+        cause: 'heartbeat_lost',
+        errorMessage: 'Lost contact',
+      });
+      const epoch = requested.task.termination_request!.requested_at;
+      const claim = (token: string) =>
+        repo.claimTerminationCoordination({
+          taskId: task.task_id,
+          claimToken: token,
+          leaseDurationMs: 60000,
+          instanceId: 'daemon',
+          bootId: 'boot',
+        });
+      await claim('first');
+      expect(await repo.beginCleanupAttempt(task.task_id, 'wrong')).toBeNull();
+      const attempts = await Promise.all([
+        repo.beginCleanupAttempt(task.task_id, 'first'),
+        new TaskRepository(db).beginCleanupAttempt(task.task_id, 'first'),
+      ]);
+      expect(attempts.filter(Boolean)).toHaveLength(1);
+      const started = attempts.find(Boolean);
+      expect(started?.termination_request?.cleanup_attempt?.attempt_id).toBeTruthy();
+      expect(await repo.beginCleanupAttempt(task.task_id, 'first')).toBeNull();
+      const fail = (token: string) =>
+        repo.settleTermination({
+          taskId: task.task_id,
+          outcome: 'unverified',
+          coordinationToken: token,
+          errorMessage: 'Cleanup needs attention',
+          sdkFailure: {
+            reason: 'heartbeat_lost',
+            tool: 'codex',
+            detected_at: epoch,
+            termination: 'unverified',
+          },
+        });
+      await fail('first');
+      expect(
+        (await repo.findById(task.task_id))?.termination_request?.coordination
+      ).toBeUndefined();
+      expect((await claim('automatic-retry')).outcome).toBe('condition_changed');
+      expect((await new SessionRepository(db).findById(sessionId))?.ready_for_prompt).toBe(false);
+      expect(await repo.retryTermination(task.task_id, 'old-request', epoch)).toBeNull();
+      const retried = await repo.retryTermination(task.task_id, epoch, epoch);
+      const revision = retried!.termination_request!.recovery_revision!;
+      expect(revision).not.toBe(epoch);
+      expect(retried?.termination_request?.cause).toBe('heartbeat_lost');
+      expect(await repo.retryTermination(task.task_id, epoch, epoch)).toBeNull();
+      await claim('second');
+      expect(
+        (
+          await repo.settleTermination({
+            taskId: task.task_id,
+            outcome: 'verified_absent',
+            coordinationToken: 'first',
+          })
+        ).outcome
+      ).toBe('condition_changed');
+      expect(
+        (await repo.beginCleanupAttempt(task.task_id, 'second'))?.termination_request
+          ?.cleanup_attempt?.attempt_id
+      ).not.toBe(started?.termination_request?.cleanup_attempt?.attempt_id);
+      await fail('second');
+      expect(
+        (
+          await repo.settleTermination({
+            taskId: task.task_id,
+            outcome: 'forced_unverified',
+            expectedTerminationRequestedAt: epoch,
+          })
+        ).outcome
+      ).toBe('condition_changed');
+      // New executor evidence can resolve failure without manual release; duplicates stay harmless.
+      await repo.recordExecutorQuiescence({ task_id: task.task_id, requested_at: epoch });
+      await claim('late-evidence');
+      const settled = await repo.settleTermination({
+        taskId: task.task_id,
+        outcome: 'verified_absent',
+        coordinationToken: 'late-evidence',
+      });
+      expect(settled.task.status).toBe(TaskStatus.FAILED);
+      expect((await new SessionRepository(db).findById(sessionId))?.ready_for_prompt).toBe(true);
+      expect(await repo.retryTermination(task.task_id, epoch, revision)).toBeNull();
+      expect(
+        (
+          await repo.settleTermination({
+            taskId: task.task_id,
+            outcome: 'verified_absent',
+            coordinationToken: 'late-evidence',
+          })
+        ).outcome
+      ).toBe('terminal');
+    }
+  );
+
+  dbTest.for([
+    { reason: 'termination_unverified' as const, retained: false },
+    { reason: 'heartbeat_lost' as const, retained: true },
+  ])(
+    'retry drops only the synthetic unverified diagnosis ($reason)',
+    async ({ reason, retained }, { db }) => {
+      const repo = new TaskRepository(db);
+      const sessionId = await createSessionWithDeps(db);
+      const task = await repo.create(
+        createTaskData({
+          session_id: sessionId,
+          status: TaskStatus.RUNNING,
+          executor_mode: 'templated',
+        })
+      );
+      const requested = await repo.claimTermination({
+        taskId: task.task_id,
+        cause: 'heartbeat_lost',
+        errorMessage: 'Lost contact',
+      });
+      const epoch = requested.task.termination_request!.requested_at;
+      const claim = (token: string) =>
+        repo.claimTerminationCoordination({
+          taskId: task.task_id,
+          claimToken: token,
+          leaseDurationMs: 60000,
+          instanceId: 'daemon',
+          bootId: 'boot',
+        });
+      await claim('first');
+      await repo.settleTermination({
+        taskId: task.task_id,
+        outcome: 'unverified',
+        coordinationToken: 'first',
+        errorMessage: 'Cleanup needs attention',
+        sdkFailure: { reason, tool: 'codex', detected_at: epoch, termination: 'unverified' },
+      });
+
+      const retried = await repo.retryTermination(task.task_id, epoch, epoch);
+      expect(retried?.sdk_failure).toEqual(
+        retained ? expect.objectContaining({ reason, termination: 'requested' }) : undefined
+      );
+      await claim('second');
+      const settled = await repo.settleTermination({
+        taskId: task.task_id,
+        outcome: 'verified_absent',
+        coordinationToken: 'second',
+      });
+      expect(settled.task.sdk_failure).toEqual(
+        retained ? expect.objectContaining({ reason, termination: 'verified' }) : undefined
+      );
+    }
+  );
+
+  dbTest(
+    'does not repeat a cleanup attempt after coordinator crash or user Stop',
+    async ({ db }) => {
+      const repo = new TaskRepository(db);
+      const sessionId = await createSessionWithDeps(db);
+      const task = await repo.create(
+        createTaskData({
+          session_id: sessionId,
+          status: TaskStatus.RUNNING,
+          executor_mode: 'templated',
+        })
+      );
+      await repo.claimTermination({
+        taskId: task.task_id,
+        cause: 'heartbeat_lost',
+        errorMessage: 'Lost contact',
+      });
+      await repo.claimTerminationCoordination({
+        taskId: task.task_id,
+        claimToken: 'crashed',
+        leaseDurationMs: 60000,
+        instanceId: 'daemon-a',
+        bootId: 'boot-a',
+      });
+      const started = await repo.beginCleanupAttempt(task.task_id, 'crashed');
+      await repo.claimTermination({
+        taskId: task.task_id,
+        cause: 'user_stop',
+        errorMessage: 'User stopped',
+      });
+      await repo.claimTerminationCoordination({
+        taskId: task.task_id,
+        claimToken: 'replacement',
+        leaseDurationMs: 60000,
+        instanceId: 'daemon-b',
+        bootId: 'boot-b',
+        now: new Date(Date.now() + 120000),
+      });
+      expect(await repo.beginCleanupAttempt(task.task_id, 'replacement')).toBeNull();
+      expect((await repo.findById(task.task_id))?.termination_request?.cleanup_attempt).toEqual(
+        started?.termination_request?.cleanup_attempt
+      );
     }
   );
 });

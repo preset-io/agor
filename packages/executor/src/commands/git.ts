@@ -14,8 +14,8 @@ import { validateExistingRestore } from './branch-restore-validation.js';
  * Feathers hooks handle WebSocket broadcasts automatically when records are created/updated.
  */
 
-import { existsSync, mkdirSync } from 'node:fs';
-import { readFile, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { getReposDir } from '@agor/core/config';
@@ -26,7 +26,7 @@ import {
   isCanonicalTeammateFrameworkRepo,
   TEAMMATE_FRAMEWORK_REPO_URL,
 } from '@agor/core/types';
-import { diagnoseGit } from '@agor/git';
+import { diagnoseGit, resolveManagedBranchWorkspacePath } from '@agor/git';
 import type { UserGitEnvironment } from '@agor/git/pure';
 import { cloneDiagnostic } from '../git/clone-diagnostic.js';
 import { appendGitConfigParameterPairs } from '../git/config-parameters.js';
@@ -885,7 +885,6 @@ export async function handleGitBranchAdd(
 
   let client: AgorClient | null = null;
   let materializationWritesSettled = false;
-  let sourceResolutionAdmitted = false;
   let localHome = false;
   let filesystemRecovery = false;
   let gitEnv: UserGitEnvironment = {};
@@ -926,7 +925,19 @@ export async function handleGitBranchAdd(
 
     // Get parameters
     const repoId = payload.params.repoId;
-    const branchPath = branchRecord.path;
+    resolvedBranchPath = branchRecord.path;
+    // The stored path is revalidated here, where the filesystem is: no
+    // component below the tenant root may be a symlink planted by a writer
+    // of a neighboring workspace. The root itself is server-derived.
+    await mkdir(payload.params.branchesRoot, { recursive: true });
+    const branchPath = await resolveManagedBranchWorkspacePath(
+      branchRecord.path,
+      payload.params.branchesRoot
+    ).catch((error: unknown) => {
+      throw new Error(
+        `Branch workspace path failed containment: ${error instanceof Error ? error.message : String(error)}`
+      );
+    });
     const repoPath = repo.local_path;
     const branchName = branchRecord.name;
     resolvedRepoPath = repoPath;
@@ -1080,8 +1091,6 @@ export async function handleGitBranchAdd(
       );
     }
 
-    // A rejected provenance capability must not create even a fallback directory.
-    sourceResolutionAdmitted = true;
     if (alreadyMaterialized) {
       console.log(
         `[git.branch.add] Existing checkout for '${branch}' already present at ${branchPath} — adopting it (idempotent retry)`
@@ -1274,33 +1283,6 @@ export async function handleGitBranchAdd(
     );
     console.error('[git.branch.add] Failed:', errorMessage);
 
-    // Fallback: preserve the historical empty-directory recovery behavior
-    // when git worktree add fails. No host permission repair is attempted.
-    const fallbackPath = resolvedBranchPath;
-    let fallbackCreated = false;
-    if (
-      fallbackPath &&
-      sourceResolutionAdmitted &&
-      !materializationWritesSettled &&
-      !localHome &&
-      !filesystemRecovery &&
-      !payload.params.restoreMode
-    ) {
-      // Step 1: Ensure directory exists
-      if (!existsSync(fallbackPath)) {
-        try {
-          mkdirSync(fallbackPath, { recursive: true });
-          console.log(`[git.branch.add] Fallback: created empty directory ${fallbackPath}`);
-          fallbackCreated = true;
-        } catch (mkdirError) {
-          console.error(
-            '[git.branch.add] Fallback: failed to create directory:',
-            mkdirError instanceof Error ? mkdirError.message : String(mkdirError)
-          );
-        }
-      }
-    }
-
     // Provide user-friendly error messages for common failures. Match on the
     // specific "ref already attached to another worktree" signal — NOT merely
     // the word "branch", which also appears in the non-empty-directory message
@@ -1346,7 +1328,6 @@ export async function handleGitBranchAdd(
           repoPath: resolvedRepoPath,
           branchName: resolvedBranchName,
           branchPath: resolvedBranchPath,
-          fallbackDirectoryCreated: fallbackCreated,
         },
       },
     };
@@ -1401,6 +1382,7 @@ export async function handleGitBranchRemove(
       branchesRoot,
       repoPath: payload.params.repoPath,
       storageMode,
+      branchId,
     });
     // Preserve the legacy caller's explicit ref policy outside workspace removal.
     // Permanent deletion retains shared Git refs and does not request this step.

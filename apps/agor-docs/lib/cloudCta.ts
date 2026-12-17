@@ -5,7 +5,7 @@ export const TEAM_SIGNUP_STATUS_URL = `${CONSOLE_ORIGIN}/api/team-signup/status`
 export type TeamSignupStatus = 'available' | 'invite_required' | 'capacity_unavailable';
 
 /** Which button the visitor was shown; reported to analytics alongside the status. */
-export type CloudCtaVariant = 'console' | 'waitlist' | 'capacity' | 'hubspot_modal';
+export type CloudCtaVariant = 'console' | 'waitlist' | 'capacity' | 'request_invite';
 
 export interface CloudCta {
   label: string;
@@ -27,13 +27,12 @@ const CTA_BY_STATUS: Record<TeamSignupStatus, CloudCta> = {
   },
 };
 
-// Unknown status (loading, failed, unexpected body): CloudCtaLink opens the
-// HubSpot modal on click. The console root is the no-JS href since it serves
-// both sign-in and the waitlist.
+// Unknown status (loading, failed, unexpected body): link to the console's
+// registration page, which works whatever the gate turns out to be.
 const UNKNOWN_STATUS_CTA: CloudCta = {
   label: 'Sign up for Agor Cloud',
-  href: `${CONSOLE_ORIGIN}/`,
-  variant: 'hubspot_modal',
+  href: `${CONSOLE_ORIGIN}/request-invite`,
+  variant: 'request_invite',
 };
 
 /** Short labels for tight spots such as the navbar island. */
@@ -41,7 +40,7 @@ export const COMPACT_CTA_LABELS: Record<CloudCtaVariant, string> = {
   console: 'Try Agor Cloud',
   waitlist: 'Join waitlist',
   capacity: 'Sign up',
-  hubspot_modal: 'Try Agor Cloud',
+  request_invite: 'Try Agor Cloud',
 };
 
 /**
@@ -53,7 +52,7 @@ export const TIER_CTA_LABELS: Record<CloudCtaVariant, string> = {
   console: 'Get started',
   waitlist: 'Join the waitlist',
   capacity: 'Sign up',
-  hubspot_modal: 'Sign up',
+  request_invite: 'Sign up',
 };
 
 const CTA_UTM_BASE = 'utm_source=agor.live&utm_medium=referral&utm_campaign=agor-cloud-cta';
@@ -80,4 +79,21 @@ export function hubspotVisitorToken(): string | null {
   const match = document.cookie.match(/(?:^|;\s*)hubspotutk=([^;]+)/);
   const token = match ? decodeURIComponent(match[1]) : null;
   return token && /^[a-f0-9]{32}$/.test(token) ? token : null;
+}
+
+const AD_CLICK_PARAMS = ['gclid', 'gbraid', 'wbraid'] as const;
+
+/**
+ * Google Ads click identifiers from the page the visitor is clicking a CTA
+ * from, so a console sign-up can be matched back to the ad click even though
+ * console.agor.cloud is a different domain and never sees it.
+ */
+export function adClickIds(): Record<string, string> {
+  const params = new URLSearchParams(window.location.search);
+  const ids: Record<string, string> = {};
+  for (const key of AD_CLICK_PARAMS) {
+    const value = params.get(key);
+    if (value) ids[key] = value;
+  }
+  return ids;
 }

@@ -23,14 +23,82 @@ unset and is otherwise enabled for production builds. To exercise it in `pnpm de
 set `NEXT_PUBLIC_ANALYTICS_DEBUG=true`; use a test property or block collection requests.
 
 Google Analytics sends one explicit `page_view` for the initial URL and each client-side
-App Router navigation. Its automatic page view is disabled to prevent duplicates. The
-site currently has no cookie-consent gate and does not interpret the browser's legacy Do
-Not Track signal; this matches the existing site-wide Microsoft Clarity and HubSpot
-loaders. Visitors can block these third-party scripts with browser privacy controls.
+App Router navigation. Its automatic page view is disabled to prevent duplicates.
+
+It also gets these events, sent with `gtag` directly so they don't depend on Tag Manager
+(the container has no GA4 tags, so nothing counts twice). They share the GA4 property with
+console.agor.cloud.
+
+| Event                  | When                                 | Parameters                         |
+| ---------------------- | ------------------------------------ | ---------------------------------- |
+| `agor_cloud_cta_click` | an Agor Cloud CTA is clicked         | `source_page`, `cloud_cta_variant` |
+| `demo_scheduler_open`  | the "Book a demo" scheduler is shown | `form_name: agor_cloud_demo`       |
+| `demo_booked`          | a demo is booked in the scheduler    | `form_name: agor_cloud_demo`       |
+
+The booking listener is in `lib/hubspotTracking.ts`. It also keeps pushing
+`hubspot_meeting_booked` to `dataLayer` for Tag Manager's Google Ads trigger. Parameters
+never carry what the visitor typed.
+
+### Cookie consent and trackers
+
+Every tracker runs behind the cookie banner (`components/CookieConsent.tsx`, logic in
+`lib/consent.ts`, policy at `/privacy`). Visitors choose Reject, Analytics only, or Accept
+all. Optional cookies default off in the EEA, UK, and Switzerland (judged by time zone)
+and for browsers sending Global Privacy Control; elsewhere they default on. The banner
+appears on its own only where opt-in applies; everyone can open it from Cookie settings
+in the footer.
+
+| Tracker                                                           | Category  | Loads                                                            |
+| ----------------------------------------------------------------- | --------- | ---------------------------------------------------------------- |
+| Google Analytics (`G-DME77D3LDH`)                                 | Analytics | Always, through Consent Mode: cookieless until analytics consent |
+| Microsoft Clarity                                                 | Analytics | Only with analytics consent                                      |
+| Google Tag Manager (`GTM-WL3Q29NW`): Google Ads, LinkedIn Insight | Marketing | Only with marketing consent                                      |
+| HubSpot tracking code                                             | Marketing | Only with marketing consent                                      |
+
+Rules of thumb:
+
+- **Never add a tracker straight to `app/layout.tsx`.** Load it from `CookieConsent.tsx` under
+  the right category, and add its cookies to the table on the privacy page
+  (`content/privacy.mdx`, "Cookies and storage we use").
+- **A new tag in Tag Manager** only ever runs for visitors who accepted marketing cookies, so
+  it can't leak consent. Still add the provider and its cookies to the privacy page.
+
+### Google Ads conversions (read this before changing them)
+
+Visitors without marketing consent never load Tag Manager, so its Google Ads tags can't
+fire for them. For those visitors, the site's own Google tag sends the Ads page hit and
+each conversion cookielessly instead, so Google can still count and model them. It only
+does this while Tag Manager is absent, so consenting visitors aren't counted twice.
+
+That means **Google Ads changes need a matching code change** in `lib/consent.ts`:
+
+- **Add or change a conversion action:** set up its tag in Tag Manager as usual, then add or
+  update its entry in `ADS_CONVERSIONS` (`send_to` is `AW-<account>/<label>`; the label is
+  in the conversion action's Tag setup, or the Tag Manager tag). If it's triggered by a new
+  event, call `adsConversionSnippet(...)` (inline scripts) or `gtag('event', 'conversion',
+{ send_to })` wherever that event is pushed to `dataLayer`. The existing one fires
+  from the HubSpot meeting listener in `app/layout.tsx`.
+- **Remove a conversion action:** delete its entry and call.
+- **Switch Google Ads accounts:** update `ADS_ID`.
+
+The Tag Manager container is public, so you can confirm the IDs and labels it carries:
+`curl -s 'https://www.googletagmanager.com/gtm.js?id=GTM-WL3Q29NW' | grep -o 'AW-[0-9][0-9]*\|vtp_conversionLabel":"[^"]*'`.
+Sign-ups happen on console.agor.cloud, so they don't reach Google Ads from this site; they're attributed through UTM parameters and HubSpot.
 
 The GitHub Pages deployment does not currently send a Content Security Policy. If one is
 added, it must allow the GA loader from `https://www.googletagmanager.com` and collection
-to `https://www.google-analytics.com` (plus the existing Clarity and HubSpot origins).
+to `https://www.google-analytics.com` (plus the Tag Manager, Google Ads, LinkedIn, Clarity, and
+HubSpot origins).
+
+### Google Ads conversions for console sign-ups
+
+Cloud CTAs send visitors to `console.agor.cloud`, a different domain, so a
+`gclid`/`gbraid`/`wbraid` URL parameter never reaches it on its own. `CloudCtaLink` and `CloudInviteCTA` forward any Google Ads click id present
+on the page a CTA is clicked from (`lib/cloudCta.ts#adClickIds`,
+`lib/cloudCtaAttribution.ts#onCloudCtaClick`) as a query parameter on the outgoing console
+link, alongside the existing HubSpot visitor token. The console records it first-touch in
+its `agor_attribution` cookie and reports an Enhanced Conversion (hashed email + click id)
+once the account reaches `/welcome` — see `agor-cloud`'s `apps/console/src/analytics.ts`.
 
 ## Brand assets
 
@@ -142,7 +210,14 @@ pnpm docs:build
 ```
 
 The build compiles MDX, exports the site to `apps/agor-docs/out/`, and generates
-sitemap and Pagefind search assets. It does not regenerate API or CLI documentation.
+sitemap and Pagefind search assets.
+
+Builds use Turbopack (`next build --turbopack`): about 40s to compile from cold,
+versus about 110s cold (55s warm) with webpack, with identical output. If a build
+ever misbehaves under Turbopack (it's still beta in Next 15), `pnpm --filter
+@agor/docs build:webpack` runs the same build on webpack. Locally, `pnpm serve` builds
+and then serves `out/`; `pnpm preview` serves the last build without rebuilding,
+and `pnpm dev` is the fast loop while editing. It does not regenerate API or CLI documentation.
 The legacy root `docs:generate` alias has no matching docs-package script.
 
 For an analytics export check, set a test `NEXT_PUBLIC_GA_ID` during both the build

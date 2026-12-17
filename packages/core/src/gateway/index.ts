@@ -5,8 +5,19 @@
  * through messaging platforms (Slack, Discord, etc.)
  */
 
+export {
+  formatGatewayCommandReply,
+  GATEWAY_COMMAND_AMBIGUOUS,
+  GATEWAY_COMMAND_DOCS_URL,
+  GATEWAY_COMMAND_HELP,
+  GATEWAY_COMMAND_HINT,
+  isImplicitGatewayChatCommand,
+  parseGatewayChatCommand,
+  supportsGatewayChatCommands,
+} from './chat-commands';
 export type {
   GatewayConnector,
+  GatewayInboundResult,
   GatewayProviderHistoryMessage,
   GatewayProviderHistoryRequest,
   GatewayProviderHistoryResult,
@@ -15,6 +26,7 @@ export type {
   InboundFile,
   InboundMessage,
   InboundPreparationContext,
+  InboundSkippedFile,
   OutboundPayload,
 } from './connector';
 export { normalizeOutbound, normalizeSendReceipt } from './connector';
@@ -23,8 +35,9 @@ export {
   chunkDiscordMessage,
   DiscordConnector,
   DiscordDirectMessageError,
-  extractDiscordInboundFiles,
+  DiscordThreadUnavailableError,
   isAllowedDiscordAttachmentUrl,
+  partitionDiscordInboundFiles,
   stripDiscordBotMention,
 } from './connectors/discord';
 export type {
@@ -69,6 +82,8 @@ export type {
   SlackChannelHistoryResult,
   SlackFileInfo,
   SlackHistoryFile,
+  SlackInboundReactionEventType,
+  SlackInboundSurfaces,
   SlackThreadHistoryMessage,
   SlackThreadHistoryRequest,
   SlackThreadHistoryResult,
@@ -78,10 +93,14 @@ export {
   isChannelAllowedByWhitelist,
   isSlackDirectMessageId,
   isSlackFileSourceAllowed,
+  isSlackInboundReactionEventType,
+  isSlackInboundSurfaceAllowed,
   isSlackWriteTargetAllowed,
   markdownToMrkdwn,
+  normalizeSlackReactionName,
   parseThreadId as parseSlackThreadId,
   SLACK_AGOR_MESSAGE_METADATA_EVENT_TYPES,
+  SLACK_INBOUND_REACTION_EVENT_TYPES,
   SLACK_REQUEST_TIMEOUT_METADATA_KEY,
   SlackConnector,
 } from './connectors/slack';
@@ -92,15 +111,56 @@ export type {
 } from './connectors/slack-manifest';
 export {
   buildSlackManifest,
+  normalizeAllowedChannelIds,
   requiredBotEvents,
   requiredBotScopes,
   SLACK_AGENT_TOOL_SCOPES,
+  SLACK_SETUP_DEFAULTS,
 } from './connectors/slack-manifest';
+export type { NormalizedTeamsActivity, TeamsMemberIdentity } from './connectors/teams';
 export {
+  createTeamsAuthConfiguration,
   extractQuotedReplyText,
-  parseThreadId as parseTeamsThreadId,
+  fetchTeamsMemberIdentity,
+  isTeamsReactionEventType,
+  normalizeTeamsActivity,
+  normalizeTeamsReaction,
+  normalizeTeamsReactionName,
+  TEAMS_REACTION_EVENT_TYPES,
   TeamsConnector,
+  TeamsMemberLookupError,
+  type TeamsReactionEventType,
 } from './connectors/teams';
+export { teamsAddressRevocationFromActivity } from './connectors/teams-address-events';
+export type {
+  TeamsChannelFilesRequest,
+  TeamsChannelFilesResult,
+} from './connectors/teams-channel-files';
+export type { TeamsThreadHistoryRequest } from './connectors/teams-channel-history';
+export {
+  TEAMS_CHANNEL_POSTS_DEFAULT_LIMIT,
+  TEAMS_HISTORY_MAX_LIMIT,
+  TEAMS_THREAD_HISTORY_DEFAULT_LIMIT,
+} from './connectors/teams-channel-history';
+export type { TeamsTeamChannel } from './connectors/teams-graph';
+export { TEAMS_MESSAGE_ID } from './connectors/teams-graph';
+export type { TeamsProviderHistoryContext } from './connectors/teams-history';
+export {
+  buildTeamsSetupManifest,
+  TEAMS_RSC_APPLICATION_PERMISSIONS,
+  teamsGatewayCallbackUrl,
+} from './connectors/teams-manifest';
+export type {
+  PreparedTeamsSend,
+  TeamsChannelThreadResult,
+  TeamsDirectMessageResult,
+  TeamsSendOutcome,
+} from './connectors/teams-send';
+export {
+  classifyTeamsSendFailure,
+  TEAMS_MESSAGE_TEXT_BUDGET,
+  TeamsSendError,
+} from './connectors/teams-send';
 export type { GatewayContext } from './context';
 export { formatGatewayContext } from './context';
 export type {
@@ -130,7 +190,13 @@ export {
   type GatewayListenerFailureKind,
   gatewayListenerFailure,
 } from './listener-error';
-export { gatewayFailureCode, sanitizeGatewayProviderError } from './provider-error';
+export { chunkMarkdown, utf16Length } from './markdown-chunker';
+export {
+  gatewayFailureCode,
+  isPermanentProviderRefusal,
+  sanitizeGatewayProviderError,
+} from './provider-error';
+export { GATEWAY_READABLE_MIMES } from './readable-files';
 export { redactGatewayChannelSecrets } from './redaction';
 export {
   formatGatewayFollowUpRoutingMessage,
@@ -139,3 +205,9 @@ export {
   formatGatewaySystemMessage,
   formatGatewaySystemPayload,
 } from './system-message';
+export { safeTeamsMetadata } from './teams-metadata';
+export {
+  isAllowedTeamsServiceUrl,
+  isTeamsFileDownloadUrl,
+  isTeamsTokenHost,
+} from './teams-service-url';

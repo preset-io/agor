@@ -2,6 +2,7 @@ import { generateKeyPairSync } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os, { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { analyticsLogger } from '@agor/core/analytics';
 import {
   __resetConfigCacheForTests,
   type AgorConfig,
@@ -13,6 +14,7 @@ import {
   BoardRepository,
   createDatabase,
   eq,
+  getCurrentTenantId,
   hash,
   initializeDatabase,
   insert,
@@ -25,10 +27,11 @@ import {
   users,
 } from '@agor/core/db';
 import { NotAuthenticated } from '@agor/core/feathers';
-import type { InternalUser, User, UserID } from '@agor/core/types';
+import type { AuthenticatedParams, InternalUser, User, UserID } from '@agor/core/types';
 import jwt from 'jsonwebtoken';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { authenticatedHealthInstance } from '../health/instance.js';
+import { UsersService } from '../services/users.js';
 import { createLaunchAuthService, resolvePublicLaunchAuthSettings } from './launch-auth.js';
 
 const ASSERTION_SECRET = 'test-launch-assertion-secret';
@@ -139,13 +142,15 @@ describe('one-time launch auth service', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
     cleanup?.();
   });
 
   function service(
     config = baseConfig(),
     usersService = makeUsersService(db),
-    onAuthorizationInvalidated?: (tenantId: string) => void
+    onAuthorizationInvalidated?: (tenantId: string, userId: UserID) => void,
+    refreshTokenTtl = 2_592_000
   ) {
     const { settings } = resolveExternalLaunchSettings(config);
     return createLaunchAuthService({
@@ -154,11 +159,46 @@ describe('one-time launch auth service', () => {
       provider: settings,
       jwtSecret: RUNTIME_JWT_SECRET,
       accessTokenTtl: '15m',
-      refreshTokenTtl: '30d',
+      refreshTokenTtl,
+      sessionMaxLifetimeSeconds: 2_592_000,
       usersService,
       onAuthorizationInvalidated,
     });
   }
+
+  it('records a Cloud login only after successful exchange and issuance, scoped to signed identity', async () => {
+    const seen = vi.fn();
+    vi.spyOn(analyticsLogger, 'track').mockImplementation((...args) =>
+      seen(getCurrentTenantId(), ...args)
+    );
+    mockExchange(signClaims({ tenant_id: 'tenant-a' }));
+    const cloud = {
+      ...baseConfig(),
+      database: { dialect: 'postgresql' as const },
+      multi_tenancy: { mode: 'required_from_auth' as const, auth_claim: 'tenant_id' },
+    };
+    const result = await service(cloud).create(
+      { launchCode: 'opaque-secret' },
+      {
+        tenant: { tenant_id: 'tenant-b', source: 'auth_claim' },
+      }
+    );
+    expect(result.accessToken).toBeTruthy();
+    expect(seen.mock.calls).toEqual([
+      [
+        'tenant-a',
+        'auth.login_succeeded',
+        { method: 'external_launch' },
+        { userId: result.user.user_id },
+      ],
+    ]);
+    seen.mockClear();
+    mockExchange(signClaims(), 401);
+    await expect(service(cloud).create({ launchCode: 'rejected' })).rejects.toThrow();
+    mockExchange(signClaims()); // Missing required tenant must not produce success.
+    await expect(service(cloud).create({ launchCode: 'no-tenant' })).rejects.toThrow();
+    expect(seen).not.toHaveBeenCalled();
+  });
 
   it('projects a verified public URL tenant-wide and preserves it for legacy launches', async () => {
     const issuedAt = Math.floor(Date.now() / 1000) - 10;
@@ -376,6 +416,14 @@ execution:
     }
   );
 
+  it('never exchanges a callback-purpose assertion for a runtime login', async () => {
+    // Even a mistakenly launch-audienced assertion with the correct signing key
+    // cannot turn the relay purpose into a login credential.
+    mockExchange(signClaims({ purpose: 'mcp_oauth_callback' }));
+    await expect(service().create({ launchCode: 'code' })).rejects.toThrow('purpose');
+    expect(await select(db).from(users).all()).toHaveLength(0);
+  });
+
   it('rejects when disabled', async () => {
     await expect(
       service({ external_launch: { ...baseConfig().external_launch, enabled: false } }).create({
@@ -452,6 +500,20 @@ execution:
         },
       }).create({ launchCode: 'code' })
     ).rejects.toBeInstanceOf(NotAuthenticated);
+  });
+
+  it('issues the launch refresh token with the configured lifetime in seconds', async () => {
+    mockExchange(signClaims());
+    const result = await service(baseConfig(), makeUsersService(db), undefined, 604_800).create({
+      launchCode: 'one-time-code',
+    });
+
+    const refresh = jwt.verify(result.refreshToken, RUNTIME_JWT_SECRET, {
+      issuer: 'agor',
+      audience: 'https://agor.dev',
+    }) as { type: string; exp: number; iat: number };
+    expect(refresh.type).toBe('refresh');
+    expect(refresh.exp - refresh.iat).toBe(604_800);
   });
 
   it('creates a local user and issues normal runtime tokens', async () => {
@@ -614,6 +676,9 @@ execution:
             .data as Record<string, unknown>),
           preferences: { audio: { enabled: false } },
           default_mcp_server_ids: ['mcp-1'],
+          avatar_source: 'slack',
+          avatar_source_id: 'U_PREVIOUS',
+          avatar_synced_at: '2026-10-09T00:00:00.000Z',
         },
       })
       .where(eq(users.user_id, first.user.user_id))
@@ -645,17 +710,153 @@ execution:
     });
     expect(row?.data).toMatchObject({
       avatar_url: 'https://cdn.example.test/second.png',
+      avatar_source: 'launch-auth',
       preferences: { audio: { enabled: false } },
       default_mcp_server_ids: ['mcp-1'],
     });
+    expect(row?.data).not.toHaveProperty('avatar_source_id');
+    expect(row?.data).not.toHaveProperty('avatar_synced_at');
   });
+
+  it.each([
+    ['internal', 'managed_oauth'],
+    ['external', 'managed_oauth'],
+    ['internal', 'subscription_token'],
+    ['external', 'subscription_token'],
+  ] as const)(
+    'preserves runtime-owned data on repeated launches with %s avatars and %s Claude credentials',
+    async (avatarAuthority, source) => {
+      const config = externalAuthorityConfig();
+      config.identity = { ...config.identity, avatar_authority: avatarAuthority };
+      mockExchange(signClaims({ unix_username: 'stable-home' }));
+      const first = await service(config).create({ launchCode: 'first' });
+      const original = (await select(db)
+        .from(users)
+        .where(eq(users.user_id, first.user.user_id))
+        .one())!;
+      // These are opaque synthetic stored values, not credentials fetched from a user.
+      // Backend OAuth intentionally has a source selector but no pasted Claude token.
+      const runtimeData = {
+        preferences: { audio: { enabled: false } },
+        agentic_credential_sources: { 'claude-code': source },
+        agentic_auth_methods: { 'claude-code': 'subscription' as const, codex: 'api_key' as const },
+        agentic_tools: {
+          'claude-code': {
+            ...(source === 'subscription_token'
+              ? { CLAUDE_CODE_OAUTH_TOKEN: 'synthetic-sealed-token' }
+              : {}),
+            ANTHROPIC_BASE_URL: 'synthetic-sealed-base-url',
+          },
+          codex: { OPENAI_API_KEY: 'synthetic-sealed-other-provider' },
+        },
+        env_vars: {
+          TEST_VALUE: { value_encrypted: 'synthetic-sealed-env', scope: 'session' as const },
+        },
+        default_mcp_server_ids: ['synthetic-mcp'],
+        unrelated_extension: { preserved: true },
+      };
+      await update(db, users)
+        .set({ data: { ...original.data, ...runtimeData } })
+        .where(eq(users.user_id, first.user.user_id))
+        .run();
+
+      for (const login of [2, 3]) {
+        mockExchange(
+          signClaims({
+            name: `Updated ${login}`,
+            unix_username: 'stable-home',
+            avatar: `https://example.test/claim-${login}.png`,
+          })
+        );
+        const next = await service(config).create({ launchCode: `login-${login}` });
+        expect(next.user.user_id).toBe(first.user.user_id);
+        const row = (await select(db)
+          .from(users)
+          .where(eq(users.user_id, first.user.user_id))
+          .one())!;
+        expect(row.name).toBe(`Updated ${login}`);
+        expect(row.password).toBe(original.password);
+        expect(row.credential_generation).toBe(original.credential_generation);
+        const { external_identities, avatar_url, avatar_source, ...remaining } = row.data!;
+        expect(remaining).toEqual(runtimeData);
+        expect(external_identities).toHaveLength(1);
+        expect(avatar_url).toBe(
+          avatarAuthority === 'external' ? `https://example.test/claim-${login}.png` : undefined
+        );
+        expect(avatar_source).toBe(avatarAuthority === 'external' ? 'launch-auth' : undefined);
+      }
+    }
+  );
+
+  it.each(['manual', 'slack'] as const)(
+    'preserves an Agor-managed %s avatar while updating external identity on login',
+    async (source) =>
+      runWithTenantDatabaseScope(db, 'default', async (scoped) => {
+        const config = externalAuthorityConfig();
+        config.identity = { ...config.identity, avatar_authority: 'internal' };
+        mockExchange(signClaims({ avatar: 'https://example.test/initial-claim.png' }));
+        const first = await service(config).create({ launchCode: 'first' });
+        const local = new UsersService(scoped, undefined, config);
+        expect((await local.get(first.user.user_id)).avatar_url).toBeUndefined();
+        const ownedAvatar = {
+          avatar_url: 'https://example.test/agor-owned.png',
+          avatar_source: source,
+          ...(source === 'slack'
+            ? { avatar_source_id: 'U_AVATAR', avatar_synced_at: '2026-10-09T00:00:00.000Z' }
+            : {}),
+        };
+        await local.patch(first.user.user_id, ownedAvatar, {
+          provider: 'rest',
+          user: first.user,
+        } as AuthenticatedParams);
+        mockExchange(
+          signClaims({
+            email: 'updated@example.test',
+            name: 'Updated',
+            role: 'admin',
+            avatar: 'https://example.test/replacement-claim.png',
+          })
+        );
+        const second = await service(config).create({ launchCode: 'second' });
+        expect(second.user.user_id).toBe(first.user.user_id);
+        expect(await local.get(first.user.user_id)).toMatchObject({
+          ...ownedAvatar,
+          email: 'updated@example.test',
+          name: 'Updated',
+          role: 'admin',
+        });
+      })
+  );
+
+  it('does not repopulate a cleared Agor avatar from a later picture claim', async () =>
+    runWithTenantDatabaseScope(db, 'default', async (scoped) => {
+      const config = externalAuthorityConfig();
+      config.identity = { ...config.identity, avatar_authority: 'internal' };
+      mockExchange(signClaims());
+      const first = await service(config).create({ launchCode: 'first' });
+      const local = new UsersService(scoped, undefined, config);
+      const params = { provider: 'rest', user: first.user } as AuthenticatedParams;
+      await local.patch(
+        first.user.user_id,
+        { avatar_url: 'https://example.test/manual.png' },
+        params
+      );
+      await local.patch(first.user.user_id, { avatar_url: null }, params);
+      mockExchange(signClaims({ picture: 'https://example.test/provider.png' }));
+      await service(config).create({ launchCode: 'second' });
+      const user = await local.get(first.user.user_id);
+      expect(user.avatar_url).toBeUndefined();
+      expect(user.avatar_source).toBeUndefined();
+    }));
 
   it('invalidates tenant authority only when launch projection changes a persisted role', async () => {
     const invalidated = vi.fn();
     mockExchange(signClaims({ sub: 'role-change', role: 'member' }));
-    await service(externalAuthorityConfig(), makeUsersService(db), invalidated).create({
-      launchCode: 'first',
-    });
+    const first = await service(
+      externalAuthorityConfig(),
+      makeUsersService(db),
+      invalidated
+    ).create({ launchCode: 'first' });
     expect(invalidated).not.toHaveBeenCalled();
 
     mockExchange(signClaims({ sub: 'role-change', role: 'admin' }));
@@ -663,7 +864,7 @@ execution:
       launchCode: 'second',
     });
     expect(invalidated).toHaveBeenCalledOnce();
-    expect(invalidated).toHaveBeenCalledWith('default');
+    expect(invalidated).toHaveBeenCalledWith('default', first.user.user_id);
 
     mockExchange(signClaims({ sub: 'role-change', role: 'admin' }));
     await service(externalAuthorityConfig(), makeUsersService(db), invalidated).create({
@@ -1076,6 +1277,7 @@ execution:
 describe('public one-time launch auth settings', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
   it('returns only the public external launch shape', () => {

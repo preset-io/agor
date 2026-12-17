@@ -2,9 +2,9 @@ import { ToolBetaBadge } from '../ToolIcon/ToolBetaBadge';
 /**
  * Detail view for one catalog entry, and the only place a connect starts.
  *
- * The access disclosure is the first expanded details section and the connect
- * control stays disabled until it is acknowledged. The disclosure controls
- * remain keyboard-operable without weakening the server-side text match.
+ * Consent is implied: a one-line access summary sits directly above Connect,
+ * so pressing it is informed, and the full statement stays one click away
+ * under "What this can access" (collapsed by default).
  */
 
 import type {
@@ -26,7 +26,6 @@ import {
 import {
   Alert,
   Button,
-  Checkbox,
   Descriptions,
   Flex,
   Form,
@@ -40,7 +39,9 @@ import {
 } from 'antd';
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { VISUALLY_HIDDEN_STYLE } from '../../utils/accessibility';
+import type { ActionErrorCopy } from '../../utils/connectionErrors';
 import { AVAILABLE_AGENTS } from '../AgentSelectionGrid/availableAgents';
+import { ActionErrorNotice } from '../CompactNotice';
 import {
   canAddMcpServer,
   canAddSharedMcpServer,
@@ -52,6 +53,7 @@ import { CatalogDetailSection } from './CatalogDetailSection';
 import { CatalogDrawer } from './CatalogDrawer';
 import { CatalogEntryAvatar } from './CatalogEntryAvatar';
 import {
+  accessSummary,
   capabilityLabel,
   catalogAuthenticationDetail,
   connectStatus,
@@ -78,7 +80,9 @@ const FALLBACK_DISCLOSURE =
 
 export interface CatalogDetailDrawerProps {
   /** Same auth presentation, different terminal action; never inferred from routing. */
-  mode?: 'catalog' | 'onboarding';
+  mode?: 'catalog' | 'handoff';
+  /** Where a `handoff`-mode drawer returns to, as read in its copy. */
+  returnTarget?: string;
   onRetryConnection?: () => void;
   /** Authenticated identity that owns consent, selections, and pasted credentials. */
   identityKey: string | null;
@@ -96,7 +100,7 @@ export interface CatalogDetailDrawerProps {
   connecting: boolean;
   startingSession: boolean;
   startSessionError: string | null;
-  connectError: string | null;
+  connectError: ActionErrorCopy | null;
   /**
    * What the live endpoint said it wanted, if a previous connect was refused
    * over the bearer access token. Overrides the entry's `auth_type` for deciding whether
@@ -136,17 +140,16 @@ export interface CatalogDetailDrawerProps {
   /** Continue surprise OAuth from a fresh direct user gesture. */
   onContinueOAuth?: (popup: MarketplaceOAuthPopup) => void;
   /**
-   * `acknowledgedDisclosure` is the exact text this drawer put on screen, so
-   * what the connect request claims was shown cannot drift from what was.
-   *
    * `bearerToken` is present only for an entry that asks for one, and is the only
    * thing this drawer sends that the user typed. Everything else about the
    * server — where it is, how it is reached, what kind of credential it takes —
    * is the catalog's, resolved on the daemon from `catalog_key`.
    */
   onConnect: (input: {
-    acknowledgedDisclosure: string;
     bearerToken?: string;
+    /** Values for the entry's declared `credentials.fields`, keyed by field key. */
+    credentialFields?: Record<string, string>;
+    oauthClient?: { client_id: string; client_secret?: string };
     oauthPopup?: MarketplaceOAuthPopup;
   }) => void;
 }
@@ -154,6 +157,7 @@ export interface CatalogDetailDrawerProps {
 const CatalogDetailDrawerForIdentity: React.FC<CatalogDetailDrawerProps> = ({
   identityKey: _identityKey,
   mode = 'catalog',
+  returnTarget = 'the conversation',
   onRetryConnection,
   entry,
   open,
@@ -185,7 +189,7 @@ const CatalogDetailDrawerForIdentity: React.FC<CatalogDetailDrawerProps> = ({
   onConnect,
 }) => {
   const { token } = theme.useToken();
-  const onboarding = mode === 'onboarding';
+  const handoff = mode === 'handoff';
   const titleId = useId();
   const successActionRef = useRef<HTMLButtonElement | null>(null);
   const [teammateId, setTeammateId] = useState<BranchID | undefined>();
@@ -255,15 +259,15 @@ const CatalogDetailDrawerForIdentity: React.FC<CatalogDetailDrawerProps> = ({
         return {
           readiness: 'ready' as const,
           label: 'Ready to use',
-          detail: onboarding
-            ? 'Your existing connection is ready for onboarding.'
+          detail: handoff
+            ? `Your existing connection is ready for ${returnTarget}.`
             : 'Your existing connection can be used in a new session.',
         };
       case 'reusable_oauth':
         return {
           readiness: 'ready' as const,
           label: 'Existing sign-in available',
-          detail: onboarding
+          detail: handoff
             ? 'Reuse your existing connection without signing in again.'
             : 'Reuse your existing connection in a new session without signing in again.',
         };
@@ -309,23 +313,30 @@ const CatalogDetailDrawerForIdentity: React.FC<CatalogDetailDrawerProps> = ({
   const blockedReason = runtimeStatus?.readiness === 'blocked' ? runtimeStatus.detail : undefined;
   const disclosure = entry?.permission_disclosure ?? FALLBACK_DISCLOSURE;
 
-  // Consent records the server *and* the words it was given for, rather than a
-  // boolean some effect resets. A boolean leaves one render in which a newly
-  // opened server's disclosure sits above an already-enabled button; keying on
-  // the server alone still lets a re-opened entry arrive pre-consented after
-  // curation rewrote what it discloses. The endpoint's contract is the text, so
-  // this is too.
-  const [consent, setConsent] = useState<{ entryId: string; disclosure: string } | null>(null);
-  const acknowledged =
-    entryId !== undefined && consent?.entryId === entryId && consent.disclosure === disclosure;
-
-  // Keyed by entry for the same reason consent is, and more sharply: a bare
-  // string would survive switching entries in an open drawer, leaving one
+  // Keyed by entry: a bare string would survive switching entries in an open drawer, leaving one
   // vendor's key sitting in the field for a connect to another vendor's
   // endpoint. Pairing it with the entry it was typed for means the field is
   // empty for any entry it was not.
-  const [pastedKey, setPastedKey] = useState<{ entryId: string; value: string } | null>(null);
+  // The token and any extra credential fields the entry declares are one
+  // credential, held and discarded together.
+  const [pastedKey, setPastedKey] = useState<{
+    entryId: string;
+    value: string;
+    fields?: Record<string, string>;
+  } | null>(null);
   const [popupBlocked, setPopupBlocked] = useState(false);
+  const [appCredentials, setAppCredentials] = useState<{
+    entryId: string;
+    client_id: string;
+    client_secret: string;
+  } | null>(null);
+  const configuredApp = entry?.oauth?.configured_client;
+  const appFields = appCredentials?.entryId === entryId ? appCredentials : null;
+  useEffect(() => {
+    setAppCredentials((held) =>
+      open && !success && configuredApp && held?.entryId === entryId ? held : null
+    );
+  }, [open, success, configuredApp, entryId]);
 
   // The endpoint's answer beats the catalog file's claim. `auth_type` decides
   // what the card promises before anything is dialled, which is all it can do;
@@ -336,6 +347,19 @@ const CatalogDetailDrawerForIdentity: React.FC<CatalogDetailDrawerProps> = ({
   const needsApiKey = runtimeStatus?.readiness === 'api-key';
   const keyField = pastedKey !== null && pastedKey.entryId === entryId ? pastedKey.value : '';
   const bearerToken = keyField.trim();
+  const credentialFieldDefs = entry?.credentials?.fields ?? [];
+  // "Bearer" is only accurate for the default recipe; a vendor scheme
+  // (`Authorization: Token`, `api-key:`) is named by its own label.
+  const tokenNoun =
+    entry?.credentials?.header || entry?.credentials?.prefix
+      ? (entry.credentials.label?.trim() ?? 'API key')
+      : 'bearer access token';
+  const heldFields =
+    pastedKey !== null && pastedKey.entryId === entryId ? pastedKey.fields : undefined;
+  const credentialFields = Object.fromEntries(
+    credentialFieldDefs.map((field) => [field.key, heldFields?.[field.key]?.trim() ?? ''])
+  );
+  const credentialFieldsComplete = Object.values(credentialFields).every(Boolean);
 
   // Discard the key when the interaction that needed it ends — the drawer
   // closing, or a different entry being shown.
@@ -394,20 +418,31 @@ const CatalogDetailDrawerForIdentity: React.FC<CatalogDetailDrawerProps> = ({
         : canUseShared
           ? 'Choose Use existing shared to connect without adding a private server.'
           : explainAddRestriction(connectCapability);
+  // An existing shared install already carries its OAuth app; only whoever
+  // creates an install enters the app credentials.
+  const reusesSharedApp = Boolean(
+    configuredApp && sharing === 'shared' && readiness?.shared_configuration_available
+  );
+  const appForm = configuredApp && !reusesSharedApp ? configuredApp : undefined;
   const canConnect = Boolean(
-    !(sharing === 'shared' && needsApiKey) &&
+    entryId !== undefined &&
+      !(sharing === 'shared' && needsApiKey) &&
       !blockedReason &&
       !policyRefusal &&
-      acknowledged &&
       !connecting &&
-      (!needsApiKey || bearerToken)
+      (!needsApiKey || (bearerToken && credentialFieldsComplete)) &&
+      (!appForm ||
+        (readiness?.catalog_key === entryId &&
+          readiness.redirect_uri &&
+          appFields?.client_id.trim() &&
+          (!appForm.secret_required || appFields?.client_secret)))
   );
   const connectDisabledReason = connecting
     ? 'Connection in progress.'
-    : !acknowledged
-      ? 'Review the access disclosure and acknowledge it to continue.'
-      : needsApiKey && !bearerToken
-        ? `Enter your ${title} bearer access token to continue.`
+    : needsApiKey && !bearerToken
+      ? `Enter your ${title} ${tokenNoun} to continue.`
+      : needsApiKey && !credentialFieldsComplete
+        ? `Enter every ${title} credential field to continue.`
         : undefined;
 
   return (
@@ -495,7 +530,7 @@ const CatalogDetailDrawerForIdentity: React.FC<CatalogDetailDrawerProps> = ({
                 textAlign: 'center',
               }}
             >
-              {onboarding && success.authentication !== 'ready' ? (
+              {handoff && success.authentication !== 'ready' ? (
                 <ClockCircleOutlined
                   aria-hidden
                   style={{ color: token.colorWarning, fontSize: token.fontSizeHeading2 }}
@@ -508,7 +543,7 @@ const CatalogDetailDrawerForIdentity: React.FC<CatalogDetailDrawerProps> = ({
               )}
               <div>
                 <Title level={4} style={{ margin: 0 }}>
-                  {onboarding
+                  {handoff
                     ? success.authentication === 'ready'
                       ? 'Connected and ready'
                       : success.authentication === 'pending'
@@ -521,14 +556,14 @@ const CatalogDetailDrawerForIdentity: React.FC<CatalogDetailDrawerProps> = ({
                     : 'Added to My Servers'}
                 </Title>
                 <Paragraph type="secondary" style={{ margin: `${token.marginXXS}px 0 0` }}>
-                  {onboarding
+                  {handoff
                     ? success.authentication === 'ready'
-                      ? `${title} is connected. Return to onboarding to continue setup.`
+                      ? `${title} is connected. Return to ${returnTarget} to continue.`
                       : success.authentication === 'pending'
                         ? 'Finish sign-in in the provider window. This drawer will confirm your connection.'
                         : success.authentication === 'action_required'
                           ? 'Continue to the provider to complete sign-in.'
-                          : 'Sign-in was not confirmed. Retry here or return to onboarding and connect later.'
+                          : `Sign-in was not confirmed. Retry here or return to ${returnTarget} and connect later.`
                     : success.authentication === 'ready'
                       ? `${title} is ready. Start a session now or keep browsing the MCP Catalog.`
                       : success.authentication === 'action_required'
@@ -566,7 +601,7 @@ const CatalogDetailDrawerForIdentity: React.FC<CatalogDetailDrawerProps> = ({
                 </Text>
               )}
 
-              {onboarding ? (
+              {handoff ? (
                 <Flex gap={token.marginXS} wrap justify="center">
                   {['failed', 'unknown'].includes(success.authentication) && (
                     <Button onClick={onRetryConnection} disabled={connecting}>
@@ -574,7 +609,7 @@ const CatalogDetailDrawerForIdentity: React.FC<CatalogDetailDrawerProps> = ({
                     </Button>
                   )}
                   <Button ref={successActionRef} type="primary" onClick={onKeepBrowsing}>
-                    Return to onboarding
+                    Return to {returnTarget}
                   </Button>
                 </Flex>
               ) : showSessionSetup ? (
@@ -675,7 +710,6 @@ const CatalogDetailDrawerForIdentity: React.FC<CatalogDetailDrawerProps> = ({
           <Flex vertical gap={token.marginXS}>
             <CatalogDetailSection
               key={`${entryId}:access`}
-              defaultOpen
               label={
                 <Space size={token.marginXS}>
                   <SafetyCertificateOutlined aria-hidden />
@@ -683,23 +717,7 @@ const CatalogDetailDrawerForIdentity: React.FC<CatalogDetailDrawerProps> = ({
                 </Space>
               }
             >
-              <Flex vertical gap={token.marginSM}>
-                <Text>{disclosure}</Text>
-                {!blockedReason && !success && (
-                  <Checkbox
-                    checked={acknowledged}
-                    onChange={(event) =>
-                      setConsent(
-                        event.target.checked && entryId !== undefined
-                          ? { entryId, disclosure }
-                          : null
-                      )
-                    }
-                  >
-                    I understand what this server can access
-                  </Checkbox>
-                )}
-              </Flex>
+              <Text>{disclosure}</Text>
             </CatalogDetailSection>
             <CatalogDetailSection
               key={`${entryId}:technical`}
@@ -754,8 +772,8 @@ const CatalogDetailDrawerForIdentity: React.FC<CatalogDetailDrawerProps> = ({
                     // would rot silently.
                     extra={
                       <Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
-                        Your own {title} bearer access token. It is stored for you alone and never
-                        shown again.
+                        Your own {title} {tokenNoun}. It is stored for you alone and never shown
+                        again.
                         {entry.credentials?.acquisition_url && (
                           <>
                             {' '}
@@ -775,10 +793,12 @@ const CatalogDetailDrawerForIdentity: React.FC<CatalogDetailDrawerProps> = ({
                       value={keyField}
                       onChange={(event) =>
                         setPastedKey(
-                          entryId === undefined ? null : { entryId, value: event.target.value }
+                          entryId === undefined
+                            ? null
+                            : { entryId, value: event.target.value, fields: heldFields }
                         )
                       }
-                      placeholder={`Paste your ${title} bearer access token`}
+                      placeholder={`Paste your ${title} ${tokenNoun}`}
                       autoComplete="off"
                       // The browser is the one place this drawer cannot promise
                       // anything about: an autofilled or remembered value here
@@ -786,6 +806,35 @@ const CatalogDetailDrawerForIdentity: React.FC<CatalogDetailDrawerProps> = ({
                       spellCheck={false}
                     />
                   </Form.Item>
+                  {credentialFieldDefs.map((field) => {
+                    const FieldInput = field.secret ? Input.Password : Input;
+                    return (
+                      <Form.Item
+                        key={field.key}
+                        label={field.label}
+                        required
+                        style={{ marginTop: token.marginSM, marginBottom: 0 }}
+                      >
+                        <FieldInput
+                          value={heldFields?.[field.key] ?? ''}
+                          onChange={(event) =>
+                            setPastedKey(
+                              entryId === undefined
+                                ? null
+                                : {
+                                    entryId,
+                                    value: keyField,
+                                    fields: { ...heldFields, [field.key]: event.target.value },
+                                  }
+                            )
+                          }
+                          placeholder={`Enter your ${title} ${field.label}`}
+                          autoComplete="off"
+                          spellCheck={false}
+                        />
+                      </Form.Item>
+                    );
+                  })}
                 </Form>
               )}
 
@@ -820,11 +869,107 @@ const CatalogDetailDrawerForIdentity: React.FC<CatalogDetailDrawerProps> = ({
                     the configuration.
                   </Text>
                 )}
+                {reusesSharedApp && (
+                  <Text type="secondary">
+                    Uses the OAuth app already configured for this shared installation.
+                  </Text>
+                )}
               </Form>
 
-              {connectError && <Alert type="error" showIcon title={connectError} />}
+              {appForm && (
+                <Form layout="vertical">
+                  <Alert
+                    type="info"
+                    showIcon
+                    title="Use your own OAuth app"
+                    description={
+                      <>
+                        <Link href={appForm.setup_url} target="_blank" rel="noopener noreferrer">
+                          Create an app in the provider console
+                        </Link>{' '}
+                        and configure the callback shown by Agor. Provider distribution and approval
+                        rules still apply. These are app credentials, not a personal access token.
+                        Each user signs in separately. Enter the secret only here, never in agent
+                        chat.
+                        {appForm.credentials_hint && (
+                          <Paragraph style={{ marginTop: token.marginXS, marginBottom: 0 }}>
+                            {appForm.credentials_hint}
+                          </Paragraph>
+                        )}
+                      </>
+                    }
+                  />
+                  <Form.Item label="Register this exact callback URL">
+                    {readiness?.redirect_uri ? (
+                      <Text code copyable>
+                        {readiness.redirect_uri}
+                      </Text>
+                    ) : (
+                      <Text type="secondary">
+                        Callback unavailable. Ask the deployment operator to configure the public
+                        callback before connecting.
+                      </Text>
+                    )}
+                  </Form.Item>
+                  <Form.Item label="OAuth app Client ID" required>
+                    <Input
+                      aria-label="OAuth app Client ID"
+                      value={appFields?.client_id ?? ''}
+                      autoComplete="off"
+                      onChange={(event) =>
+                        setAppCredentials({
+                          entryId: entryId!,
+                          client_id: event.target.value,
+                          client_secret: appFields?.client_secret ?? '',
+                        })
+                      }
+                    />
+                  </Form.Item>
+                  <Form.Item label="OAuth app Client secret" required={appForm.secret_required}>
+                    <Input.Password
+                      aria-label="OAuth app Client secret"
+                      value={appFields?.client_secret ?? ''}
+                      autoComplete="off"
+                      spellCheck={false}
+                      onChange={(event) =>
+                        setAppCredentials({
+                          entryId: entryId!,
+                          client_id: appFields?.client_id ?? '',
+                          client_secret: event.target.value,
+                        })
+                      }
+                    />
+                  </Form.Item>
+                </Form>
+              )}
+              {entry.setup_hint && (
+                <Paragraph style={{ marginBottom: 0 }}>{entry.setup_hint}</Paragraph>
+              )}
+              {!appForm &&
+                (entry.oauth?.stable_callback || entry.oauth?.redirect_allowlist) &&
+                readiness?.redirect_uri &&
+                readiness.catalog_key === entryId && (
+                  <Form layout="vertical">
+                    <Form.Item
+                      label="Callback URL"
+                      extra="This provider accepts only callback URLs it has approved."
+                    >
+                      <Text code copyable>
+                        {readiness.redirect_uri}
+                      </Text>
+                    </Form.Item>
+                  </Form>
+                )}
+              {connectError && <ActionErrorNotice error={connectError} />}
               {policyRefusal && <Alert type="info" showIcon title={policyRefusal} />}
 
+              <Flex gap={token.marginXS} align="baseline" data-testid="catalog-access-summary">
+                <SafetyCertificateOutlined
+                  aria-hidden
+                  style={{ color: token.colorTextSecondary }}
+                />
+                <Text type="secondary">{accessSummary(disclosure)}</Text>
+              </Flex>
               <Button
                 type="primary"
                 block
@@ -854,11 +999,21 @@ const CatalogDetailDrawerForIdentity: React.FC<CatalogDetailDrawerProps> = ({
                   }
                   setPopupBlocked(false);
                   onConnect({
-                    acknowledgedDisclosure: disclosure,
                     // Only for an entry that asks. Sending a key to an endpoint
                     // that never wanted one is refused by the daemon, and the
                     // field it would have come from is not rendered anyway.
                     ...(needsApiKey ? { bearerToken } : {}),
+                    ...(needsApiKey && credentialFieldDefs.length > 0 ? { credentialFields } : {}),
+                    ...(appForm && appFields
+                      ? {
+                          oauthClient: {
+                            client_id: appFields.client_id.trim(),
+                            ...(appFields.client_secret
+                              ? { client_secret: appFields.client_secret }
+                              : {}),
+                          },
+                        }
+                      : {}),
                     ...(oauthPopup ? { oauthPopup } : {}),
                   });
                 }}

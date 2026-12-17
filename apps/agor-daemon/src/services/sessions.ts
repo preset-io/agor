@@ -46,6 +46,7 @@ import {
   NotFound,
   Unavailable,
 } from '@agor/core/feathers';
+import { assertSearchTerms, idFilterValues } from '@agor/core/lib/feathers-validation';
 import { isMCPServerNotUsableError } from '@agor/core/mcp';
 import {
   formatModelToolMismatchWarning,
@@ -219,6 +220,7 @@ export type SessionParams = QueryParams<{
   agentic_tool?: Session['agentic_tool'];
   board_id?: string;
   include_usage?: boolean | 'true' | 'false';
+  include_tasks_complete?: boolean | 'true' | 'false';
   /** List-only projection; see `LEAN_SESSION_LIST_OMITTED_CONTEXT_KEYS`. */
   lean?: boolean;
   include_last_message?: boolean | 'true' | 'false'; // Opt-in last message enrichment
@@ -239,6 +241,14 @@ export type SessionParams = QueryParams<{
      * Root-level service params are server-controlled; transport query/data cannot set this marker.
      */
     _agenticConfigResolved?: boolean;
+    /** Internal fork/spawn/gateway create: skip branch/user MCP defaults without recording an explicit selection. */
+    _skipMcpDefaults?: boolean;
+    /**
+     * Internal override for whether this create records an explicit MCP selection.
+     * Children pass inherited/explicit intent so it commits with the session row;
+     * attach-only callers (MCP Catalog) pass false. Defaults to "mcpServerIds supplied".
+     */
+    _mcpSelectionExplicit?: boolean;
     /**
      * Trusted session-admission override. Genealogical children inherit their
      * parent's SDK lineage; independent creates resolve branch intent + config.
@@ -251,7 +261,7 @@ export type SessionParams = QueryParams<{
  * (SQL board filter + recency sort + limit/offset) rather than the generic
  * in-memory path. We only divert the loader's bounded list queries — those that
  * sort by `updated_at` and/or scope to a `board_id`/`branch_id` — and only when the rest of
- * the query is a shape findPage fully models (archived/status + pagination). Anything
+ * the query is a shape findPage fully models (archived/status/created_by + pagination). Anything
  * with extra filters, operators, or `$select` falls through to the existing path
  * so we never silently drop semantics findPage doesn't implement.
  */
@@ -263,13 +273,27 @@ function shouldSqlPageSessionQuery(query?: Record<string, unknown>, forcePage = 
   const wantsCreatedAt = !!sort && sort.created_at !== undefined;
   const wantsBoard = query.board_id !== undefined;
   const wantsBranch = query.branch_id !== undefined;
-  if (!wantsRecency && !wantsCreatedAt && !wantsBoard && !wantsBranch && !forcePage) return false;
+  const wantsSessions = query.session_id !== undefined;
+  const wantsSearch = query.search !== undefined;
+  if (
+    !wantsRecency &&
+    !wantsCreatedAt &&
+    !wantsBoard &&
+    !wantsBranch &&
+    !wantsSessions &&
+    !wantsSearch &&
+    !forcePage
+  )
+    return false;
 
   const allowedKeys = new Set([
     'archived',
     'status',
     'board_id',
     'branch_id',
+    'session_id',
+    'created_by',
+    'search',
     '$sort',
     '$limit',
     '$count',
@@ -285,16 +309,10 @@ function shouldSqlPageSessionQuery(query?: Record<string, unknown>, forcePage = 
   )
     return false;
   if (wantsBoard && typeof query.board_id !== 'string') return false;
-  if (wantsBranch) {
-    const branchFilter = query.branch_id;
-    const validExact = typeof branchFilter === 'string';
-    const validSet =
-      branchFilter !== null &&
-      typeof branchFilter === 'object' &&
-      Array.isArray((branchFilter as { $in?: unknown }).$in) &&
-      (branchFilter as { $in: unknown[] }).$in.every((id) => typeof id === 'string');
-    if (!validExact && !validSet) return false;
-  }
+  if (query.created_by !== undefined && typeof query.created_by !== 'string') return false;
+  if (wantsSearch && typeof query.search !== 'string') return false;
+  if (wantsSessions && idFilterValues(query.session_id) === undefined) return false;
+  if (wantsBranch && idFilterValues(query.branch_id) === undefined) return false;
   if (sort) {
     const sortKeys = Object.keys(sort);
     if (sortKeys.length !== 1 || !['updated_at', 'created_at'].includes(sortKeys[0])) return false;
@@ -527,6 +545,9 @@ export class SessionsService extends DrizzleService<Session, SessionUpdate, Sess
     const explicitMcpServerIds = normalizeCreateMcpServerIds(
       (data as { mcpServerIds?: unknown }).mcpServerIds
     );
+    if (Object.hasOwn(data, 'mcp_selection_explicit')) {
+      throw new BadRequest('mcp_selection_explicit is server-managed');
+    }
     const agenticTool = requireActiveAgenticTool(data.agentic_tool ?? 'claude-code');
     this.assertDeploymentToolConfigured(agenticTool);
     if (!(await isTenantAgenticToolEnabled(agenticTool, this.db))) {
@@ -663,19 +684,26 @@ export class SessionsService extends DrizzleService<Session, SessionUpdate, Sess
 
       const createdSession = await new SessionRepository(scoped).create({
         ...createData,
+        ...((params?._mcpSelectionExplicit ?? explicitMcpServerIds !== undefined) && {
+          mcp_selection_explicit: true,
+        }),
         sdk_home_scope: admission.scope,
       });
 
       // Omission preserves provenance: only defaults read here may be skipped.
       // Never accept a client-supplied "inherited" list or fall through to user
       // defaults after a configured branch list turns out to be entirely stale.
+      // Internal children copy their parent's links later; skipping defaults
+      // is not a caller selection and must keep implicit global servers.
+      const selectedMcpServerIds =
+        explicitMcpServerIds ?? (params?._skipMcpDefaults === true ? [] : undefined);
       const user =
-        explicitMcpServerIds === undefined && createdSession.created_by
+        selectedMcpServerIds === undefined && createdSession.created_by
           ? await new UsersRepository(scoped).findById(createdSession.created_by)
           : undefined;
       const serverIds = normalizeCreateMcpServerIds(
         resolveSessionMcpServerIds({
-          explicit: explicitMcpServerIds,
+          explicit: selectedMcpServerIds,
           branch,
           user,
         })
@@ -917,7 +945,8 @@ export class SessionsService extends DrizzleService<Session, SessionUpdate, Sess
   }
 
   /**
-   * Attach explicit MCP server IDs to a session.
+   * Attach MCP server IDs to a session (links only).
+   * Selection intent is recorded atomically by create(), never here.
    * Emits WebSocket events so the UI updates in real-time.
    */
   async setMCPServers(sessionId: SessionID, serverIds: string[], label: string): Promise<void> {
@@ -1116,7 +1145,6 @@ export class SessionsService extends DrizzleService<Session, SessionUpdate, Sess
 
     const forkedSession = await this.create(
       {
-        mcpServerIds: [], // Fork copies its parent below, not fresh-session defaults.
         agentic_tool: parentTool,
         agentic_tool_preset_id: inherited.agentic_tool_preset_id,
         status: SessionStatus.IDLE,
@@ -1138,7 +1166,14 @@ export class SessionsService extends DrizzleService<Session, SessionUpdate, Sess
         model_config: inherited.model_config,
         // Don't copy sdk_session_id - fork will get its own via forkSession:true
       },
-      { ...params, _agenticConfigResolved: true, _sdkHomeScope: parent.sdk_home_scope }
+      {
+        ...params,
+        _agenticConfigResolved: true,
+        // MCP links are copied from the parent below; its intent commits with this row.
+        _skipMcpDefaults: true,
+        _mcpSelectionExplicit: parent.mcp_selection_explicit === true,
+        _sdkHomeScope: parent.sdk_home_scope,
+      }
     );
 
     // Cast forkedSession to Session to handle return type
@@ -1300,7 +1335,6 @@ export class SessionsService extends DrizzleService<Session, SessionUpdate, Sess
 
     const spawnedSession = await this.create(
       {
-        mcpServerIds: [], // Spawn applies its separate explicit/parent policy below.
         agentic_tool: targetTool,
         agentic_tool_preset_id: resolved.agentic_tool_preset_id,
         status: SessionStatus.IDLE,
@@ -1323,7 +1357,16 @@ export class SessionsService extends DrizzleService<Session, SessionUpdate, Sess
         callback_config: callbackConfig,
         // Don't copy sdk_session_id - spawn will get its own via forkSession:true
       },
-      { ...params, _agenticConfigResolved: true, _sdkHomeScope: parent.sdk_home_scope }
+      {
+        ...params,
+        _agenticConfigResolved: true,
+        // MCP links come from the parent or an explicit spawn selection below;
+        // the resulting intent commits with this row, before any attachment.
+        _skipMcpDefaults: true,
+        _mcpSelectionExplicit:
+          data.mcpServerIds !== undefined || parent.mcp_selection_explicit === true,
+        _sdkHomeScope: parent.sdk_home_scope,
+      }
     );
 
     // Cast spawnedSession to Session to handle return type (create returns Session | Session[])
@@ -1457,18 +1500,32 @@ export class SessionsService extends DrizzleService<Session, SessionUpdate, Sess
     ancestors: Session[];
     children: Session[];
   }> {
-    const session = await this.get(id, params);
-
-    // Get ancestors
-    const ancestors = await this.sessionRepo.findAncestors(id);
-
-    // Get children
-    const children = await this.sessionRepo.findChildren(id);
-
+    // `this.get` on the raw instance skips the Session view hooks; go through the hooked service.
+    const sessions = this.app.service('sessions') as unknown as SessionsService;
+    const session = await sessions.get(id, params);
+    const { query: _query, ...readParams } = params ?? {};
+    const [ancestors, children] = await Promise.all([
+      this.sessionRepo.findAncestors(session.session_id),
+      this.sessionRepo.findChildren(session.session_id),
+    ]);
+    const visibleIds = new Set<string>();
+    const relativeIds = [
+      ...new Set([...ancestors, ...children].map((relative) => relative.session_id)),
+    ];
+    for (let offset = 0; offset < relativeIds.length; offset += PAGINATION.MAX_ID_LIST) {
+      const ids = relativeIds.slice(offset, offset + PAGINATION.MAX_ID_LIST);
+      const page = await sessions.find({
+        ...readParams,
+        query: { session_id: { $in: ids }, $limit: ids.length, $count: false, lean: true },
+      });
+      for (const visible of Array.isArray(page) ? page : page.data) {
+        visibleIds.add(visible.session_id);
+      }
+    }
     return {
       session,
-      ancestors,
-      children,
+      ancestors: ancestors.filter((relative) => visibleIds.has(relative.session_id)),
+      children: children.filter((relative) => visibleIds.has(relative.session_id)),
     };
   }
 
@@ -1849,6 +1906,9 @@ export class SessionsService extends DrizzleService<Session, SessionUpdate, Sess
     params?: SessionParams
   ): Promise<Session | Session[]> {
     assertSessionArchiveStateUsesDedicatedOperation(data);
+    if (Object.hasOwn(data, 'mcp_selection_explicit')) {
+      throw new BadRequest('mcp_selection_explicit is server-managed');
+    }
     if (Object.hasOwn(data, 'sdk_home_scope')) {
       throw new BadRequest('sdk_home_scope is immutable and server-managed');
     }
@@ -1996,6 +2056,13 @@ export class SessionsService extends DrizzleService<Session, SessionUpdate, Sess
         session.session_id
       );
     }
+    const includeTasksComplete = params?.query?.include_tasks_complete;
+    if (includeTasksComplete === true || includeTasksComplete === 'true') {
+      sessionWithRelationships.tasks_complete = await this.taskRepo.isSessionTaskListComplete(
+        session.session_id,
+        session.tasks
+      );
+    }
 
     // Only enrich with last message if explicitly requested
     if (includeLastMessage === true || includeLastMessage === 'true') {
@@ -2060,6 +2127,10 @@ export class SessionsService extends DrizzleService<Session, SessionUpdate, Sess
     if (query?.$count !== undefined && !sqlPage) {
       throw new BadRequest('$count is supported only for SQL-paginated session queries');
     }
+    if (query?.search !== undefined && !sqlPage) {
+      throw new BadRequest('search is supported only for SQL-paginated session queries');
+    }
+    assertSearchTerms(query?.search);
     if (sqlPage) {
       if (
         query?.$count === false &&
@@ -2074,11 +2145,9 @@ export class SessionsService extends DrizzleService<Session, SessionUpdate, Sess
       const sortSpec = query?.$sort as { updated_at?: 1 | -1; created_at?: 1 | -1 } | undefined;
       const branchFilter = query?.branch_id;
       const branchIds =
-        branchFilter &&
-        typeof branchFilter === 'object' &&
-        Array.isArray((branchFilter as { $in?: unknown }).$in)
-          ? ((branchFilter as { $in: BranchID[] }).$in ?? [])
-          : undefined;
+        typeof branchFilter === 'string'
+          ? undefined
+          : (idFilterValues(branchFilter) as BranchID[] | undefined);
       const { limit, skip } = this.pageWindow(query ?? {});
       const { data, total } = await this.sessionRepo.findPage({
         includeTotal: query?.$count !== false,
@@ -2086,6 +2155,12 @@ export class SessionsService extends DrizzleService<Session, SessionUpdate, Sess
         boardId: query?.board_id as string | undefined,
         branchId: typeof branchFilter === 'string' ? (branchFilter as BranchID) : undefined,
         branchIds,
+        sessionIds:
+          query?.session_id !== undefined
+            ? (idFilterValues(query.session_id) as SessionID[])
+            : undefined,
+        createdBy: query?.created_by as UserID | undefined,
+        search: query?.search as string | undefined,
         archived: query?.archived as boolean | undefined,
         sortUpdatedAt: sortSpec?.updated_at,
         sortCreatedAt: sortSpec?.created_at,

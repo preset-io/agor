@@ -5,17 +5,20 @@
  */
 import type { Board, Branch, Session, SessionID, User } from '@agor-live/client';
 import { sessionPath } from '@agor-live/client';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { App as AntApp } from 'antd';
 import { forwardRef, useLayoutEffect } from 'react';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CanvasNavigationProvider, useRecenterMap } from '../../contexts/CanvasNavigationContext';
+import { ConnectionProvider } from '../../contexts/ConnectionContext';
 import { ThemeProvider } from '../../contexts/ThemeContext';
 import { useAppNavigation } from '../../hooks/useAppNavigation';
 import { useSettingsRoute } from '../../hooks/useSettingsRoute';
 import { EMPTY_MAPS } from '../../store/agorMaps';
 import { agorStore } from '../../store/agorStore';
+import { USER_SCOPE_KEYS } from '../../store/scopeMerge';
+import { userScopeCoverage } from '../../test/userScopeCoverage';
 import { resetAccessCacheForTests } from '../../utils/accessCache';
 import { App } from './App';
 
@@ -46,14 +49,19 @@ vi.mock('../BoardTeammatePanel', () => ({
   BoardTeammatePanel: () => null,
   TeammatePanelRail: () => null,
 }));
-vi.mock('../NewSessionButton', () => ({ NewSessionButton: () => null }));
 vi.mock('../SettingsModal', () => ({
-  SettingsModal: (props: { open?: boolean }) =>
-    props.open ? <div data-testid="settings-modal" /> : null,
+  SettingsModal: (props: { open?: boolean; onCreateTeammate?: () => void }) =>
+    props.open ? (
+      <div data-testid="settings-modal">
+        {/* Mirrors TeammatesTable: no callback renders the button disabled. */}
+        <button type="button" onClick={props.onCreateTeammate} disabled={!props.onCreateTeammate}>
+          Create AI teammate
+        </button>
+      </div>
+    ) : null,
   UserSettingsModal: () => null,
 }));
 vi.mock('../BranchModal', () => ({ BranchModal: () => null }));
-vi.mock('../CreateDialog', () => ({ CreateDialog: () => null }));
 vi.mock('../NewSessionModal', () => ({ NewSessionModal: () => null }));
 vi.mock('../SessionSettingsModal', () => ({ SessionSettingsModal: () => null }));
 vi.mock('../TerminalModal', () => ({
@@ -152,9 +160,19 @@ function seedStore() {
       [BRANCH_B, [session2]],
     ]),
     userById: new Map([[user.user_id, user]]),
-    sessionsHydrated: true,
-    branchesHydrated: true,
+    coverage: mySessionsHeld(
+      userScopeCoverage({ sessions: true, references: true, teammates: true })
+    ),
   } as never);
+}
+
+/** My sessions belong to the loaded user scope (so no eviction drops them). */
+function mySessionsHeld(coverage: ReturnType<typeof userScopeCoverage>) {
+  const entry = coverage.get(USER_SCOPE_KEYS.sessions)!;
+  return coverage.set(USER_SCOPE_KEYS.sessions, {
+    ...entry,
+    members: { sessions: new Set([SESSION_1, SESSION_2]) },
+  });
 }
 
 /** Someone else's teammate on Alpha, so Home's rail shows "See all 1". */
@@ -225,31 +243,42 @@ function CrossBoardRecenter() {
   );
 }
 
+const CONNECTED = {
+  connected: true,
+  connecting: false,
+  authGeneration: 1,
+  outOfSync: false,
+  capturedSha: null,
+  currentSha: null,
+};
+
 /** Route table mirrors `apps/agor-ui/src/App.tsx` — the bugs live in how
  *  these paths resolve, so an approximation would not reproduce them. */
-function renderApp(initialPath: string) {
+function renderApp(initialPath: string, appUser: User = user) {
   const el = (
-    <App client={null} user={user} connected={true} availableAgents={[]} initialBoardId="" />
+    <App client={null} user={appUser} connected={true} availableAgents={[]} initialBoardId="" />
   );
   return render(
-    <ThemeProvider>
-      <AntApp>
-        <MemoryRouter initialEntries={[initialPath]}>
-          <CanvasNavigationProvider>
-            <PathSpy />
-            <RouteControls />
-            <CrossBoardRecenter />
-            <Routes>
-              <Route path="/b/:boardParam/" element={el} />
-              <Route path="/s/:sessionShortId/" element={el} />
-              <Route path="/w/:branchShortId/" element={el} />
-              <Route path="/a/:artifactShortId/" element={el} />
-              <Route path="/*" element={el} />
-            </Routes>
-          </CanvasNavigationProvider>
-        </MemoryRouter>
-      </AntApp>
-    </ThemeProvider>
+    <ConnectionProvider value={CONNECTED}>
+      <ThemeProvider>
+        <AntApp>
+          <MemoryRouter initialEntries={[initialPath]}>
+            <CanvasNavigationProvider>
+              <PathSpy />
+              <RouteControls />
+              <CrossBoardRecenter />
+              <Routes>
+                <Route path="/b/:boardParam/" element={el} />
+                <Route path="/s/:sessionShortId/" element={el} />
+                <Route path="/w/:branchShortId/" element={el} />
+                <Route path="/a/:artifactShortId/" element={el} />
+                <Route path="/*" element={el} />
+              </Routes>
+            </CanvasNavigationProvider>
+          </MemoryRouter>
+        </AntApp>
+      </ThemeProvider>
+    </ConnectionProvider>
   );
 }
 
@@ -291,6 +320,30 @@ beforeEach(() => {
   resetAccessCacheForTests();
   seedStore();
   canvasCommit.mockClear();
+});
+
+describe('Settings › Create AI teammate', () => {
+  it('is disabled for viewers, who cannot create the board and branch it needs', async () => {
+    renderApp('/', { ...user, role: 'viewer' } as User);
+    await settle();
+    fireEvent.click(screen.getByTestId('open-settings'));
+    await settle();
+
+    expect(screen.getByRole('button', { name: 'Create AI teammate' })).toBeDisabled();
+  });
+
+  it('opens the shared create-teammate flow for members', async () => {
+    renderApp('/', { ...user, role: 'member' } as User);
+    await settle();
+    fireEvent.click(screen.getByTestId('open-settings'));
+    await settle();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Create AI teammate' }));
+    await settle();
+
+    expect(screen.queryByTestId('settings-modal')).toBeNull();
+    expect(await screen.findByText('New AI teammate')).toBeInTheDocument();
+  });
 });
 
 describe('Settings opens as an overlay, not a navigation', () => {
@@ -532,5 +585,42 @@ describe('Home navigation with a session open', () => {
 
     expect(canvasBoardName()).toBe('Beta');
     expect(currentPath).toBe('/b/beta/');
+  });
+});
+
+describe('Create entry points open the focused modals', () => {
+  // Text queries: role queries trip jsdom's CSS parser on AntD's button styles here.
+  it('opens the board modal from the Home onboarding step', async () => {
+    agorStore.setState({
+      boardById: new Map(),
+      branchById: new Map(),
+      sessionById: new Map(),
+      sessionsByBranch: new Map(),
+    } as never);
+    renderApp('/');
+    await settle();
+
+    const step = screen.getByText('Create your first board').parentElement as HTMLElement;
+    fireEvent.click(within(step).getByText('Create'));
+    await settle();
+
+    expect(screen.getByText('New board')).toBeTruthy();
+  });
+
+  it('opens the board modal from the navbar create menu on Home', async () => {
+    renderApp('/');
+    await settle();
+    expect(homeIsShowing()).toBe(true);
+
+    fireEvent.click(document.querySelector('[aria-label="Create new"]') as HTMLElement);
+    await settle();
+    const item = Array.from(document.querySelectorAll('[role="menuitem"]')).find(
+      (el) => el.textContent === 'Board'
+    );
+    if (!item) throw new Error('Board not offered by the create menu');
+    fireEvent.click(item);
+    await settle();
+
+    expect(screen.getByText('New board')).toBeTruthy();
   });
 });

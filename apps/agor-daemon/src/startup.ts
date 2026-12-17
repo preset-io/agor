@@ -19,6 +19,7 @@ import {
 } from '@agor/core/config';
 import type { DistributedWorkIdentity } from '@agor/core/coordination';
 import {
+  BranchMaintenanceRepository,
   MessagesRepository,
   runWithTenantContext,
   runWithTenantDatabaseScope,
@@ -61,6 +62,8 @@ import { KnowledgeEmbeddingIndexer } from './services/knowledge-embedding-indexe
 import { SchedulerService } from './services/scheduler.js';
 import { SessionQueueWorker } from './services/session-queue-worker.js';
 import { TaskRuntimeReconciler } from './services/task-runtime-reconciler.js';
+import { TeamsGatewayWorker } from './services/teams-gateway-worker.js';
+import { TeamsMessageDeliveryWorker } from './services/teams-message-delivery-worker.js';
 import type { TerminalsService } from './services/terminals.js';
 import { appendSystemMessage } from './utils/append-system-message.js';
 import { scrubManagedGitRemoteCredentials } from './utils/git-remote-credential-scan.js';
@@ -248,6 +251,16 @@ async function runStartupTenantDatabaseScope<T>(
   // historical bootstrap/static tenant behavior explicit at the DB boundary so
   // guarded required_from_auth databases fail closed everywhere else.
   return runWithTenantDatabaseScope(ctx.db, startupTenantParams(ctx.config).tenant.tenant_id, work);
+}
+
+/** Replica startup cannot prove another daemon's metadata operation stopped. */
+export async function reconcileInterruptedBranchMetadataArchives(
+  ctx: StartupContext
+): Promise<void> {
+  if (ctx.taskRuntimePolicy !== 'standalone') return;
+  await runStartupTenantDatabaseScope(ctx, () =>
+    new BranchMaintenanceRepository(ctx.db).reconcileInterruptedMetadataArchives()
+  );
 }
 
 interface OrphanCleanupResult {
@@ -686,6 +699,11 @@ export async function startup(ctx: StartupContext): Promise<void> {
   }
   app.set('environmentHealthMonitor', healthMonitor);
 
+  // Recover only execution-less metadata archives before new requests can
+  // claim maintenance. Bootstrap-tenant scope and standalone policy match the
+  // provisioning safety net; replica startup is not evidence of owner death.
+  await reconcileInterruptedBranchMetadataArchives(ctx);
+
   // 3. Start server. Deployment secrets were resolved before service
   // registration in startDaemon(); consumers may already have captured them.
   const server = await app.listen(DAEMON_PORT, DAEMON_HOST);
@@ -853,6 +871,7 @@ export async function startup(ctx: StartupContext): Promise<void> {
 
   // 7. Start scheduler service (background worker)
   const schedulerMultiTenancy = resolveMultiTenancyConfig(config);
+  const claudeBackendOAuth = app.get('claudeBackendOAuth');
   const schedulerService = new SchedulerService(db, app, {
     deploymentPolicy: resolveDeploymentAgenticToolPolicy(config),
     deploymentToolUnsupported: createDeploymentToolUnsupportedGate(config),
@@ -868,6 +887,9 @@ export async function startup(ctx: StartupContext): Promise<void> {
     tenantId:
       schedulerMultiTenancy.mode === 'static' ? schedulerMultiTenancy.static_tenant_id : undefined,
     workIdentity: ctx.distributedWorkIdentity,
+    claudeReconnectRequired: claudeBackendOAuth
+      ? (tenantId, userId) => claudeBackendOAuth.reconnectRequired(tenantId, userId)
+      : undefined,
   });
   app.set('scheduler', schedulerService);
   schedulerService.start();
@@ -909,6 +931,26 @@ export async function startup(ctx: StartupContext): Promise<void> {
   app.set('discordMessageDeliveryWorker', discordMessageDeliveryWorker);
   discordMessageDeliveryWorker.start();
   console.log('📨 Discord message delivery worker started');
+
+  const teamsMessageDeliveryWorker = new TeamsMessageDeliveryWorker(db, {
+    tenantId:
+      startupMultiTenancy.mode === 'static' ? startupMultiTenancy.static_tenant_id : undefined,
+    onReplyPosted: (sessionId) => gatewayService?.stopTeamsTyping(sessionId),
+  });
+  app.set('teamsMessageDeliveryWorker', teamsMessageDeliveryWorker);
+  teamsMessageDeliveryWorker.start();
+  console.log('📨 Teams message delivery worker started');
+
+  const teamsGatewayWorker = new TeamsGatewayWorker(db, {
+    tenantId:
+      startupMultiTenancy.mode === 'static' ? startupMultiTenancy.static_tenant_id : undefined,
+    gatewayService: gatewayService
+      ? { create: gatewayService.create.bind(gatewayService) }
+      : undefined,
+  });
+  app.set('teamsGatewayWorker', teamsGatewayWorker);
+  teamsGatewayWorker.start();
+  console.log('📨 Teams gateway HA worker started');
 
   // 11. Graceful shutdown handler
   let shutdownStarted = false;
@@ -967,6 +1009,10 @@ export async function startup(ctx: StartupContext): Promise<void> {
       // Stop gateway listeners
       console.log('📨 Stopping discord message delivery worker...');
       await discordMessageDeliveryWorker.stop();
+      console.log('📨 Stopping Teams message delivery worker...');
+      await teamsMessageDeliveryWorker.stop();
+      console.log('📨 Stopping Teams gateway HA worker...');
+      await teamsGatewayWorker.stop();
 
       if (gatewayService) {
         console.log('🌐 Stopping gateway listeners...');

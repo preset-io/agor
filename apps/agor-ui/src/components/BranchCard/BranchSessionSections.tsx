@@ -1,4 +1,11 @@
-import type { AgorClient, Branch, Session, SessionID, SpawnConfig, User } from '@agor-live/client';
+import type {
+  AgorClient,
+  Branch,
+  DirectoryUser,
+  Session,
+  SessionID,
+  SpawnConfig,
+} from '@agor-live/client';
 import {
   getGatewaySource as getGatewaySourceCore,
   isGatewaySession as isGatewaySessionCore,
@@ -27,6 +34,7 @@ import {
 } from 'antd';
 import type React from 'react';
 import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { getSignedInUserRow } from '@/utils/currentUserAuthority';
 import { useConnectionDisabled } from '../../contexts/ConnectionContext';
 import { useConfirmArchiveSession } from '../../hooks/useConfirmArchiveSession';
 import { useIdleReady } from '../../hooks/useIdleReady';
@@ -43,6 +51,7 @@ import {
   EMPTY_COLLAPSED_BRANCH_NODES,
   setCollapsedBranchNode,
 } from '../../utils/collapsedBranchNodes';
+import { formatActionError } from '../../utils/connectionErrors';
 import { MOBILE_TOUCH_TARGET } from '../../utils/deviceDetection';
 import { useThemedMessage } from '../../utils/message';
 import {
@@ -121,7 +130,7 @@ type RemoteRelationshipRef = {
 export interface BranchSessionSectionsProps {
   branch: Branch;
   sessions: Session[];
-  userById: Map<string, User>;
+  userById: Map<string, DirectoryUser>;
   currentUserId?: string;
   selectedSessionId?: string | null;
   onSessionClick?: (sessionId: string) => void;
@@ -597,8 +606,8 @@ export const BranchSessionSections: React.FC<BranchSessionSectionsProps> = ({
         enabled,
         disabled: connectionDisabled || !client,
         tooltip: enabled
-          ? 'Callbacks linked — click to stop callback notifications while keeping the relationship'
-          : 'Callbacks unlinked — click to resume callback notifications for this relationship',
+          ? 'Callbacks on. Click to stop notifications but keep the link.'
+          : 'Callbacks off. Click to turn notifications back on.',
       };
     },
     [client, connectionDisabled, getCallbackRelationship, getCallbackTargetId]
@@ -626,10 +635,12 @@ export const BranchSessionSections: React.FC<BranchSessionSectionsProps> = ({
             enabled: nextEnabled,
           },
         });
-        showSuccess(nextEnabled ? 'Callbacks linked' : 'Callbacks unlinked');
+        showSuccess(nextEnabled ? 'Callbacks linked.' : 'Callbacks unlinked.');
       } catch (error) {
         showError(
-          `Failed to update callbacks: ${error instanceof Error ? error.message : String(error)}`
+          formatActionError(nextEnabled ? 'link callbacks' : 'unlink callbacks', error, {
+            idempotent: true,
+          })
         );
       }
     },
@@ -1386,7 +1397,7 @@ export const BranchSessionSections: React.FC<BranchSessionSectionsProps> = ({
                 e.stopPropagation();
                 onCreateSession(branch.branch_id);
               }}
-              title={isCreating ? 'Branch is being created...' : undefined}
+              title={isCreating ? 'Agor is setting up this branch…' : undefined}
               style={
                 isMobileViewport
                   ? { minWidth: MOBILE_TOUCH_TARGET, minHeight: MOBILE_TOUCH_TARGET }
@@ -1553,7 +1564,7 @@ export const BranchSessionSections: React.FC<BranchSessionSectionsProps> = ({
             open={forkSpawnModal.open}
             action={forkSpawnModal.action}
             session={forkSpawnModal.session}
-            currentUser={currentUserId ? userById.get(currentUserId) : undefined}
+            currentUser={getSignedInUserRow(userById, currentUserId)}
             onConfirm={handleForkSpawnConfirm}
             onCancel={closeForkSpawnModal}
             afterClose={unmountForkSpawnModal}
@@ -1579,32 +1590,8 @@ export const BranchSessionSections: React.FC<BranchSessionSectionsProps> = ({
             marginTop: 8,
           }}
         >
-          {isCreating ? (
-            <Typography.Text type="secondary">Creating branch on filesystem...</Typography.Text>
-          ) : isFailed ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, textAlign: 'center' }}>
-              <Typography.Text type="danger" strong>
-                Branch creation failed
-              </Typography.Text>
-              {branch.error_message && (
-                <Tooltip title={branch.error_message} placement="bottom">
-                  <Typography.Text
-                    type="secondary"
-                    style={{
-                      fontSize: 12,
-                      maxWidth: 220,
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap',
-                      cursor: 'help',
-                    }}
-                  >
-                    {branch.error_message}
-                  </Typography.Text>
-                </Tooltip>
-              )}
-            </div>
-          ) : onCreateSession ? (
+          {/* Setup state is told once, by the branch's status notice. */}
+          {isCreating || isFailed ? null : onCreateSession ? (
             <Button
               type="primary"
               icon={<PlusOutlined />}
@@ -1717,7 +1704,7 @@ export const BranchSessionSections: React.FC<BranchSessionSectionsProps> = ({
           open={forkSpawnModal.open}
           action={forkSpawnModal.action}
           session={forkSpawnModal.session}
-          currentUser={currentUserId ? userById.get(currentUserId) : undefined}
+          currentUser={getSignedInUserRow(userById, currentUserId)}
           onConfirm={handleForkSpawnConfirm}
           onCancel={closeForkSpawnModal}
           afterClose={unmountForkSpawnModal}

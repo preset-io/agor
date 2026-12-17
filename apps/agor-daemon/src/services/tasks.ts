@@ -31,6 +31,7 @@ import {
   isPostgresDatabaseHandle,
   MAX_OPENCODE_CLEANUP_OBJECTS,
   OpenCodeCheckpointRepository,
+  retryOnTransientDbError,
   runWithTenantContext,
   runWithTenantDatabaseScope,
   SessionRepository,
@@ -50,11 +51,13 @@ import {
 import { type Application, BadRequest, Conflict, Forbidden } from '@agor/core/feathers';
 import { isValidUUID } from '@agor/core/ids';
 import { deriveTitleFromPrompt } from '@agor/core/sessions';
+import { escapePromptProvenanceSentinels } from '@agor/core/templates/prompt-provenance';
 import type {
   AuthenticatedParams,
   BranchID,
   CancelQueuedTasksInput,
   ContentBlock,
+  ExecutorInterruptionInput,
   ExecutorTerminationCompleteInput,
   MessageID,
   OpenCodeCheckpointAdmission,
@@ -80,7 +83,6 @@ import {
   ExecutorPulseKind,
   isTerminalTaskStatus,
   SDK_WATCHDOG_FAILURE_REASONS,
-  SessionStatus,
   type TaskMetadata,
   TaskStatus,
 } from '@agor/core/types';
@@ -99,13 +101,21 @@ import {
 import { appendSystemMessage } from '../utils/append-system-message.js';
 import { completionCallbackTaskId } from '../utils/durable-task-id.js';
 import { emitServiceEvent } from '../utils/emit-service-event.js';
+import type { ExecutorCleanupCommandResult } from '../utils/executor-cleanup-command.js';
 import {
   type ExecutorHeartbeatCallbackPayload,
   ExecutorHeartbeatCallbackRunner,
 } from '../utils/executor-heartbeat-callback.js';
 import { ensureRepoOriginAlignedById } from '../utils/realign-repo-origin';
+import { taskFailureAnalytics } from '../utils/task-failure-analytics.js';
 import { deferWithTenantContext, withFreshTenantWrite } from '../utils/tenant-db-scope.js';
+import type { GatewayService } from './gateway';
 import type { SessionParams, SessionsService } from './sessions';
+
+/** Internal settlement input; cleanup evidence is not persisted or accepted in Task patches. */
+export type TaskTerminationSettlementInput = TerminationSettlementInput & {
+  cleanupResult?: ExecutorCleanupCommandResult;
+};
 
 export interface TaskExecutorCredentialRevoker {
   revokeTaskTokens(taskId: string): Promise<number>;
@@ -187,6 +197,7 @@ export const TASKS_SERVICE_TRANSPORT_METHODS = [
   'reorderQueued',
   'connectExecutor',
   'reportTerminationComplete',
+  'reportExecutorInterruption',
   'reportRuntimeTelemetry',
   'reportSdkHealthFailure',
   'beginOpenCodeCheckpoint',
@@ -566,9 +577,19 @@ export class TasksService extends DrizzleService<Task, Partial<Task>, TaskParams
     );
   }
 
-  private trackTaskCompleted(task: Task): void {
+  private async trackTaskCompleted(
+    task: Task,
+    cleanupResult?: ExecutorCleanupCommandResult
+  ): Promise<void> {
     recordTaskSettlement(getDaemonMetrics(this.app), task);
+    if (!analyticsLogger.isEnabled()) return;
     const normalized = task.normalized_sdk_response;
+    // Stored SDK cost can be session-cumulative. Reuse aggregate accounting,
+    // including resets and frozen fork inheritance, inside the caller's scope.
+    const cost =
+      normalized?.costUsd == null
+        ? null
+        : await this.taskRepo.getTaskCost(task.task_id, task.session_id);
     analyticsLogger.track(
       'task.completed',
       {
@@ -578,10 +599,11 @@ export class TasksService extends DrizzleService<Task, Partial<Task>, TaskParams
         input_tokens: normalized?.tokenUsage?.inputTokens ?? null,
         output_tokens: normalized?.tokenUsage?.outputTokens ?? null,
         total_tokens: normalized?.tokenUsage?.totalTokens ?? null,
-        cost_usd: normalized?.costUsd ?? null,
+        cost_usd: cost,
         context_window_limit: normalized?.contextWindowLimit ?? null,
         context_window_percentage: normalized?.contextUsageSnapshot?.percentage ?? null,
         has_error: Boolean(task.error_message),
+        ...taskFailureAnalytics(task, cleanupResult),
       },
       { userId: task.created_by }
     );
@@ -667,11 +689,46 @@ export class TasksService extends DrizzleService<Task, Partial<Task>, TaskParams
     return result;
   }
 
+  /** Internal only; the authenticated Stop route owns retry authorization. */
+  async retryTermination(
+    taskId: string,
+    requestedAt: string,
+    revision: string,
+    params?: TaskParams
+  ): Promise<Task | null> {
+    const task = await this.taskRepo.retryTermination(taskId, requestedAt, revision);
+    if (task) await this.publishRecoveryTask(task, params);
+    return task;
+  }
+
+  async beginCleanupAttempt(
+    taskId: string,
+    claimToken: string,
+    params?: TaskParams
+  ): Promise<Task | null> {
+    const task = await this.taskRepo.beginCleanupAttempt(taskId, claimToken);
+    if (task) await this.publishRecoveryTask(task, params);
+    return task;
+  }
+
+  private async publishRecoveryTask(task: Task, params?: TaskParams): Promise<void> {
+    await this.runAfterTenantDatabaseCommit('publish cleanup progress', async () => {
+      emitServiceEvent(this.app, {
+        path: 'tasks',
+        event: 'patched',
+        data: task,
+        id: task.task_id,
+        params,
+      });
+    });
+  }
+
   async settleTermination(
-    input: TerminationSettlementInput,
+    input: TaskTerminationSettlementInput,
     params?: TaskParams
   ): Promise<TerminationSettlementResult> {
-    const result = await this.taskRepo.settleTermination(input);
+    const { cleanupResult, ...settlementInput } = input;
+    const result = await this.taskRepo.settleTermination(settlementInput);
     // Repository settlement is used by cooperative stop, watchdog, startup
     // reconciliation, and force-fail paths. It must retire the same exact Task
     // lease as a normal executor terminal patch.
@@ -680,6 +737,11 @@ export class TasksService extends DrizzleService<Task, Partial<Task>, TaskParams
 
     await this.runAfterTenantDatabaseCommit('publish termination settlement', async () => {
       if (result.outcome === 'unverified') {
+        getDaemonMetrics(this.app).increment('executor.cleanup_failures', 1, {
+          mode: result.task.executor_mode ?? 'local',
+          helper_configured: !!this.app.get('config')?.execution?.executor_cleanup_command_template,
+          helper_attempted: !!result.task.termination_request?.cleanup_attempt,
+        });
         console.warn(
           `[task.termination] event=settled task_id=${shortId(result.task.task_id)} ` +
             `outcome=unverified mode=${result.task.executor_mode ?? 'local'} ` +
@@ -699,9 +761,25 @@ export class TasksService extends DrizzleService<Task, Partial<Task>, TaskParams
         id: result.task.task_id,
         params,
       });
-      if (result.outcome === 'unverified') return;
+      if (result.outcome === 'unverified') {
+        // Failure to contain is not completion: the task is still stopping.
+        // Emit only after the winning fenced write and tenant-bound publication.
+        analyticsLogger.track(
+          'task.termination_unverified',
+          {
+            ...this.baseTaskAnalyticsProperties(result.task),
+            succeeded: false,
+            failure_reason: 'termination_unverified',
+          },
+          { userId: result.task.created_by }
+        );
+        return;
+      }
 
-      this.trackTaskCompleted(result.task);
+      await this.trackTaskCompleted(
+        result.task,
+        input.outcome === 'verified_absent' ? cleanupResult : undefined
+      );
       const internalParams = { ...(params ?? {}), provider: undefined } as TaskParams;
       const isStop = result.task.status === TaskStatus.STOPPED;
       const completionParams = {
@@ -718,12 +796,7 @@ export class TasksService extends DrizzleService<Task, Partial<Task>, TaskParams
       // patch that projection again: a new Task may already have claimed the
       // Session, and an unconditional retry here would clobber
       // RUNNING/ready=false.
-      await this.processCompletionSideEffects(
-        result.task,
-        result.task.status,
-        completionParams,
-        true
-      );
+      await this.processTerminalTaskTransition(result.task, result.task.status, completionParams);
     });
     return result;
   }
@@ -819,30 +892,37 @@ export class TasksService extends DrizzleService<Task, Partial<Task>, TaskParams
     );
   }
 
-  private projectTerminalSession(
+  private deliverGatewayTurnEnd(task: Task, params: TaskParams | undefined): void {
+    deferWithTenantContext(
+      params,
+      async () => {
+        const gateway = this.app.service('gateway') as unknown as GatewayService;
+        // Claim-fenced, so a repeat after a dropped connection cannot post twice.
+        await retryOnTransientDbError(() =>
+          gateway.flushOutboundBuffer(task.session_id, { taskId: task.task_id })
+        );
+        await gateway.updateProgress({
+          session_id: task.session_id,
+          task_id: task.task_id,
+          state: 'done',
+        });
+      },
+      (error) => console.warn('Gateway turn-end delivery failed:', error)
+    );
+  }
+
+  private async processTerminalTaskTransition(
     task: Task,
     status: Task['status'],
     params?: TaskParams
-  ): Promise<Session> {
-    return this.app.service('sessions').patch(
-      task.session_id,
-      {
-        status: status === TaskStatus.FAILED ? SessionStatus.FAILED : SessionStatus.IDLE,
-        ready_for_prompt: true,
-      },
-      params
-    ) as Promise<Session>;
-  }
-
-  private async processCompletionSideEffects(
-    task: Task,
-    status: Task['status'],
-    params?: TaskParams,
-    sessionProjectionAlreadyCommitted = false
   ): Promise<boolean> {
     if (!task.session_id || !this.app) return false;
+    const runCompletionSideEffects = isCompletionSideEffectTaskStatus(status);
     try {
-      const session = await this.app.service('sessions').get(task.session_id, params);
+      // Internal read: caller params can hold the Session its auth hooks cached before commit.
+      const session = await this.app
+        .service('sessions')
+        .get(task.session_id, { tenant: params?.tenant } as TaskParams);
 
       if (session.branch_id) {
         // Preserve fire-and-forget behavior, but never let Git orchestration
@@ -871,27 +951,37 @@ export class TasksService extends DrizzleService<Task, Partial<Task>, TaskParams
         console.log(
           `⏭️ [TasksService] Skipping session terminal-state update - task ${shortId(task.task_id)} is not the latest (latest: ${shortId(latestTaskId)})`
         );
-        if (!isStop) {
+        // Reply and status are addressed to this task; the gateway leaves a newer task's status alone.
+        this.deliverGatewayTurnEnd(task, params);
+        if (runCompletionSideEffects && !isStop) {
           await this.dispatchCompletionCallbacksAfterCommit(task, session, params);
         }
         return false;
       }
 
-      if (sessionProjectionAlreadyCommitted) {
-        // Publish the latest Session fact rather than rewriting it. It may
-        // already reflect a newer Task admitted after the settlement commit.
-        emitServiceEvent(this.app, {
-          path: 'sessions',
-          event: 'patched',
-          data: session,
-          id: session.session_id,
-          params,
-        });
-      } else {
-        await this.projectTerminalSession(task, status, params);
-        console.log(
-          `✅ [TasksService] Session ${shortId(task.session_id)} status updated after terminal task (task ${shortId(task.task_id)} ${status})`
-        );
+      // The repository committed the Task terminal state and its minimal
+      // Session projection in one transaction. Publish the latest Session fact
+      // rather than rewriting it: another Task may already have claimed it.
+      emitServiceEvent(this.app, {
+        path: 'sessions',
+        event: 'patched',
+        data: session,
+        id: session.session_id,
+        params,
+      });
+
+      // A published Session runs no patch hooks, so the gateway's turn-end reply and status go out here.
+      this.deliverGatewayTurnEnd(task, params);
+
+      // Timeouts are terminal lifecycle results, but they are not successful,
+      // failed, or stopped provider completions. Publish the projection and
+      // drain queued work without dispatching completion callbacks or cleaning
+      // up ephemeral forks as though the provider had completed its turn.
+      if (!runCompletionSideEffects) {
+        if (!params?.suppressTerminalQueueProcessing) {
+          await this.triggerQueueProcessingAfterCommit(task.session_id, params);
+        }
+        return true;
       }
 
       // Defensive fallback for tasks created before create-time auto-title
@@ -967,7 +1057,7 @@ export class TasksService extends DrizzleService<Task, Partial<Task>, TaskParams
 
   /**
    * Override patch to detect task completion and:
-   * 1. Atomically update session status to IDLE when task reaches terminal state
+   * 1. Publish the Session status projected atomically by the repository
    * 2. Set ready_for_prompt flag
    * 3. Queue callback to parent session (if exists)
    *
@@ -1006,12 +1096,9 @@ export class TasksService extends DrizzleService<Task, Partial<Task>, TaskParams
       );
       return currentTask;
     }
-    const isAnalyticsTerminalTransition =
+    const isTerminalTransition =
       isAnalyticsTerminalTaskStatus(nextStatus) &&
       !isAnalyticsTerminalTaskStatus(currentTask?.status);
-    const isCompletionSideEffectTransition =
-      isCompletionSideEffectTaskStatus(nextStatus) &&
-      !isCompletionSideEffectTaskStatus(currentTask?.status);
     const isRunningTransition =
       nextStatus === TaskStatus.RUNNING && currentTask?.status !== TaskStatus.RUNNING;
 
@@ -1027,7 +1114,7 @@ export class TasksService extends DrizzleService<Task, Partial<Task>, TaskParams
     // Task terminality is the one lifecycle boundary shared by local and
     // off-host executors. Retire every bearer for this exact task before any
     // completion orchestration can advertise it as finished.
-    if (isAnalyticsTerminalTransition && !Array.isArray(result)) {
+    if (isTerminalTransition && !Array.isArray(result)) {
       await this.retireTaskExecutorCredentials(result);
     }
 
@@ -1037,16 +1124,17 @@ export class TasksService extends DrizzleService<Task, Partial<Task>, TaskParams
 
     // Emit analytics for terminal task transitions, including timeouts that do not
     // run the broader task-completion side effects below.
-    if (isAnalyticsTerminalTransition) {
+    if (isTerminalTransition) {
       const task = result as Task;
-      this.trackTaskCompleted(task);
+      await this.trackTaskCompleted(task);
     }
 
-    // Run completion side effects only for statuses that historically completed
-    // executor turns. Timeout paths patch session state separately and should not
-    // enqueue callbacks, mark sessions promptable, archive forks, or drain queues here.
-    if (isCompletionSideEffectTransition) {
-      await this.processCompletionSideEffects(result as Task, data.status!, params);
+    // Task terminality is the authoritative lifecycle boundary. Project every
+    // terminal result onto the Session inside this daemon request; an executor
+    // cannot safely make a second request after this transition because the
+    // terminal Task patch revokes its task-scoped credential.
+    if (isTerminalTransition) {
+      await this.processTerminalTaskTransition(result as Task, data.status!, params);
     }
 
     return result;
@@ -1496,7 +1584,14 @@ export class TasksService extends DrizzleService<Task, Partial<Task>, TaskParams
 
       // Render callback message using template
       const customTemplate = targetSession.callback_config?.template;
-      const callbackMessage = renderChildCompletionCallback(context, customTemplate);
+      // The callback quotes child-controlled text (its last assistant message,
+      // and optionally its own stamped prompt). The default template's
+      // Handlebars escaping already defuses the reserved provenance tag, but a
+      // custom template can emit raw text through `{{{...}}}`, so neutralize
+      // it here regardless of template.
+      const callbackMessage = escapePromptProvenanceSentinels(
+        renderChildCompletionCallback(context, customTemplate)
+      ).text;
 
       // Validate target session has a creator for authentication
       if (!targetSession.created_by) {
@@ -1618,6 +1713,37 @@ export class TasksService extends DrizzleService<Task, Partial<Task>, TaskParams
       });
     }
     return connection.task;
+  }
+
+  async reportExecutorInterruption(
+    data: ExecutorInterruptionInput,
+    params?: TaskParams
+  ): Promise<Task> {
+    if (data.signal !== 'SIGTERM' && data.signal !== 'SIGINT') {
+      throw new BadRequest('invalid executor interruption signal');
+    }
+    const tenantId = getCurrentTenantId() ?? params?.tenant?.tenant_id;
+    const current = await this.get(data.task_id, params);
+    if (isTerminalTaskStatus(current.status)) return current;
+    const session = await this.app.service('sessions').get(current.session_id, params);
+    // The task-scoped runtime hook authenticates this report. The existing
+    // row-locked claim preserves a winning Stop/completion and owns all release;
+    // receiving a signal itself never proves that the provider has stopped.
+    return beginExecutorTermination({
+      app: this.app,
+      taskId: data.task_id,
+      cause: 'executor_interrupted',
+      errorMessage: `Executor received ${data.signal}; execution was interrupted.`,
+      sdkFailure: {
+        reason: 'executor_interrupted',
+        detected_at: new Date().toISOString(),
+        tool: session.agentic_tool,
+        last_pulse: current.latest_executor_pulse,
+        termination: 'requested',
+      },
+      params,
+      runInFreshTenantWriteDatabase: (work) => withFreshTenantWrite(this.db, tenantId, work),
+    });
   }
 
   async reportTerminationComplete(

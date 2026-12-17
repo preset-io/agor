@@ -11,7 +11,7 @@ import {
   type ApiKeyName,
   stripProviderCredentialEnvironment,
 } from '@agor/core/config';
-import { generateId, sanitizeDbError, shortId } from '@agor/core/db';
+import { generateId, retryOnTransientDbError, sanitizeDbError, shortId } from '@agor/core/db';
 import type {
   AgenticToolName,
   ContextUsageSnapshot,
@@ -29,6 +29,7 @@ import {
   MessageRole,
   missingScopedCredentialMessage,
   PROVIDER_CREDENTIAL_FIELDS,
+  PROVIDER_RESOLUTION_POLICIES,
 } from '@agor/core/types';
 import { createFeathersBackedRepositories } from '../../db/feathers-repositories.js';
 import { getCurrentBranch, getGitState } from '../../git/index.js';
@@ -37,7 +38,7 @@ import type { StreamingCallbacks } from '../../sdk-handlers/base/types.js';
 import { normalizeRawSdkResponse } from '../../sdk-handlers/normalizer-factory.js';
 import type { AgorClient } from '../../services/feathers-client.js';
 import { markTaskFailurePersisted } from '../../terminal-task.js';
-import { isDaemonOwnedAbort } from '../../termination-state.js';
+import { isDaemonOwnedAbort, markExecutorCleanupUnverified } from '../../termination-state.js';
 import { configureSessionGitSafeDirectories } from './git-safe-directory.js';
 
 const DEBUG_SDK_EXECUTOR =
@@ -47,6 +48,10 @@ function sdkDebug(...args: unknown[]): void {
   if (DEBUG_SDK_EXECUTOR) {
     console.debug(...args);
   }
+}
+
+class InvalidCredentialResolutionResponseError extends Error {
+  override readonly name = 'InvalidCredentialResolutionResponseError';
 }
 
 export class MissingCredentialError extends Error {
@@ -94,21 +99,29 @@ async function appendTaskFailureMessage(
   }
 }
 
+/** Returns false when a signal took ownership of terminality before the patch. */
 export async function settleTaskFailure(
   client: AgorClient,
   sessionId: SessionID,
   taskId: TaskID,
   failure: Error,
-  patch: Partial<Task>
-): Promise<void> {
+  patch: Partial<Task>,
+  shouldSkipTerminal: () => boolean = () => false
+): Promise<boolean> {
   // Terminal task hooks may drain the next queued turn, so reserve the current
   // transcript index before publishing terminality. Message failure stays best-effort.
   await appendTaskFailureMessage(client, sessionId, taskId, failure);
-  await client.service('tasks').patch(taskId, {
-    ...patch,
-    ...(patch.error_message ? { error_message: formatExecutorFailure(failure) } : {}),
-  });
+  // A signal can arrive during the message RPCs; it then owns STOPPING→terminal.
+  if (shouldSkipTerminal()) return false;
+  // Terminal state is immutable, so a repeated patch cannot overwrite another outcome.
+  await retryOnTransientDbError(() =>
+    client.service('tasks').patch(taskId, {
+      ...patch,
+      ...(patch.error_message ? { error_message: formatExecutorFailure(failure) } : {}),
+    })
+  );
   markTaskFailurePersisted(failure);
+  return true;
 }
 
 /**
@@ -426,11 +439,15 @@ export async function resolveApiKeyForTask(
   // This keeps executors independent of direct database access in every substrate.
   // `tool` scopes the per-user lookup to the calling SDK's bucket so a Codex spawn
   // never resolves a key stored under `agentic_tools['claude-code']`, and vice versa.
-  const result = (await client.service('config/resolve-api-key').create({
-    taskId,
-    keyName,
-    tool,
-  })) as import('@agor/core/config').KeyResolutionResult;
+  // May refresh managed OAuth; only the daemon's Task read is retry-safe.
+  const result = (await client
+    .service('config/resolve-api-key')
+    .create({ taskId, keyName, tool })) as import('@agor/core/config').KeyResolutionResult;
+  if (!result || typeof result !== 'object') {
+    throw new InvalidCredentialResolutionResponseError(
+      'The daemon returned an invalid credential resolution response.'
+    );
+  }
   sdkDebug(`[API Key Resolution] Resolved ${keyName} via daemon (source: ${result.source})`);
   return result;
 }
@@ -480,6 +497,45 @@ export function installProviderConnection(
   }
 }
 
+type KeyResolutionResult = import('@agor/core/config').KeyResolutionResult;
+
+const CREDENTIAL_SOURCES: ReadonlySet<string> = new Set(['user', 'tenant', 'none']);
+const RESOLUTION_POLICIES: ReadonlySet<string> = new Set(PROVIDER_RESOLUTION_POLICIES);
+
+/**
+ * One info line per run naming which credential was selected and under which
+ * policy. Never the key, its length, prefix, hash or fingerprint.
+ */
+function logCredentialResolution(
+  toolName: AgenticToolName,
+  resolution: KeyResolutionResult,
+  keyPresent: boolean
+): void {
+  const source = CREDENTIAL_SOURCES.has(resolution.source) ? resolution.source : 'unknown';
+  const policy =
+    typeof resolution.policy === 'string' && RESOLUTION_POLICIES.has(resolution.policy)
+      ? resolution.policy
+      : 'unknown';
+  console.info(
+    `[executor.credential] event=resolved tool=${toolName} credential_source=${source} ` +
+      `native_auth=${resolution.useNativeAuth === true} key_present=${keyPresent} ` +
+      `decryption_failed=${resolution.decryptionFailed === true} resolution_policy=${policy}`
+  );
+}
+
+/** Closed failure code from the error's own HTTP status or type, never its message. */
+function credentialResolutionFailureCode(
+  error: unknown
+): 'daemon_unreachable' | 'daemon_rejected' | 'invalid_response' {
+  if (error instanceof InvalidCredentialResolutionResponseError) return 'invalid_response';
+  const code = error && typeof error === 'object' ? (error as { code?: unknown }).code : undefined;
+  if (typeof code === 'number' && Number.isInteger(code) && code >= 400 && code <= 599) {
+    // Feathers reports a client-side request timeout as 408.
+    return code === 408 ? 'daemon_unreachable' : 'daemon_rejected';
+  }
+  return 'daemon_unreachable';
+}
+
 function hasProviderCredential(
   tool: AgenticToolName,
   connection: Record<string, string | undefined>
@@ -519,6 +575,7 @@ export async function executeToolTask(params: {
 
   let abortHandler: (() => Promise<void>) | undefined;
   let abortCompletion: Promise<void> | undefined;
+  let providerStarted = false;
   let credentialExpiresAt: string | undefined;
 
   try {
@@ -535,12 +592,22 @@ export async function executeToolTask(params: {
     await stampGitStateAtTaskStart(client, sessionId, taskId);
 
     // Resolve one complete user-or-tenant provider connection.
-    const resolution = await resolveApiKeyForTask(apiKeyEnvVar, client, taskId, toolName);
+    let resolution: KeyResolutionResult;
+    try {
+      resolution = await resolveApiKeyForTask(apiKeyEnvVar, client, taskId, toolName);
+    } catch (error) {
+      console.error(
+        `[executor.credential] event=resolution_failed tool=${toolName} code=${credentialResolutionFailureCode(error)}`
+      );
+      throw error;
+    }
     credentialExpiresAt = resolution.credentialExpiresAt;
     const connection = {
       ...(resolution.connection ?? {}),
       ...(resolution.apiKey ? { [apiKeyEnvVar]: resolution.apiKey } : {}),
     } as Record<string, string | undefined>;
+    // Before any failure below, so decryption and missing-credential failures log it too.
+    logCredentialResolution(toolName, resolution, hasProviderCredential(toolName, connection));
     installProviderConnection(toolName, connection);
 
     // Fail fast if stored key can't be decrypted (e.g. master secret changed)
@@ -557,13 +624,6 @@ export async function executeToolTask(params: {
           ? GEMINI_API_KEY_REQUIRED_MESSAGE
           : missingScopedCredentialMessage(toolName)
       );
-    }
-
-    // Log resolution result
-    if (resolution.apiKey) {
-      sdkDebug(`[${toolName}] Using API key from ${resolution.source} level for ${apiKeyEnvVar}`);
-    } else {
-      sdkDebug(`[${toolName}] No scoped provider API key is configured`);
     }
 
     // Create execution context
@@ -584,12 +644,15 @@ export async function executeToolTask(params: {
             if (stopResult.success) {
               console.log(`[${toolName}] Tool stopped successfully`);
             } else {
+              if (providerStarted) markExecutorCleanupUnverified(params.abortController);
               console.warn(`[${toolName}] Tool stop failed: ${stopResult.reason}`);
             }
           } catch (error) {
+            if (providerStarted) markExecutorCleanupUnverified(params.abortController);
             console.error(`[${toolName}] Error calling stopTask:`, error);
           }
         } else {
+          if (providerStarted) markExecutorCleanupUnverified(params.abortController);
           console.warn(`[${toolName}] Tool does not implement stopTask method`);
         }
       })();
@@ -610,6 +673,7 @@ export async function executeToolTask(params: {
 
     // Execute prompt with streaming
     // Pass abortController directly to SDK for proper cancellation support
+    providerStarted = true;
     const result = await tool.executePromptWithStreaming(
       sessionId,
       prompt,
@@ -745,6 +809,8 @@ export async function executeToolTask(params: {
     // Update task status to completed/stopped with git SHA and SDK responses
     // Note: The stop endpoint may have already patched task to STOPPED via process kill.
     // The tasks.ts patch hook guards against double-updates (wasAlreadyTerminal check).
+    // Signal/Stop can win while git/accounting awaits above are in flight.
+    if (daemonOwnsTerminality()) return;
     await client.service('tasks').patch(taskId, patchData);
   } catch (error) {
     if (daemonOwnsTerminality()) return;
@@ -775,7 +841,16 @@ export async function executeToolTask(params: {
       };
     }
 
-    await settleTaskFailure(client, sessionId, taskId, err, patchData);
+    if (daemonOwnsTerminality()) return;
+    const persisted = await settleTaskFailure(
+      client,
+      sessionId,
+      taskId,
+      err,
+      patchData,
+      daemonOwnsTerminality
+    );
+    if (!persisted) return;
 
     throw err;
   } finally {

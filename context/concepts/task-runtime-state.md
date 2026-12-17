@@ -115,6 +115,43 @@ compatibility/reconciliation. Direct admission has the same dispatch
 connection timeout/recovery contract: a crash after commit never silently
 requeues or replays a possibly launched prompt.
 
+A launch that hits a transient database connection error
+(`isTransientDbConnectionError`) is repeated in place, never after it reached
+executor spawn. If it still fails, the failed Task stays terminal and
+`utils/task-start-recovery.ts` re-admits the same prompt as a new Task with a
+deterministic ID, at most `MAX_TASK_START_RETRIES` times. The backoff before
+re-admission is process-local: a daemon exit during it loses the retry. Only the
+launch catch can atomically mark a failed Task as eligible, using the error's
+cause chain rather than its persisted diagnostic. Pending notice suppression
+expires after one minute; a successful re-admission records that outcome.
+Retries preserve the per-turn permission/stream options; an unpinned native
+permission mode or automated prompt metadata makes the Task ineligible. Retries
+are refused under
+the Session admission fence if a Task with an equal or later `created_at` exists.
+This is not an exact admission sequence: cross-daemon clock skew and a previously
+created dormant Task becoming active during backoff can evade the check. A
+Session-scoped sequence covering every admission path remains follow-up work.
+Scheduled Sessions are not re-admitted; their initial-task Manager check must not
+be bypassed.
+
+The deferred launch publishes the current Session projection without rewriting
+`RUNNING`; it skips launch when the Task is no longer `DISPATCHING`, preserving
+Stop's persisted projection. Task service hooks classify live database errors
+before Feathers serialization and relay a sanitized `Unavailable` verdict with
+`reason: transient_database_connection`. Executor claim and terminal-patch retry
+loops recognize that verdict; raw serialized SQL diagnostics are not evidence.
+Credential lookup retry stays on the daemon before authentication makes a refusal.
+
+Every attempted failed-turn gateway notice first takes a tenant-scoped Task
+lease, independent of transcript rows. Provider acknowledgement is recorded on
+that same Task only after a successful send. Failed sends become due immediately;
+interrupted claims become due at lease expiry. The tenant-discovery/startup sweep
+checks due notices and abandoned or expired pending launch recovery every thirty
+seconds, with bounded cursor pages. Disabled channels do not deliver. This is
+at-least-once delivery: a provider acknowledgement followed by a daemon crash before
+the Task acknowledgement commits can produce a duplicate; it is not an exactly-once
+provider protocol.
+
 ## The runtime facts stored on a task
 
 | Fact                         | What it answers                                                        | What it does not answer                  |
@@ -253,12 +290,21 @@ watchdog can still make and report a direct health decision.
 
 ## Termination and safe release
 
+Gateway chat controls use the same termination coordinator. `!stop` requires an
+empty queue, `!skip` preserves it, and `!stop-clear` requires queue-management
+authority before either action. Gateway command admission atomically fences the
+original Task/queue snapshot, cancellation, termination claim and provider-event
+receipt; containment happens after commit through the normal Stop endpoint.
+Redelivery cannot target a successor. System replies distinguish pending and
+unverified containment from a verified Stop. See [task-queueing.md](task-queueing.md).
+
 The termination coordinator is the single owner for executor-backed:
 
 - user Stop;
 - dispatch startup timeout;
 - lost heartbeat;
 - enforced SDK health failure;
+- executor-observed `SIGTERM`/`SIGINT` (`executor_interrupted`);
 - authorization revocation observed by the existing heartbeat.
 
 It first atomically claims `stopping` with a durable `termination_request`.
@@ -308,10 +354,41 @@ it: `requested_by_user_id` and `requested_via` (`ui` for the app's socket,
 user, `agor` for internal stops). It is attribution only and never
 changes containment or settlement.
 
+Out-of-band `SIGTERM`/`SIGINT` is not user cancellation. The executor marks
+daemon-owned terminality before aborting its provider, then uses the exact
+task-token-scoped `reportExecutorInterruption` method to claim the existing
+containment workflow. Only after provider execution and stop hooks return does
+it report the winning request's quiescence. Promise settlement alone is not
+teardown evidence: provider close timeouts, close failures, and failed stop hooks
+mark cleanup unverified for that execution and suppress all quiescence reports,
+including error/reconnect recovery. Gemini disposal failures and Copilot stop
+rejections or returned cleanup errors are tracked at the adapter teardown boundary,
+not inferred from a successful cancellation request. Duplicate signals share one shutdown
+and a **10 second total deadline**, including daemon I/O. Deadline expiry exits
+without inventing quiescence; local process-group containment or remote substrate
+evidence is still required. The first signal determines exit 143/130, not OOM
+attribution. A concurrent user Stop retains its existing precedence; terminal
+completion remains immutable. Already persisted transcript output is retained,
+but final uploads/reporting are best effort, not guaranteed during an outage.
+
+`SIGKILL` and kernel/container OOM cannot be handled by the killed executor.
+Template-launcher exit is not a remote terminal-status channel: zero can mean
+detached submission, and a signal (`code === null` or shell-style exit >=128) is
+always ambiguous even when ordinary nonzero returns promise no dispatch. The
+optional cleanup command supplies a narrow, trusted containment assertion, not
+a general remote Job-status ingestion API. An external execution substrate must bind
+terminal evidence to tenant, Task and immutable launch/workload identity, prove
+no running/retry workload remains, and settle through the same coordination
+fences. Missing Jobs, network failures and accounting `lost` states alone are
+not that proof. Kubernetes reason `OOMKilled` (or equivalent authoritative
+evidence), not exit 137/signal 9, is required to attribute OOM. No dummy executor
+or generic hook is needed to deliver such evidence.
+
 Verified user Stop settles as `stopped`; verified health/startup/heartbeat
 containment settles as `failed`. If absence cannot be verified, the task stays
-`stopping`, the session stays non-promptable, and an authorized owner/admin must
-explicitly force-fail it by typing `STOP`. Force-fail changes durable status to
+`stopping` and the session stays non-promptable. Explicit Retry cleanup starts
+one more attempt. As a last resort an authorized owner/admin can reopen it by
+typing `STOP`. This force-release changes durable status to
 `failed`; it does not prove or guarantee process termination. A daemon restart
 can logically release orphaned work as `stopped`, but records that termination
 was not verified. This last release exists only in explicit `standalone`
@@ -346,7 +423,11 @@ admission/UI projection:
   session back to its appropriate resting state in the same transaction;
   queue processing and other side effects run after commit;
 - reconciliation repairs a failed/not-ready session when no non-queued task
-  still owns that busy state.
+  still owns that busy state;
+- the browser confirms executing-to-resting Session events with caller-scoped
+  reads, generation fencing, and bounded backoff. After exhaustion a new
+  terminal event earns one read at the final backoff delay (duplicates coalesce,
+  without resetting the retry budget); window focus can start a fresh cycle.
 
 `queued` Tasks are not startup orphans and are never wiped during daemon
 startup. The all-daemon queue worker rediscovers them. Fleet-safe ownership and
@@ -456,3 +537,51 @@ the present boundaries:
   with durable quiescence reporting.
 - [#2057](https://github.com/preset-io/agor/pull/2057) aligned Claude
   background-task lifetime with query and watchdog lifetime.
+
+### Explicit remote cleanup and retry
+
+`termination-coordinator.ts` invokes `utils/executor-cleanup-command.ts` only for
+remote tasks without cooperative quiescence and with
+`execution.executor_cleanup_command_template` configured. Trusted tenant/task
+context goes on stdin, never into shell interpolation. Only synchronous exit 0
+asserts containment (including suppression of delayed launches/retries). On exit
+0 the helper may print an optional version-1 stdout result whose
+`cause: "oom_killed"` (with optional `memoryLimitBytes`) replaces the settled
+error message with the shared `executorOutOfMemoryMessage` text; any malformed or
+unknown result means no cause, never "not contained".
+
+Confirmed helper evidence is passed to post-commit task analytics, not persisted
+or replayed. Analytics reports the recorded outcome without parsing error prose
+or changing task status. Unverified containment is a separate nonterminal event;
+losing/stale settlements emit nothing. Existing tenant attribution and operator
+analytics enablement/exclusions apply.
+
+`TaskRepository.beginCleanupAttempt` records one attempt under the existing
+coordination token before external effects. The marker survives cause changes,
+lease expiry and daemon restart: replacement coordinators settle an uncertain
+attempt as unverified instead of rerunning it. `retryTermination` is reachable
+only through the authorized Session Stop route's `retry_cleanup` variant; it
+compares task/request/recovery revision, clears the guard, rotates the revision,
+and preserves the original cause. A retry does not turn unexpected death into
+user cancellation. Normal Stop retains user-stop precedence.
+
+Unverified settlement remains nonpromptable with no automatic rediscovery;
+fresh scoped quiescence evidence can still resolve it. Unverified settlement
+atomically compares the executor acknowledgement observed before containment;
+a new acknowledgement arriving during a failed helper cannot be buried under
+a guard. The coordinator re-evaluates that evidence without repeating the helper.
+Duplicate acknowledgements cannot reopen a later guard that already considered
+that same evidence. Force-release is also
+fenced to the observed recovery revision. UI projects this as recovery in
+progress, Cleanup needs attention, or reopened without confirmed cleanup—not
+new branch lifecycle states. Failures use durable Task errors/realtime plus
+`executor.cleanup_failures`; the deployment's operator owns paging and any
+trusted external cleanup helper.
+
+The UI's recovery copy is owned by `TaskBlock/describeTurnOutcome.ts`; do not add
+a second recovery presentation classifier. Templated exit 75 is a launch refusal
+only with the explicit opt-in, while signal exits remain ambiguous. Hosted
+OpenCode's descriptor exemption requires cooperative quiescence, successful
+helper containment, or the explicit pre-launch refusal contract—not bare
+launcher absence. The operator guide documents sequential reconciliation
+latency and the pre-connect startup-warning-only exclusion.

@@ -1,10 +1,10 @@
 import type { User } from '@agor-live/client';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { App as AntApp, ConfigProvider } from 'antd';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConnectionProvider } from '../../contexts/ConnectionContext';
 import { __setAuthConfigForTests } from '../../hooks/useAuthConfig';
+import { renderWithSettingsShell } from './settingsDrillTestUtils';
 import { UsersTable } from './UsersTable';
 
 function user(user_id: string, role: User['role']): User {
@@ -23,19 +23,15 @@ function renderTable(
   users: User[],
   onCreate: NonNullable<ComponentProps<typeof UsersTable>['onCreate']> = vi.fn()
 ) {
-  return render(
-    <ConfigProvider theme={{ hashed: false }}>
-      <AntApp>
-        <UsersTable
-          userById={new Map(users.map((item) => [item.user_id, item]))}
-          client={null}
-          currentUser={currentUser}
-          onCreate={onCreate}
-          onUpdate={vi.fn()}
-          onDelete={vi.fn()}
-        />
-      </AntApp>
-    </ConfigProvider>
+  return renderWithSettingsShell(
+    <UsersTable
+      userById={new Map(users.map((item) => [item.user_id, item]))}
+      client={null}
+      currentUser={currentUser}
+      onCreate={onCreate}
+      onUpdate={vi.fn()}
+      onDelete={vi.fn()}
+    />
   );
 }
 
@@ -55,6 +51,15 @@ describe('UsersTable role authority', () => {
     expect(screen.queryByLabelText('Edit other@example.test')).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/Delete /)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /new user/i })).not.toBeInTheDocument();
+  });
+
+  it('lists directory entries without roles for a member and hides the Role column', () => {
+    const member = user('member', 'member');
+    const { role: _hidden, ...colleague } = user('colleague', 'admin');
+    renderTable(member, [member, colleague as User]);
+
+    expect(screen.getByText('colleague@example.test')).toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: 'Role' })).not.toBeInTheDocument();
   });
 
   it('hides superadmin mutation actions from admins but keeps member actions', () => {
@@ -102,7 +107,9 @@ describe('UsersTable role authority', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
 
     await waitFor(() => expect(onCreate).toHaveBeenCalledTimes(1));
-    expect(screen.getByRole('dialog', { name: 'Create User' })).toBeInTheDocument();
+    // Drill-in (no stacked dialog): the create form stays in place on rejection,
+    // marked by the breadcrumb's current crumb.
+    expect(screen.getByText('Create User')).toBeInTheDocument();
     expect(screen.getByPlaceholderText('user@example.com')).toHaveValue('new-user@example.test');
     expect(screen.getByPlaceholderText('••••••••')).toHaveValue('password1234567');
     expect(
@@ -110,37 +117,47 @@ describe('UsersTable role authority', () => {
     ).toBeInTheDocument();
   });
 
-  it('composes external lifecycle capabilities with role authority', () => {
-    __setAuthConfigForTests({
-      requireAuth: true,
-      identity: {
-        contractVersion: 1,
-        userLifecycle: 'external',
-        roleAuthority: 'claims',
-        localAuth: 'disabled',
-        external: { provider: 'external_launch', provisioning: 'jit' },
-        capabilities: {
-          users: {
-            create: false,
-            delete: false,
-            identityWrite: false,
-            roleWrite: false,
-            passwordWrite: false,
-            avatarSettingsWrite: false,
-            selfConfigurationWrite: true,
+  it.each(['internal', 'external'] as const)(
+    'composes external lifecycle with %s avatar ownership and role authority',
+    (avatarAuthority) => {
+      __setAuthConfigForTests({
+        requireAuth: true,
+        identity: {
+          contractVersion: 2,
+          userLifecycle: 'external',
+          avatarAuthority,
+          roleAuthority: 'claims',
+          localAuth: 'disabled',
+          external: { provider: 'external_launch', provisioning: 'jit' },
+          capabilities: {
+            users: {
+              create: false,
+              delete: false,
+              identityWrite: false,
+              roleWrite: false,
+              passwordWrite: false,
+              avatarWrite: avatarAuthority === 'internal',
+              avatarSettingsWrite: avatarAuthority === 'internal',
+              selfConfigurationWrite: true,
+            },
           },
         },
-      },
-    });
-    const admin = user('admin', 'admin');
-    const member = user('member', 'member');
-    renderTable(admin, [admin, member]);
+      });
+      const admin = user('admin', 'admin');
+      const member = user('member', 'member');
+      renderTable(admin, [admin, member]);
 
-    expect(screen.queryByRole('button', { name: /new user/i })).not.toBeInTheDocument();
-    expect(screen.getByLabelText('Edit admin@example.test')).toBeInTheDocument();
-    expect(screen.getByLabelText('Edit member@example.test')).toBeInTheDocument();
-    expect(screen.queryByLabelText('Delete member@example.test')).not.toBeInTheDocument();
-  });
+      expect(screen.queryByRole('button', { name: /new user/i })).not.toBeInTheDocument();
+      expect(screen.getByLabelText('Edit admin@example.test')).toBeInTheDocument();
+      expect(screen.getByLabelText('Edit member@example.test')).toBeInTheDocument();
+      expect(screen.queryByLabelText('Delete member@example.test')).not.toBeInTheDocument();
+      if (avatarAuthority === 'internal') {
+        expect(screen.getByRole('tab', { name: 'Avatars' })).toBeInTheDocument();
+      } else {
+        expect(screen.queryByRole('tab', { name: 'Avatars' })).not.toBeInTheDocument();
+      }
+    }
+  );
 
   it('preserves a same-admin create draft but drops the obsolete completion on reauth', async () => {
     const admin = user('admin', 'admin');
@@ -150,29 +167,25 @@ describe('UsersTable role authority', () => {
     });
     const onCreate = vi.fn(() => pending);
     const view = (generation: number) => (
-      <ConfigProvider theme={{ hashed: false }}>
-        <AntApp>
-          <ConnectionProvider
-            value={{
-              connected: true,
-              connecting: false,
-              authGeneration: generation,
-              outOfSync: false,
-              capturedSha: null,
-              currentSha: null,
-            }}
-          >
-            <UsersTable
-              userById={new Map([[admin.user_id, admin]])}
-              client={null}
-              currentUser={admin}
-              onCreate={onCreate}
-            />
-          </ConnectionProvider>
-        </AntApp>
-      </ConfigProvider>
+      <ConnectionProvider
+        value={{
+          connected: true,
+          connecting: false,
+          authGeneration: generation,
+          outOfSync: false,
+          capturedSha: null,
+          currentSha: null,
+        }}
+      >
+        <UsersTable
+          userById={new Map([[admin.user_id, admin]])}
+          client={null}
+          currentUser={admin}
+          onCreate={onCreate}
+        />
+      </ConnectionProvider>
     );
-    const rendered = render(view(30));
+    const rendered = renderWithSettingsShell(view(30));
     fireEvent.click(screen.getByRole('button', { name: /new user/i }));
     fireEvent.change(screen.getByPlaceholderText('user@example.com'), {
       target: { value: 'new-user@example.test' },
@@ -191,5 +204,70 @@ describe('UsersTable role authority', () => {
 
     expect(screen.getByText('Create User')).toBeInTheDocument();
     expect(screen.getByPlaceholderText('••••••••')).toHaveValue('new-user-password');
+  });
+
+  it('guards Back on a dirty user edit, from the breadcrumb and from Close', async () => {
+    const admin = user('admin', 'admin');
+    const member = user('member', 'member');
+    renderWithSettingsShell(
+      <UsersTable
+        userById={new Map([admin, member].map((item) => [item.user_id, item]))}
+        client={null}
+        currentUser={admin}
+        onUpdate={vi.fn()}
+      />,
+      'users'
+    );
+    fireEvent.click(screen.getByLabelText('Edit member@example.test'));
+    fireEvent.change(await screen.findByDisplayValue('member'), {
+      target: { value: 'Renamed member' },
+    });
+    const confirms = () => document.querySelectorAll('.ant-modal-confirm').length;
+
+    fireEvent.click(screen.getByText('Users'));
+    await waitFor(() => expect(confirms()).toBe(1));
+    fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }));
+    expect(screen.getByDisplayValue('Renamed member')).toBeInTheDocument();
+    await waitFor(() => expect(confirms()).toBe(0));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(confirms()).toBe(1));
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    await waitFor(() =>
+      expect(screen.getByLabelText('Edit member@example.test')).toBeInTheDocument()
+    );
+  });
+});
+
+describe('UsersTable groups load', () => {
+  beforeEach(() => {
+    __setAuthConfigForTests({ requireAuth: true });
+  });
+
+  it('shows a groups load failure above the table and retries on Try again', async () => {
+    const admin = user('admin', 'admin');
+    const groupsFindAll = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('boom'))
+      .mockResolvedValueOnce([{ group_id: 'g1', name: 'Engineering', slug: 'eng' }]);
+    const client = {
+      service: (path: string) => ({
+        findAll:
+          path === 'groups'
+            ? groupsFindAll
+            : vi.fn().mockResolvedValue([{ group_id: 'g1', user_id: 'admin' }]),
+      }),
+    } as unknown as ComponentProps<typeof UsersTable>['client'];
+    renderWithSettingsShell(
+      <UsersTable
+        userById={new Map([[admin.user_id, admin]])}
+        client={client}
+        currentUser={admin}
+      />
+    );
+    expect(await screen.findByText("Couldn't load groups.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Engineering')).toBeInTheDocument();
+    expect(screen.queryByText("Couldn't load groups.")).toBeNull();
   });
 });

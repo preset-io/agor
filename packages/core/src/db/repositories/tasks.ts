@@ -74,8 +74,10 @@ import {
   type TaskInsert,
   type TaskRow,
   tasks,
+  threadSessionMap,
   users,
 } from '../schema';
+import { taskUsageTable } from '../task-usage';
 import { getCurrentTenantId } from '../tenant-context';
 import {
   AmbiguousIdError,
@@ -86,6 +88,7 @@ import {
   resolveByShortIdPrefix,
 } from './base';
 import {
+  isScheduledInitialTaskRevoked,
   resolveSessionRuntimeBranchAccess,
   visibleSessionReferenceAccessExists,
 } from './branch-access';
@@ -94,13 +97,14 @@ import { deepMerge } from './merge-utils';
 import { acceptOpenCodeCheckpoint, assertNoOpenOpenCodeCheckpoint } from './opencode-checkpoints';
 import { countRecordedTools } from './recorded-tool-count';
 
+const EXECUTOR_OWNED_TASK_STATUSES: readonly TaskStatus[] = [
+  TaskStatus.RUNNING,
+  TaskStatus.AWAITING_PERMISSION,
+  TaskStatus.AWAITING_INPUT,
+];
+
 function executorOwnsTask(row: Pick<TaskRow, 'status' | 'executor_connected_at'>): boolean {
-  return (
-    !!row.executor_connected_at &&
-    (row.status === TaskStatus.RUNNING ||
-      row.status === TaskStatus.AWAITING_PERMISSION ||
-      row.status === TaskStatus.AWAITING_INPUT)
-  );
+  return !!row.executor_connected_at && EXECUTOR_OWNED_TASK_STATUSES.includes(row.status);
 }
 
 function mcpReprojectionAuthorityDigest(authorityFingerprints: readonly string[]): string {
@@ -131,6 +135,20 @@ function isExecutorResultStatus(status: Task['status']): boolean {
     status === TaskStatus.AWAITING_INPUT ||
     isTerminalTaskStatus(status)
   );
+}
+
+function projectTerminalTaskStatusToSession(status: Task['status']): SessionStatus {
+  switch (status) {
+    case TaskStatus.COMPLETED:
+    case TaskStatus.STOPPED:
+      return SessionStatus.IDLE;
+    case TaskStatus.FAILED:
+      return SessionStatus.FAILED;
+    case TaskStatus.TIMED_OUT:
+      return SessionStatus.TIMED_OUT;
+    default:
+      throw new RepositoryError(`Cannot project nonterminal task status ${status} onto Session`);
+  }
 }
 
 function isSQLiteBusyError(error: unknown): boolean {
@@ -232,6 +250,7 @@ export interface TerminationClaimResult {
 }
 
 interface TerminationSettlementInputBase {
+  cleanupDiagnostic?: string;
   taskId: string;
   errorMessage?: string;
   sdkFailure?: SdkFailure;
@@ -241,6 +260,8 @@ interface TerminationSettlementInputBase {
 export type TerminationSettlementInput =
   | (TerminationSettlementInputBase & {
       outcome: 'verified_absent' | 'unverified';
+      /** Observed acknowledgement; unverified settlement must not bury newly committed evidence. */
+      expectedExecutorQuiescedAt?: string | null;
       /** Exact, currently persisted containment-coordination fence. */
       coordinationToken: string;
     })
@@ -248,6 +269,7 @@ export type TerminationSettlementInput =
       outcome: 'forced_unverified';
       /** Exact termination request confirmed by the authorized operator. */
       expectedTerminationRequestedAt: string;
+      expectedRecoveryRevision?: string;
       coordinationToken?: never;
     })
   | (TerminationSettlementInputBase & {
@@ -444,6 +466,80 @@ export class TaskRepository implements BaseRepository<Task, Partial<Task>> {
     );
   }
 
+  /** Claim every failed-turn notice on its Task, including launches with no transcript. */
+  async claimGatewayFailureNotice(id: TaskID, token: string, now?: Date): Promise<boolean> {
+    return this.mutateLockedTask(id, async (txDb, row, fullId) => {
+      const at = await this.mutationNow(txDb, fullId, now);
+      const metadata = row.data.metadata ?? {};
+      if (
+        (row.status !== TaskStatus.FAILED && row.status !== TaskStatus.TIMED_OUT) ||
+        metadata.gateway_failure_notice ||
+        (metadata.gateway_failure_notice_claim &&
+          Date.parse(metadata.gateway_failure_notice_claim.expires_at) > at.getTime())
+      )
+        return false;
+      const expires_at = new Date(at.getTime() + 5 * 60_000).toISOString();
+      await update(txDb, tasks)
+        .set({
+          data: {
+            ...row.data,
+            metadata: {
+              ...metadata,
+              gateway_failure_notice_claim: { token, expires_at },
+              gateway_failure_notice_due_at: expires_at,
+            },
+          },
+        })
+        .where(eq(tasks.task_id, fullId))
+        .run();
+      return true;
+    });
+  }
+
+  /** A stale sender cannot acknowledge or release a replacement sender's lease. */
+  async settleGatewayFailureNotice(
+    id: TaskID,
+    token: string,
+    delivered: boolean,
+    now?: Date
+  ): Promise<boolean> {
+    return this.mutateLockedTask(id, async (txDb, row, fullId) => {
+      const metadata = row.data.metadata ?? {};
+      if (metadata.gateway_failure_notice_claim?.token !== token) return false;
+      const at = (await this.mutationNow(txDb, fullId, now)).toISOString();
+      await update(txDb, tasks)
+        .set({
+          data: {
+            ...row.data,
+            metadata: {
+              ...metadata,
+              gateway_failure_notice_claim: undefined,
+              gateway_failure_notice: delivered ? at : undefined,
+              gateway_failure_notice_due_at: delivered ? undefined : at,
+            },
+          },
+        })
+        .where(eq(tasks.task_id, fullId))
+        .run();
+      return true;
+    });
+  }
+
+  /** Preserve a chat notice acknowledgement even when the Task has no transcript row. */
+  async recordGatewayFailureNotice(id: TaskID): Promise<void> {
+    await this.mutateLockedTask(id, async (txDb, row, fullId) => {
+      await update(txDb, tasks)
+        .set({
+          data: {
+            ...row.data,
+            metadata: { ...row.data.metadata, gateway_failure_notice: new Date().toISOString() },
+          },
+        })
+        .where(eq(tasks.task_id, fullId))
+        .run();
+    });
+  }
+
   /**
    * Resolve a mutation timestamp from PostgreSQL's clock. SQLite retains its
    * historical process-clock behavior, and callers may inject a clock for
@@ -504,7 +600,7 @@ export class TaskRepository implements BaseRepository<Task, Partial<Task>> {
         ? {
             termination_request: {
               ...storedTerminationRequest,
-              ...(coordination ? { coordination } : {}),
+              coordination,
             },
           }
         : {}),
@@ -766,20 +862,23 @@ export class TaskRepository implements BaseRepository<Task, Partial<Task>> {
     };
   }
 
-  /** Aggregate in SQL: no prompt, response or tool payload leaves the database. */
+  /**
+   * Aggregate in SQL: no prompt, response or tool payload leaves the database.
+   * Per-task usage comes from `taskUsageTable`, which undoes the session
+   * running totals some agentic tools record on each Task.
+   */
   async getSessionUsage(sessionId: SessionID): Promise<SessionUsageSummary> {
-    const sum = (path: string) =>
-      sql<number>`COALESCE(SUM(CAST(${jsonExtract(this.db, tasks.data, `normalized_sdk_response.${path}`)} AS DOUBLE PRECISION)), 0)`;
+    const usage = taskUsageTable(this.db, { sessionId });
+    const sum = (column: unknown) => sql<number>`COALESCE(SUM(${column}), 0)`;
     const row = await select(this.db, {
-      total: sum('tokenUsage.totalTokens'),
-      input: sum('tokenUsage.inputTokens'),
-      output: sum('tokenUsage.outputTokens'),
-      cacheRead: sum('tokenUsage.cacheReadTokens'),
-      cacheCreation: sum('tokenUsage.cacheCreationTokens'),
-      cost: sum('costUsd'),
+      total: sum(usage.usage_total_tokens),
+      input: sum(usage.usage_input_tokens),
+      output: sum(usage.usage_output_tokens),
+      cacheRead: sum(usage.usage_cache_read_tokens),
+      cacheCreation: sum(usage.usage_cache_creation_tokens),
+      cost: sum(usage.usage_cost_usd),
     })
-      .from(tasks)
-      .where(eq(tasks.session_id, sessionId))
+      .from(usage)
       .one();
     return {
       total: Number(row?.total ?? 0),
@@ -789,6 +888,60 @@ export class TaskRepository implements BaseRepository<Task, Partial<Task>> {
       cacheCreation: Number(row?.cacheCreation ?? 0),
       cost: Number(row?.cost ?? 0),
     };
+  }
+
+  /** Read one Task's delta without removing its earlier/fork baselines. */
+  async getTaskCost(taskId: TaskID, sessionId: SessionID): Promise<number> {
+    const usage = taskUsageTable(this.db, { sessionId });
+    const row = await select(this.db, { cost: usage.usage_cost_usd })
+      .from(usage)
+      .where(eq(usage.task_id, taskId))
+      .one();
+    return Number(row?.cost ?? 0);
+  }
+
+  /**
+   * Whether `listed` (a `Session.tasks` read earlier) named every Task this
+   * Session had dispatched, once each and nothing else: the lean transcript
+   * places history by its positions only then. One statement reads the
+   * current list and the Session's Tasks on one snapshot; `listed` must be a
+   * prefix of that list, since dispatch only appends. Never-run (CREATED,
+   * QUEUED) Tasks have no position. Anything else unlisted, a duplicate, or
+   * an entry that is no Task of this Session (a legacy row) makes it false.
+   */
+  async isSessionTaskListComplete(
+    sessionId: SessionID,
+    listed: readonly string[]
+  ): Promise<boolean> {
+    // Every read names the Session by parameter, never by correlation: SQLite
+    // re-runs a correlated list subquery per row, which is quadratic. Each
+    // count is one range scan of the Session's Tasks against the list as a set.
+    const data = sql`(SELECT ${sessions.data} FROM ${sessions} WHERE ${sessions.session_id} = ${sessionId})`;
+    const inList = isSQLiteDatabase(this.db)
+      ? sql`${tasks.task_id} IN (SELECT value FROM json_each(${data}, '$.tasks'))`
+      : sql`${tasks.task_id} IN (SELECT jsonb_array_elements_text(${data}->'tasks'))`;
+    const count = (when: SQL) =>
+      sql<number>`(SELECT COUNT(CASE WHEN ${when} THEN 1 END) FROM ${tasks} WHERE ${tasks.session_id} = ${sessionId})`;
+    const row = await select(this.db, {
+      order: jsonExtract(this.db, sessions.data, 'tasks'),
+      members: count(inList),
+      unlisted: count(
+        sql`${tasks.status} NOT IN (${TaskStatus.QUEUED}, ${TaskStatus.CREATED}) AND NOT (${inList})`
+      ),
+    })
+      .from(sessions)
+      .where(eq(sessions.session_id, sessionId))
+      .one();
+    if (!row) return false;
+    const order: unknown = JSON.parse(String(row.order ?? '[]'));
+    // Distinct members of this Session as many as entries: no duplicate, no stranger.
+    return (
+      Array.isArray(order) &&
+      Number(row.members) === order.length &&
+      Number(row.unlisted) === 0 &&
+      listed.length <= order.length &&
+      listed.every((id, i) => id === order[i])
+    );
   }
 
   /**
@@ -979,6 +1132,64 @@ export class TaskRepository implements BaseRepository<Task, Partial<Task>> {
         error
       );
     }
+  }
+
+  /** Tenant-scoped, cursor-bounded repair of interrupted launches and due failure notices. */
+  async findTaskStartNoticePage(
+    options: { now?: Date; after?: TaskID; limit?: number } = {}
+  ): Promise<{ tasks: Task[]; nextTaskId?: TaskID }> {
+    const limit = options.limit ?? 50;
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100)
+      throw new RepositoryError('Task start notice limit must be between 1 and 100');
+    const field = (path: string) => jsonExtract(this.db, tasks.data, `metadata.${path}`);
+    const rows = await select(this.db)
+      .from(tasks)
+      .where(
+        and(
+          inArray(tasks.status, [TaskStatus.FAILED, TaskStatus.TIMED_OUT]),
+          // Turn-end delivery falls back to the Session mapping for UI/API
+          // prompts. Discovery must include that audience too; the gateway
+          // still resolves/revalidates the destination before sending, using
+          // Task provenance first when present (never falling back if stale).
+          or(
+            isNotNull(field('gateway_task_source')),
+            sql`EXISTS (
+              SELECT 1 FROM ${threadSessionMap}
+              WHERE ${threadSessionMap.session_id} = ${tasks.session_id}
+            )`
+          ),
+          isNull(field('gateway_failure_notice')),
+          or(
+            isNull(field('startup_recovery.status')),
+            ne(field('startup_recovery.status'), 'readmitted')
+          ),
+          or(
+            lte(field('gateway_failure_notice_due_at'), (options.now ?? new Date()).toISOString()),
+            and(
+              isNull(tasks.executor_connected_at),
+              or(
+                eq(field('startup_recovery.status'), 'abandoned'),
+                and(
+                  eq(field('startup_recovery.status'), 'pending'),
+                  lte(
+                    field('startup_recovery.expires_at'),
+                    (options.now ?? new Date()).toISOString()
+                  )
+                )
+              )
+            )
+          ),
+          options.after ? gt(tasks.task_id, options.after) : undefined
+        )
+      )
+      .orderBy(asc(tasks.task_id))
+      .limit(limit + 1)
+      .all();
+    const page = rows.slice(0, limit);
+    return {
+      tasks: page.map((row: TaskRow) => this.rowToTask(row)),
+      ...(rows.length > limit ? { nextTaskId: page.at(-1)!.task_id as TaskID } : {}),
+    };
   }
 
   /** One hard-bounded due-work batch backed by a tenant-aware partial index. */
@@ -1366,6 +1577,15 @@ export class TaskRepository implements BaseRepository<Task, Partial<Task>> {
       if (!access?.can_prompt_session) {
         throw new RepositoryError('Authorization to launch this task is unavailable');
       }
+      if (
+        await isScheduledInitialTaskRevoked(
+          txDb,
+          { sessionId: row.session_id, taskId: fullId, principalUserId: row.created_by },
+          access
+        )
+      ) {
+        throw new RepositoryError('Authorization to launch this task is unavailable');
+      }
 
       const existingFloor = row.data.executor_launch_fs_access_floor;
       const requestedFloor = access.fs_access;
@@ -1458,6 +1678,24 @@ export class TaskRepository implements BaseRepository<Task, Partial<Task>> {
     }
 
     return { outcome: 'authorized' as const, observedAt: access.observed_at };
+  }
+
+  /** Whether a connected executor still owns this Session's Task and no Stop has been requested. */
+  async isOwnedByLiveExecutor(id: TaskID, sessionId: SessionID): Promise<boolean> {
+    const row = await select(this.db, { task_id: tasks.task_id })
+      .from(tasks)
+      .where(
+        and(
+          eq(tasks.task_id, id),
+          eq(tasks.session_id, sessionId),
+          isNotNull(tasks.executor_connected_at),
+          inArray(tasks.status, [...EXECUTOR_OWNED_TASK_STATUSES]),
+          isNull(jsonExtract(this.db, tasks.data, 'termination_request'))
+        )
+      )
+      .limit(1)
+      .one();
+    return !!row;
   }
 
   /** No heartbeat/lease write can be used to authorize retrieval of a provider bearer. */
@@ -1637,7 +1875,10 @@ export class TaskRepository implements BaseRepository<Task, Partial<Task>> {
               requested_by_user_id: existing?.requested_by_user_id,
               requested_via: existing?.requested_via,
             };
+
+      const { coordination: _existingCoordination, ...existingRequest } = existing ?? {};
       const request = {
+        ...existingRequest,
         cause,
         requested_at: requestedAt,
         ...(requestedBy?.requested_by_user_id
@@ -1753,6 +1994,84 @@ export class TaskRepository implements BaseRepository<Task, Partial<Task>> {
     });
   }
 
+  /** Commit before external side effects: a crashed daemon must not invoke cleanup again. */
+  async beginCleanupAttempt(taskId: string, claimToken: string): Promise<Task | null> {
+    return this.mutateLockedTask(taskId, async (txDb, row, fullId) => {
+      const current = this.rowToTask(row);
+      const request = current.termination_request;
+      const now = await this.mutationNow(txDb, fullId);
+      if (
+        current.status !== TaskStatus.STOPPING ||
+        !request ||
+        request.cleanup_attempt ||
+        request.coordination?.claim_token !== claimToken ||
+        Date.parse(request.coordination.lease_expires_at) <= now.getTime() ||
+        row.termination_unverified_at
+      )
+        return null;
+      const { coordination: _coordination, ...storedRequest } = request;
+      const data = {
+        ...row.data,
+        termination_request: {
+          ...storedRequest,
+          cleanup_attempt: { attempt_id: generateId(), started_at: now.toISOString() },
+        },
+      };
+      await update(txDb, tasks).set({ data }).where(eq(tasks.task_id, fullId)).run();
+      return this.rowToTask({ ...row, data });
+    });
+  }
+
+  /** Explicit, authorized recovery only. Preserve failure-vs-user-stop cause and request epoch. */
+  async retryTermination(
+    taskId: string,
+    requestedAt: string,
+    revision: string
+  ): Promise<Task | null> {
+    return this.mutateLockedTask(taskId, async (txDb, row, fullId) => {
+      const current = this.rowToTask(row);
+      const request = current.termination_request;
+      if (
+        current.status !== TaskStatus.STOPPING ||
+        !request ||
+        current.sdk_failure?.termination !== 'unverified' ||
+        request.requested_at !== requestedAt ||
+        (request.recovery_revision ?? request.requested_at) !== revision
+      )
+        return null;
+      const {
+        cleanup_attempt: _attempt,
+        cleanup_diagnostic: _diagnostic,
+        coordination: _coordination,
+        ...retained
+      } = request;
+      // Like new quiescence evidence, a retry supersedes the synthetic guard
+      // diagnosis; only a real preceding SDK-health diagnosis survives it.
+      const sdkFailure =
+        current.sdk_failure.reason === 'termination_unverified'
+          ? undefined
+          : { ...current.sdk_failure, termination: 'requested' as const };
+      const data = {
+        ...row.data,
+        ...(sdkFailure ? { sdk_failure: sdkFailure } : {}),
+        termination_request: { ...retained, recovery_revision: generateId() },
+      };
+      delete data.error_message;
+      if (!sdkFailure) delete data.sdk_failure;
+      const values = {
+        data,
+        termination_unverified_at: null,
+        termination_coordination_token: null,
+        termination_coordination_claimed_at: null,
+        termination_coordination_expires_at: null,
+        termination_coordination_instance_id: null,
+        termination_coordination_boot_id: null,
+      };
+      await update(txDb, tasks).set(values).where(eq(tasks.task_id, fullId)).run();
+      return this.rowToTask({ ...row, ...values });
+    });
+  }
+
   /** Atomically record containment evidence and, when safe, terminalize the task. */
   async settleTermination(input: TerminationSettlementInput): Promise<TerminationSettlementResult> {
     return this.mutateLockedSessionTask(input.taskId, async (txDb, row, sessionRow, fullId) => {
@@ -1783,6 +2102,12 @@ export class TaskRepository implements BaseRepository<Task, Partial<Task>> {
       }
 
       if (input.outcome === 'unverified') {
+        if (
+          (current.termination_request?.executor_quiesced_at ?? null) !==
+          (input.expectedExecutorQuiescedAt ?? null)
+        ) {
+          return { outcome: 'condition_changed', task: current };
+        }
         const failure = input.sdkFailure ?? current.sdk_failure;
         if (!failure || !input.errorMessage) {
           throw new RepositoryError('unverified settlement requires failure evidence');
@@ -1790,6 +2115,12 @@ export class TaskRepository implements BaseRepository<Task, Partial<Task>> {
         const data = {
           ...row.data,
           sdk_failure: { ...failure, termination: 'unverified' as const },
+          termination_request: {
+            ...row.data.termination_request!,
+            ...(input.cleanupDiagnostic
+              ? { cleanup_diagnostic: input.cleanupDiagnostic.slice(0, 1000) }
+              : {}),
+          },
           error_message: input.errorMessage,
         };
         const unverifiedAt = await this.mutationNow(txDb, fullId, input.now);
@@ -1823,7 +2154,10 @@ export class TaskRepository implements BaseRepository<Task, Partial<Task>> {
       if (
         input.outcome === 'forced_unverified' &&
         (current.sdk_failure?.termination !== 'unverified' ||
-          current.termination_request?.requested_at !== input.expectedTerminationRequestedAt)
+          current.termination_request?.requested_at !== input.expectedTerminationRequestedAt ||
+          (current.termination_request.recovery_revision ??
+            current.termination_request.requested_at) !==
+            (input.expectedRecoveryRevision ?? input.expectedTerminationRequestedAt))
       ) {
         return { outcome: 'condition_changed', task: current };
       }
@@ -1926,7 +2260,12 @@ export class TaskRepository implements BaseRepository<Task, Partial<Task>> {
     openCodeCheckpoint?: { holderId: string; manifest: unknown }
   ): Promise<Task> {
     try {
-      return await this.mutateLockedTask(id, async (txDb, currentRow, fullId) => {
+      const applyUpdate = async (
+        txDb: Database,
+        currentRow: TaskRow,
+        fullId: string,
+        sessionRow?: SessionRow
+      ): Promise<Task> => {
         console.debug(
           `🔄 [TaskRepo] Updating task ${shortId(fullId)}${updates.status ? ` (status: ${updates.status})` : ''}`
         );
@@ -2039,8 +2378,44 @@ export class TaskRepository implements BaseRepository<Task, Partial<Task>> {
           .where(eq(tasks.task_id, fullId))
           .run();
 
+        const becameTerminal =
+          !isTerminalTaskStatus(current.status) && isTerminalTaskStatus(merged.status);
+        if (becameTerminal) {
+          if (!sessionRow) {
+            throw new RepositoryError('Terminal task transition requires the owning Session lock');
+          }
+          const latestTaskId = sessionRow.data.tasks.at(-1);
+          const shouldProjectSession =
+            latestTaskId === undefined ||
+            latestTaskId === current.task_id ||
+            current.termination_request !== undefined;
+          if (shouldProjectSession) {
+            const projectionAt = await this.mutationNow(txDb, fullId);
+            const sessionProjection = await update(txDb, sessions)
+              .set({
+                status: projectTerminalTaskStatusToSession(merged.status),
+                ready_for_prompt: true,
+                updated_at: projectionAt,
+              })
+              .where(eq(sessions.session_id, sessionRow.session_id))
+              .run();
+            if (sessionProjection.rowsAffected === 0) {
+              throw new EntityNotFoundError('Session', current.session_id);
+            }
+          }
+        }
+
         return merged;
-      });
+      };
+
+      if (isTerminalTaskStatus(updates.status)) {
+        return await this.mutateLockedSessionTask(id, (txDb, currentRow, sessionRow, fullId) =>
+          applyUpdate(txDb, currentRow, fullId, sessionRow)
+        );
+      }
+      return await this.mutateLockedTask(id, (txDb, currentRow, fullId) =>
+        applyUpdate(txDb, currentRow, fullId)
+      );
     } catch (error) {
       if (error instanceof RepositoryError) throw error;
       throw new RepositoryError(
@@ -2624,6 +2999,8 @@ export class TaskRepository implements BaseRepository<Task, Partial<Task>> {
      * Stable-ID producers retain their existing queue/reconciliation protocol.
      */
     dispatchIfIdle?: TaskLaunchFields;
+    /** Retry admission must still follow its failed parent at the Session fence. */
+    retryOfTaskId?: TaskID;
   }): Promise<Task> {
     if (
       input.dispatchIfIdle &&
@@ -2727,6 +3104,34 @@ export class TaskRepository implements BaseRepository<Task, Partial<Task>> {
               // that same Task into the durable queue rather than letting it
               // jump an already-admitted prompt or remain undiscoverable.
               existingCreated = existing;
+            }
+          }
+
+          if (input.retryOfTaskId) {
+            const parent = await select(txDb)
+              .from(tasks)
+              .where(
+                and(eq(tasks.task_id, input.retryOfTaskId), eq(tasks.session_id, input.session_id))
+              )
+              .one();
+            // Query Tasks rather than the Session projection: queued and dormant
+            // Tasks need not have reached that projection yet. Equal timestamps
+            // are conservatively treated as newer; a retry must never reorder a turn.
+            const newer =
+              parent &&
+              (await select(txDb, { task_id: tasks.task_id })
+                .from(tasks)
+                .where(
+                  and(
+                    eq(tasks.session_id, input.session_id),
+                    ne(tasks.task_id, input.retryOfTaskId),
+                    gte(tasks.created_at, parent.created_at)
+                  )
+                )
+                .limit(1)
+                .one());
+            if (!parent || parent.status !== TaskStatus.FAILED || newer) {
+              throw new RepositoryError('Cannot retry a prompt after a newer Task was admitted');
             }
           }
 

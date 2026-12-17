@@ -7,7 +7,7 @@ import type {
   UserID,
 } from '@agor/core/types';
 import { describe, expect, it, vi } from 'vitest';
-import { MCPCatalogReadinessService } from './mcp-catalog-readiness';
+import { type MCPCatalogReadinessDeps, MCPCatalogReadinessService } from './mcp-catalog-readiness';
 
 const ALICE = '00000000-0000-7000-8000-00000000a11c' as UserID;
 const PARAMS = { user: { user_id: ALICE } } as AuthenticatedParams;
@@ -49,8 +49,12 @@ function peer(overrides: Partial<MCPServer> = {}): MCPServer {
   } as MCPServer;
 }
 
-function build(servers: MCPServer[]) {
-  const catalogGet = vi.fn(async () => ENTRY);
+function build(
+  servers: MCPServer[],
+  entry: MCPCatalogEntry = ENTRY,
+  redirectUri?: MCPCatalogReadinessDeps['redirectUri']
+) {
+  const catalogGet = vi.fn(async () => entry);
   const listCandidates = vi.fn(
     async (): Promise<MCPCatalogServerCandidate[]> =>
       servers.map((server) => ({
@@ -83,7 +87,11 @@ function build(servers: MCPServer[]) {
   };
   const isGrantAuthorized = vi.fn(async () => true);
   return {
-    service: new MCPCatalogReadinessService(app, { listCandidates, isGrantAuthorized }),
+    service: new MCPCatalogReadinessService(app, {
+      redirectUri,
+      listCandidates,
+      isGrantAuthorized,
+    }),
     catalogGet,
     listCandidates,
     isGrantAuthorized,
@@ -101,6 +109,30 @@ describe('MCPCatalogReadinessService', () => {
     expect(registration).not.toMatch(
       /getCatalogGrantAuthority|getToken|oauth_client_secret|openMCPOAuthSecret/
     );
+  });
+
+  it('shows the stable callback for an allowlisted DCR entry, and none for a plain one', async () => {
+    const redirectUri = vi.fn(() => 'https://cloud.example/mcp/oauth/callback/abc');
+    const allowlisted = { ...ENTRY, oauth: { stable_callback: { issuer: 'https://id.example' } } };
+    await expect(
+      build([], allowlisted, redirectUri).service.get(ENTRY.name, PARAMS)
+    ).resolves.toMatchObject({ redirect_uri: 'https://cloud.example/mcp/oauth/callback/abc' });
+    expect(redirectUri).toHaveBeenCalledWith(allowlisted, PARAMS);
+    redirectUri.mockClear();
+    const plain = await build([], ENTRY, redirectUri).service.get(ENTRY.name, PARAMS);
+    expect(plain).not.toHaveProperty('redirect_uri');
+    expect(redirectUri).not.toHaveBeenCalled();
+  });
+
+  it("shows the caller's direct callback for a redirect_allowlist entry", async () => {
+    // Hosted daemons resolve the callback per tenant, asynchronously, from the
+    // caller's params; the service forwards both and awaits the result.
+    const redirectUri = vi.fn(async () => 'https://acme.example/mcp-servers/oauth-callback');
+    const allowlist = { ...ENTRY, oauth: { redirect_allowlist: true as const } };
+    await expect(
+      build([], allowlist, redirectUri).service.get(ENTRY.name, PARAMS)
+    ).resolves.toMatchObject({ redirect_uri: 'https://acme.example/mcp-servers/oauth-callback' });
+    expect(redirectUri).toHaveBeenCalledWith(allowlist, PARAMS);
   });
 
   it('reports reusable OAuth without returning peer or grant metadata', async () => {

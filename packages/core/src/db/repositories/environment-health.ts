@@ -9,10 +9,13 @@ import {
   lockRowForUpdate,
   runDatabaseTransaction,
   select,
+  tryLockRowForUpdate,
   update,
 } from '../database-wrapper';
 import { branches } from '../schema';
 import { EntityNotFoundError, RepositoryError } from './base';
+
+const UNCHANGED_HEALTH_RECORD_INTERVAL_MS = 60_000;
 
 export interface EnvironmentHealthRoutingRef {
   branch_id: BranchID;
@@ -119,6 +122,50 @@ export class EnvironmentHealthDiscoveryRepository {
   }
 }
 
+interface ClaimGateRow {
+  archived: boolean;
+  environment_health_claim_token: string | null;
+  environment_health_claim_expires_at: Date | string | number | null;
+  environment_health_next_observation_at: Date | string | number | null;
+}
+
+/** Why a claim must not be taken now, or null when the branch is claimable. */
+function claimGateRefusal(
+  row: ClaimGateRow,
+  status: string | null | undefined,
+  now: Date,
+  ignoreCooldown: boolean
+): EnvironmentHealthClaimResult | null {
+  if (row.archived || (status !== 'starting' && status !== 'running')) {
+    return { outcome: 'unavailable' };
+  }
+  if (
+    row.environment_health_claim_token &&
+    row.environment_health_claim_expires_at &&
+    new Date(row.environment_health_claim_expires_at).getTime() > now.getTime()
+  ) {
+    return {
+      outcome: 'held',
+      lease_expires_at: new Date(row.environment_health_claim_expires_at).toISOString(),
+    };
+  }
+  // A cleared token means the previous observation completed and set a
+  // fleet-wide cooldown. An expired token means its owner died, so
+  // takeover is admitted after lease expiry regardless of the cooldown.
+  if (
+    !ignoreCooldown &&
+    !row.environment_health_claim_token &&
+    row.environment_health_next_observation_at &&
+    new Date(row.environment_health_next_observation_at).getTime() > now.getTime()
+  ) {
+    return {
+      outcome: 'not_due',
+      next_observation_at: new Date(row.environment_health_next_observation_at).toISOString(),
+    };
+  }
+  return null;
+}
+
 /** Thin, tenant-scoped coordination and fenced-result API. */
 export class EnvironmentHealthRepository {
   constructor(private readonly db: Database) {}
@@ -151,6 +198,52 @@ export class EnvironmentHealthRepository {
     return row.value instanceof Date ? row.value : new Date(row.value);
   }
 
+  /**
+   * Lock-free read of the claim gate. Most scans find a live owner or a
+   * cooldown; answering those without the row lock keeps replicas from queuing
+   * behind each other. A stale read can only defer an observation to the next
+   * scan, never admit one: a branch that looks claimable re-validates under the
+   * lock.
+   */
+  async peekClaimRefusal(
+    branchId: BranchID,
+    options: { ignoreCooldown?: boolean; admitCommandAttempts?: boolean } = {}
+  ): Promise<EnvironmentHealthClaimResult | null> {
+    const row = await select(this.db, {
+      archived: branches.archived,
+      command_attempt_id: sql<
+        string | null
+      >`${jsonExtract(this.db, branches.data, 'environment_instance.command_attempt.id')}`,
+      command_attempt_finished_at: sql<
+        string | null
+      >`${jsonExtract(this.db, branches.data, 'environment_instance.command_attempt.finished_at')}`,
+      status: sql<
+        string | null
+      >`${jsonExtract(this.db, branches.data, 'environment_instance.status')}`,
+      environment_health_claim_token: branches.environment_health_claim_token,
+      environment_health_claim_expires_at: branches.environment_health_claim_expires_at,
+      environment_health_next_observation_at: branches.environment_health_next_observation_at,
+      now: isPostgresDatabase(this.db)
+        ? sql<Date | null>`clock_timestamp()`
+        : sql<Date | null>`NULL`,
+    })
+      .from(branches)
+      .where(eq(branches.branch_id, branchId))
+      .one();
+    if (!row) return { outcome: 'unavailable' };
+    // An unfinished lifecycle command may need expiring, which the caller does
+    // after loading the branch; never let a claim gate hide it.
+    if (
+      options.admitCommandAttempts &&
+      row.command_attempt_id != null &&
+      row.command_attempt_finished_at == null
+    ) {
+      return null;
+    }
+    const now = row.now ? new Date(row.now) : new Date();
+    return claimGateRefusal(row, row.status, now, !!options.ignoreCooldown);
+  }
+
   async claim(input: {
     branchId: BranchID;
     claimToken: string;
@@ -160,45 +253,36 @@ export class EnvironmentHealthRepository {
     ignoreCooldown?: boolean;
   }): Promise<EnvironmentHealthClaimResult> {
     this.validateClaimInput(input);
+    const refusal = await this.peekClaimRefusal(input.branchId, {
+      ignoreCooldown: !!input.ignoreCooldown,
+    });
+    if (refusal) return refusal;
     return runDatabaseTransaction(
       this.db,
-      async (txDb) => {
-        await lockRowForUpdate(txDb, this.db, branches, eq(branches.branch_id, input.branchId));
+      async (txDb): Promise<EnvironmentHealthClaimResult> => {
+        // Replicas that pass the peek together race for one due branch; the
+        // losers skip it rather than queue behind the winner's transaction.
+        if (
+          !(await tryLockRowForUpdate(
+            txDb,
+            this.db,
+            branches,
+            eq(branches.branch_id, input.branchId)
+          ))
+        ) {
+          return { outcome: 'held', lease_expires_at: null };
+        }
         const row = await select(txDb)
           .from(branches)
           .where(eq(branches.branch_id, input.branchId))
           .one();
+        if (!row) return { outcome: 'unavailable' };
         const status = (
-          row?.data as { environment_instance?: BranchEnvironmentInstance } | undefined
+          row.data as { environment_instance?: BranchEnvironmentInstance } | undefined
         )?.environment_instance?.status;
-        if (!row || row.archived || (status !== 'starting' && status !== 'running')) {
-          return { outcome: 'unavailable' };
-        }
         const now = await this.mutationNow(txDb, input.branchId);
-        if (
-          row.environment_health_claim_token &&
-          row.environment_health_claim_expires_at &&
-          new Date(row.environment_health_claim_expires_at).getTime() > now.getTime()
-        ) {
-          return {
-            outcome: 'held',
-            lease_expires_at: new Date(row.environment_health_claim_expires_at).toISOString(),
-          };
-        }
-        // A cleared token means the previous observation completed and set a
-        // fleet-wide cooldown. An expired token means its owner died, so
-        // takeover is admitted after lease expiry regardless of the cooldown.
-        if (
-          !input.ignoreCooldown &&
-          !row.environment_health_claim_token &&
-          row.environment_health_next_observation_at &&
-          new Date(row.environment_health_next_observation_at).getTime() > now.getTime()
-        ) {
-          return {
-            outcome: 'not_due',
-            next_observation_at: new Date(row.environment_health_next_observation_at).toISOString(),
-          };
-        }
+        const lockedRefusal = claimGateRefusal(row, status, now, !!input.ignoreCooldown);
+        if (lockedRefusal) return lockedRefusal;
 
         const claimGeneration = row.environment_health_claim_generation + 1;
         const expiresAt = new Date(now.getTime() + input.leaseDurationMs);
@@ -332,6 +416,8 @@ export class EnvironmentHealthRepository {
     claimToken: string;
     environmentGeneration: number;
     observation: EnvironmentHealthObservation;
+    /** Explicit probes always record their own observation time. */
+    forceRecord?: boolean;
   }): Promise<EnvironmentHealthCommitResult> {
     return runDatabaseTransaction(
       this.db,
@@ -376,6 +462,14 @@ export class EnvironmentHealthRepository {
           (nextStatus !== status ||
             previousHealth?.status !== input.observation.status ||
             previousHealth?.message !== input.observation.message);
+        // Recording rewrites the whole branch `data` document, so an unchanged
+        // result only refreshes its timestamp once per interval.
+        const recordedRecently =
+          !!previousHealth?.timestamp &&
+          now.getTime() - new Date(previousHealth.timestamp).getTime() <
+            UNCHANGED_HEALTH_RECORD_INTERVAL_MS;
+        const shouldWrite =
+          shouldRecord && (stateChanged || !recordedRecently || !!input.forceRecord);
         const nextEnvironment: BranchEnvironmentInstance = shouldRecord
           ? {
               ...activeEnvironment,
@@ -394,7 +488,7 @@ export class EnvironmentHealthRepository {
         // observation, but there are no branch columns to mutate. Do not hand
         // an empty update to Drizzle, whose dialect-independent set mapper
         // rejects it with "No values to set".
-        if (shouldRecord) {
+        if (shouldWrite) {
           await update(txDb, branches)
             .set({
               data: { ...data, environment_instance: nextEnvironment },
@@ -410,7 +504,7 @@ export class EnvironmentHealthRepository {
         }
         return {
           outcome: 'committed',
-          mutated: shouldRecord,
+          mutated: shouldWrite,
           stateChanged,
           environmentStatus: nextStatus,
         };

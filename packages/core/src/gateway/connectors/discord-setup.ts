@@ -5,6 +5,7 @@
 import {
   DEFAULT_DISCORD_CATCH_UP,
   type DiscordConfigValidationResult,
+  type DiscordResponseMode,
   validateDiscordConfig,
   withDiscordConfigDefaults,
 } from '../../types/gateway';
@@ -117,17 +118,23 @@ export interface DiscordSetupDecisions {
   guildId: string;
   /** Explicit operator acknowledgement of the privileged Message Content intent. */
   messageContentAcknowledged: boolean;
-  /** The first entry is the required parent channel for the setup. */
+  /** Listed parent channels; at least one unless `allowAllPublicChannels` is set. */
   allowedChannelIds: string[];
+  /** Opt in to every public text or forum channel in the guild. */
+  allowAllPublicChannels?: boolean;
+  /** Channels excluded under `allowAllPublicChannels`. */
+  deniedChannelIds?: string[];
   allowedUserIds?: string[];
   allowedRoleIds?: string[];
   agorUserId?: string | null;
   alignUsers?: boolean;
   userMap?: Record<string, string>;
-  /** Opt in to bounded PNG/JPEG ingestion for live Discord messages. */
+  /** Opt in to bounded image and text attachment ingestion for live Discord messages. */
   files?: boolean;
   /** Opt in to agent reads of allowlisted channel history. */
   channelHistory?: boolean;
+  /** Per allowed channel, answer messages without a bot mention. */
+  responseModes?: Record<string, DiscordResponseMode>;
   outboundEnabled?: boolean;
   defaultOutboundTarget?: string | null;
   catchUp?: Record<string, unknown>;
@@ -184,6 +191,9 @@ export function buildDiscordSetupArtifact(decisions: DiscordSetupDecisions): Dis
     application_id: decisions.applicationId,
     guild_id: decisions.guildId,
     allowed_channel_ids: decisions.allowedChannelIds,
+    // Always written, so turning the mode off in an edit replaces the stored values.
+    allow_all_public_channels: decisions.allowAllPublicChannels ?? false,
+    denied_channel_ids: decisions.deniedChannelIds ?? [],
     allowed_user_ids: decisions.allowedUserIds ?? [],
     allowed_role_ids: decisions.allowedRoleIds ?? [],
     message_content_enabled: decisions.messageContentAcknowledged,
@@ -196,6 +206,8 @@ export function buildDiscordSetupArtifact(decisions: DiscordSetupDecisions): Dis
     agent_tools: { channel_history: decisions.channelHistory ?? false },
     outbound_enabled: decisions.outboundEnabled ?? false,
     default_outbound_target: decisions.defaultOutboundTarget ?? null,
+    // Always written, so clearing every mode in an edit replaces the stored map.
+    response_modes: decisions.responseModes ?? {},
     catch_up: { ...DEFAULT_DISCORD_CATCH_UP, ...(decisions.catchUp ?? {}) },
   });
   const validation = validateDiscordSetup(config, decisions.agorUserId);
@@ -206,7 +218,9 @@ export function buildDiscordSetupArtifact(decisions: DiscordSetupDecisions): Dis
       guidance: [
         'Create an application and bot, then copy the Application ID and target Guild ID.',
         `Enable Gateway Intents: ${DISCORD_REQUIRED_GATEWAY_INTENTS.join(', ')} (Message Content is privileged).`,
-        'Invite the bot only to the target guild and the configured public parent channel.',
+        decisions.allowAllPublicChannels
+          ? 'Invite the bot only to the target guild. It answers in every public channel its role can see, except denied ones; keep it out of private channels it must not read.'
+          : 'Invite the bot only to the target guild and the configured public parent channel.',
       ],
     },
     permissions: {

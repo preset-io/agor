@@ -33,6 +33,205 @@ Every release-version bump PR must include its finalized changelog section; a ve
 
 ## Unreleased
 
+### Fixes
+
+- **Actionable gateway setup replies** — a Slack sender without an Agor account is now told to open Agor once, with a link. On Slack, Discord, Teams, GitHub and Shortcut, a turn that fails because no AI account is connected now says which one to connect, with a link to its User Settings page, instead of a dead-end error. The signed-out page for external launch now simply asks people to sign in ([#3342](https://github.com/preset-io/agor/pull/3342))
+
+## 0.29.1 (2026-12-14)
+
+Release preparation covers merged changes from `v0.29.0` (`4b8ded88`) through `2cc339b9`, plus the Codex model and runtime update in this release: [compare merged changes](https://github.com/preset-io/agor/compare/v0.29.0...2cc339b95020f4d7d92e6a7b1fdae8050e9e7f8e). This entry does not imply publication or deployment.
+
+### Features
+
+- **GPT-6.3 Astra is the new Codex default** — adds `gpt-6.3-astra` with its pricing and 1.05M API context limit, and uses it for new Codex sessions with no configured model. GPT-6.2 Astra and the older models stay selectable. The pinned Codex SDK and bundled CLI move to 0.177.4, because 0.169.0 rejects GPT-6.3 Astra under ChatGPT sign-in. Under ChatGPT sign-in, Codex uses a 272k default context window for it. ([#3334](https://github.com/preset-io/agor/pull/3334))
+- **Prompt provenance shows as a compact line** — a prompt sent by another session or agent shows who sent it as a muted line above the message instead of the raw provenance block, which stays available in a collapsed section. ([#3152](https://github.com/preset-io/agor/pull/3152))
+
+### Security
+
+- **Dependency security updates** — zod, `@microsoft/agents-hosting`, dompurify, axios, follow-redirects, engine.io, ws, tar, tar-fs, simple-git, parse5, basic-ftp, domutils and the Debian PAM libraries in the images move to patched versions, and the prompt-provenance sender link is hardened. These versions apply to workspace builds and images; managed integration installs resolve their own dependency trees, where only Gemini's simple-git is overridden. ([#3321](https://github.com/preset-io/agor/pull/3321), [#3311](https://github.com/preset-io/agor/pull/3311))
+
+### Fixes
+
+- **Gateway replies finish when a task ends** — GitHub and Shortcut final replies replace the "Processing..." comment again, and Slack gets the turn's done signal. ([#3251](https://github.com/preset-io/agor/pull/3251))
+- **Slack file uploads report success** — agent image and file uploads through the Slack gateway were reported as failed even when they worked. ([#3289](https://github.com/preset-io/agor/pull/3289))
+- **Dead Claude logins ask to reconnect** — tasks on a Claude login that can't refresh fail with a reconnect message, and scheduled runs for that user are skipped instead of retrying the refresh. ([#3221](https://github.com/preset-io/agor/pull/3221))
+- **MCP OAuth recovers a lost client registration** — when a remote MCP server no longer knows Agor's OAuth client, Agor registers a new one instead of showing the server's "Client Not Registered" page. ([#3265](https://github.com/preset-io/agor/pull/3265))
+- **Task starts survive a dropped database connection** — transient database errors before the executor starts are retried, and an eligible failed start is re-admitted as a new task. If recovery fails, Slack, Discord and Teams get a failure notice and the GitHub or Shortcut acknowledgement is updated, with unsent notices retried after a daemon restart. ([#3304](https://github.com/preset-io/agor/pull/3304))
+- **Missing tasks and messages return 404** — reading, updating or removing a task or message that no longer exists returns `404` instead of `500`. ([#3305](https://github.com/preset-io/agor/pull/3305))
+- **Usage leaderboard counts each task once** — the leaderboard and session summary no longer add up running session totals. ([#3283](https://github.com/preset-io/agor/pull/3283))
+- **Board zones keep their size and toolbar** — arranging a zone as a row, column or grid keeps its saved size, and the selected zone's toolbar stays above other board objects. ([#3279](https://github.com/preset-io/agor/pull/3279), [#3280](https://github.com/preset-io/agor/pull/3280))
+- **Environment health checks use less database work** — replicas skip held and not-due checks without taking the row lock and no longer load the full branch row on each scan. ([#3300](https://github.com/preset-io/agor/pull/3300), [#3301](https://github.com/preset-io/agor/pull/3301))
+- **Clerk is hidden from the MCP catalog** — Agor can't yet require OAuth for Clerk's server, so it is no longer offered for discovery or new installs. Existing Clerk connections, grants and reconnect are unaffected. ([#3322](https://github.com/preset-io/agor/pull/3322))
+- **Hosted archive outcomes are verified** — an archive whose checkout removal threw or whose acknowledgement was lost is checked again instead of staying unsettled. ([#3302](https://github.com/preset-io/agor/pull/3302))
+
+### Chores
+
+- **Dependency updates** — the MCP SDK family, Feathers 5.0.54, express 5.3.0, socket.io 4.8.4, drizzle-orm 0.45.4 and oclif 5 for the CLI. ([#3315](https://github.com/preset-io/agor/pull/3315), [#3322](https://github.com/preset-io/agor/pull/3322), [#3311](https://github.com/preset-io/agor/pull/3311))
+- **agor.live site updates** — an `/about` page, a limited-time setup offer with a `/get-started-with-agor` page and FAQ, a Cloud request-invite link in place of the HubSpot sign-up form, and analytics behind marketing cookie consent. These are marketing-site changes, not product changes. ([#3275](https://github.com/preset-io/agor/pull/3275), [#3313](https://github.com/preset-io/agor/pull/3313), [#3325](https://github.com/preset-io/agor/pull/3325), [#3328](https://github.com/preset-io/agor/pull/3328), [#3296](https://github.com/preset-io/agor/pull/3296), [#3167](https://github.com/preset-io/agor/pull/3167), [#3288](https://github.com/preset-io/agor/pull/3288))
+
+### Upgrade
+
+This release pins Codex SDK and CLI 0.177.4 and has no database migrations. After publication and verification of all eight npm packages, packaged installations should drain tasks that still use the previous integrations, then install `agor-live@0.29.1` and run `agor install --sync` and `agor doctor` before restarting, according to [PUBLISH.md](PUBLISH.md). Agor Cloud rollout is a separate operator action, not a consequence of npm publication.
+
+## 0.29.0 (2026-11-17)
+
+Release preparation covers merged changes from `v0.28.0` (`578bf8a6`) through `b0d846ad`, plus the Codex model and runtime update in this release: [compare merged changes](https://github.com/preset-io/agor/compare/v0.28.0...b0d846ad4d79f184acf0145c9a035a2cdfe038e5). This entry does not imply publication or deployment.
+
+### Features
+
+- **GPT-6.2 Astra is the new Codex default** — adds `gpt-6.2-astra` and `gpt-6.2-sol` with their 1.05M context and pricing, and uses GPT-6.2 Astra for new Codex sessions with no configured model. Also adds `gpt-6.1-terra` (1.05M context), which replaces GPT-5.6 Terra as the suggested lower-cost model. GPT-6 Astra, GPT-6.1 Sol and the older models stay selectable. The pinned Codex SDK and bundled CLI move to 0.169.0, because 0.160.0 rejects the GPT-6.2 models under ChatGPT sign-in. ([#3266](https://github.com/preset-io/agor/pull/3266))
+
+### Security
+
+- **Session MCP tokens are bound to their task** — a session's MCP token works only while its task's executor is running, is no longer stored on session rows or sent in realtime events, and is kept out of the commands Claude Code, Codex and OpenCode run. ([#3246](https://github.com/preset-io/agor/pull/3246), [#3264](https://github.com/preset-io/agor/pull/3264))
+- **Outbound requests to private addresses are refused** — on deployments that enforce public egress, model-provider base URLs, managed-environment webhooks and health checks are validated and pinned to public addresses. Trusted local installs can still point at local endpoints. ([#3261](https://github.com/preset-io/agor/pull/3261), [#3257](https://github.com/preset-io/agor/pull/3257))
+- **Board CSS stays inside the board** — custom board CSS that could apply outside the canvas is not applied, board animations can't replace app animations, and object style fields are validated. ([#3243](https://github.com/preset-io/agor/pull/3243))
+- **Other users' profiles show only directory fields** — reading another user returns their name, email and avatar; role, settings, and credential and environment details stay with the owner and admins. ([#3244](https://github.com/preset-io/agor/pull/3244))
+
+### Fixes
+
+- **Background timers keep tenants apart** — Slack repair timers and the gateway delivery loop no longer run under the tenant that scheduled them, so one workspace can't stall another's delivery. ([#3260](https://github.com/preset-io/agor/pull/3260), [#3262](https://github.com/preset-io/agor/pull/3262))
+- **Malformed requests return 400** — invalid bodies on API key, auth check and repository requests get a coded `400` or `409` instead of a `500`, and unexpected throws are counted as `500` in metrics. ([#3256](https://github.com/preset-io/agor/pull/3256), [#3263](https://github.com/preset-io/agor/pull/3263))
+
+### Breaking
+
+- **Fields removed from reads** — `GET /sessions/:id` returns `mcp_token` only to the task executor reading its own session, and `POST /sessions` never returns it; use personal API keys from external clients. Reading another user returns only the directory entry. ([#3246](https://github.com/preset-io/agor/pull/3246), [#3244](https://github.com/preset-io/agor/pull/3244))
+
+### Chores
+
+- **Dependency updates** — Vite 8.3.3 for development builds. ([#3143](https://github.com/preset-io/agor/pull/3143))
+
+### Upgrade
+
+This release pins Codex SDK and CLI 0.169.0 and has no database migrations. After publication and verification of all eight npm packages, packaged installations should install `agor-live@0.29.0` and run `agor install --sync` and `agor doctor` before restarting, according to [PUBLISH.md](PUBLISH.md). Agor Cloud rollout is a separate operator action, not a consequence of npm publication.
+
+## 0.28.0 (2026-11-10)
+
+Release preparation covers merged changes from `v0.27.0` (`e653dfc8`) through `b1d39be5`, plus the Claude Fable 5.2 model and runtime update in this release: [compare merged changes](https://github.com/preset-io/agor/compare/v0.27.0...b1d39be5cdfdc82738b1c0e923360c3476e4e166). This entry does not imply publication or deployment.
+
+### Features
+
+- **Claude Fable 5.2** — adds `claude-fable-5-2` with its native 1M context to the Claude model picker; the Claude default stays Sonnet 5.5. The pinned Claude Agent SDK moves to 0.3.321 (Claude Code 2.1.321), the first runtime that knows the model; older runtimes cap it at 200k context. The advisor picker warns when Claude Code would skip the advisor, because Fable 5.2 accepts only a Fable 5.2 or Mythos 5.2 advisor. ([#3240](https://github.com/preset-io/agor/pull/3240))
+- **Claude Haiku 5.5** — adds `claude-haiku-5-5` with its native 1M context to the Claude model picker and the OpenCode Anthropic catalog. Haiku 4.5 is unchanged and stays selectable. ([#3130](https://github.com/preset-io/agor/pull/3130))
+- **Highly available Microsoft Teams gateway** — Teams works behind a load balancer on SQLite and PostgreSQL, through an HTTPS callback every daemon serves plus a durable inbound queue and reply outbox. Each sender is matched to the Agor account with the same email, and unmatched senders are rejected. Credentials are checked before a channel is enabled, and Teams conversations get the session link, typing indicator and channel catch-up that Slack and Discord have. The Experimental label is removed. ([#2633](https://github.com/preset-io/agor/pull/2633))
+- **Zone layouts** — zones can be Free, Row, Column or Grid. Arranged zones place cards at their natural height, cards can be dragged into a slot, and agents can set a layout with `agor_boards_update`. The zone toolbar is the one place to change the layout, and zones can't be made smaller than one branch card. ([#3135](https://github.com/preset-io/agor/pull/3135), [#3163](https://github.com/preset-io/agor/pull/3163))
+- **Chat controls for gateways** — `!stop`, `!skip`, `!stop-clear` and `!help` work as whole-message commands in Slack, Discord and Teams. `!stop-clear` cancels queued work and needs Branch Manager access; other text is still sent as a prompt. ([#3133](https://github.com/preset-io/agor/pull/3133))
+- **Discord: all public channels** — an opt-in `allow_all_public_channels` mode answers mentions in any public channel, thread or forum post of the server, including channels created later. `denied_channel_ids` excludes channels such as moderation rooms. ([#3104](https://github.com/preset-io/agor/pull/3104))
+- **Slack setup and files** — guided Slack setup listens on public channels, private channels and group DMs by default, and the create and edit forms share the same grouped sections. Pasted snippets are no longer dropped, TSV files are accepted, and a per-channel `ingest_mime_types` can allow riskier types such as PDFs and archives. ([#3172](https://github.com/preset-io/agor/pull/3172), [#3061](https://github.com/preset-io/agor/pull/3061))
+- **Gateways connect to AI teammates by default** — gateway creation targets an AI teammate, with a specific branch as the alternative, and the channel name is filled in from the target. ([#3087](https://github.com/preset-io/agor/pull/3087))
+- **MCP Catalog additions** — new sign-in servers (Fireflies.ai, Railway, Granola, Read AI, Otter.ai, Calendly, Mixpanel, Hex, Todoist and Productboard) and customer-owned app recipes (Slack, Box, Front, Zoom, Salesforce, HubSpot, Google Workspace apps, Canva and Dropbox). Custom servers can be added from My Servers and from the Catalog, and pressing **Connect** now counts as consent, with the access summary shown above the button. The server drawer's Sessions tab is removed. ([#3021](https://github.com/preset-io/agor/pull/3021), [#3124](https://github.com/preset-io/agor/pull/3124), [#3178](https://github.com/preset-io/agor/pull/3178), [#3092](https://github.com/preset-io/agor/pull/3092))
+- **Configurable browser sign-in lifetime** — `daemon.refresh_token_ttl_seconds` (or `AGOR_REFRESH_TOKEN_TTL_SECONDS`) sets the refresh-token lifetime between 1 hour and 90 days. The default stays 30 days. ([#3222](https://github.com/preset-io/agor/pull/3222))
+- **Structured JSON logs** — an opt-in `AGOR_LOG_FORMAT=json` writes each log call as one JSON line carrying the tenant, user, session, task and branch IDs. Claude and Gemini failure lines include the HTTP status and provider error class. ([#3139](https://github.com/preset-io/agor/pull/3139))
+- **Settings edit in place** — create, edit and detail views in Workspace Settings open inside the settings pane instead of a second dialog, on desktop and phones. ([#2238](https://github.com/preset-io/agor/pull/2238))
+- **Shorter onboarding** — the goals step and the tools wall are removed, so new users reach their teammate sooner. ([#3066](https://github.com/preset-io/agor/pull/3066))
+- **Early product analytics** — the operator-configured analytics pipeline records sign-ins, Home views and onboarding steps, without emails, tokens, URLs or user-authored content. ([#3144](https://github.com/preset-io/agor/pull/3144))
+
+### Fixes
+
+- **Long OpenCode turns and rejected permissions** — turns longer than 5 minutes no longer fail with `fetch failed`, and a rejected permission no longer fails the task or loses what it streamed. On macOS, executor cleanup no longer makes every OpenCode provider call fail. ([#3217](https://github.com/preset-io/agor/pull/3217), [#3186](https://github.com/preset-io/agor/pull/3186), [#3187](https://github.com/preset-io/agor/pull/3187))
+- **Branch deletion recovers** — deletions interrupted by a restart can be retried, files the daemon can't remove fail the deletion cleanly instead of stranding the branch, and reference checks before permanent deletion are faster. ([#3134](https://github.com/preset-io/agor/pull/3134), [#3088](https://github.com/preset-io/agor/pull/3088))
+- **SQLite heartbeat times** — heartbeats are read as UTC, so daemons east of UTC no longer stop turns as `heartbeat_lost`, and hung executors on daemons west of UTC are reaped. ([#3069](https://github.com/preset-io/agor/pull/3069))
+- **Finished sessions stop spinning** — sessions with completion callbacks show their idle state when the task ends, instead of the running spinner until a reload. ([#3127](https://github.com/preset-io/agor/pull/3127))
+- **Fewer forced reconnects** — moving a branch between boards revokes access for that branch only, instead of disconnecting every socket in the workspace, and agent executors stay connected through workspace-wide permission changes. ([#3192](https://github.com/preset-io/agor/pull/3192), [#3191](https://github.com/preset-io/agor/pull/3191))
+- **Gateway messages arrive whole** — long Slack messages are no longer cut at 1,600 or 2,000 characters, and Discord messages that fit the limit are no longer split. ([#3086](https://github.com/preset-io/agor/pull/3086), [#3101](https://github.com/preset-io/agor/pull/3101))
+- **Clearer Claude errors** — Claude Code failures are classified as authentication, rate limit, overload, crash, turn limit or budget limit, instead of being reported as MCP errors. ([#3132](https://github.com/preset-io/agor/pull/3132))
+- **MCP sign-in prompts** — an OAuth server with no grant asks the user to sign in, instead of letting Claude Code attempt dynamic client registration and fail. An explicitly empty MCP selection is now respected. Shared servers appear in My Servers with their real permissions. ([#3042](https://github.com/preset-io/agor/pull/3042), [#2728](https://github.com/preset-io/agor/pull/2728), [#3125](https://github.com/preset-io/agor/pull/3125))
+- **API keys and saved logins** — personal API keys work on `POST /sessions/:id/prompt` and `/stop` over REST, and clearing Codex configuration no longer removes the saved Claude login. ([#3205](https://github.com/preset-io/agor/pull/3205), [#3121](https://github.com/preset-io/agor/pull/3121))
+- **Artifacts on hosted workspaces** — the `agor_api_url` grant points at the viewer's own workspace, and fullscreen artifact tabs show the artifact name. ([#3176](https://github.com/preset-io/agor/pull/3176), [#3179](https://github.com/preset-io/agor/pull/3179))
+- **Repository clone feedback** — the never-ending clone toast is replaced by a short acknowledgement and Cloning, Ready or Failed badges in **Settings → Repos**. ([#3129](https://github.com/preset-io/agor/pull/3129))
+- **Smaller fixes** — iPhone tap, tab, composer and board-picker regressions are fixed. Stop stays compact during recovery, the onboarding teammate gallery no longer jumps at the bottom, viewers see Board actions disabled in Settings, and terminal-only Claude commands no longer appear in suggestions. ([#3090](https://github.com/preset-io/agor/pull/3090), [#3085](https://github.com/preset-io/agor/pull/3085), [#3185](https://github.com/preset-io/agor/pull/3185), [#3093](https://github.com/preset-io/agor/pull/3093), [#3128](https://github.com/preset-io/agor/pull/3128))
+
+### Security
+
+- **New boards are private** — a board created without sharing choices gives Others no board, branch or file access. This covers the create form, MCP, teammate and onboarding boards, and the Main Board of a new workspace; existing boards keep their permissions. ([#3237](https://github.com/preset-io/agor/pull/3237))
+- **Permission checks on shared resources** — changing or deleting a repository needs admin; creating or editing a schedule needs Manager on its branch, re-checked at every run; and card, board-object and artifact writes through MCP check board access. Session genealogy and queued-task reads need view access to the Session. ([#3236](https://github.com/preset-io/agor/pull/3236), [#3226](https://github.com/preset-io/agor/pull/3226), [#3228](https://github.com/preset-io/agor/pull/3228), [#3223](https://github.com/preset-io/agor/pull/3223))
+- **Knowledge namespaces stop granting write to everyone** — a namespace created without `others_can` defaults to read, or none when documents default to private. A migration narrows existing owned, personal, branch and private-default namespaces that let every member write; ownerless shared spaces such as Global keep their setting. ([#3227](https://github.com/preset-io/agor/pull/3227))
+- **Confined branch workspaces** — branch paths are derived by the server and can't be changed, and a branch whose workspace would overlap another branch's is rejected. Stored paths outside the workspace's branch root are refused. ([#3180](https://github.com/preset-io/agor/pull/3180))
+- **Delegated prompts need file access** — under delegated execution, the daemon refuses a prompt whose actor has no file access on the branch, before launching the executor. ([#3224](https://github.com/preset-io/agor/pull/3224))
+- **Launched sessions are revalidated** — with `external_launch.session_revalidation_url` set, each browser token refresh re-checks the user's access with the launch issuer, and a refusal signs them out and deletes their personal API keys. `daemon.session_max_lifetime_seconds` caps launched sessions, by default at 30 days. ([#3238](https://github.com/preset-io/agor/pull/3238))
+- **MCP OAuth completion is bound to its user** — only the user who started an OAuth flow can complete it, and hosted workspaces get their own callback URL. Existing grants keep their stored redirect URI. `test-oauth` no longer echoes provider resource metadata. ([#3149](https://github.com/preset-io/agor/pull/3149), [#3072](https://github.com/preset-io/agor/pull/3072))
+- **Brotli request bodies are refused** — the daemon answers `415` to `Content-Encoding: br` request bodies and warns at startup when Node is unpatched or end-of-life. ([#3170](https://github.com/preset-io/agor/pull/3170))
+- **Operator-pinned private outbound destinations** — `security.private_outbound_destinations` lets the daemon reach specific internal HTTPS hosts that the outbound private-address guard would otherwise block. Each listed host must resolve only to IPv4 addresses inside its configured private or CGNAT CIDRs, and unlisted hosts are unchanged. ([#3091](https://github.com/preset-io/agor/pull/3091))
+- **Patched dependency advisories** — DOMPurify, which the UI pulls in through Mermaid, moves to 3.4.17 (GHSA-cg2g-xh64-v4q7), and the docs site's Next.js moves to 15.5.28 (GHSA-2464-fhr4-w9xw). ([#3230](https://github.com/preset-io/agor/pull/3230))
+
+### Breaking
+
+- **Offline cutover for the Knowledge migration** — on an existing database, daemon startup and `agor db migrate --yes` refuse this release until every daemon on the database is stopped and `agor db migrate --offline-cutover --yes` is run from the new release. Rolling or mixed-version upgrades aren't supported for this release; plan a short write outage per database. `agor db status --json` reports `requiresOfflineCutover: true`. Fresh installs are unaffected. ([#3227](https://github.com/preset-io/agor/pull/3227))
+- **Teams channels are disabled for review** — the migration disables existing Teams channels and turns off proactive posts. After every daemon runs this release, choose an identity mode, re-test credentials and point the Azure Bot messaging endpoint at the new callback URL to re-enable each channel. `outbound_enabled` now only controls proactive posts. ([#2633](https://github.com/preset-io/agor/pull/2633))
+- **Board and branch policy fields removed from reads** — `access_mode`, `default_others_can`, `default_others_fs_access`, `others_can` and `others_fs_access` are no longer returned by board and branch reads. Read `boards/:id/permissions` or `branches/:id/permissions` instead. ([#3237](https://github.com/preset-io/agor/pull/3237))
+- **Branch creation and paths** — external `POST /branches` and any write to a branch's `path` return `400`. Create branches through the repository instead. ([#3180](https://github.com/preset-io/agor/pull/3180))
+- **Narrower default permissions** — members can no longer edit repository settings, create schedules without Manager access, or write to teammate and owned Knowledge namespaces they had been writing to by default. Owners can reopen a namespace with **Everyone else in workspace → Write**. ([#3236](https://github.com/preset-io/agor/pull/3236), [#3226](https://github.com/preset-io/agor/pull/3226), [#3227](https://github.com/preset-io/agor/pull/3227))
+
+### Chores
+
+- **Node pins** — `.nvmrc` moves to Node 22.23.4 and CI's Node 24 pin to 24.22.1. ([#3170](https://github.com/preset-io/agor/pull/3170))
+- **agor.live site updates** — a quote section on the home page, removal of an unused hero variant, and the Agent Modeling 201 post is no longer marked Draft. These are marketing-site changes, not product changes. ([#3027](https://github.com/preset-io/agor/pull/3027), [#3025](https://github.com/preset-io/agor/pull/3025), [#3155](https://github.com/preset-io/agor/pull/3155))
+- **Dependency updates** — minor and patch updates across the workspace, including the pinned Cursor SDK (1.0.31 → 1.3.0) and the Microsoft 365 Agents SDK used by Teams (1.8.1 → 1.10.1). ([#3230](https://github.com/preset-io/agor/pull/3230))
+
+### Upgrade
+
+This release pins Claude Agent SDK 0.3.321 (Claude Code 2.1.321) and Cursor SDK 1.3.0, and adds three database migrations: the Teams gateway tables, branch deletion recovery, and the Knowledge namespace defaults. The Knowledge migration requires an offline cutover (see Breaking). After publication and verification of all eight npm packages, packaged installations should drain active tasks and stop every daemon on the database. They should then install `agor-live@0.28.0` and run `agor db migrate --offline-cutover --yes`, `agor install --sync` and `agor doctor`, before starting only new daemons, according to [PUBLISH.md](PUBLISH.md). Re-enable Teams channels afterwards. Agor Cloud rollout is a separate operator action, not a consequence of npm publication.
+
+## 0.27.0 (2026-10-13)
+
+Release preparation covers merged changes from `v0.26.10` (`cdb77a0a`) through `77515f80`, plus the bundle-size work in this release: [compare merged changes](https://github.com/preset-io/agor/compare/v0.26.10...77515f802e126fb3fa3130ffaa2065552a52ccbb). This entry does not imply publication or deployment.
+
+### Features
+
+- **Discord forum channels** — forum channels can be allowlisted and @mentions inside forum posts work, with each post's opening message reaching the agent. A per-forum response mode can answer the first message of each new post, or every message, without a mention. Discord session notices now work like Slack's: one "View session" link when the session is created, and no routing notice on every follow-up. ([#3017](https://github.com/preset-io/agor/pull/3017), [#3032](https://github.com/preset-io/agor/pull/3032), [#3038](https://github.com/preset-io/agor/pull/3038))
+- **Slack emoji reactions reach sessions** — an opt-in, per-channel `inbound_reactions` flag sends a reaction (or its removal) on a mapped Slack thread to that thread's session as a short prompt. It is off by default; with the flag off, reactions are ignored as before. ([#2898](https://github.com/preset-io/agor/pull/2898))
+- **Knowledge document archive and restore** — documents can be archived and restored without losing content, history, permissions or links. Lists, search, MCP and CLI show active documents by default, with `active`, `archived` and `all` filters. ([#3031](https://github.com/preset-io/agor/pull/3031))
+- **Customer-owned MCP OAuth apps** — customers can save their own provider OAuth app credentials, and each user consents separately. In Agor Cloud these apps get a stable callback; direct, self-hosted, dynamic-registration and personal-access-token connections are still supported. ([#2799](https://github.com/preset-io/agor/pull/2799))
+- **Create menu replaces the tabbed create dialog** — a "+" in the navbar on every page, including Home, opens one menu for Teammate, Branch, Board and Repository (Repository is admin-only). Each choice opens its own focused modal, on desktop and mobile. ([#2652](https://github.com/preset-io/agor/pull/2652))
+- **Native mobile tab shell** — `/m` gets a full-width bottom tab bar with badges, a More sheet that uses the shared create menu, and board tabs. iOS Safari no longer scrolls the page and lifts the bar. ([#2801](https://github.com/preset-io/agor/pull/2801))
+- **Clearer error and status messages** — turn-outcome banners become one compact line that says what happened and offers Resume, Try again or Open settings only when that would work. Board cards, the left panel, branch settings and mobile show plain-language status, with the raw error under Details. Failed actions across the app now say plainly what failed and keep the user's input. ([#2977](https://github.com/preset-io/agor/pull/2977), [#3062](https://github.com/preset-io/agor/pull/3062), [#3063](https://github.com/preset-io/agor/pull/3063), [#2992](https://github.com/preset-io/agor/pull/2992), [#3055](https://github.com/preset-io/agor/pull/3055))
+- **Prompt provenance for agent-sent prompts** — prompts delivered through MCP session tools and zone triggers carry a server-stamped `<agor_prompt_provenance>` block, also recorded on the task. The tag is reserved and escaped out of all other prompt text. ([#2893](https://github.com/preset-io/agor/pull/2893))
+- **Primary coding agent for MCP-created sessions** — when a calling agent leaves out `agenticTool` in `agor_sessions_create`, the authenticated caller's saved **Primary coding agent** is used. Creation fails if no preference is set, and an explicit choice still wins. ([#3057](https://github.com/preset-io/agor/pull/3057))
+- **Persistent callback mode in Session Settings** — Session Settings → Callbacks can now switch a session's callback between Persistent and Once, with an explanation of how one-hop callbacks are relayed. Existing defaults are unchanged. ([#2564](https://github.com/preset-io/agor/pull/2564))
+- **External launcher integration** — an optional trusted cleanup command (`execution.executor_cleanup_command_template`) recovers interrupted tasks with bounded cleanup and an explicit **Retry cleanup**. It can also report an out-of-memory kill, so the turn says the agent went over its memory limit. ([#3006](https://github.com/preset-io/agor/pull/3006), [#3064](https://github.com/preset-io/agor/pull/3064), [#3019](https://github.com/preset-io/agor/pull/3019), [#3024](https://github.com/preset-io/agor/pull/3024))
+  - Executor commands carry an `agent`/`utility` admission class, and a refused launch shows a readable reason.
+  - The prompt payload includes the session's configured model as an informational field.
+
+### Fixes
+
+- **Resumable partial Knowledge transfers** — transfers retain successful per-document work and continue after independent document failures, with bounded sanitized summaries and receipt-backed resume; systemic and safety failures still stop the run. ([#3018](https://github.com/preset-io/agor/pull/3018))
+- **Faster, more reliable startup and reconnects** — the UI loads the current user's data first and each board's data when it is opened, instead of the whole workspace in the background. This fixes empty Home "My work"/"Needs you" lists and missing recent boards. Secondary reads wait until after first paint. Slow or lost connections reconnect with jittered backoff and keep already-loaded state. ([#2952](https://github.com/preset-io/agor/pull/2952), [#2755](https://github.com/preset-io/agor/pull/2755), [#2978](https://github.com/preset-io/agor/pull/2978), [#3002](https://github.com/preset-io/agor/pull/3002))
+- **Session status no longer sticks on running** — completed, failed, stopped and timed-out tasks now update their session in the same write. A permission timeout no longer leaves the session spinning in `awaiting_permission`, and timed-out sessions stay promptable. ([#2620](https://github.com/preset-io/agor/pull/2620))
+- **Branch archive and delete recover** — branch rows that failed or were already cleaned up no longer block maintenance on another branch with the same path. A failed materialization no longer leaves an empty directory behind. Archive/delete now shows a steady in-progress state on the card, and dismissed workspace notifications stay dismissed for everyone. ([#2795](https://github.com/preset-io/agor/pull/2795), [#3054](https://github.com/preset-io/agor/pull/3054))
+- **Branch creation from the remote default** — when no source ref is given, `agor_branches_create` and `agor branch add` resolve the default from the registered remote, as teammates already did, and retries reuse that resolution. If the readiness wait fails after `agor_branches_create` has created the branch, the call still returns the created branch and marks it as not safe to retry. ([#2986](https://github.com/preset-io/agor/pull/2986), [#2985](https://github.com/preset-io/agor/pull/2985))
+- **Gateway replies reach the right thread** — outbound replies are routed by the task's own gateway thread rather than by the session, so a session mapped to several threads answers where each prompt came from. Discord messages with unreadable attachments are no longer dropped silently; the agent is told which files it couldn't read. ([#2892](https://github.com/preset-io/agor/pull/2892), [#3043](https://github.com/preset-io/agor/pull/3043))
+- **Cloud avatars and Slack sync** — a new `identity.avatar_authority` setting lets Agor own avatars while Cloud keeps owning account lifecycle, so manual and Slack avatars survive later Cloud logins. Leaving it unset keeps the existing behavior. ([#3052](https://github.com/preset-io/agor/pull/3052))
+- **Expired but refreshable Claude logins stay usable** — with backend-owned Claude OAuth, an idle grant whose access token has expired no longer shows the sign-in banner, because the next task refreshes it. ([#3048](https://github.com/preset-io/agor/pull/3048))
+- **Blank teammates on private forks** — blank teammates on a private framework fork start from the public template and no longer need a Git token. A missing Git credential is now reported as an authentication failure. ([#3003](https://github.com/preset-io/agor/pull/3003))
+- **Artifact publish fails fast** — binary and oversized artifact payloads are rejected with a clear error instead of dropping the connection with `socket has been disconnected`. ([#2720](https://github.com/preset-io/agor/pull/2720))
+- **Stale UI after deploys** — when a lazy chunk from a previous deploy is gone, the app reloads once instead of showing the crash screen. ([#3053](https://github.com/preset-io/agor/pull/3053))
+- **Composer and layout fixes** — a prompt that was sent is now cleared even if typing continued while it was being sent. The session composer, its overflow menu and the Home ask box are tidied on phones and desktop. The transcript no longer scrolls the drawer body and exposes blank space. ([#3075](https://github.com/preset-io/agor/pull/3075), [#2995](https://github.com/preset-io/agor/pull/2995), [#2994](https://github.com/preset-io/agor/pull/2994), [#3039](https://github.com/preset-io/agor/pull/3039), [#3004](https://github.com/preset-io/agor/pull/3004))
+- **Clerk hidden from the MCP Marketplace** — Clerk's hosted MCP server now requires OAuth with account-management scopes, which no longer matches its read-only docs listing. The entry is hidden until it is re-curated; existing connections are not removed. ([#3084](https://github.com/preset-io/agor/pull/3084))
+- **Smaller fixes** — viewers see Create AI teammate disabled instead of a button that always fails. The banner dismiss tooltip no longer causes scrollbar flicker. The Teammate Knowledge tab's "Open in Knowledge" link works under `/ui`. ([#3078](https://github.com/preset-io/agor/pull/3078), [#3047](https://github.com/preset-io/agor/pull/3047), [#3037](https://github.com/preset-io/agor/pull/3037))
+
+### Security
+
+- **Handlebars 4.7.10** — fixes two critical JavaScript-injection advisories in Handlebars through 4.7.9 (GHSA-8r5x-fm3f-whwj, GHSA-p8wg-vrv2-v86f). The daemon and `agor-live` now require `^4.7.10`. ([#3044](https://github.com/preset-io/agor/pull/3044))
+- **Server-owned callback principal** — client-supplied `callback_created_by` values are discarded. Any change to where a completion callback is delivered binds it to the authenticated caller, who must be allowed to prompt the new target. Spawned children's callbacks run as the caller rather than the parent's creator. ([#3023](https://github.com/preset-io/agor/pull/3023))
+- **Private teammate memory by default** — new daily teammate memory documents are created private and owner-editable instead of public and editable by anyone. A teammate can opt in to other defaults with `kb.memory_visibility` and `kb.memory_edit_policy`. ([#2890](https://github.com/preset-io/agor/pull/2890))
+
+### Breaking
+
+- **Git-friendly Knowledge repositories (format v2)** — exports now use readable folders, per-document YAML headers, a sorted `manifest.yaml` and relative internal links; `agor kb validate` checks repositories offline. V1 bundles are not imported or converted in place: keep them intact and export to a fresh directory; edited v2 repositories still require a new destination namespace rather than overwriting existing Knowledge. ([#3018](https://github.com/preset-io/agor/pull/3018))
+
+### Chores
+
+- **Smaller `agor-live` package** — the published package drops from 126 MiB to 42 MiB unpacked, and from 28 MiB to 14 MiB packed. Configuration and behavior are unchanged; installs are smaller and faster. ([#3084](https://github.com/preset-io/agor/pull/3084))
+  - The daemon bundle no longer inlines zod, about 711 KB that was duplicated into 36 daemon entry files.
+  - The daemon and `@agor/core` builds use code splitting, so shared code is loaded once from shared chunks instead of copied into each entry file. Modules shared across entry points are now a single instance, which removes a duplicate-module hazard that core previously worked around for tenant scope.
+  - The internal bundled packages (`@agor/core`, `@agor/git`, `@agor/agentic-tools`, `@agor/agentic-tool-opencode`) ship ESM only; the CommonJS builds were dropped.
+  - The 0.26.10-era build was over the package-content budget. The budget is now tightened to 55 MiB unpacked, 18 MiB packed and 3400 files.
+- **agor.live site updates** — privacy policy, terms of use and cookie consent, plus home page, hero and footer updates and a Turbopack build. These are marketing-site changes, not product changes. ([#3016](https://github.com/preset-io/agor/pull/3016), [#3015](https://github.com/preset-io/agor/pull/3015), [#3026](https://github.com/preset-io/agor/pull/3026), [#3028](https://github.com/preset-io/agor/pull/3028), [#3029](https://github.com/preset-io/agor/pull/3029), [#3030](https://github.com/preset-io/agor/pull/3030), [#3056](https://github.com/preset-io/agor/pull/3056))
+
+### Upgrade
+
+SDK pins and model defaults are unchanged, and this release adds no database migrations. After publication and verification of all eight npm packages, packaged installations should drain active tasks, install `agor-live@0.27.0`, run `agor install --sync` and `agor doctor`, then restart according to [PUBLISH.md](PUBLISH.md). Existing v1 Knowledge bundles must be re-exported to a fresh directory before they can be imported (see Breaking). Agor Cloud rollout is a separate operator action, not a consequence of npm publication.
+
 ## 0.26.10 (2026-10-06)
 
 Release preparation covers merged changes from `v0.26.9` (`a59bc310`) through `ba19f73b`, plus the API-key authentication and Knowledge transfer fixes in this release: [compare merged changes](https://github.com/preset-io/agor/compare/v0.26.9...ba19f73bdf182e420dacfdaf46de71c21679686e). This entry does not imply publication or deployment.

@@ -23,8 +23,8 @@
   border-radius: 16px;
   background: rgba(14, 18, 20, 0.8);
   box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
-  backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
   color: #c9d2d3;
   font-family: var(--body);
   transform: translateX(-50%);
@@ -45,6 +45,12 @@
   border-color: rgba(255, 255, 255, 0);
   background: rgba(14, 18, 20, 0.35);
   box-shadow: 0 0 0 rgba(0, 0, 0, 0);
+}
+
+/* Only the home page sits over the detailed product video. Match its pitch
+ * veil without adding weight to other marketing pages or changing open menus. */
+.island[data-home="true"][data-scrolled="false"][data-open="false"] {
+  background: rgba(7, 16, 15, 0.65);
 }
 
 .island[data-scrolled="true"] {
@@ -113,6 +119,34 @@
   font-family: var(--display);
   font-size: 1.2rem;
   font-weight: 700;
+}
+
+/* "by Preset" lockup beside the logo at every width: low weight, links to
+ * preset.io. The island is dark in every state, so the reverse logo (white
+ * wordmark) is used throughout. */
+.byPreset {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  /* Sit with the Agor logo rather than the menu triggers. */
+  margin-left: -8px;
+  padding: 4px 4px 2px;
+  border-radius: 6px;
+  color: #8d999b;
+  font: 500 12px var(--body);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.byPreset img {
+  display: block;
+  width: auto;
+  height: 15px;
+}
+
+.byPreset:hover {
+  color: #c9d2d3;
 }
 
 .trigger {
@@ -228,6 +262,7 @@
 .cta:focus-visible,
 .ctaSecondary:focus-visible,
 .logo:focus-visible,
+.byPreset:focus-visible,
 .navItem:focus-visible,
 .feature:focus-visible,
 .sheetRow:focus-visible {
@@ -365,7 +400,7 @@
   font: 500 13.5px var(--body);
 }
 
-/* --- Mobile sheet (below ~900px) ------------------------------------------ */
+/* --- Mobile sheet (below 1080px; see NARROW_QUERY in IslandNav.tsx) -------- */
 .sheet {
   --body: var(--font-body), "Hanken Grotesk", system-ui, sans-serif;
   --mono: var(--font-mono-label), "JetBrains Mono", ui-monospace, monospace;
@@ -494,7 +529,7 @@
   text-decoration: none;
 }
 
-@media (max-width: 899px) {
+@media (max-width: 1079px) {
   .island,
   .island[data-scrolled="true"],
   .island[data-open="true"] {
@@ -526,6 +561,24 @@
   }
 }
 
+/* Phones: keep the lockup on one line beside the logo, next to search and the
+ * menu button (checked at 360px and 390px). */
+@media (max-width: 420px) {
+  .barLeft {
+    gap: 12px;
+  }
+
+  .byPreset {
+    gap: 4px;
+    margin-left: -6px;
+    font-size: 11px;
+  }
+
+  .byPreset img {
+    height: 13px;
+  }
+}
+
 /* --- Command palette ------------------------------------------------------ */
 .paletteBackdrop {
   --body: var(--font-body), "Hanken Grotesk", system-ui, sans-serif;
@@ -538,8 +591,8 @@
   justify-content: center;
   padding: 96px 16px 16px;
   background: rgba(3, 5, 6, 0.55);
-  backdrop-filter: blur(3px);
   -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(3px);
   font-family: var(--body);
   opacity: 0;
   pointer-events: none;
@@ -761,4 +814,12 @@
 
 .island a.ctaSecondary:hover {
   color: #fff;
+}
+
+.island a.byPreset {
+  color: #8d999b;
+}
+
+.island a.byPreset:hover {
+  color: #c9d2d3;
 }

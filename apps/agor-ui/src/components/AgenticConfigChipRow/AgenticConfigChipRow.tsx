@@ -13,7 +13,11 @@ import type {
   PermissionMode,
   User,
 } from '@agor-live/client';
-import { getDefaultModelForTool, getDefaultPermissionMode } from '@agor-live/client';
+import {
+  getClaudeAdvisorPairingIssue,
+  getDefaultModelForTool,
+  getDefaultPermissionMode,
+} from '@agor-live/client';
 import {
   ApiOutlined,
   DownOutlined,
@@ -64,6 +68,13 @@ export interface AgenticConfigChipRowProps {
   branchId?: string;
   /** Display-only defaults. Undefined form value still means inherit on the server. */
   inheritedMcpServerIds?: string[];
+  /**
+   * The MCP selection is still loading (an existing session's links): the
+   * chip is read-only until the form holds the complete selection.
+   */
+  mcpLoading?: boolean;
+  mcpLoadFailed?: boolean;
+  onMcpRetry?: () => void;
   catalogEnabled?: boolean;
   /** Require integration-owned exact model selection on direct create/edit surfaces. */
   validateModelSelection?: boolean;
@@ -128,6 +139,9 @@ export const AgenticConfigChipRow: React.FC<AgenticConfigChipRowProps> = ({
   currentUser,
   branchId,
   inheritedMcpServerIds,
+  mcpLoading = false,
+  mcpLoadFailed = false,
+  onMcpRetry,
   catalogEnabled = true,
   validateModelSelection = false,
   fieldName = 'agenticToolPresetId',
@@ -218,10 +232,16 @@ export const AgenticConfigChipRow: React.FC<AgenticConfigChipRowProps> = ({
     : shortModelName(tool, resolvedModel);
   const permissionLabel = getPermissionModeLabel(tool, resolvedPermission);
   const effortLabel = `Effort: ${resolvedEffort ? EFFORT_LABELS[resolvedEffort] : 'Inherited'}`;
-  const mcpLabel =
-    mcpCount > 0 ? `${mcpCount} MCP server${mcpCount === 1 ? '' : 's'}` : 'No MCP servers';
+  const mcpLabel = mcpLoadFailed
+    ? 'MCP servers unavailable'
+    : mcpLoading
+      ? 'Loading MCP servers…'
+      : mcpCount > 0
+        ? `${mcpCount} MCP server${mcpCount === 1 ? '' : 's'}`
+        : 'No MCP servers';
+  const advisorInactive = Boolean(getClaudeAdvisorPairingIssue(resolvedModel, advisorModel));
   const advisorLabel = advisorModel
-    ? `Advisor: ${shortModelName(tool, advisorModel)}`
+    ? `Advisor: ${shortModelName(tool, advisorModel)}${advisorInactive ? ' (inactive)' : ''}`
     : 'Advisor: Off';
 
   const chipSummary = [
@@ -408,7 +428,19 @@ export const AgenticConfigChipRow: React.FC<AgenticConfigChipRowProps> = ({
         icon={<ApiOutlined />}
         label={mcpLabel}
         title="MCP servers"
-        editable
+        editable={!mcpLoading && !mcpLoadFailed}
+        managedNote={
+          mcpLoadFailed ? (
+            <Space orientation="vertical">
+              <Typography.Text type="secondary">
+                Could not load attached MCP servers.
+              </Typography.Text>
+              <Button onClick={onMcpRetry}>Retry</Button>
+            </Space>
+          ) : (
+            <Typography.Text type="secondary">Loading attached MCP servers…</Typography.Text>
+          )
+        }
         width={360}
         testid="mcp-chip"
         renderContent={() => (
@@ -442,6 +474,7 @@ export const AgenticConfigChipRow: React.FC<AgenticConfigChipRowProps> = ({
           renderContent={(close) => (
             <AdvisorModelSelect
               value={advisorModel}
+              model={resolvedModel}
               onChange={(next) => {
                 onAdvisorChange(next);
                 close();
