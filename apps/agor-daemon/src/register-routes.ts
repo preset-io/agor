@@ -2654,7 +2654,7 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
                   );
                 }
                 if (admissionFence) await admissionFence(operationDb);
-                return new TaskRepository(operationDb).createPending({
+                const pending = await new TaskRepository(operationDb).createPending({
                   task_id: data.idempotencyTaskId,
                   session_id: id as SessionID,
                   full_prompt: admittedPrompt,
@@ -2664,6 +2664,9 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
                   dispatchIfIdle: preparedLaunch?.updates,
                   retryOfTaskId: taskMetadata.startup_retry?.previous_task_id,
                 });
+                // A prompt on an existing session is branch activity too.
+                await new BranchRepository(operationDb).touchLastUsed(admissionSession.branch_id);
+                return pending;
               }
             );
             await tasksService.autoTitleSession(task, params);
