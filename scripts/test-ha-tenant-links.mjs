@@ -142,6 +142,19 @@ function psql(command) {
   return result.stdout;
 }
 
+// Sessions are refused (409) until the branch's working copy is provisioned.
+async function waitForBranchReady(base, headers, branchId) {
+  for (let attempt = 0; attempt < 120; attempt += 1) {
+    const res = await fetch(`${base}/branches/${branchId}`, { headers });
+    assert.equal(res.status, 200, `branch read failed: ${res.status}`);
+    const { filesystem_status: status } = await res.json();
+    if (status === 'ready') return;
+    assert.notEqual(status, 'failed', `branch ${branchId} provisioning failed`);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  assert.fail(`branch ${branchId} was not provisioned within 60s`);
+}
+
 /** One `tools/call`, over whichever body shape the endpoint answers with. */
 async function mcpToolCall(base, token, sessionHeader, name, args) {
   const response = await fetch(`${base}/mcp`, {
@@ -295,13 +308,13 @@ try {
       method: 'POST',
       headers,
       body: JSON.stringify({
-        slug: `ha-links-${tenant}-${stamp}`,
+        slug: `ha-links/${tenant}-${stamp}`,
         name: `ha-links-${tenant}-${stamp}`,
         repo_type: 'remote',
         remote_url: 'https://github.com/octocat/Hello-World.git',
         default_branch: 'master',
-        clone_status: 'ready',
-        local_path: `/home/agor/.agor/repos/ha-links-${tenant}-${stamp}`,
+        // Hosted mode accepts only the managed path (docker/ha/config.yaml isolates tenants).
+        local_path: `/home/agor/.agor/tenants/${tenant}/repos/ha-links/${tenant}-${stamp}`,
       }),
     });
     assert.equal(repoResponse.status, 201, `${tenant}: repo registration failed`);
@@ -320,6 +333,7 @@ try {
     });
     assert.equal(branchResponse.status, 201, `${tenant}: branch create failed`);
     const branch = await branchResponse.json();
+    await waitForBranchReady(replica, headers, branch.branch_id);
 
     const sessionResponse = await fetch(`${replica}/sessions`, {
       method: 'POST',
@@ -383,7 +397,9 @@ try {
   // every session DELETE below answers 409; a leftover is reported, not hidden.
   try {
     if (seededTaskIds.length > 0) {
-      psql(`DELETE FROM tasks WHERE task_id IN (${seededTaskIds.map((id) => `'${id}'`).join(', ')})`);
+      psql(
+        `DELETE FROM tasks WHERE task_id IN (${seededTaskIds.map((id) => `'${id}'`).join(', ')})`
+      );
     }
   } catch (error) {
     console.warn(`cleanup: seeded tasks not removed: ${error.message}`);
@@ -400,6 +416,14 @@ try {
       }).catch((error) => ({ ok: false, status: error.message }));
       if (!response.ok) {
         console.warn(`cleanup: ${entry.tenant} DELETE ${path} returned ${response.status}`);
+      }
+      // Branch deletion finishes in an executor; the repo DELETE refuses while it runs.
+      if (path.startsWith('/branches/') && response.ok) {
+        for (let attempt = 0; attempt < 120; attempt += 1) {
+          const read = await fetch(`${entry.replica}${path}`, { headers: entry.headers });
+          if (read.status === 404) break;
+          await new Promise((resolve) => setTimeout(resolve, 500));
+        }
       }
     }
   }

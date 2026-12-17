@@ -219,9 +219,8 @@ async function mcpCreateBranch(base, token, sid, args) {
   return { isError: result.isError === true, text, payload };
 }
 
-async function registerRepo(base, headers, slug) {
-  // A remote row is enough for branch metadata creation; the clone itself is a
-  // fire-and-forget executor step and is not what this test exercises.
+async function registerRepo(base, headers, slug, tenantId) {
+  // The executor clones this remote; sessions wait for it in createSession.
   const res = await fetch(`${base}/repos`, {
     method: 'POST',
     headers,
@@ -231,8 +230,8 @@ async function registerRepo(base, headers, slug) {
       repo_type: 'remote',
       remote_url: 'https://github.com/octocat/Hello-World.git',
       default_branch: 'master',
-      clone_status: 'ready',
-      local_path: `/home/agor/.agor/repos/${slug}`,
+      // Hosted mode accepts only the managed path (docker/ha/config.yaml isolates tenants).
+      local_path: `/home/agor/.agor/tenants/${tenantId}/repos/${slug}`,
     }),
   });
   const body = await res.text();
@@ -249,7 +248,21 @@ async function firstBoardId(base, headers) {
   return boards[0].board_id;
 }
 
+// Sessions are refused (409) until the branch's working copy is provisioned.
+async function waitForBranchReady(base, headers, branchId) {
+  for (let attempt = 0; attempt < 120; attempt += 1) {
+    const res = await fetch(`${base}/branches/${branchId}`, { headers });
+    assert.equal(res.status, 200, `branch read failed: ${res.status}`);
+    const { filesystem_status: status } = await res.json();
+    if (status === 'ready') return;
+    assert.notEqual(status, 'failed', `branch ${branchId} provisioning failed`);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  assert.fail(`branch ${branchId} was not provisioned within 60s`);
+}
+
 async function createSession(base, headers, branchId) {
+  await waitForBranchReady(base, headers, branchId);
   const res = await fetch(`${base}/sessions`, {
     method: 'POST',
     headers,
@@ -309,7 +322,7 @@ const aHeaders = {
 };
 const aUserId = alice.user.user_id;
 const aBoardId = await firstBoardId(daemonA, aHeaders);
-const aRepoId = await registerRepo(daemonA, aHeaders, `ha-mcp-${stamp}`);
+const aRepoId = await registerRepo(daemonA, aHeaders, `ha-mcp/a-${stamp}`, 'acme');
 
 // REST control: this path enters the tenant DB scope via the route around hook.
 const restRes = await fetch(`${daemonA}/repos/${aRepoId}/branches`, {
@@ -443,7 +456,7 @@ const bHeaders = {
 };
 const bUserId = beatrice.user.user_id;
 const bBoardId = await firstBoardId(daemonB, bHeaders);
-const bRepoId = await registerRepo(daemonB, bHeaders, `ha-mcp-b-${stamp}`);
+const bRepoId = await registerRepo(daemonB, bHeaders, `ha-mcp/b-${stamp}`, 'globex');
 const bBranchRes = await fetch(`${daemonB}/repos/${bRepoId}/branches`, {
   method: 'POST',
   headers: bHeaders,
