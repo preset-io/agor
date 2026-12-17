@@ -1,0 +1,7 @@
+# Optional secret scan: `pre-commit install` (https://pre-commit.com).
+# Husky + lint-staged remain the primary commit hooks.
+repos:
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.29.1
+    hooks:
+      - id: gitleaks
