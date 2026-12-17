@@ -95,6 +95,8 @@ Session: "Built user authentication feature"
 
 Use forks when downstream work needs the _same starting knowledge_ but different focus. Agor supports session forks for Claude Code and Codex. Gemini, OpenCode, GitHub Copilot, and Cursor do not currently support session forks in Agor.
 
+If Claude Code can no longer find the saved conversation a session resumes or forks from (its transcript is gone from the Claude Code home), Agor starts a new conversation for that prompt and posts a notice in the session. The earlier history is not available to that conversation.
+
 ### Spawn — delegate with fresh context
 
 A **spawn** creates a child session with a **fresh context window**. The parent decides what context to pass via the spawn prompt; the child is a focused subagent.
