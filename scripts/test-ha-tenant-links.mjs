@@ -109,6 +109,16 @@ function seedLiveTask({ tenantId, sessionId, userId }) {
     message_range: { start_index: 0, end_index: 0, start_timestamp: new Date().toISOString() },
     git_state: { ref_at_start: 'main', sha_at_start: '' },
   });
+  const stdout = psql(
+    `INSERT INTO tasks (tenant_id, task_id, session_id, created_at, started_at, executor_connected_at, status, created_by, data) VALUES ('${tenantId}', '${taskId}', '${sessionId}', now(), now(), now(), 'running', '${userId}', '${data}'::jsonb)`
+  );
+  assert.match(stdout, /INSERT 0 1/);
+  seededTaskIds.push(taskId);
+  return taskId;
+}
+// A running task blocks its session's DELETE, so cleanup removes these first.
+const seededTaskIds = [];
+function psql(command) {
   const result = spawnSync(
     'docker',
     [
@@ -124,13 +134,12 @@ function seedLiveTask({ tenantId, sessionId, userId }) {
       '--dbname',
       'agor',
       '--command',
-      `INSERT INTO tasks (tenant_id, task_id, session_id, created_at, started_at, executor_connected_at, status, created_by, data) VALUES ('${tenantId}', '${taskId}', '${sessionId}', now(), now(), now(), 'running', '${userId}', '${data}'::jsonb)`,
+      command,
     ],
     { encoding: 'utf8', env: process.env }
   );
-  assert.equal(result.status, 0, result.stderr || 'live-task fixture insert failed');
-  assert.match(result.stdout, /INSERT 0 1/);
-  return taskId;
+  assert.equal(result.status, 0, result.stderr || 'psql fixture command failed');
+  return result.stdout;
 }
 
 /** One `tools/call`, over whichever body shape the endpoint answers with. */
@@ -370,17 +379,28 @@ try {
     'Both tenants resolved the same session origin, so routing is not per-tenant'
   );
 } finally {
-  // Best effort, in reverse creation order. A leftover fixture would be found
-  // by the next run's slug collision rather than silently reused.
+  // Best effort, without masking a test failure. Seeded tasks go first, or
+  // every session DELETE below answers 409; a leftover is reported, not hidden.
+  try {
+    if (seededTaskIds.length > 0) {
+      psql(`DELETE FROM tasks WHERE task_id IN (${seededTaskIds.map((id) => `'${id}'`).join(', ')})`);
+    }
+  } catch (error) {
+    console.warn(`cleanup: seeded tasks not removed: ${error.message}`);
+  }
   for (const entry of created.reverse()) {
     for (const path of [
       `/sessions/${entry.session.session_id}`,
       `/branches/${entry.branchId}`,
       `/repos/${entry.repoId}`,
     ]) {
-      await fetch(`${entry.replica}${path}`, { method: 'DELETE', headers: entry.headers }).catch(
-        () => undefined
-      );
+      const response = await fetch(`${entry.replica}${path}`, {
+        method: 'DELETE',
+        headers: entry.headers,
+      }).catch((error) => ({ ok: false, status: error.message }));
+      if (!response.ok) {
+        console.warn(`cleanup: ${entry.tenant} DELETE ${path} returned ${response.status}`);
+      }
     }
   }
 }
