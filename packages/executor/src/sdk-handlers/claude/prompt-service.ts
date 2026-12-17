@@ -35,6 +35,7 @@ import type { MessagesService, SessionsPatchClient, TasksService } from '../base
 import {
   BACKGROUND_TASK_TIMEOUT_EVENT,
   ClaudeBackgroundTaskLifecycle,
+  TERMINAL_TASK_STATUSES,
 } from './background-task-lifecycle.js';
 import { AWAIT_TIMEOUT, awaitWithTimeout } from './bounded-await.js';
 import {
@@ -349,6 +350,8 @@ If you continue to see authentication errors, please contact your Agor administr
     // finalization `for await` did on break (see the `finally` below).
     const iterator = result[Symbol.asyncIterator]();
     let awaitingPostResultContinuation = false;
+    let orphanedTaskNoticeSeen = false;
+    let heldZeroTurnResult: SDKResultMessage | undefined;
     const readNext = async () => {
       try {
         return await iterator.next();
@@ -374,8 +377,22 @@ If you continue to see authentication errors, please contact your Agor administr
               ? ClaudePromptService.BACKGROUND_TASK_ACTIVE_TIMEOUT_MS
               : ClaudePromptService.POST_RESULT_CONTINUATION_GRACE_MS;
           iteration = await awaitWithTimeout(readNext(), budget);
+        } else if (heldZeroTurnResult) {
+          iteration = await awaitWithTimeout(
+            readNext(),
+            ClaudePromptService.POST_RESULT_CONTINUATION_GRACE_MS
+          );
         } else {
           iteration = await readNext();
+        }
+
+        if (heldZeroTurnResult && (iteration === AWAIT_TIMEOUT || iteration.done)) {
+          // Our prompt's turn never started after the held zero-turn result:
+          // settle on it through the normal path (zero-turn failure) rather
+          // than holding the Task running with input held.
+          iteration = { done: false, value: heldZeroTurnResult };
+          heldZeroTurnResult = undefined;
+          orphanedTaskNoticeSeen = false;
         }
 
         if (iteration === AWAIT_TIMEOUT) {
@@ -457,6 +474,44 @@ If you continue to see authentication errors, please contact your Agor administr
 
         const msg = iteration.value;
         reportSdkActivity(onActivity, 'claude-code', msg.type);
+        // On resume the CLI reports background tasks orphaned by the previous
+        // process (e.g. a shell stopped by Agor's background-task timeout) as a
+        // terminal task notification, then emits a zero-turn `result` for each
+        // transcript-only notice BEFORE starting our prompt's turn. Nothing of
+        // ours can have started a task before the first assistant message, so
+        // such a notification there is an orphan notice. Hold each following
+        // zero-turn result until our turn visibly starts (model output, an API
+        // request/retry, compaction) or another result arrives; housekeeping
+        // like `init` keeps the hold. A stream that goes quiet or closes while
+        // held settles on the held result as the zero-turn failure (see above).
+        if (
+          msg.type === 'assistant' ||
+          msg.type === 'stream_event' ||
+          msg.type === 'result' ||
+          (msg.type === 'system' &&
+            (msg.subtype === 'api_retry' || (msg.subtype === 'status' && msg.status !== null)))
+        ) {
+          heldZeroTurnResult = undefined;
+        }
+        if (processor.getState().assistantMessageCount === 0) {
+          if (
+            msg.type === 'system' &&
+            msg.subtype === 'task_notification' &&
+            TERMINAL_TASK_STATUSES.has(msg.status)
+          ) {
+            orphanedTaskNoticeSeen = true;
+          } else if (
+            orphanedTaskNoticeSeen &&
+            msg.type === 'result' &&
+            msg.subtype === 'success' &&
+            msg.is_error !== true &&
+            msg.num_turns === 0
+          ) {
+            heldZeroTurnResult = msg;
+            console.log('⏭️  Holding zero-turn result for orphaned background task notice');
+            continue;
+          }
+        }
         const lifecycleTransition = backgroundTasks.observe(msg);
         const { resultDisposition } = lifecycleTransition;
         if (
