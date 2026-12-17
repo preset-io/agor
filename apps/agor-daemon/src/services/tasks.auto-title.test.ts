@@ -1,4 +1,10 @@
-import { type Session, type Task, TaskStatus } from '@agor/core/types';
+import {
+  buildUploadAttachmentPrompt,
+  type Session,
+  type Task,
+  TaskStatus,
+  type UploadPromptAttachment,
+} from '@agor/core/types';
 import { describe, expect, it, vi } from 'vitest';
 import { TasksService } from './tasks';
 
@@ -7,6 +13,15 @@ const taskId = '018f0000-0000-7000-8000-000000000201';
 const userId = '018f0000-0000-7000-8000-000000000401';
 
 const DERIVED_TITLE = 'Add a JWT-based authentication system with refresh token…';
+
+const uploadAttachments: UploadPromptAttachment[] = [
+  {
+    ref: 'upl_00000000-0000-4000-8000-000000000001',
+    filename: 'chart.png',
+    mimeType: 'image/png',
+    size: 5,
+  },
+];
 
 function makeTask(overrides: Partial<Task> = {}): Task {
   return {
@@ -250,6 +265,45 @@ describe('TasksService auto-title', () => {
       makeTask({
         status: TaskStatus.QUEUED,
         full_prompt: 'Attached files:\n- .agor/uploads/chart.png',
+      })
+    );
+
+    expect(titlePatchCall(sessionsPatch)).toBeUndefined();
+  });
+
+  it('derives a create-time title from user text after an upload attachment block', async () => {
+    const { service, sessionsPatch } = makeService({ session: { title: undefined } });
+
+    await service.create(
+      makeTask({
+        status: TaskStatus.QUEUED,
+        full_prompt: buildUploadAttachmentPrompt('Explain the anomaly', uploadAttachments),
+      })
+    );
+
+    expect(titlePatchCall(sessionsPatch)?.[1]).toEqual({ title: 'Explain the anomaly' });
+  });
+
+  it('excludes a trailing upload attachment block from a slash-command title', async () => {
+    const { service, sessionsPatch } = makeService({ session: { title: undefined } });
+
+    await service.create(
+      makeTask({
+        status: TaskStatus.QUEUED,
+        full_prompt: buildUploadAttachmentPrompt('/compact focus on this chart', uploadAttachments),
+      })
+    );
+
+    expect(titlePatchCall(sessionsPatch)?.[1]).toEqual({ title: '/compact focus on this chart' });
+  });
+
+  it('does not derive a title from an upload-attachment-only prompt', async () => {
+    const { service, sessionsPatch } = makeService({ session: { title: undefined } });
+
+    await service.create(
+      makeTask({
+        status: TaskStatus.QUEUED,
+        full_prompt: buildUploadAttachmentPrompt('', uploadAttachments),
       })
     );
 

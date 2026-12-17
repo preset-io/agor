@@ -9,8 +9,17 @@
  */
 
 import { stripPromptProvenanceBlock } from '../templates/prompt-provenance';
+import { UPLOAD_ATTACHMENT_PROMPT_HEADER } from '../types/upload';
 
 const MAX_TITLE_LENGTH = 60;
+
+const ATTACHMENT_HEADERS = ['Attached files:', UPLOAD_ATTACHMENT_PROMPT_HEADER].map((header) =>
+  header.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+);
+
+const ATTACHMENT_BLOCK_PATTERN = new RegExp(
+  `(?:^|\\r?\\n\\r?\\n)(?:${ATTACHMENT_HEADERS.join('|')})\\r?\\n(?:- [^\\r\\n]*(?:\\r?\\n|$))+`
+);
 
 export function deriveTitleFromPrompt(prompt: string): string {
   // The canonical attachment block leads ordinary prompts and follows slash
@@ -18,10 +27,7 @@ export function deriveTitleFromPrompt(prompt: string): string {
   // The server-stamped provenance block sits in the same position for the same
   // reason, and titling a session after Agor's own attestation would tell a
   // reader nothing about the work.
-  const promptText = stripPromptProvenanceBlock(prompt).replace(
-    /(?:^|\r?\n\r?\n)Attached files:\r?\n(?:- [^\r\n]*(?:\r?\n|$))+/,
-    ''
-  );
+  const promptText = stripPromptProvenanceBlock(prompt).replace(ATTACHMENT_BLOCK_PATTERN, '');
   const collapsed = promptText.replace(/\s+/g, ' ').trim();
   if (!collapsed) return '';
   if (collapsed.length <= MAX_TITLE_LENGTH) return collapsed;

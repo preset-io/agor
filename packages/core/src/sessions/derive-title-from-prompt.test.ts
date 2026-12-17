@@ -1,5 +1,21 @@
 import { describe, expect, it } from 'vitest';
+import { buildUploadAttachmentPrompt, type UploadPromptAttachment } from '../types/upload.js';
 import { deriveTitleFromPrompt } from './derive-title-from-prompt.js';
+
+const attachments: UploadPromptAttachment[] = [
+  {
+    ref: 'upl_00000000-0000-4000-8000-000000000001',
+    filename: 'chart-a.png',
+    mimeType: 'image/png',
+    size: 5,
+  },
+  {
+    ref: 'upl_00000000-0000-4000-8000-000000000002',
+    filename: 'chart-b.png',
+    mimeType: 'image/png',
+    size: 2048,
+  },
+];
 
 describe('deriveTitleFromPrompt', () => {
   it('returns short prompts unchanged', () => {
@@ -53,5 +69,23 @@ describe('deriveTitleFromPrompt', () => {
     expect(
       deriveTitleFromPrompt('/compact focus on this chart\n\nAttached files:\n- /tmp/chart.png')
     ).toBe('/compact focus on this chart');
+  });
+
+  it('derives from user text after an upload attachment block', () => {
+    expect(
+      deriveTitleFromPrompt(buildUploadAttachmentPrompt('Compare these charts', attachments))
+    ).toBe('Compare these charts');
+  });
+
+  it('derives from slash-command text before an upload attachment block', () => {
+    expect(
+      deriveTitleFromPrompt(
+        buildUploadAttachmentPrompt('/compact focus on this chart', attachments)
+      )
+    ).toBe('/compact focus on this chart');
+  });
+
+  it('returns an empty string for an upload-attachment-only prompt', () => {
+    expect(deriveTitleFromPrompt(buildUploadAttachmentPrompt('', attachments))).toBe('');
   });
 });
