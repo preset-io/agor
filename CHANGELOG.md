@@ -33,6 +33,10 @@ Every release-version bump PR must include its finalized changelog section; a ve
 
 ## Unreleased
 
+### Fixes
+
+- **Actionable gateway setup replies** — a Slack sender without an Agor account is now told to open Agor once, with a link. On Slack, Discord, Teams, GitHub and Shortcut, a turn that fails because no AI account is connected now says which one to connect, with a link to its User Settings page, instead of a dead-end error. The signed-out page for external launch now simply asks people to sign in ([#3342](https://github.com/preset-io/agor/pull/3342))
+
 ## 0.29.1 (2026-12-14)
 
 Release preparation covers merged changes from `v0.29.0` (`4b8ded88`) through `2cc339b9`, plus the Codex model and runtime update in this release: [compare merged changes](https://github.com/preset-io/agor/compare/v0.29.0...2cc339b95020f4d7d92e6a7b1fdae8050e9e7f8e). This entry does not imply publication or deployment.

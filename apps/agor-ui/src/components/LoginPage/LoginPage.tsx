@@ -112,21 +112,14 @@ export function LoginPage({
 
         {useExternalLaunch && (
           <Space orientation="vertical" size="middle" style={{ width: '100%', marginBottom: 24 }}>
-            {!error && (
-              <Alert
-                type="info"
-                title="Open from your workspace"
-                description="This runtime is configured for external launch sign-in. Return to your workspace to open a fresh launch link."
-                showIcon
-              />
-            )}
+            {!error && <Alert type="info" title="Sign in to open Agor" showIcon />}
             <Button
               type="primary"
               href={externalLaunchHref}
               block
               data-testid="external-launch-return"
             >
-              Return to workspace
+              Sign in
             </Button>
             {localLoginEnabled && !showLocalLogin && (
               <Button type="link" block onClick={() => setShowLocalLogin(true)}>

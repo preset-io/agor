@@ -16,9 +16,7 @@ describe('Slack MCP recovery login return', () => {
       />
     );
 
-    const href = new URL(
-      screen.getByRole('link', { name: 'Return to workspace' }).getAttribute('href') ?? ''
-    );
+    const href = new URL(screen.getByRole('link', { name: 'Sign in' }).getAttribute('href') ?? '');
     expect(href.searchParams.get('return_to')).toBe('/ui/recover/mcp#token=signed-browser-token');
     expect(window.location.hash).toBe('#token=signed-browser-token');
   });

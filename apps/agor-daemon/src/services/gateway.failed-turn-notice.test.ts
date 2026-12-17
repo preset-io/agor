@@ -4,7 +4,7 @@ import { getCurrentTenantId, runWithTenantContext } from '@agor/core/db';
 import { getConnector } from '@agor/core/gateway';
 import type { Message, Task } from '@agor/core/types';
 import { TaskStatus } from '@agor/core/types';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GatewayService } from './gateway.js';
 
 vi.mock('@agor/core/gateway', async (importOriginal) => ({
@@ -295,6 +295,121 @@ describe('gateway failure notice in a Slack thread', () => {
     );
     await flush();
     expect(sendMessage).not.toHaveBeenCalled();
+  });
+});
+
+describe('failed turn without AI access', () => {
+  function missingCredential(
+    channelType: string,
+    config: Record<string, unknown>,
+    resolutionPolicy: () => Promise<unknown> = async () => 'user_preferred'
+  ) {
+    const task = failedTask({});
+    task.metadata!.gateway_task_source!.channel_type = channelType as never;
+    task.metadata!.gateway_reply_metadata = { processing_comment_id: 7 };
+    const harness = flushFor(task, channelType);
+    harness.rows.push({
+      message_id: 'm-2',
+      session_id: sessionId,
+      task_id: task.task_id,
+      role: 'system',
+      metadata: { error_kind: 'missing_credential', tool: 'codex' },
+    } as Message);
+    Object.assign(harness.service as unknown as Record<string, unknown>, {
+      toolSettingsRepo: { resolutionPolicy },
+      // Teams sends through a stored address, covered by its own tests.
+      sendTeamsSystemMessage: async (_channel: unknown, threadId: string, text: string) => {
+        await (harness.sendMessage as (message: unknown) => Promise<unknown>)({ threadId, text });
+        return 'sent';
+      },
+      channelRepo: {
+        findById: async () => ({
+          id: mapping.channel_id,
+          channel_type: channelType,
+          enabled: true,
+          config,
+        }),
+      },
+    });
+    return { ...harness, task };
+  }
+  const sentText = (sendMessage: ReturnType<typeof vi.fn>) =>
+    (sendMessage.mock.calls[0]![0] as { text: string }).text;
+
+  beforeEach(() => vi.stubEnv('AGOR_BASE_URL', 'https://team.example.com'));
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.each([
+    ['slack', 'align_slack_users'],
+    ['discord', 'align_discord_users'],
+    ['teams', 'align_teams_users'],
+    ['github', 'align_github_users'],
+    ['shortcut', 'align_shortcut_users'],
+  ])('links an aligned %s sender to the settings of the tool that ran', async (type, key) => {
+    const policyTenants: Array<string | undefined> = [];
+    const { sendMessage, flush } = missingCredential(type, { [key]: true }, async () => {
+      policyTenants.push(getCurrentTenantId());
+      return 'user_preferred';
+    });
+    await flush();
+    expect(policyTenants).toEqual(['tenant-slack']);
+    expect(sendMessage).toHaveBeenCalledOnce();
+    expect(sentText(sendMessage)).toContain("you haven't connected an account yet");
+    expect(sentText(sendMessage)).toContain('https://team.example.com/ui/?user_settings=codex');
+  });
+
+  it('mentions the Slack sender it addresses', async () => {
+    const { sendMessage, flush, task } = missingCredential('slack', { align_slack_users: true });
+    task.metadata!.gateway_task_source!.provider_user_id = 'U0CS123';
+    await flush();
+    expect(sentText(sendMessage)).toContain("<@U0CS123> I run on Codex, and you haven't");
+  });
+
+  it('sends people to the run-as user or an admin when the channel runs as a fixed user', async () => {
+    const { sendMessage, flush } = missingCredential('slack', {});
+    await flush();
+    expect(sentText(sendMessage)).toContain(
+      'Ask the Agor user this channel runs as, or a workspace admin, to connect it'
+    );
+    expect(sentText(sendMessage)).not.toContain('user_settings');
+  });
+
+  it('sends people to an admin when only the workspace key is allowed', async () => {
+    const { sendMessage, flush } = missingCredential(
+      'slack',
+      { align_slack_users: true },
+      async () => 'tenant_required'
+    );
+    await flush();
+    expect(sentText(sendMessage)).toContain("isn't connected for this workspace yet");
+  });
+
+  it.each([{ align_slack_users: true }, {}])(
+    'keeps the generic notice when the prompt came from Agor, not the thread (%o)',
+    async (config) => {
+      const { sendMessage, flush, task, service } = missingCredential('slack', config);
+      task.metadata = {};
+      Object.assign(service as unknown as Record<string, unknown>, {
+        threadMapRepo: {
+          findBySessionAmbiguityAware: async () => ({ mapping, ambiguous: false }),
+        },
+      });
+      await flush();
+      expect(sentText(sendMessage)).toContain('the Agor session stopped with an error');
+    }
+  );
+
+  it('still delivers the generic notice when the reason cannot be read', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { sendMessage, flush } = missingCredential(
+      'slack',
+      { align_slack_users: true },
+      async () => {
+        throw new Error('database unavailable');
+      }
+    );
+    await flush();
+    expect(sentText(sendMessage)).toContain('the Agor session stopped with an error');
   });
 });
 
