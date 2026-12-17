@@ -44,6 +44,7 @@
  * live origins, resolved by a real daemon.
  */
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 
 if (process.env.AGOR_HA_INTEGRATION !== '1') {
@@ -82,6 +83,7 @@ function mintMcpToken({ sessionId, userId, tenantId }) {
     sub: sessionId,
     uid: userId,
     tid: tenantId,
+    tsk: seedLiveTask({ tenantId, sessionId, userId }),
     aud: 'agor:mcp:internal',
     iss: 'agor',
     iat: now,
@@ -89,6 +91,68 @@ function mintMcpToken({ sessionId, userId, tenantId }) {
     jti: crypto.randomUUID(),
   })}`;
   return `${data}.${crypto.createHmac('sha256', jwtSecret).update(data).digest('base64url')}`;
+}
+
+// Session MCP tokens must name a live task, as executor-minted ones do. Seed a
+// running, connected task row with the `docker exec postgres psql` pattern from
+// scripts/test-daemon-ha.mjs. The heartbeat stays NULL so the stale-heartbeat
+// sweep never reaps this executor-less fixture mid-run.
+const composeProject = process.env.COMPOSE_PROJECT_NAME ?? 'agor-ha-integration';
+const compose = ['compose', '-f', 'docker-compose.ha.yml', '-p', composeProject];
+function seedLiveTask({ tenantId, sessionId, userId }) {
+  for (const value of [tenantId, sessionId, userId]) {
+    assert.match(value, /^[A-Za-z0-9_-]+$/, 'live-task fixture ids must be plain identifiers');
+  }
+  const taskId = crypto.randomUUID();
+  const data = JSON.stringify({
+    full_prompt: 'ha live-task fixture',
+    message_range: { start_index: 0, end_index: 0, start_timestamp: new Date().toISOString() },
+    git_state: { ref_at_start: 'main', sha_at_start: '' },
+  });
+  const stdout = psql(
+    `INSERT INTO tasks (tenant_id, task_id, session_id, created_at, started_at, executor_connected_at, status, created_by, data) VALUES ('${tenantId}', '${taskId}', '${sessionId}', now(), now(), now(), 'running', '${userId}', '${data}'::jsonb)`
+  );
+  assert.match(stdout, /INSERT 0 1/);
+  seededTaskIds.push(taskId);
+  return taskId;
+}
+// A running task blocks its session's DELETE, so cleanup removes these first.
+const seededTaskIds = [];
+function psql(command) {
+  const result = spawnSync(
+    'docker',
+    [
+      ...compose,
+      'exec',
+      '-T',
+      'postgres',
+      'psql',
+      '--set',
+      'ON_ERROR_STOP=1',
+      '--username',
+      'agor_bootstrap',
+      '--dbname',
+      'agor',
+      '--command',
+      command,
+    ],
+    { encoding: 'utf8', env: process.env }
+  );
+  assert.equal(result.status, 0, result.stderr || 'psql fixture command failed');
+  return result.stdout;
+}
+
+// Sessions are refused (409) until the branch's working copy is provisioned.
+async function waitForBranchReady(base, headers, branchId) {
+  for (let attempt = 0; attempt < 120; attempt += 1) {
+    const res = await fetch(`${base}/branches/${branchId}`, { headers });
+    assert.equal(res.status, 200, `branch read failed: ${res.status}`);
+    const { filesystem_status: status } = await res.json();
+    if (status === 'ready') return;
+    assert.notEqual(status, 'failed', `branch ${branchId} provisioning failed`);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  assert.fail(`branch ${branchId} was not provisioned within 60s`);
 }
 
 /** One `tools/call`, over whichever body shape the endpoint answers with. */
@@ -244,13 +308,13 @@ try {
       method: 'POST',
       headers,
       body: JSON.stringify({
-        slug: `ha-links-${tenant}-${stamp}`,
+        slug: `ha-links/${tenant}-${stamp}`,
         name: `ha-links-${tenant}-${stamp}`,
         repo_type: 'remote',
         remote_url: 'https://github.com/octocat/Hello-World.git',
         default_branch: 'master',
-        clone_status: 'ready',
-        local_path: `/home/agor/.agor/repos/ha-links-${tenant}-${stamp}`,
+        // Hosted mode accepts only the managed path (docker/ha/config.yaml isolates tenants).
+        local_path: `/home/agor/.agor/tenants/${tenant}/repos/ha-links/${tenant}-${stamp}`,
       }),
     });
     assert.equal(repoResponse.status, 201, `${tenant}: repo registration failed`);
@@ -269,6 +333,7 @@ try {
     });
     assert.equal(branchResponse.status, 201, `${tenant}: branch create failed`);
     const branch = await branchResponse.json();
+    await waitForBranchReady(replica, headers, branch.branch_id);
 
     const sessionResponse = await fetch(`${replica}/sessions`, {
       method: 'POST',
@@ -328,17 +393,38 @@ try {
     'Both tenants resolved the same session origin, so routing is not per-tenant'
   );
 } finally {
-  // Best effort, in reverse creation order. A leftover fixture would be found
-  // by the next run's slug collision rather than silently reused.
+  // Best effort, without masking a test failure. Seeded tasks go first, or
+  // every session DELETE below answers 409; a leftover is reported, not hidden.
+  try {
+    if (seededTaskIds.length > 0) {
+      psql(
+        `DELETE FROM tasks WHERE task_id IN (${seededTaskIds.map((id) => `'${id}'`).join(', ')})`
+      );
+    }
+  } catch (error) {
+    console.warn(`cleanup: seeded tasks not removed: ${error.message}`);
+  }
   for (const entry of created.reverse()) {
     for (const path of [
       `/sessions/${entry.session.session_id}`,
       `/branches/${entry.branchId}`,
       `/repos/${entry.repoId}`,
     ]) {
-      await fetch(`${entry.replica}${path}`, { method: 'DELETE', headers: entry.headers }).catch(
-        () => undefined
-      );
+      const response = await fetch(`${entry.replica}${path}`, {
+        method: 'DELETE',
+        headers: entry.headers,
+      }).catch((error) => ({ ok: false, status: error.message }));
+      if (!response.ok) {
+        console.warn(`cleanup: ${entry.tenant} DELETE ${path} returned ${response.status}`);
+      }
+      // Branch deletion finishes in an executor; the repo DELETE refuses while it runs.
+      if (path.startsWith('/branches/') && response.ok) {
+        for (let attempt = 0; attempt < 120; attempt += 1) {
+          const read = await fetch(`${entry.replica}${path}`, { headers: entry.headers });
+          if (read.status === 404) break;
+          await new Promise((resolve) => setTimeout(resolve, 500));
+        }
+      }
     }
   }
 }
