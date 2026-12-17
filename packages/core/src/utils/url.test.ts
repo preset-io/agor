@@ -6,6 +6,7 @@ import {
   getArtifactUrl,
   getBoardUrl,
   getBranchUrl,
+  getHomeUrl,
   getKnowledgeUrl,
   getMcpSlackRecoveryUrl,
   getSessionUrl,
@@ -41,6 +42,13 @@ describe('getUserSettingsUrl', () => {
       'https://example.test/ui/?user_settings=a%26b%3Dc'
     );
     expect(getUserSettingsUrl('codex', '')).toBe('');
+  });
+});
+
+describe('getHomeUrl', () => {
+  it('opens the UI root, or returns no link without a base URL', () => {
+    expect(getHomeUrl('https://example.test/agor/ui/')).toBe('https://example.test/agor/ui/');
+    expect(getHomeUrl('')).toBe('');
   });
 });
 

@@ -14,16 +14,24 @@ export function missingAiAccessReply(options: {
   /** False when the channel runs every message as one fixed user. */
   runsAsSender: boolean;
   settingsUrl: string | null;
+  /** Platform mention of the sender, so "you" is clear in a shared thread. */
+  senderMention?: string | null;
 }): string {
   const toolName = AGENTIC_TOOL_DISPLAY_NAMES[options.tool];
   if (options.policy === 'tenant_required') {
     return `I run on ${toolName}, and it isn't connected for this workspace yet. Ask a workspace admin to connect it, then mention me again.`;
   }
   if (!options.runsAsSender) {
-    return `I run on ${toolName}, and it isn't connected for this channel yet. Ask a workspace admin to connect it, then mention me again.`;
+    return `I run on ${toolName}, and it isn't connected for this channel yet. Ask the Agor user this channel runs as, or a workspace admin, to connect it, then mention me again.`;
   }
   const connect = options.settingsUrl
     ? `[Connect ${toolName}](${options.settingsUrl})`
     : `Connect it in Agor under User Settings → AI Providers → ${toolName}`;
-  return `I run on ${toolName}, and you haven't connected an account yet. ${connect}, then mention me again.`;
+  const to = options.senderMention ? `${options.senderMention} ` : '';
+  return `${to}I run on ${toolName}, and you haven't connected an account yet. ${connect}, then mention me again.`;
+}
+
+/** Slack mention for a sender id, or null when the id is not a Slack user id. */
+export function slackSenderMention(providerUserId: string | undefined): string | null {
+  return providerUserId && /^[UW][A-Z0-9]+$/.test(providerUserId) ? `<@${providerUserId}>` : null;
 }

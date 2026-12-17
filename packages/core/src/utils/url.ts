@@ -220,6 +220,11 @@ export function getMcpOAuthReturnUrl(baseUrl: string): string {
   return fullUrl(mcpOAuthReturnPath(), baseUrl);
 }
 
+/** Generate the UI home URL, or an empty string without a base URL. */
+export function getHomeUrl(baseUrl: string): string {
+  return fullUrl('/', baseUrl);
+}
+
 /** Generate a User Settings deep link, or an empty string without a base URL. */
 export function getUserSettingsUrl(panel: string, baseUrl: string): string {
   return fullUrl(userSettingsPath(panel), baseUrl);

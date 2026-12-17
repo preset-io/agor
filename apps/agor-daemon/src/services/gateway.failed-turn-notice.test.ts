@@ -358,10 +358,19 @@ describe('failed turn without AI access', () => {
     expect(sentText(sendMessage)).toContain('https://team.example.com/ui/?user_settings=codex');
   });
 
-  it('sends people to an admin when the channel runs as a fixed user', async () => {
+  it('mentions the Slack sender it addresses', async () => {
+    const { sendMessage, flush, task } = missingCredential('slack', { align_slack_users: true });
+    task.metadata!.gateway_task_source!.provider_user_id = 'U0CS123';
+    await flush();
+    expect(sentText(sendMessage)).toContain("<@U0CS123> I run on Codex, and you haven't");
+  });
+
+  it('sends people to the run-as user or an admin when the channel runs as a fixed user', async () => {
     const { sendMessage, flush } = missingCredential('slack', {});
     await flush();
-    expect(sentText(sendMessage)).toContain('Ask a workspace admin to connect it');
+    expect(sentText(sendMessage)).toContain(
+      'Ask the Agor user this channel runs as, or a workspace admin, to connect it'
+    );
     expect(sentText(sendMessage)).not.toContain('user_settings');
   });
 

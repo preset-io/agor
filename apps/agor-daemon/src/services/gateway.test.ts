@@ -17,6 +17,7 @@ import {
   runWithTenantDatabaseScope,
   SessionRepository,
   shortId,
+  TenantAgenticToolSettingsRepository,
   ThreadSessionMapRepository,
   UserMCPOAuthTokenRepository,
   UsersRepository,
@@ -1285,6 +1286,24 @@ describe('GatewayService user alignment operational logs', () => {
       }
     }
   );
+
+  it.each([
+    ['user_preferred', '<https://team.example.com/ui/?user_settings=claude-code|'],
+    ['tenant_required', '<https://team.example.com/ui/|'],
+  ] as const)('links a Slack sender without an account by policy (%s)', async (policy, link) => {
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    vi.spyOn(TenantAgenticToolSettingsRepository.prototype, 'resolutionPolicy').mockResolvedValue(
+      policy
+    );
+    vi.stubEnv('AGOR_BASE_URL', 'https://team.example.com');
+    try {
+      const { sendMessage } = await createAlignedMessage('Slack', null, true, true);
+      const { text } = (sendMessage.mock.calls as unknown as [[{ text: string }]])[0][0];
+      expect(text).toContain(link);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 
   it.each([
     ['Slack', true, sensitive.email],
