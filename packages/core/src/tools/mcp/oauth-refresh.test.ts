@@ -709,6 +709,54 @@ describe('refreshAndPersistToken', () => {
     expect(onInvalidGrant).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['no resolver', undefined, 'client_secret_post'],
+    [
+      'a resolver that keeps it',
+      async (_server: unknown, recorded: unknown) => recorded,
+      'client_secret_post',
+    ],
+    ['a resolver that overrides it', async () => undefined, 'client_secret_basic'],
+  ] as const)(
+    'refreshes with the client auth method the grant recorded, given %s',
+    async (_label, resolveTokenEndpointAuthMethod, expected) => {
+      mockGetToken.mockResolvedValue({
+        user_id: USER_ID,
+        mcp_server_id: SERVER_ID,
+        oauth_access_token: 'old-a',
+        oauth_refresh_token: 'rt-1',
+        oauth_client_id: 'cid',
+        oauth_client_secret: 'csec',
+        oauth_token_endpoint: 'https://auth.example.com/token',
+        oauth_token_endpoint_auth_method: 'client_secret_post',
+      });
+      mockFindById.mockResolvedValue({ url: 'https://srv.example.com/mcp', auth: {} });
+      mockFetchJson({ access_token: 'new-a', expires_in: 3600 });
+
+      await refreshAndPersistToken({
+        db: { run: () => undefined } as unknown as Database,
+        tenantId: 'tenant-a',
+        userId: USER_ID,
+        mcpServerId: SERVER_ID,
+        observedRefreshVersion: observedVersion(),
+        validateGrant: async () => true,
+        ...(resolveTokenEndpointAuthMethod ? { resolveTokenEndpointAuthMethod } : {}),
+      } as Parameters<typeof refreshAndPersistToken>[0]);
+
+      const [, init] = vi.mocked(globalThis.fetch).mock.calls[0];
+      const headers = init?.headers as Record<string, string>;
+      const body = new URLSearchParams(String(init?.body));
+      if (expected === 'client_secret_post') {
+        expect(headers.Authorization).toBeUndefined();
+        expect(body.get('client_id')).toBe('cid');
+        expect(body.get('client_secret')).toBe('csec');
+      } else {
+        expect(headers.Authorization).toBe(`Basic ${Buffer.from('cid:csec').toString('base64')}`);
+        expect(body.get('client_secret')).toBeNull();
+      }
+    }
+  );
+
   it('throws MissingRefreshTokenError when row has no refresh_token', async () => {
     mockGetToken.mockResolvedValue({
       user_id: USER_ID,

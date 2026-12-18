@@ -1148,13 +1148,57 @@ describe('startMCPOAuthFlow with prefetchedAuthServerMetadata', () => {
   );
 
   it.each([
+    [['client_secret_post'], 'client_secret_post'],
+    [['client_secret_basic', 'client_secret_post'], undefined],
+    [['client_secret_basic'], undefined],
+    [undefined, undefined],
+  ] as const)(
+    'picks configured confidential client auth from the advertised methods (%j)',
+    async (advertised, expected) => {
+      // A manually configured HubSpot-style server: the AS advertises only
+      // form-body auth, so start records it for the exchange and the grant.
+      // Basic stays the choice whenever it is advertised or nothing is.
+      const ctx = await startMCPOAuthFlow('', 'configured-client', redirectUri, {
+        clientSecret: 'configured-secret',
+        prefetchedAuthServerMetadata: {
+          issuer: 'https://auth.example.test',
+          authorization_endpoint: 'https://auth.example.test/authorize',
+          token_endpoint: 'https://auth.example.test/token',
+          ...(advertised ? { token_endpoint_auth_methods_supported: [...advertised] } : {}),
+        },
+        cacheKey: 'https://mcp.example.test/mcp',
+        resourceUri: 'https://mcp.example.test/mcp',
+        compatibilityMode: 'legacy',
+        allowLocalhostHttp: true,
+      });
+      expect(ctx.tokenEndpointAuthMethod).toBe(expected);
+    }
+  );
+
+  it('does not pick a client auth method for a public client', async () => {
+    const ctx = await startMCPOAuthFlow('', 'public-client', redirectUri, {
+      prefetchedAuthServerMetadata: {
+        issuer: 'https://auth.example.test',
+        authorization_endpoint: 'https://auth.example.test/authorize',
+        token_endpoint: 'https://auth.example.test/token',
+        token_endpoint_auth_methods_supported: ['client_secret_post'],
+      },
+      cacheKey: 'https://mcp.example.test/mcp',
+      resourceUri: 'https://mcp.example.test/mcp',
+      compatibilityMode: 'legacy',
+      allowLocalhostHttp: true,
+    });
+    expect(ctx.tokenEndpointAuthMethod).toBeUndefined();
+  });
+
+  it.each([
     ['client_secret_post', 'client_secret_post'],
     [undefined, 'client_secret_basic'],
   ] as const)(
-    'authenticates a configured confidential client with the method the caller supplies (%s)',
+    'authenticates the code exchange with the context method (%s)',
     async (method, expected) => {
-      // The AS advertises only form-body auth; start must not choose from it.
-      // The daemon supplies the catalog recipe's method at completion.
+      // The daemon may replace the discovered method (a catalog recipe decides
+      // for its installs), so completion honors whatever the context carries.
       const ctx = await startMCPOAuthFlow('', 'configured-client', redirectUri, {
         clientSecret: 'configured-secret',
         prefetchedAuthServerMetadata: {
@@ -1168,7 +1212,6 @@ describe('startMCPOAuthFlow with prefetchedAuthServerMetadata', () => {
         compatibilityMode: 'legacy',
         allowLocalhostHttp: true,
       });
-      expect(ctx.tokenEndpointAuthMethod).toBeUndefined();
 
       globalThis.fetch = vi.fn().mockResolvedValue(
         new Response(JSON.stringify({ access_token: 'issued' }), {
@@ -1177,7 +1220,7 @@ describe('startMCPOAuthFlow with prefetchedAuthServerMetadata', () => {
         })
       ) as unknown as typeof fetch;
       await completeMCPOAuthFlow(
-        method ? { ...ctx, tokenEndpointAuthMethod: method } : ctx,
+        { ...ctx, tokenEndpointAuthMethod: method },
         'auth-code',
         ctx.state,
         { cacheToken: false }

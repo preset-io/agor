@@ -198,3 +198,36 @@ dbTest(
     await expect(grants.listShared()).resolves.toEqual([]);
   }
 );
+
+dbTest(
+  'records the token endpoint client auth method with the client credentials',
+  async ({ db }) => {
+    const { a, serverId, grants } = await seed(db);
+    await grants.saveToken(a, serverId, {
+      accessToken: 'first',
+      refreshToken: 'refresh-a',
+      clientId: 'client',
+      clientSecret: 'secret',
+      tokenEndpointAuthMethod: 'client_secret_post',
+    });
+    await expect(grants.getToken(a, serverId)).resolves.toMatchObject({
+      oauth_token_endpoint_auth_method: 'client_secret_post',
+    });
+
+    // A refresh-style save without client credentials keeps the method.
+    await grants.saveToken(a, serverId, { accessToken: 'second' });
+    await expect(grants.getToken(a, serverId)).resolves.toMatchObject({
+      oauth_access_token: 'second',
+      oauth_token_endpoint_auth_method: 'client_secret_post',
+    });
+
+    // New client credentials without a method record HTTP Basic, not the old method.
+    await grants.saveToken(a, serverId, {
+      accessToken: 'third',
+      clientId: 'client',
+      clientSecret: 'rotated-secret',
+    });
+    const replaced = await grants.getToken(a, serverId);
+    expect(replaced?.oauth_token_endpoint_auth_method).toBeUndefined();
+  }
+);

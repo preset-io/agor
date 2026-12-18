@@ -135,6 +135,23 @@ export function createMigrationImpactRegistry(
 }
 
 const MIGRATION_IMPACT_REGISTRY = createMigrationImpactRegistry([
+  // SQLite and PostgreSQL number the same MCP OAuth migration differently.
+  ...['0120_mcp_oauth_token_endpoint_auth_method', '0121_mcp_oauth_token_endpoint_auth_method'].map(
+    (name) =>
+      [
+        name,
+        {
+          requiresOfflineCutover: false,
+          impact: defineMigrationImpact({
+            classification: 'schema',
+            userAction: 'none',
+            rollbackCompatibility: 'compatible',
+            summary:
+              'Adds a nullable column recording how each MCP OAuth grant presents its client secret. Existing grants keep refreshing with HTTP Basic.',
+          }),
+        },
+      ] as const
+  ),
   // SQLite and PostgreSQL number the same Knowledge migration differently.
   ...['0119_kb_namespace_others_can_tighten', '0120_kb_namespace_others_can_tighten'].map(
     (name) =>

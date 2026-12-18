@@ -19,7 +19,7 @@ import {
   UsersRepository,
   userMcpOauthTokens,
 } from '../../db';
-import type { MCPServerID, UserID } from '../../types';
+import type { MCPOAuthTokenEndpointAuthMethod, MCPServerID, UserID } from '../../types';
 import * as outbound from '../../utils/safe-outbound-fetch';
 import {
   AmbiguousRefreshError,
@@ -128,7 +128,8 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)(
     async function seed(
       label: string,
       tokenEndpoint: string,
-      clientSecret?: string
+      clientSecret?: string,
+      tokenEndpointAuthMethod?: MCPOAuthTokenEndpointAuthMethod
     ): Promise<Seed> {
       const tenantId = `oauth-refresh-${label}-${crypto.randomUUID()}`;
       return runWithTenantDatabaseScope(dbA, tenantId, async (scoped) => {
@@ -166,6 +167,7 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)(
             refreshToken: `refresh-${label}-0`,
             clientId: 'configured-client',
             ...(clientSecret ? { clientSecret } : {}),
+            ...(tokenEndpointAuthMethod ? { tokenEndpointAuthMethod } : {}),
             expiresAt: new Date(Date.now() - 60_000),
             grantBinding: {
               generation,
@@ -347,8 +349,10 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)(
           allowLocalhostHttpDevelopment: true,
           resolveTokenEndpointAuthMethod: resolver,
         });
+        // The grant was saved without a recorded method, so the resolver sees none.
         expect(resolver).toHaveBeenCalledWith(
-          expect.objectContaining({ mcp_server_id: bound.serverId })
+          expect.objectContaining({ mcp_server_id: bound.serverId }),
+          undefined
         );
         const [request] = requests;
         expect(request.body.get('grant_type')).toBe('refresh_token');
@@ -362,6 +366,35 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)(
         }
       }
     );
+
+    it('refreshes a bound grant with the client auth method it recorded', async () => {
+      const requests: Array<{ body: URLSearchParams }> = [];
+      const tokenProvider = await provider(async (body, response) => {
+        requests.push({ body });
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(
+          JSON.stringify({ access_token: 'rotated', refresh_token: 'rotated-r', expires_in: 3600 })
+        );
+      });
+      const bound = await seed(
+        'recorded-post',
+        tokenProvider.url,
+        'configured-secret',
+        'client_secret_post'
+      );
+      await refreshAndPersistToken({
+        db: dbA,
+        tenantId: bound.tenantId,
+        userId: bound.userId,
+        mcpServerId: bound.serverId,
+        validateGrant: async () => true,
+        observedRefreshVersion: initialRefreshVersion(bound),
+        allowLocalhostHttpDevelopment: true,
+      });
+      const [request] = requests;
+      expect(request.body.get('client_id')).toBe('configured-client');
+      expect(request.body.get('client_secret')).toBe('configured-secret');
+    });
 
     it('allows one daemon to rotate while a peer observes the committed result', async () => {
       const tokenProvider = await provider(async (body, response) => {

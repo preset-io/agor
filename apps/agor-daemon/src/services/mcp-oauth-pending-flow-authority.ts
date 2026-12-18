@@ -30,7 +30,7 @@ import type {
   MCPSlackOAuthRecoveryContext,
   UserID,
 } from '@agor/core/types';
-import { isMCPOAuthGrantBindingVersion } from '@agor/core/types';
+import { isMCPOAuthGrantBindingVersion, isMCPOAuthTokenEndpointAuthMethod } from '@agor/core/types';
 import { grantBindingVersionForCompatibilityMode } from './mcp-oauth-grant-binding.js';
 
 const FLOW_TTL_MS = 10 * 60 * 1000;
@@ -108,6 +108,8 @@ function hasOnlyExpectedMaterialShape(value: unknown): value is MCPOAuthPendingF
     typeof material.pkceVerifier === 'string' &&
     typeof material.clientId === 'string' &&
     (material.clientSecret === undefined || typeof material.clientSecret === 'string') &&
+    (material.tokenEndpointAuthMethod === undefined ||
+      isMCPOAuthTokenEndpointAuthMethod(material.tokenEndpointAuthMethod)) &&
     (material.clientRegistrationId === undefined ||
       typeof material.clientRegistrationId === 'string') &&
     (material.compatibilityMode === 'strict' ||
@@ -217,6 +219,9 @@ export class MCPOAuthPendingFlowAuthority {
         pkceVerifier: input.context.pkceVerifier,
         clientId: input.context.clientId,
         ...(input.context.clientSecret ? { clientSecret: input.context.clientSecret } : {}),
+        ...(input.context.clientSecret && input.context.tokenEndpointAuthMethod
+          ? { tokenEndpointAuthMethod: input.context.tokenEndpointAuthMethod }
+          : {}),
         ...(input.context.clientRegistrationId
           ? { clientRegistrationId: input.context.clientRegistrationId }
           : {}),
@@ -383,6 +388,9 @@ export class MCPOAuthPendingFlowAuthority {
         pkceVerifier: material.pkceVerifier,
         clientId: material.clientId,
         clientSecret: material.clientSecret,
+        ...(material.tokenEndpointAuthMethod
+          ? { tokenEndpointAuthMethod: material.tokenEndpointAuthMethod }
+          : {}),
         clientRegistrationId: material.clientRegistrationId,
         state: rawState,
         // Completion never reads this field. Do not persist or reconstruct the
