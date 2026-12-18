@@ -32,6 +32,7 @@ import {
   type ScheduleNotReadyError,
   SchedulerService,
 } from './scheduler';
+import { SessionsService } from './sessions';
 
 function makeBranch(overrides: Partial<Branch> = {}): Branch {
   return {
@@ -1089,6 +1090,85 @@ describe('scheduler HA occurrence recovery', () => {
     expect(removeSession).toHaveBeenCalledWith(olderActive.session_id, { provider: undefined });
     expect(await sessions.findById(olderActive.session_id)).toBeNull();
   });
+
+  dbTest(
+    'an unverified descendant defers only its retained-out tree and advances the schedule',
+    async ({ db }) => {
+      const now = vi.spyOn(Date, 'now').mockReturnValue(NOW);
+      try {
+        const { creator, schedule: createdSchedule } = await seedRunnableSchedule(
+          db,
+          { email: 'retention-unverified@example.test', name: 'Schedule creator' },
+          { agentic_tool: 'claude-code' }
+        );
+        const schedules = new ScheduleRepository(db);
+        const schedule = await schedules.update(createdSchedule.schedule_id, { retention: 1 });
+        const sessions = new SessionRepository(db);
+        const tasks = new TaskRepository(db);
+        const createPastOccurrence = async (minuteOffset: number) => {
+          const session = await sessions.create({
+            branch_id: schedule.branch_id,
+            created_by: creator.user_id,
+            agentic_tool: 'claude-code',
+            status: SessionStatus.IDLE,
+            scheduled_from_branch: true,
+            scheduled_run_at: NOW - minuteOffset * 60_000,
+            schedule_id: schedule.schedule_id,
+          });
+          await sessions.markScheduledInitializationComplete(session.session_id);
+          return session;
+        };
+        const protectedRoot = await createPastOccurrence(1);
+        const removable = await createPastOccurrence(2);
+        const protectedChild = await sessions.create({
+          branch_id: schedule.branch_id,
+          created_by: creator.user_id,
+          agentic_tool: 'claude-code',
+          genealogy: { parent_session_id: protectedRoot.session_id, children: [] },
+        });
+        const unverified = await tasks.create({
+          session_id: protectedChild.session_id,
+          created_by: creator.user_id,
+          status: TaskStatus.RUNNING,
+        });
+        await tasks.settleTermination({
+          taskId: unverified.task_id,
+          outcome: 'restart_unverified',
+          errorMessage: 'Executor may be running',
+          sdkFailure: {
+            reason: 'termination_unverified',
+            detected_at: new Date(NOW).toISOString(),
+            tool: 'claude-code',
+            termination: 'unverified',
+          },
+        });
+
+        const { app, removeSession } = createSchedulerApp(db);
+        const sessionService = new SessionsService(db, app);
+        removeSession.mockImplementation(async (id) => {
+          await sessionService.remove(id, { provider: undefined });
+        });
+        const result = await new SchedulerService(db, app).executeScheduleNow({
+          scheduleId: schedule.schedule_id,
+          triggeredBy: creator.user_id,
+        });
+        await expect(sessions.isScheduledInitializationComplete(result.session_id)).resolves.toBe(
+          true
+        );
+        await expect(schedules.findById(schedule.schedule_id)).resolves.toMatchObject({
+          last_run_at: NOW,
+          last_run_session_id: result.session_id,
+          next_run_at: NOW + 60 * 60_000,
+        });
+        expect(await sessions.findById(protectedRoot.session_id)).not.toBeNull();
+        expect(await sessions.findById(protectedChild.session_id)).not.toBeNull();
+        expect(await tasks.findById(unverified.task_id)).not.toBeNull();
+        expect(await sessions.findById(removable.session_id)).toBeNull();
+      } finally {
+        now.mockRestore();
+      }
+    }
+  );
 });
 
 describe('renderSchedulePrompt', () => {

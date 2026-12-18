@@ -3,8 +3,18 @@ import { lstatSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync }
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Writable } from 'node:stream';
-import { encryptApiKey, eq, UsersRepository, update, users } from '@agor/core/db';
+import {
+  BranchMaintenanceRepository,
+  branches,
+  encryptApiKey,
+  eq,
+  select,
+  UsersRepository,
+  update,
+  users,
+} from '@agor/core/db';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { seedEnvironmentCommandBranch } from '../../../../packages/core/src/db/repositories/environment-commands.test-support';
 import { dbTest } from '../../../../packages/core/src/db/test-helpers';
 
 const {
@@ -15,6 +25,7 @@ const {
   spawnMock,
   trackMock,
   untrackMock,
+  withResolvedConfigMock,
 } = vi.hoisted(() => ({
   buildSandboxWrapMock: vi.fn(() => null),
   containMock: vi.fn(),
@@ -23,6 +34,7 @@ const {
   spawnMock: vi.fn(),
   trackMock: vi.fn(),
   untrackMock: vi.fn(),
+  withResolvedConfigMock: vi.fn(),
 }));
 // The concurrent main handoff regression still uses the pre-rename identifier.
 const sandboxWrapMock = buildSandboxWrapMock;
@@ -67,10 +79,7 @@ vi.mock('@agor/core/unix', () => ({
 }));
 
 vi.mock('./build-resolved-config-slice.js', () => ({
-  withResolvedConfig: (payload: Record<string, unknown>) => ({
-    ...payload,
-    resolvedConfig: {},
-  }),
+  withResolvedConfig: withResolvedConfigMock,
 }));
 
 function createMockProcess() {
@@ -191,6 +200,11 @@ describe('configured executor spawning', () => {
     openDirectoryBindMock.mockClear();
     trackMock.mockReset();
     untrackMock.mockReset();
+    withResolvedConfigMock.mockReset();
+    withResolvedConfigMock.mockImplementation((payload: Record<string, unknown>) => ({
+      ...payload,
+      resolvedConfig: {},
+    }));
     vi.spyOn(console, 'log').mockImplementation(() => {});
     vi.spyOn(console, 'error').mockImplementation(() => {});
 
@@ -859,106 +873,109 @@ describe('configured executor spawning', () => {
     expect(openDirectoryBindMock).not.toHaveBeenCalled();
   });
 
-  it('carries the per-user home store through local request handoff into bubblewrap', async () => {
-    const root = mkdtempSync(path.join(tmpdir(), 'agor-owner-home-handoff-'));
-    const homeDir = path.join(root, 'home');
-    const dataHome = path.join(homeDir, '.agor');
-    const branchPath = path.join(dataHome, 'worktrees', 'tenant-a', 'repo', 'feature');
-    const ownerHomeStore = path.join(dataHome, 'tenants', 'tenant-a', 'homes', 'owner-a');
-    mkdirSync(branchPath, { recursive: true });
+  it.runIf(process.platform === 'linux')(
+    'carries the per-user home store through local request handoff into bubblewrap',
+    async () => {
+      const root = mkdtempSync(path.join(tmpdir(), 'agor-owner-home-handoff-'));
+      const homeDir = path.join(root, 'home');
+      const dataHome = path.join(homeDir, '.agor');
+      const branchPath = path.join(dataHome, 'worktrees', 'tenant-a', 'repo', 'feature');
+      const ownerHomeStore = path.join(dataHome, 'tenants', 'tenant-a', 'homes', 'owner-a');
+      mkdirSync(branchPath, { recursive: true });
 
-    try {
-      const actualSandboxWrap =
-        await vi.importActual<typeof import('./sandbox-wrap.js')>('./sandbox-wrap.js');
-      sandboxWrapMock.mockImplementation(actualSandboxWrap.buildSandboxWrap);
-      const { configureExecutor, requestExecutor } = await import('./spawn-executor');
-      configureExecutor(
-        {
-          sandbox: {
-            enabled: true,
-            fail_if_unavailable: true,
-            home_mode: 'per_user',
+      try {
+        const actualSandboxWrap =
+          await vi.importActual<typeof import('./sandbox-wrap.js')>('./sandbox-wrap.js');
+        sandboxWrapMock.mockImplementation(actualSandboxWrap.buildSandboxWrap);
+        const { configureExecutor, requestExecutor } = await import('./spawn-executor');
+        configureExecutor(
+          {
+            sandbox: {
+              enabled: true,
+              fail_if_unavailable: true,
+              home_mode: 'per_user',
+            },
           },
-        },
-        {
-          ...LOCAL_RESPONSE_OPTIONS,
-          sandboxRuntimePaths: {
-            homeDir,
-            dataHome,
-            protectedDataRoots: [dataHome],
-            worktreesRoot: path.join(dataHome, 'worktrees', 'tenant-a'),
-            agenticToolsPath: path.join(dataHome, 'agentic-tools'),
-            agorConfigPath: path.join(dataHome, 'config.yaml'),
-            agorDbPath: path.join(dataHome, 'agor.db'),
-          },
-        }
-      );
+          {
+            ...LOCAL_RESPONSE_OPTIONS,
+            sandboxRuntimePaths: {
+              homeDir,
+              dataHome,
+              protectedDataRoots: [dataHome],
+              worktreesRoot: path.join(dataHome, 'worktrees', 'tenant-a'),
+              agenticToolsPath: path.join(dataHome, 'agentic-tools'),
+              agorConfigPath: path.join(dataHome, 'config.yaml'),
+              agorDbPath: path.join(dataHome, 'agor.db'),
+            },
+          }
+        );
 
-      await expect(
-        requestExecutor({
+        await expect(
+          requestExecutor({
+            command: 'upload.materialize:session-a:upload-a',
+            params: { cwd: branchPath, principalBranchAccess: 'write' },
+          })
+        ).resolves.toMatchObject({
+          success: false,
+          error: {
+            code: 'EXECUTOR_SPAWN_ERROR',
+            message: expect.stringContaining(
+              'sandbox home_mode=per_user requires an owner home store'
+            ),
+          },
+        });
+        expect(spawnMock).not.toHaveBeenCalled();
+
+        const proc = createMockProcess();
+        spawnMock.mockReturnValue(proc);
+        const resultPromise = requestExecutor({
           command: 'upload.materialize:session-a:upload-a',
-          params: { cwd: branchPath, principalBranchAccess: 'write' },
-        })
-      ).resolves.toMatchObject({
-        success: false,
-        error: {
-          code: 'EXECUTOR_SPAWN_ERROR',
-          message: expect.stringContaining(
-            'sandbox home_mode=per_user requires an owner home store'
-          ),
-        },
-      });
-      expect(spawnMock).not.toHaveBeenCalled();
+          params: {
+            cwd: branchPath,
+            principalBranchAccess: 'write',
+            sandboxHomeStore: ownerHomeStore,
+          },
+        });
 
-      const proc = createMockProcess();
-      spawnMock.mockReturnValue(proc);
-      const resultPromise = requestExecutor({
-        command: 'upload.materialize:session-a:upload-a',
-        params: {
-          cwd: branchPath,
-          principalBranchAccess: 'write',
-          sandboxHomeStore: ownerHomeStore,
-        },
-      });
+        await deliverExecutorResponse(proc, {
+          success: true,
+          data: { path: '.agor/session-staging/brief.txt' },
+        });
+        proc.emit('exit', 0);
 
-      await deliverExecutorResponse(proc, {
-        success: true,
-        data: { path: '.agor/session-staging/brief.txt' },
-      });
-      proc.emit('exit', 0);
-
-      await expect(resultPromise).resolves.toEqual({
-        success: true,
-        data: { path: '.agor/session-staging/brief.txt' },
-      });
-      expect(spawnMock).toHaveBeenCalledOnce();
-      const bwrapArgs = spawnMock.mock.calls[0]?.[1] as string[];
-      const homeBindIndex = bwrapArgs.findIndex(
-        (arg, index) =>
-          arg === '--bind' &&
-          bwrapArgs[index + 1] === ownerHomeStore &&
-          bwrapArgs[index + 2] === homeDir
-      );
-      const tmpBindIndex = bwrapArgs.findIndex(
-        (arg, index) =>
-          arg === '--bind-fd' && bwrapArgs[index + 1] === '3' && bwrapArgs[index + 2] === '/tmp'
-      );
-      expect(homeBindIndex).toBeGreaterThanOrEqual(0);
-      expect(tmpBindIndex).toBeGreaterThan(homeBindIndex);
-      expect(bwrapArgs).not.toContain(path.join(ownerHomeStore, 'tmp'));
-      expect(lstatSync(path.join(ownerHomeStore, 'tmp')).isDirectory()).toBe(true);
-      expect(spawnMock).toHaveBeenCalledWith(
-        'bwrap',
-        expect.any(Array),
-        expect.objectContaining({
-          env: expect.objectContaining({ AGOR_OUTER_SANDBOX: '1' }),
-          stdio: ['pipe', 'pipe', 'pipe', expect.any(Number)],
-        })
-      );
-    } finally {
-      rmSync(root, { recursive: true, force: true });
+        await expect(resultPromise).resolves.toEqual({
+          success: true,
+          data: { path: '.agor/session-staging/brief.txt' },
+        });
+        expect(spawnMock).toHaveBeenCalledOnce();
+        const bwrapArgs = spawnMock.mock.calls[0]?.[1] as string[];
+        const homeBindIndex = bwrapArgs.findIndex(
+          (arg, index) =>
+            arg === '--bind' &&
+            bwrapArgs[index + 1] === ownerHomeStore &&
+            bwrapArgs[index + 2] === homeDir
+        );
+        const tmpBindIndex = bwrapArgs.findIndex(
+          (arg, index) =>
+            arg === '--bind-fd' && bwrapArgs[index + 1] === '3' && bwrapArgs[index + 2] === '/tmp'
+        );
+        expect(homeBindIndex).toBeGreaterThanOrEqual(0);
+        expect(tmpBindIndex).toBeGreaterThan(homeBindIndex);
+        expect(bwrapArgs).not.toContain(path.join(ownerHomeStore, 'tmp'));
+        expect(lstatSync(path.join(ownerHomeStore, 'tmp')).isDirectory()).toBe(true);
+        expect(spawnMock).toHaveBeenCalledWith(
+          'bwrap',
+          expect.any(Array),
+          expect.objectContaining({
+            env: expect.objectContaining({ AGOR_OUTER_SANDBOX: '1' }),
+            stdio: ['pipe', 'pipe', 'pipe', expect.any(Number)],
+          })
+        );
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
     }
-  });
+  );
 
   it.runIf(process.platform === 'linux')(
     'rejects a symlinked per-user tmp before an autonomous sandbox spawn',
@@ -1039,12 +1056,11 @@ describe('configured executor spawning', () => {
           }
         );
 
-        await expect(
-          requestExecutor({
-            command: 'branch.files.browse',
-            params: { cwd: path.join(root, 'branch'), sandboxHomeStore: ownerHomeStore },
-          })
-        ).resolves.toMatchObject({
+        const result = await requestExecutor({
+          command: 'branch.files.browse',
+          params: { cwd: path.join(root, 'branch'), sandboxHomeStore: ownerHomeStore },
+        });
+        expect(result).toMatchObject({
           success: false,
           error: {
             code: 'EXECUTOR_SPAWN_ERROR',
@@ -1054,11 +1070,203 @@ describe('configured executor spawning', () => {
         expect(openDirectoryBindMock).toHaveBeenCalledWith(path.join(ownerHomeStore, 'tmp'));
         expect(sandboxWrapMock).not.toHaveBeenCalled();
         expect(spawnMock).not.toHaveBeenCalled();
+        const { isExecutorLaunchRefusal } = await import('./executor-launch-refusal');
+        expect(isExecutorLaunchRefusal(result)).toBe(true);
       } finally {
         rmSync(root, { recursive: true, force: true });
       }
     }
   );
+
+  it('marks a sandbox setup failure before the operating system spawn boundary', async () => {
+    const installed = installMockExecutor('agor-request-sandbox-setup-');
+    try {
+      sandboxWrapMock.mockImplementation(() => {
+        throw new Error('sandbox unavailable');
+      });
+      const { requestExecutor } = await import('./spawn-executor');
+      const { isExecutorLaunchRefusal } = await import('./executor-launch-refusal');
+      const result = await requestExecutor({
+        command: 'branch.files.browse',
+        params: { cwd: process.cwd() },
+      });
+      expect(result).toMatchObject({
+        success: false,
+        error: { code: 'EXECUTOR_SPAWN_ERROR', message: expect.stringContaining('sandbox setup') },
+      });
+      expect(spawnMock).not.toHaveBeenCalled();
+      expect(isExecutorLaunchRefusal(result)).toBe(true);
+      expect(isExecutorLaunchRefusal({ ...result })).toBe(false);
+    } finally {
+      installed.restore();
+    }
+  });
+
+  it('marks a resolved config failure and frees the exact response reservation', async () => {
+    const installed = installMockExecutor('agor-request-config-setup-');
+    try {
+      const actualConfig = await vi.importActual<typeof import('./build-resolved-config-slice.js')>(
+        './build-resolved-config-slice.js'
+      );
+      actualConfig.resetResolvedConfigSliceForTests();
+      withResolvedConfigMock.mockImplementationOnce(actualConfig.withResolvedConfig);
+      const { configureExecutor, requestExecutor } = await import('./spawn-executor');
+      const { isExecutorLaunchRefusal } = await import('./executor-launch-refusal');
+      configureExecutor({ executor_response: { max_active_requests: 1 } }, LOCAL_RESPONSE_OPTIONS);
+      const result = await requestExecutor({ command: 'branch.files.browse' });
+      expect(result).toMatchObject({ success: false, error: { code: 'EXECUTOR_SPAWN_ERROR' } });
+      expect(spawnMock).not.toHaveBeenCalled();
+      expect(isExecutorLaunchRefusal(result)).toBe(true);
+      const next = requestExecutor({ command: 'branch.files.browse' });
+      await deliverExecutorResponse(installed.proc, { success: true, data: { files: [] } });
+      await expect(next).resolves.toMatchObject({ success: true });
+    } finally {
+      installed.restore();
+    }
+  });
+
+  it('keeps failures unmarked after handing the request to a spawned child', async () => {
+    const installed = installMockExecutor('agor-request-input-failed-');
+    try {
+      vi.spyOn(installed.proc.stdin, 'write').mockImplementation(() => {
+        throw new Error('input transport failed after spawn');
+      });
+      const { requestExecutor } = await import('./spawn-executor');
+      const { isExecutorLaunchRefusal } = await import('./executor-launch-refusal');
+      const result = await requestExecutor({ command: 'branch.files.browse' });
+      expect(result).toMatchObject({ success: false, error: { code: 'EXECUTOR_SPAWN_ERROR' } });
+      expect(spawnMock).toHaveBeenCalledOnce();
+      expect(isExecutorLaunchRefusal(result)).toBe(false);
+    } finally {
+      installed.restore();
+    }
+  });
+
+  it.each([
+    ['local', undefined],
+    ['templated', 'launch {command}'],
+  ] as const)('marks a synchronous native %s spawn rejection', async (_mode, template) => {
+    const installed = installMockExecutor('agor-request-native-spawn-');
+    try {
+      spawnMock.mockImplementationOnce(() => {
+        throw Object.assign(new Error('spawn E2BIG'), { syscall: 'spawn', code: 'E2BIG' });
+      });
+      const { requestExecutor } = await import('./spawn-executor');
+      const { isExecutorLaunchRefusal } = await import('./executor-launch-refusal');
+      const result = await requestExecutor(
+        { command: 'branch.files.browse' },
+        { executorCommandTemplate: template }
+      );
+      expect(result).toMatchObject({ success: false, error: { code: 'EXECUTOR_SPAWN_ERROR' } });
+      expect(spawnMock).toHaveBeenCalledOnce();
+      expect(isExecutorLaunchRefusal(result)).toBe(true);
+    } finally {
+      installed.restore();
+    }
+  });
+
+  it('marks an operating system refusal that reports no child PID', async () => {
+    const installed = installMockExecutor('agor-request-native-no-pid-');
+    try {
+      const actual =
+        await vi.importActual<typeof import('node:child_process')>('node:child_process');
+      const missing = path.join(
+        path.dirname(process.env.AGOR_EXECUTOR_PATH!),
+        'missing-executable'
+      );
+      spawnMock.mockImplementationOnce(() => actual.spawn(missing));
+      const { requestExecutor } = await import('./spawn-executor');
+      const { isExecutorLaunchRefusal } = await import('./executor-launch-refusal');
+      const result = await requestExecutor({ command: 'branch.files.browse' });
+      expect(result).toMatchObject({ success: false, error: { code: 'EXECUTOR_SPAWN_ERROR' } });
+      expect(spawnMock).toHaveBeenCalledOnce();
+      expect(isExecutorLaunchRefusal(result)).toBe(true);
+    } finally {
+      installed.restore();
+    }
+  });
+
+  it('marks native validation of a NUL-bearing template before any child exists', async () => {
+    const actual = await vi.importActual<typeof import('node:child_process')>('node:child_process');
+    let returnedChild = false;
+    spawnMock.mockImplementationOnce((command, args, options) => {
+      const child = actual.spawn(command, args, options);
+      returnedChild = true;
+      return child;
+    });
+    const { requestExecutor } = await import('./spawn-executor');
+    const { isExecutorLaunchRefusal } = await import('./executor-launch-refusal');
+    const result = await requestExecutor(
+      { command: 'branch.files.browse' },
+      { executorCommandTemplate: 'launch\0{command}' }
+    );
+    expect(spawnMock).toHaveBeenCalledOnce();
+    expect(returnedChild).toBe(false);
+    expect(result).toMatchObject({
+      success: false,
+      error: { code: 'EXECUTOR_SPAWN_ERROR', message: 'Executor process did not start' },
+    });
+    expect(isExecutorLaunchRefusal(result)).toBe(true);
+    expect(isExecutorLaunchRefusal({ ...result })).toBe(false);
+  });
+
+  dbTest('releases only the proven non-launch workspace reservation', async ({ db }) => {
+    const installed = installMockExecutor('agor-request-materialization-');
+    try {
+      const { branch } = await seedEnvironmentCommandBranch(db);
+      const maintenance = new BranchMaintenanceRepository(db);
+      const sibling = await maintenance.reserveWorkspaceMaterialization(
+        branch.branch_id,
+        branch.path,
+        'branch.files.browse'
+      );
+      const { requestWorkspaceMaterialization } = await import('./workspace-materialization');
+      const payload = {
+        command: 'branch.knowledge.write' as const,
+        params: { branchId: branch.branch_id, cwd: branch.path },
+      };
+      const reservations = async () =>
+        (await select(db).from(branches).where(eq(branches.branch_id, branch.branch_id)).one())!
+          .data.workspace_materializations;
+      sandboxWrapMock.mockImplementationOnce(() => {
+        throw new Error('sandbox unavailable');
+      });
+      const refused = await requestWorkspaceMaterialization(maintenance, branch, payload, {});
+      expect(refused).toMatchObject({ success: false, error: { code: 'EXECUTOR_SPAWN_ERROR' } });
+      expect(spawnMock).not.toHaveBeenCalled();
+      expect(Object.keys((await reservations()) ?? {})).toEqual([sibling]);
+
+      const actual =
+        await vi.importActual<typeof import('node:child_process')>('node:child_process');
+      spawnMock.mockImplementationOnce((command, args, options) =>
+        actual.spawn(command, args, options)
+      );
+      const invalidTemplate = await requestWorkspaceMaterialization(maintenance, branch, payload, {
+        executorCommandTemplate: 'launch\0{command}',
+      });
+      expect(invalidTemplate).toMatchObject({
+        success: false,
+        error: { code: 'EXECUTOR_SPAWN_ERROR', message: 'Executor process did not start' },
+      });
+      expect(Object.keys((await reservations()) ?? {})).toEqual([sibling]);
+
+      vi.spyOn(installed.proc.stdin, 'write').mockImplementation(() => {
+        throw Object.assign(new Error('input transport failed after spawn'), {
+          code: 'ERR_INVALID_ARG_VALUE',
+        });
+      });
+      const ambiguous = await requestWorkspaceMaterialization(maintenance, branch, payload, {});
+      expect(ambiguous).toMatchObject({ success: false, error: { code: 'EXECUTOR_SPAWN_ERROR' } });
+      expect(spawnMock).toHaveBeenCalledTimes(2);
+      expect(Object.keys((await reservations()) ?? {})).toContain(sibling);
+      expect(Object.values((await reservations()) ?? {}).sort()).toEqual([
+        'branch.files.browse',
+        payload.command,
+      ]);
+    } finally {
+      installed.restore();
+    }
+  });
 
   it('maps a pinned credential source onto child fd 3 without serializing it', async () => {
     const proc = createMockProcess();
@@ -1184,6 +1392,7 @@ describe('configured executor spawning', () => {
 
   it('fails a templated request immediately when an opted-in launcher refuses it', async () => {
     const { configureLaunchRefusedExit } = await import('./task-launch-state');
+    const { isExecutorLaunchRefusal } = await import('./executor-launch-refusal');
     configureLaunchRefusedExit({ AGOR_EXECUTOR_LAUNCH_REFUSED_EXIT: '75' });
     try {
       const proc = createMockProcess();
@@ -1195,6 +1404,7 @@ describe('configured executor spawning', () => {
       );
       proc.emit('exit', 75);
 
+      expect(isExecutorLaunchRefusal(await promise)).toBe(true);
       await expect(promise).resolves.toEqual({
         success: false,
         error: {
@@ -1232,6 +1442,7 @@ describe('configured executor spawning', () => {
 
   it('fails closed before launch when a templated request lacks a protocol declaration', async () => {
     const { configureExecutor, requestExecutor } = await import('./spawn-executor');
+    const { isExecutorLaunchRefusal } = await import('./executor-launch-refusal');
     configureExecutor(
       {
         executor_response: { origin_url: 'http://daemon-0.internal:3030' },
@@ -1239,16 +1450,51 @@ describe('configured executor spawning', () => {
       LOCAL_RESPONSE_OPTIONS
     );
 
-    await expect(
-      requestExecutor(
-        { command: 'branch.files.browse' },
-        { executorCommandTemplate: 'launch {command}' }
-      )
-    ).resolves.toMatchObject({
+    const result = await requestExecutor(
+      { command: 'branch.files.browse' },
+      { executorCommandTemplate: 'launch {command}' }
+    );
+    expect(result).toMatchObject({
       success: false,
       error: { code: 'EXECUTOR_RESPONSE_UNSUPPORTED' },
     });
+    expect(isExecutorLaunchRefusal(result)).toBe(true);
     expect(spawnMock).not.toHaveBeenCalled();
+  });
+
+  it('marks capacity and draining refusals before launching any executor', async () => {
+    const { configureExecutor, requestExecutor } = await import('./spawn-executor');
+    const {
+      beginExecutorResponseDrain,
+      configureExecutorResponseChannel,
+      reserveExecutorResponse,
+    } = await import('../executor-response-channel');
+    const { isExecutorLaunchRefusal } = await import('./executor-launch-refusal');
+    configureExecutor({}, LOCAL_RESPONSE_OPTIONS);
+    configureExecutorResponseChannel({
+      originUrl: LOCAL_RESPONSE_OPTIONS.localResponseOriginUrl,
+      maxResponseBytes: 1024,
+      maxActiveRequests: 1,
+    });
+    const outcome = { success: false, error: { code: 'TEST_CLOSED', message: 'test closed' } };
+    const reserved = reserveExecutorResponse({
+      command: 'branch.files.browse',
+      timeoutMs: 60_000,
+      timeoutResult: outcome,
+    });
+    try {
+      const busy = await requestExecutor({ command: 'branch.files.browse' });
+      expect(busy.error?.code).toBe('EXECUTOR_RESPONSE_BUSY');
+      expect(isExecutorLaunchRefusal(busy)).toBe(true);
+      beginExecutorResponseDrain();
+      const draining = await requestExecutor({ command: 'branch.files.browse' });
+      expect(draining.error?.code).toBe('EXECUTOR_RESPONSE_DRAINING');
+      expect(isExecutorLaunchRefusal(draining)).toBe(true);
+      expect(spawnMock).not.toHaveBeenCalled();
+    } finally {
+      reserved.fail(outcome);
+      configureExecutor({}, LOCAL_RESPONSE_OPTIONS);
+    }
   });
 
   it('returns immediately on final response without waiting for launcher exit', async () => {
@@ -1544,6 +1790,24 @@ describe('configured executor spawning', () => {
     }
   });
 
+  it('marks executable discovery failure in a request before spawning', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'agor-executor-missing-path-'));
+    const previous = process.env.AGOR_EXECUTOR_PATH;
+    process.env.AGOR_EXECUTOR_PATH = path.join(dir, 'missing-executor');
+    try {
+      const { requestExecutor } = await import('./spawn-executor');
+      const { isExecutorLaunchRefusal } = await import('./executor-launch-refusal');
+      const result = await requestExecutor({ command: 'branch.files.browse' });
+      expect(result).toMatchObject({ success: false, error: { code: 'EXECUTOR_SPAWN_ERROR' } });
+      expect(spawnMock).not.toHaveBeenCalled();
+      expect(isExecutorLaunchRefusal(result)).toBe(true);
+    } finally {
+      if (previous === undefined) delete process.env.AGOR_EXECUTOR_PATH;
+      else process.env.AGOR_EXECUTOR_PATH = previous;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('rejects a missing generic cwd before spawning', async () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'agor-executor-cwd-'));
     const executorPath = path.join(dir, 'agor-executor');
@@ -1570,6 +1834,9 @@ describe('configured executor spawning', () => {
           message: `Refusing to spawn: cwd does not exist on disk: ${missingCwd}`,
         },
       });
+      const { isExecutorLaunchRefusal } = await import('./executor-launch-refusal');
+      expect(isExecutorLaunchRefusal(result)).toBe(true);
+      expect(isExecutorLaunchRefusal({ ...result })).toBe(false);
       expect(spawnMock).not.toHaveBeenCalled();
     } finally {
       if (previous === undefined) delete process.env.AGOR_EXECUTOR_PATH;

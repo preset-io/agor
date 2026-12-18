@@ -78,6 +78,7 @@ import {
   users,
 } from '../schema';
 import { taskUsageTable } from '../task-usage';
+import { unsettledTaskWorkspaceProducer } from '../task-workspace-liveness';
 import { getCurrentTenantId } from '../tenant-context';
 import {
   AmbiguousIdError,
@@ -1007,6 +1008,16 @@ export class TaskRepository implements BaseRepository<Task, Partial<Task>> {
         error
       );
     }
+  }
+
+  /** Terminal bookkeeping can advance without proving the old process stopped. */
+  async hasUnverifiedTerminationForBranch(branchId: string): Promise<boolean> {
+    return !!(await select(this.db, { task_id: tasks.task_id })
+      .from(tasks)
+      .innerJoin(sessions, eq(sessions.session_id, tasks.session_id))
+      .where(and(eq(sessions.branch_id, branchId), unsettledTaskWorkspaceProducer(this.db, false)))
+      .limit(1)
+      .one());
   }
 
   /**
@@ -2178,6 +2189,19 @@ export class TaskRepository implements BaseRepository<Task, Partial<Task>> {
         recorded_tool_count: await countRecordedTools(txDb, fullId),
         duration_ms: terminal.duration_ms,
         message_range: terminal.message_range ?? current.message_range,
+        ...(input.outcome === 'verified_absent'
+          ? {
+              verified_executor_absence: {
+                task_id: fullId,
+                requested_at: current.termination_request!.requested_at,
+                recovery_revision:
+                  current.termination_request!.recovery_revision ??
+                  current.termination_request!.requested_at,
+                executor_connected_at: row.executor_connected_at?.toISOString() ?? null,
+                verified_at: settlementAt.toISOString(),
+              },
+            }
+          : {}),
         ...(failure
           ? {
               sdk_failure: {
@@ -2270,6 +2294,15 @@ export class TaskRepository implements BaseRepository<Task, Partial<Task>> {
           `🔄 [TaskRepo] Updating task ${shortId(fullId)}${updates.status ? ` (status: ${updates.status})` : ''}`
         );
         const current = this.rowToTask(currentRow);
+
+        if (
+          Object.hasOwn(updates, 'termination_request') ||
+          Object.hasOwn(updates, 'sdk_failure') ||
+          Object.hasOwn(updates, 'executor_mode') ||
+          Object.hasOwn(updates, 'executor_connected_at')
+        ) {
+          throw new RepositoryError('Task executor and termination evidence is server-managed');
+        }
 
         if (executorUpdate) {
           if (!executorOwnsTask(currentRow)) {
@@ -2367,6 +2400,7 @@ export class TaskRepository implements BaseRepository<Task, Partial<Task>> {
             termination_unverified_at: insertData.termination_unverified_at,
             data: {
               ...insertData.data,
+              verified_executor_absence: currentRow.data.verified_executor_absence,
               ...(currentRow.data.executor_launch_fs_access_floor
                 ? {
                     executor_launch_fs_access_floor:
@@ -3139,19 +3173,16 @@ export class TaskRepository implements BaseRepository<Task, Partial<Task>> {
             input.dispatchIfIdle &&
             sessionCanStartTask(sessionRow.status, sessionRow.ready_for_prompt)
           ) {
-            // Include CREATED handoffs as well as executor-owned states.
-            // Queue emptiness alone cannot authorize another executor.
-            const unfinished = await select(txDb, { task_id: tasks.task_id })
+            // Include CREATED handoffs and terminal records whose executor
+            // has not been shown to stop. Queue emptiness proves neither.
+            const unsettled = await select(txDb, { task_id: tasks.task_id })
               .from(tasks)
               .where(
-                and(
-                  eq(tasks.session_id, input.session_id),
-                  inArray(tasks.status, [...NONTERMINAL_TASK_STATUSES])
-                )
+                and(eq(tasks.session_id, input.session_id), unsettledTaskWorkspaceProducer(txDb))
               )
               .limit(1)
               .one();
-            const actor = !unfinished
+            const actor = !unsettled
               ? await select(txDb, { user_id: users.user_id })
                   .from(users)
                   .where(eq(users.user_id, input.created_by))
@@ -3290,7 +3321,10 @@ export class TaskRepository implements BaseRepository<Task, Partial<Task>> {
             and(
               eq(tasks.session_id, current.session_id),
               ne(tasks.task_id, fullId),
-              inArray(tasks.status, [...EXECUTING_TASK_STATUSES])
+              or(
+                inArray(tasks.status, [...EXECUTING_TASK_STATUSES]),
+                unsettledTaskWorkspaceProducer(txDb, false)
+              )
             )
           )
           .limit(1)

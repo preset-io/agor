@@ -673,7 +673,7 @@ execution:
   # Assertion about the external Job's TOTAL lifetime, including termination grace.
   # Set only after the launcher/control plane enforce this bound.
   environment_command_job_deadline_ms: 485000
-  session_token_expiration_ms: 900000 # at least 545000
+  session_token_expiration_ms: 900000 # at least 575000
 ```
 
 Do **not** simply flip the mode on an existing Cloud installation. The trusted
@@ -700,7 +700,13 @@ Job, while the claim budget also covers cold-node scheduling and image pulls.
 | Owned process-group cleanup                     | TERM, then KILL after at most 5 seconds                            |
 | Result delivery grace                           | 30 seconds beyond the admitted command and cleanup deadline        |
 | Final result deadline, measured from admission  | 515 seconds                                                        |
+| Containment report grace                        | 30 seconds beyond the final result deadline                        |
 | External Job total bound                        | Operator-enforced 305–485 seconds, including termination grace     |
+
+The 575-second minimum credential lifetime covers launch and both reporting
+windows. Set that minimum before upgrading an HA hybrid deployment that uses
+shell commands. When the platform terminates an executor before it reports
+verified process-group absence, Agor keeps that invocation's workspace protected.
 
 For Kubernetes, configure command-specific `activeDeadlineSeconds` **plus**
 `terminationGracePeriodSeconds` within the asserted total, with `backoffLimit: 0`

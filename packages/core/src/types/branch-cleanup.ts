@@ -110,6 +110,78 @@ export interface BranchWorkspaceOperation {
   started_at?: string;
   finished_at?: string;
   error?: string;
+  /** Correlation for callers of checked filesystem-delete archive. */
+  archive_request_id?: string;
+  archive_precondition_sha256?: string;
+}
+
+export interface BranchArchivePrecondition {
+  preconditionSha256: string;
+  requestId: string;
+}
+
+export interface BranchArchiveRejection {
+  request_id: string;
+  precondition_sha256: string;
+  reason:
+    | 'precondition_changed'
+    | 'cleanup_protected'
+    | 'managed_environment_unknown'
+    | 'workspace_logs_active'
+    | 'task_termination_unverified'
+    | 'workspace_materialization_active'
+    | 'workspace_materializing'
+    | 'overlapping_workspace'
+    | 'unfinished_tasks'
+    | 'pending_uploads'
+    | 'managed_environment_active'
+    | 'competing_maintenance';
+  conflicting_operation_id?: import('./id').UUID;
+  conflicting_generation?: number;
+}
+
+export interface BranchArchiveReceipt {
+  contract_version: typeof BRANCH_ARCHIVE_PRECONDITION_VERSION;
+  branch_id: import('./id').BranchID;
+  request_id: string;
+  precondition_sha256: string;
+  requested_by: import('./id').UserID;
+  checkout_incarnation: string;
+  current_checkout_incarnation: string;
+  current_filesystem_status: import('./branch').Branch['filesystem_status'] | null;
+  current_archived: boolean;
+  outcome: 'admitted' | 'rejected' | 'succeeded' | 'failed' | 'unknown';
+  operation_id?: import('./id').UUID;
+  finished_at?: string;
+  filesystem_status?: 'deleted';
+  rejection_reason?: BranchArchiveRejection['reason'];
+  conflicting_operation_id?: import('./id').UUID;
+  conflicting_generation?: number;
+}
+
+export const BRANCH_ARCHIVE_PRECONDITION_VERSION = 2;
+
+export interface BranchArchivePreconditionEvidence {
+  contract_version: typeof BRANCH_ARCHIVE_PRECONDITION_VERSION;
+  branch_id: import('./id').BranchID;
+  repo_id: import('./id').UUID;
+  board_id: import('./id').BoardID | null;
+  name: string;
+  pull_request_url: string | null;
+  primary_owner_user_id: import('./id').UserID;
+  path: string;
+  storage_mode: 'worktree' | 'clone';
+  created_at: string;
+  provisioning_attempt_id: string | null;
+  checkout_incarnation: string;
+  precondition_sha256: string;
+  cleanup_protected: boolean;
+  sessions: import('./id').SessionID[];
+  tasks: {
+    task_id: import('./id').TaskID;
+    session_id: import('./id').SessionID;
+    status: import('./task').TaskStatus;
+  }[];
 }
 /** Private immutable targets, never returned by branch reads or accepted in patches. */
 export interface BranchWorkspaceSnapshot {
@@ -134,7 +206,11 @@ export interface DelegatedBranchWorkspaceStorage {
 /** Standalone cleanup has exactly one filesystem action; archive chooses explicitly. */
 export type BranchWorkspaceRequest =
   | { action: 'clean' }
-  | { action: 'archive'; filesystemAction: import('./branch').BranchFilesystemAction };
+  | {
+      action: 'archive';
+      filesystemAction: import('./branch').BranchFilesystemAction;
+      archivePrecondition?: BranchArchivePrecondition;
+    };
 
 export interface BranchCleanAccepted {
   branch_id: import('./id').BranchID;

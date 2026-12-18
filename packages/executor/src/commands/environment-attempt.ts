@@ -8,6 +8,7 @@ import {
 } from '@agor/core/environment/lifecycle-result';
 import {
   type BranchID,
+  ENVIRONMENT_COMMAND_BUDGET,
   ENVIRONMENT_COMMAND_REPORT_SERVICE,
   type EnvironmentCommandReport,
 } from '@agor/core/types';
@@ -116,14 +117,27 @@ async function sendReport(
   return response;
 }
 
-/** Claim and progress reports need the daemon's refreshed deadlines from the ack body. */
+type EnvironmentReportDeadlines = { command_deadline: string; result_deadline: string };
+
 async function report(
   payload: EnvironmentLifecyclePayload,
   data: EnvironmentCommandReport,
   deadline: number
 ) {
   const response = await sendReport(payload, data, deadline);
-  return response.json() as Promise<{ command_deadline: string; result_deadline: string }>;
+  return response.json() as Promise<EnvironmentReportDeadlines>;
+}
+
+function reportContainment(
+  payload: EnvironmentLifecyclePayload,
+  scope: Pick<EnvironmentCommandReport, 'branch_id' | 'attempt_id' | 'action'>,
+  resultDeadline: number
+) {
+  const deadline = resultDeadline + ENVIRONMENT_COMMAND_BUDGET.containmentReportMs;
+  return deliverCompletionReport(async () => {
+    const response = await sendReport(payload, { ...scope, kind: 'containment' }, deadline);
+    await response.text().catch(() => undefined);
+  }, deadline);
 }
 
 export async function handleEnvironmentAttempt(
@@ -133,19 +147,39 @@ export async function handleEnvironmentAttempt(
   const action = payload.params.action;
   const scope = { branch_id: payload.params.branchId as BranchID, attempt_id: attempt.id, action };
   // Never run after a failed, duplicate, late, or unacknowledged claim.
-  const claimed = await report(
+  const claimResponse = await sendReport(
     payload,
     { ...scope, kind: 'claim' },
     Date.parse(attempt.claimDeadline)
   );
+  const claimed = (await claimResponse.json().catch(() => undefined)) as
+    | Partial<EnvironmentReportDeadlines>
+    | undefined;
+  const admittedDeadline = Date.parse(attempt.resultDeadline);
   const deadline = Math.min(
-    Date.parse(claimed.command_deadline),
+    Date.parse(claimed?.command_deadline ?? ''),
     Date.parse(attempt.commandDeadline)
   );
-  const resultDeadline = Math.min(
-    Date.parse(claimed.result_deadline),
-    Date.parse(attempt.resultDeadline)
-  );
+  const resultDeadline = Math.min(Date.parse(claimed?.result_deadline ?? ''), admittedDeadline);
+  if (
+    typeof claimed?.command_deadline !== 'string' ||
+    typeof claimed?.result_deadline !== 'string' ||
+    !Number.isFinite(deadline) ||
+    !Number.isFinite(resultDeadline) ||
+    resultDeadline < deadline
+  ) {
+    // A 2xx proves this exact claim was accepted. A missing HTTP acknowledgement
+    // proves no such ownership and must stay outside this release path.
+    if (Number.isFinite(admittedDeadline))
+      await reportContainment(payload, scope, admittedDeadline);
+    return {
+      success: false,
+      error: {
+        code: 'ENVIRONMENT_CLAIM_ACK_INVALID',
+        message: 'Environment command did not start because the claim acknowledgement was invalid',
+      },
+    };
+  }
   const output = new EnvironmentCommandOutputCapture({
     parseEnvironmentResult: action === 'start',
   });
@@ -171,11 +205,14 @@ export async function handleEnvironmentAttempt(
       });
   }, 2000);
   let outcome: 'succeeded' | 'failed' | 'unknown' = 'failed';
+  let workspaceQuiescent = true;
   let message = 'Command setup failed';
   let lifecycleResult: EnvironmentLifecycleResult | undefined;
   try {
     directory = await mkdtemp(join(tmpdir(), 'agor-environment-'));
     const resultFile = join(directory, 'result.json');
+    // Once the runner can spawn, only its result can attest process-group absence.
+    workspaceQuiescent = false;
     const result = await runBoundedEnvironmentShell({
       command: (action === 'start'
         ? payload.params.startCommand
@@ -189,8 +226,11 @@ export async function handleEnvironmentAttempt(
       onStdout: (chunk) => output.writeStdout(chunk),
       onStderr: (chunk) => output.writeStderr(chunk),
     });
-    outcome = result.outcome;
-    message = result.message;
+    workspaceQuiescent = result.processGroupAbsent;
+    outcome = workspaceQuiescent ? result.outcome : 'unknown';
+    message = workspaceQuiescent
+      ? result.message
+      : 'Owned process-group absence could not be verified; remote outcome is unknown';
     let stdoutResult: EnvironmentLifecycleResult | undefined;
     try {
       stdoutResult = output.finish().environmentResult;
@@ -249,6 +289,12 @@ export async function handleEnvironmentAttempt(
     truncated: output.truncated,
     ...(lifecycleResult ? { lifecycle_result: lifecycleResult } : {}),
   };
+  // An unknown lifecycle result carries no workspace proof. Send observed
+  // process-group absence without waiting for result retries to finish.
+  const containment =
+    workspaceQuiescent && outcome === 'unknown'
+      ? reportContainment(payload, scope, resultDeadline)
+      : undefined;
   // Retry only report delivery, never the command. First durable settlement wins.
   // A terminal 4xx (stale/expired/superseded attempt) stops at once; transient
   // failures back off instead of hammering the daemon once per second.
@@ -258,7 +304,11 @@ export async function handleEnvironmentAttempt(
     const response = await sendReport(payload, completion, resultDeadline);
     await response.text().catch(() => undefined);
   }, resultDeadline);
+  await containment;
   if (delivery === 'delivered') return { success: outcome === 'succeeded' };
+  // The command result may no longer be authoritative for display. Report exact
+  // process containment separately so a lost result cannot fence deletion forever.
+  if (workspaceQuiescent && !containment) await reportContainment(payload, scope, resultDeadline);
   return {
     success: false,
     error: {

@@ -13,6 +13,7 @@ import {
 const directories: string[] = [];
 afterEach(async () => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   await Promise.all(
     directories.splice(0).map((path) => rm(path, { recursive: true, force: true }))
   );
@@ -59,11 +60,128 @@ describe('executor-owned attempt protocol', () => {
     );
     expect(await handleEnvironmentAttempt(h.payload)).toMatchObject({ success: false });
     expect(h.reports.filter((report) => report.kind === 'result')).toHaveLength(1);
-    expect(h.reports.at(-1)).toMatchObject({
+    expect(h.reports.find((report) => report.kind === 'result')).toMatchObject({
       outcome: 'unknown',
       message: expect.stringContaining('invalid'),
     });
+    expect(h.reports.filter((report) => report.kind === 'containment')).toEqual([
+      {
+        kind: 'containment',
+        action: 'start',
+        attempt_id: h.payload.params.attempt.id,
+        branch_id: h.payload.params.branchId,
+      },
+    ]);
+    const request = h.fetchMock.mock.calls.find(
+      (call) => JSON.parse(call[1].body as string).kind === 'containment'
+    );
+    expect(new Headers(request?.[1].headers).get('Authorization')).toBe(
+      `Bearer ${h.payload.sessionToken}`
+    );
   });
+
+  it('reports exact containment while delivery of an unknown result is pending', async () => {
+    const h = await fixture('printf invalid > "$AGOR_ENVIRONMENT_RESULT_FILE"');
+    const timeout = AbortSignal.timeout(3000);
+    let completeContainment: () => void;
+    const containment = new Promise<void>((resolve, reject) => {
+      completeContainment = resolve;
+      timeout.addEventListener('abort', () => reject(timeout.reason), { once: true });
+    });
+    const implementation = h.fetchMock.getMockImplementation()!;
+    h.fetchMock.mockImplementation(async (...args) => {
+      const response = await implementation(...args);
+      const { kind } = JSON.parse(args[1].body as string);
+      if (kind === 'containment') completeContainment();
+      if (kind === 'result') {
+        await containment.catch(() => undefined);
+        return new Response('', { status: 409 });
+      }
+      return response;
+    });
+    expect(await handleEnvironmentAttempt(h.payload)).toMatchObject({
+      success: false,
+      error: { code: 'ENVIRONMENT_REPORT_LOST' },
+    });
+    await expect(containment).resolves.toBeUndefined();
+    expect(h.reports.filter((report) => report.kind === 'result')).toMatchObject([
+      { outcome: 'unknown' },
+    ]);
+    expect(h.reports.filter((report) => report.kind === 'containment')).toEqual([
+      {
+        kind: 'containment',
+        action: 'start',
+        attempt_id: h.payload.params.attempt.id,
+        branch_id: h.payload.params.branchId,
+      },
+    ]);
+  });
+
+  it('reports an unknown result after a successful exit with unverified process-group absence', async () => {
+    const realKill = process.kill.bind(process);
+    vi.spyOn(process, 'kill').mockImplementation((pid, signal) =>
+      pid < 0 && signal === 0 ? true : realKill(pid, signal)
+    );
+    const h = await fixture('true');
+    expect(await handleEnvironmentAttempt(h.payload)).toMatchObject({ success: false });
+    expect(h.reports.find((report) => report.kind === 'result')).toMatchObject({
+      outcome: 'unknown',
+    });
+    expect(h.reports.some((report) => report.kind === 'containment')).toBe(false);
+  }, 15_000);
+
+  it('settles a command blocked by policy before it can start a workspace writer', async () => {
+    // The policy matches this harmless literal even though the command only prints it.
+    const h = await fixture(`printf 'mkfs fixture' > must-not-exist`);
+    expect(await handleEnvironmentAttempt(h.payload)).toMatchObject({ success: false });
+    expect(h.reports.find((report) => report.kind === 'result')).toMatchObject({
+      outcome: 'failed',
+      message: expect.stringContaining('policy'),
+    });
+    await expect(readFile(join(h.directory, 'must-not-exist'))).rejects.toThrow();
+  });
+
+  it('settles a command whose argument is rejected by Node before creating a child', async () => {
+    const h = await fixture('printf fixture\0');
+    expect(await handleEnvironmentAttempt(h.payload)).toMatchObject({ success: false });
+    expect(h.reports.find((report) => report.kind === 'result')).toMatchObject({
+      outcome: 'failed',
+      message: expect.stringContaining('could not start'),
+    });
+  });
+
+  it.runIf(process.platform === 'linux' || process.platform === 'darwin')(
+    'settles a synchronous spawn rejection before it can start a workspace writer',
+    async () => {
+      const h = await fixture(`: '${'x'.repeat(2 * 1024 * 1024)}'`);
+      expect(await handleEnvironmentAttempt(h.payload)).toMatchObject({ success: false });
+      expect(h.reports.find((report) => report.kind === 'result')).toMatchObject({
+        outcome: 'failed',
+        message: expect.stringContaining('could not start'),
+      });
+    }
+  );
+
+  it.each(['{', '{}'])(
+    'reports containment when a successful claim acknowledgement is unusable (%s)',
+    async (body) => {
+      const h = await fixture('touch must-not-exist');
+      h.fetchMock.mockResolvedValueOnce(new Response(body, { status: 200 }));
+      expect(await handleEnvironmentAttempt(h.payload)).toMatchObject({
+        success: false,
+        error: { code: 'ENVIRONMENT_CLAIM_ACK_INVALID' },
+      });
+      expect(h.reports).toEqual([
+        {
+          kind: 'containment',
+          action: 'start',
+          attempt_id: h.payload.params.attempt.id,
+          branch_id: h.payload.params.branchId,
+        },
+      ]);
+      await expect(readFile(join(h.directory, 'must-not-exist'))).rejects.toThrow();
+    }
+  );
 
   it('does not execute after a denied or lost claim acknowledgement', async () => {
     for (const lost of [false, true]) {
@@ -108,8 +226,9 @@ describe('executor-owned attempt protocol', () => {
         `printf '%s' '${JSON.stringify({ access_urls: [{ name: 'Unsafe', url }] })}' > "$AGOR_ENVIRONMENT_RESULT_FILE"`
       );
       expect(await handleEnvironmentAttempt(h.payload)).toMatchObject({ success: false });
-      expect(h.reports.at(-1)).toMatchObject({ kind: 'result', outcome: 'unknown' });
-      expect(h.reports.at(-1)).not.toHaveProperty('access_urls');
+      const result = h.reports.find((report) => report.kind === 'result');
+      expect(result).toMatchObject({ kind: 'result', outcome: 'unknown' });
+      expect(result).not.toHaveProperty('access_urls');
     }
   );
 
@@ -164,6 +283,12 @@ describe('executor-owned attempt protocol', () => {
       (call) => JSON.parse(call[1].body as string).kind === 'result'
     );
     expect(resultSends).toHaveLength(1);
+    expect(h.reports.at(-1)).toEqual({
+      kind: 'containment',
+      action: 'start',
+      attempt_id: h.payload.params.attempt.id,
+      branch_id: h.payload.params.branchId,
+    });
   });
 
   it('treats a 2xx result delivery with an unreadable body as delivered, not a storm', async () => {

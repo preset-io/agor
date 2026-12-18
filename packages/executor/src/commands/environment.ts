@@ -33,13 +33,15 @@ export async function handleEnvironmentLogs(
     };
   }
 
-  const daemonUrl = payload.daemonUrl || 'http://localhost:3030';
-  const client = await createExecutorClient(daemonUrl, payload.sessionToken);
-  const branch = await client.service('branches').get(payload.params.branchId);
-  const cwd = payload.params.branchPath || branch.path;
+  let workspaceQuiescent = true;
 
   try {
+    const daemonUrl = payload.daemonUrl || 'http://localhost:3030';
+    const client = await createExecutorClient(daemonUrl, payload.sessionToken);
+    const branch = await client.service('branches').get(payload.params.branchId);
+    const cwd = payload.params.branchPath || branch.path;
     const output = new EnvironmentOutput();
+    workspaceQuiescent = false;
     const result = await runBoundedEnvironmentShell({
       command: payload.params.logsCommand,
       cwd,
@@ -48,6 +50,7 @@ export async function handleEnvironmentLogs(
       output,
       deadline: Date.now() + ENVIRONMENT.LOGS_TIMEOUT_MS - 5000,
     });
+    workspaceQuiescent = result.processGroupAbsent;
     if (result.outcome !== 'succeeded') throw new Error(result.message);
 
     return {
@@ -56,6 +59,7 @@ export async function handleEnvironmentLogs(
         logs: output.text(),
         truncated: output.truncated,
         timestamp: new Date().toISOString(),
+        workspaceQuiescent,
       },
     };
   } catch (error) {
@@ -67,7 +71,7 @@ export async function handleEnvironmentLogs(
       error: {
         code: 'ENVIRONMENT_LOGS_FAILED',
         message,
-        details: { output },
+        details: { output, workspaceQuiescent },
       },
     };
   }

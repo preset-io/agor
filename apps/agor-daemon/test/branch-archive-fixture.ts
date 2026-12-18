@@ -12,6 +12,7 @@ import { isBranchArchiveOrDeleteOptions, ROLES } from '@agor/core/types';
 import express from 'express';
 import { setupMCPRoutes } from '../src/mcp/server.js';
 import { BranchesService } from '../src/services/branches.js';
+import { setupCapabilityPolicyServices } from '../src/services/capability-policies.js';
 import { SessionsService } from '../src/services/sessions.js';
 import { createUsersService } from '../src/services/users.js';
 import { requireMinimumRole } from '../src/utils/authorization.js';
@@ -42,9 +43,10 @@ export async function archiveMcpFixture(db: Database, hosted = false) {
   app.use('branches', service);
   app.use('sessions', new SessionsService(guarded, app));
   app.use('users', createUsersService(guarded));
+  setupCapabilityPolicyServices(app, guarded);
   const tenantHook = (transaction = true) =>
     createTenantDatabaseScopeAroundHook({ db: guarded, config, jwtSecret, transaction });
-  for (const path of ['branches', 'sessions', 'users']) {
+  for (const path of ['branches', 'sessions', 'users', 'branches/:id/permissions']) {
     app.service(path).hooks({ around: { all: [tenantHook()] } });
   }
   // Production's branch get hook, so service re-reads see the request's prefetched branch.

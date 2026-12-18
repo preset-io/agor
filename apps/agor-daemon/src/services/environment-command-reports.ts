@@ -34,6 +34,7 @@ const scope = z.object({
 });
 const reportSchema = z.discriminatedUnion('kind', [
   scope.extend({ kind: z.literal('claim') }).strict(),
+  scope.extend({ kind: z.literal('containment') }).strict(),
   scope
     .extend({
       kind: z.literal('output'),
@@ -123,9 +124,8 @@ export class EnvironmentCommandReportsService {
           'claim an environment command'
         );
       }
-      // Claim checks current permission. Later progress/result reports carry no
-      // new authority: the exact token and persisted initiating actor may only
-      // settle the already-authorized attempt, even after permission revocation.
+      // Later reports can settle the already-authorized attempt using its exact
+      // token and persisted initiating actor, even after permission revocation.
       const environment = await new EnvironmentCommandRepository(scoped)
         .report(report, { expectedRequester })
         .catch((error: unknown) => {
@@ -147,6 +147,7 @@ export class EnvironmentCommandReportsService {
           params,
           id: report.branch_id,
         });
+      if (report.kind === 'containment') return { contained: true };
       return {
         command_deadline: environment.command_attempt!.command_deadline,
         result_deadline: environment.command_attempt!.result_deadline,

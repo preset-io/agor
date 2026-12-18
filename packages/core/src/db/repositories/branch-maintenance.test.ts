@@ -5,11 +5,13 @@ import type { TenantID, UploadMetadata, UploadOwner, UploadRef, UserID } from '.
 import { lockBranchForAdmission } from '../branch-admission';
 import { runDatabaseTransaction, select, update } from '../database-wrapper';
 import { branches } from '../schema';
+import { runWithTenantContext } from '../tenant-context';
 import { ownedDbTest } from '../test-helpers';
 import {
   BranchMaintenanceDiscoveryRepository,
   BranchMaintenanceRepository,
 } from './branch-maintenance';
+import { BranchWorkspaceOperationRepository } from './branch-workspace-operations';
 import { BranchRepository } from './branches';
 import { EnvironmentCommandRepository } from './environment-commands';
 import {
@@ -99,6 +101,135 @@ test('known unfinished tasks prevent claiming maintenance without changing branc
     (await new BranchRepository(db).findById(branch.branch_id))?.deletion_status
   ).toBeUndefined();
 });
+
+test('moving an existing session cannot bypass a workspace maintenance claim', async ({ db }) => {
+  const { branch: source, user } = await seedEnvironmentCommandBranch(db);
+  const { branch: target } = await seedEnvironmentCommandBranch(db);
+  const sessions = new SessionRepository(db);
+  const session = await sessions.create({
+    branch_id: source.branch_id,
+    agentic_tool: 'codex',
+    created_by: user.user_id,
+  });
+  await new TaskRepository(db).create({
+    session_id: session.session_id,
+    status: 'completed',
+    created_by: user.user_id,
+  });
+  const maintenance = new BranchMaintenanceRepository(db);
+  const { claim } = await maintenance.claim(target.branch_id, 'cleanup');
+  await expect(
+    sessions.update(session.session_id, { branch_id: target.branch_id })
+  ).rejects.toThrow('maintenance');
+  expect((await sessions.findById(session.session_id))?.branch_id).toBe(source.branch_id);
+  await maintenance.fail(claim, 'fixture without dispatch');
+  await expect(
+    sessions.update(session.session_id, { branch_id: target.branch_id })
+  ).resolves.toMatchObject({
+    branch_id: target.branch_id,
+  });
+});
+
+test('session relocation cannot hide an executor from its source workspace', async ({ db }) => {
+  const { branch: source, user } = await seedEnvironmentCommandBranch(db);
+  const { branch: target } = await seedEnvironmentCommandBranch(db);
+  const sessions = new SessionRepository(db);
+  const taskRepo = new TaskRepository(db);
+  for (const status of ['running', 'stopped'] as const) {
+    const session = await sessions.create({
+      branch_id: source.branch_id,
+      agentic_tool: 'codex',
+      created_by: user.user_id,
+    });
+    // Read the task from the live session row only after the relocation locks.
+    await taskRepo.create({
+      session_id: session.session_id,
+      status,
+      created_by: user.user_id,
+      ...(status === 'stopped' && {
+        sdk_failure: {
+          reason: 'termination_unverified',
+          detected_at: '2026-01-01T00:00:03.000Z',
+          tool: 'codex',
+          termination: 'unverified',
+        },
+      }),
+    });
+    await expect(
+      sessions.update(session.session_id, { branch_id: target.branch_id })
+    ).rejects.toThrow('unfinished tasks or unverified termination');
+    expect((await sessions.findById(session.session_id))?.branch_id).toBe(source.branch_id);
+  }
+  await expect(taskRepo.hasNonterminalForBranch(source.branch_id)).resolves.toBe(true);
+  await expect(taskRepo.hasUnverifiedTerminationForBranch(source.branch_id)).resolves.toBe(true);
+  await expect(taskRepo.hasNonterminalForBranch(target.branch_id)).resolves.toBe(false);
+  await expect(taskRepo.hasUnverifiedTerminationForBranch(target.branch_id)).resolves.toBe(false);
+});
+
+test('checked archive and shell logs exclude each other across short transactions', async ({
+  db,
+}) =>
+  runWithTenantContext('workspace-logs-fixture', async () => {
+    const { branch, user } = await seedEnvironmentCommandBranch(db);
+    const maintenance = new BranchMaintenanceRepository(db);
+    const request = async () => {
+      const { precondition_sha256 } = await maintenance.getArchivePrecondition(
+        branch.branch_id,
+        user.user_id,
+        async () => {}
+      );
+      const repo = await new RepoRepository(db).findById(branch.repo_id);
+      return {
+        precondition: {
+          preconditionSha256: precondition_sha256,
+          requestId: generateId().replaceAll('-', ''),
+        },
+        operation: {
+          action: 'archive' as const,
+          filesystem_action: 'deleted' as const,
+          status: 'accepted' as const,
+          requested_by: user.user_id,
+          requested_at: new Date().toISOString(),
+          deadline_at: new Date(Date.now() + 60000).toISOString(),
+        },
+        snapshot: {
+          repo_id: branch.repo_id,
+          path: branch.path,
+          repo_path: repo!.local_path!,
+          storage_mode: branch.storage_mode,
+        },
+      };
+    };
+    const logs = await maintenance.reserveWorkspaceLogsInvocation(branch.branch_id, branch.path);
+    const checkedWhileLogsActive = await request();
+    await expect(
+      maintenance.claim(
+        branch.branch_id,
+        'cleanup',
+        user.user_id,
+        undefined,
+        checkedWhileLogsActive
+      )
+    ).rejects.toThrow('shell logs execution');
+    expect(
+      (await new BranchRepository(db).findById(branch.branch_id))?.workspace_operation
+    ).toBeUndefined();
+    await expect(
+      maintenance.finishWorkspaceLogsInvocation(branch.branch_id, generateId())
+    ).rejects.toThrow('ownership changed');
+    await maintenance.finishWorkspaceLogsInvocation(branch.branch_id, logs);
+    const claim = await maintenance.claim(
+      branch.branch_id,
+      'cleanup',
+      user.user_id,
+      undefined,
+      await request()
+    );
+    expect(claim.acquired).toBe(true);
+    await expect(
+      maintenance.reserveWorkspaceLogsInvocation(branch.branch_id, branch.path)
+    ).rejects.toThrow('maintenance');
+  }));
 
 for (const status of ['failed', 'cleaned', 'deleted', 'ready', 'creating'] as const) {
   for (const relation of ['equal', 'child', 'ancestor'] as const) {
@@ -353,12 +484,23 @@ test('materialization and taskless writes exclude permanent deletion through the
   const { branch } = await seedEnvironmentCommandBranch(db);
   const branches = new BranchRepository(db);
   const maintenance = new BranchMaintenanceRepository(db);
-  await branches.update(branch.branch_id, { filesystem_status: 'creating' });
+  const attemptId = generateId();
+  await branches.update(branch.branch_id, { filesystem_status: 'cleaned' });
+  await expect(
+    branches.claimForProvisioning(branch.branch_id, attemptId, { restore: true })
+  ).resolves.toMatchObject({ claimed: true });
   await expect(maintenance.claim(branch.branch_id, 'delete')).rejects.toThrow('materialization');
   await expect(maintenance.claim(branch.branch_id, 'metadata_archive')).rejects.toThrow(
     'materialization'
   );
-  await branches.update(branch.branch_id, { filesystem_status: 'ready' });
+  await branches.claimProvisioningWriter(branch.branch_id, attemptId, branch.repo_id);
+  await expect(
+    branches.acknowledgeProvisioningAttempt(
+      branch.branch_id,
+      { filesystem_status: 'ready' },
+      attemptId
+    )
+  ).resolves.toMatchObject({ applied: true });
   const { claim } = await maintenance.claim(branch.branch_id, 'workspace_write');
   await expect(maintenance.claim(branch.branch_id, 'delete')).rejects.toThrow();
   await expect(
@@ -370,6 +512,174 @@ test('materialization and taskless writes exclude permanent deletion through the
   await maintenance.release(claim);
   expect((await maintenance.claim(branch.branch_id, 'delete')).acquired).toBe(true);
 });
+
+test('maintenance excludes a claimed provisioning writer after watchdog failure', async ({
+  db,
+}) => {
+  const { branch } = await seedEnvironmentCommandBranch(db);
+  const repository = new BranchRepository(db);
+  const maintenance = new BranchMaintenanceRepository(db);
+  const attemptId = generateId();
+  await repository.update(branch.branch_id, { filesystem_status: 'cleaned' });
+  expect(
+    await repository.claimForProvisioning(branch.branch_id, attemptId, { restore: true })
+  ).toMatchObject({ claimed: true });
+  await repository.claimProvisioningWriter(branch.branch_id, attemptId, branch.repo_id);
+  const watchdog = await repository.markProvisioningFailedIfCreating(
+    branch.branch_id,
+    'watchdog',
+    attemptId
+  );
+  expect(watchdog.branch.filesystem_status).toBe('failed');
+
+  const filter = eq(branches.branch_id, branch.branch_id);
+  const failed = await select(db).from(branches).where(filter).one();
+  for (const kind of ['cleanup', 'delete', 'metadata_archive', 'workspace_write'] as const) {
+    await expect(maintenance.claim(branch.branch_id, kind)).rejects.toThrow('materialization');
+  }
+  expect(await select(db).from(branches).where(filter).one()).toEqual(failed);
+
+  await expect(
+    repository.acknowledgeProvisioningAttempt(
+      branch.branch_id,
+      { filesystem_status: 'ready' },
+      attemptId
+    )
+  ).resolves.toMatchObject({ applied: true });
+  for (const kind of ['cleanup', 'metadata_archive', 'workspace_write'] as const) {
+    const admitted = await maintenance.claim(branch.branch_id, kind);
+    expect(admitted.acquired).toBe(true);
+    await maintenance.release(admitted.claim);
+  }
+  expect((await maintenance.claim(branch.branch_id, 'delete')).acquired).toBe(true);
+});
+
+test('preserve and export become eligible when the watchdog releases an unclaimed reservation', async ({
+  db,
+}) => {
+  const { branch } = await seedEnvironmentCommandBranch(db);
+  const repository = new BranchRepository(db);
+  const maintenance = new BranchMaintenanceRepository(db);
+  const attemptId = generateId();
+  await repository.update(branch.branch_id, { filesystem_status: 'cleaned' });
+  expect(
+    await repository.claimForProvisioning(branch.branch_id, attemptId, { restore: true })
+  ).toMatchObject({ claimed: true });
+
+  for (const kind of ['metadata_archive', 'workspace_write'] as const) {
+    await expect(maintenance.claim(branch.branch_id, kind)).rejects.toThrow('materialization');
+  }
+  const watchdog = await repository.markProvisioningFailedIfCreating(
+    branch.branch_id,
+    'watchdog',
+    attemptId
+  );
+  expect(watchdog).toMatchObject({ changed: true, branch: { filesystem_status: 'failed' } });
+  await expect(
+    repository.claimProvisioningWriter(branch.branch_id, attemptId, branch.repo_id)
+  ).rejects.toThrow('no longer admitted');
+  for (const kind of ['metadata_archive', 'workspace_write'] as const) {
+    const admitted = await maintenance.claim(branch.branch_id, kind);
+    expect(admitted.acquired).toBe(true);
+    await maintenance.release(admitted.claim);
+  }
+});
+
+test('a workspace export cannot reuse or start a pre-existing claim beside a provisioning writer', async ({
+  db,
+}) => {
+  const { branch } = await seedEnvironmentCommandBranch(db);
+  const maintenance = new BranchMaintenanceRepository(db);
+  const { claim } = await maintenance.claim(branch.branch_id, 'workspace_write');
+  const filter = eq(branches.branch_id, branch.branch_id);
+  const clean = (await select(db).from(branches).where(filter).one())!;
+  const attemptId = generateId();
+  // Model a conflicting claim admitted before the provisioning fence existed.
+  await update(db, branches)
+    .set({
+      filesystem_status: 'failed',
+      data: {
+        ...clean.data,
+        provisioning_attempt_id: attemptId,
+        provisioning_writer: { attempt_id: attemptId, state: 'claimed' },
+      },
+    })
+    .where(filter)
+    .run();
+  const conflicted = await select(db).from(branches).where(filter).one();
+  await expect(maintenance.claim(branch.branch_id, 'workspace_write')).rejects.toThrow(
+    'materialization'
+  );
+  await expect(maintenance.beginExecution(claim)).rejects.toThrow('materialization');
+  expect(await select(db).from(branches).where(filter).one()).toEqual(conflicted);
+});
+
+test('preserve cannot consume a claim beside a provisioning writer even if its record was released', async ({
+  db,
+}) => {
+  const { branch, user } = await seedEnvironmentCommandBranch(db);
+  const maintenance = new BranchMaintenanceRepository(db);
+  const workspace = new BranchWorkspaceOperationRepository(db);
+  const { claim } = await maintenance.claim(branch.branch_id, 'metadata_archive', user.user_id);
+  const now = Date.now();
+  await workspace.prepare(
+    claim,
+    {
+      operation_id: claim.operation_id,
+      action: 'archive',
+      filesystem_action: 'preserved',
+      status: 'accepted',
+      requested_by: user.user_id,
+      requested_at: new Date(now).toISOString(),
+      deadline_at: new Date(now + 1000).toISOString(),
+    },
+    { repo_id: branch.repo_id, path: branch.path, repo_path: '/tmp/environment-test' }
+  );
+  const filter = eq(branches.branch_id, branch.branch_id);
+  const clean = (await select(db).from(branches).where(filter).one())!;
+  const attemptId = generateId();
+  // A malformed legacy row must still honor the explicit creating state.
+  await update(db, branches)
+    .set({
+      filesystem_status: 'creating',
+      data: {
+        ...clean.data,
+        provisioning_attempt_id: attemptId,
+        provisioning_writer: { attempt_id: attemptId, state: 'released' },
+      },
+    })
+    .where(filter)
+    .run();
+  const conflicted = await select(db).from(branches).where(filter).one();
+  await expect(maintenance.claim(branch.branch_id, 'metadata_archive')).rejects.toThrow(
+    'materialization'
+  );
+  await expect(workspace.archiveMetadata(claim)).rejects.toThrow('materialization');
+  expect(await select(db).from(branches).where(filter).one()).toEqual(conflicted);
+});
+
+for (const kind of ['cleanup', 'delete'] as const) {
+  test(`${kind} executor rechecks the writer fence of a previously admitted claim`, async ({
+    db,
+  }) => {
+    const { branch } = await seedEnvironmentCommandBranch(db);
+    const maintenance = new BranchMaintenanceRepository(db);
+    const { claim } = await maintenance.claim(branch.branch_id, kind);
+    const invocation = await maintenance.beginExecution(claim);
+    const filter = eq(branches.branch_id, branch.branch_id);
+    const original = (await select(db).from(branches).where(filter).one())!;
+    // Model an older committed maintenance claim whose writer guard was absent.
+    await update(db, branches).set({ filesystem_status: 'failed' }).where(filter).run();
+    await expect(maintenance.claimExecution(claim, invocation)).rejects.toThrow('materialization');
+    const pending = (await select(db).from(branches).where(filter).one())!;
+    expect(pending.data.maintenance?.execution_claimed_at).toBeUndefined();
+    await update(db, branches)
+      .set({ filesystem_status: original.filesystem_status })
+      .where(filter)
+      .run();
+    await expect(maintenance.claimExecution(claim, invocation)).resolves.toBeUndefined();
+  });
+}
 
 test('maintenance discovery returns only deleting routing identities and honors its cursor', async ({
   db,

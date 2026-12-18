@@ -27,11 +27,14 @@ import {
   mcpServers,
   runWithTenantDatabaseScope,
   runWithTenantDatabaseTransaction,
+  SESSION_WORKSPACE_PRODUCER_ACTIVE,
   SessionEnvSelectionRepository,
   SessionMCPServerRepository,
   SessionRelationshipRepository,
   SessionRepository,
   type SessionWithLastMessage,
+  SessionWorkspaceDeletionConflict,
+  SessionWorkspaceProducerConflict,
   TaskRepository,
   type TenantScopeAwareDatabase,
   TenantWriteGateActiveError,
@@ -1829,71 +1832,37 @@ export class SessionsService extends DrizzleService<Session, SessionUpdate, Sess
   ): Promise<Session | Session[]> {
     const tenantId = params?.tenant?.tenant_id ?? getCurrentTenantId();
     const selected = id === null ? ((await super.find(params)) as Session[]) : null;
-    return runWithTenantDatabaseTransaction(this.db, tenantId, async (scoped) => {
+    const removed = await runWithTenantDatabaseTransaction(this.db, tenantId, async (scoped) => {
       const sessionRepo = new SessionRepository(scoped);
-      const taskRepo = new TaskRepository(scoped);
-      if (selected) {
-        const results: Session[] = [];
-        for (const session of selected) {
-          results.push(
-            await this.removeOne(session.session_id, params, false, sessionRepo, taskRepo)
-          );
-        }
-        return results;
+      const root = id === null ? null : await sessionRepo.findById(String(id));
+      if (id !== null && !root) throw new NotFound(`Session not found: ${id}`);
+      const roots = selected ?? [root!];
+      const rootIds = new Set(roots.map((session) => session.session_id));
+      const requireEmptyRoot = !!(params?.query as { _swapReplace?: boolean } | undefined)
+        ?._swapReplace;
+      try {
+        const deleted = await sessionRepo.deleteTree([...rootIds], requireEmptyRoot);
+        return {
+          roots: deleted.filter((session) => rootIds.has(session.session_id)),
+          descendants: deleted.filter((session) => !rootIds.has(session.session_id)),
+        };
+      } catch (error) {
+        if (error instanceof SessionWorkspaceProducerConflict)
+          throw new Conflict(error.message, { code: SESSION_WORKSPACE_PRODUCER_ACTIVE });
+        if (error instanceof SessionWorkspaceDeletionConflict) throw new Conflict(error.message);
+        throw error;
       }
-
-      // "Switch tool" (`chooseAgenticTool` in the UI) removes the session it's
-      // replacing as an implementation detail of swapping. Keep its stronger
-      // zero-history invariant distinct from the general unfinished-task guard
-      // in removeOne: terminal history may be deliberately deleted, but live
-      // executor leases may never be orphaned by a metadata cascade.
-      if ((params?.query as { _swapReplace?: boolean } | undefined)?._swapReplace) {
-        const taskCount = await taskRepo.countBySession(String(id));
-        if (taskCount > 0) {
-          throw new Conflict(
-            `Cannot complete tool switch: session ${id} has gained ${taskCount} task(s) since the switch ` +
-              'was initiated. Refresh and try again — the in-flight work has not been touched.'
-          );
-        }
-      }
-
-      return this.removeOne(String(id), params, false, sessionRepo, taskRepo);
     });
-  }
-
-  private async removeOne(
-    id: string,
-    params: SessionParams | undefined,
-    emitRemoved: boolean,
-    sessionRepo: SessionRepository,
-    taskRepo: TaskRepository
-  ): Promise<Session> {
-    const session = await sessionRepo.findById(id);
-    if (!session) throw new NotFound(`Session not found: ${id}`);
-    if (await taskRepo.hasNonterminalForSession(session.session_id)) {
-      throw new Conflict(
-        `Cannot delete session ${session.session_id} while it has unfinished tasks. Stop them first.`
-      );
-    }
-    const children = await sessionRepo.findChildren(id);
-
-    for (const child of children) {
-      await this.removeOne(child.session_id, params, true, sessionRepo, taskRepo);
-    }
-
-    await sessionRepo.delete(id);
-
-    if (emitRemoved) {
+    for (const descendant of removed.descendants) {
       emitServiceEvent(this.app, {
         path: 'sessions',
         event: 'removed',
-        data: session,
+        data: descendant,
         params,
-        id,
+        id: descendant.session_id,
       });
     }
-
-    return session;
+    return selected ? removed.roots : removed.roots[0]!;
   }
 
   /**

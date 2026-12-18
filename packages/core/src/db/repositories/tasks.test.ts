@@ -2395,18 +2395,22 @@ describe('TaskRepository.update', () => {
     );
     await taskRepo.update(created.task_id, {
       sdk_watchdog_mode: 'enforce',
-      sdk_failure: {
+    });
+    await taskRepo.claimTermination({
+      taskId: created.task_id,
+      cause: 'sdk_health_failure',
+      errorMessage: 'SDK made no progress',
+      sdkFailure: {
         reason: 'no_first_progress',
         detected_at: '2026-07-10T20:03:00.000Z',
         tool: 'codex',
         watchdog_action: 'enforced',
         termination: 'requested',
       },
-      termination_request: {
-        cause: 'sdk_health_failure',
-        requested_at: '2026-07-10T20:03:00.000Z',
-      },
     });
+    await expect(
+      taskRepo.update(created.task_id, { termination_request: null } as unknown as Partial<Task>)
+    ).rejects.toThrow('termination evidence is server-managed');
 
     expect(await taskRepo.findById(created.task_id)).toMatchObject({
       sdk_watchdog_mode: 'enforce',
@@ -3502,6 +3506,139 @@ function dispatchFields(): TaskLaunchFields {
 }
 
 describe('TaskRepository.createPending', () => {
+  dbTest.for(['verified_absent', 'restart_unverified'] as const)(
+    '%s settlement controls both direct and queued dispatch',
+    async (outcome, { db }) => {
+      const tasks = new TaskRepository(db);
+      const safe = outcome === 'verified_absent';
+      for (const entry of ['direct', 'queue'] as const) {
+        const sessionId = await createSessionWithDeps(db);
+        const predecessor = await tasks.create(
+          createTaskData({
+            session_id: sessionId,
+            status: TaskStatus.RUNNING,
+            executor_connected_at: '2026-01-02T03:04:05.678Z',
+          })
+        );
+        await tasks.claimTermination({
+          taskId: predecessor.task_id,
+          cause: 'user_stop',
+          errorMessage: 'Requested stop',
+        });
+        if (safe) {
+          await tasks.claimTerminationCoordination({
+            taskId: predecessor.task_id,
+            claimToken: 'workspace-absence',
+            leaseDurationMs: 30_000,
+            instanceId: 'daemon',
+            bootId: 'boot',
+          });
+        }
+        const settlement = await tasks.settleTermination(
+          safe
+            ? {
+                taskId: predecessor.task_id,
+                outcome,
+                coordinationToken: 'workspace-absence',
+              }
+            : {
+                taskId: predecessor.task_id,
+                outcome,
+                errorMessage: 'Executor may be running',
+                sdkFailure: {
+                  reason: 'termination_unverified',
+                  detected_at: new Date().toISOString(),
+                  tool: 'codex',
+                  termination: 'unverified',
+                },
+              }
+        );
+        expect(settlement.outcome).toBe('transitioned');
+        await expect(new SessionRepository(db).findById(sessionId)).resolves.toMatchObject({
+          ready_for_prompt: true,
+        });
+        const fields = dispatchFields();
+        const next = await tasks.createPending({
+          ...createPendingInput({ session_id: sessionId, status: TaskStatus.QUEUED }),
+          ...(entry === 'direct' ? { dispatchIfIdle: fields } : {}),
+        });
+        if (entry === 'direct') {
+          expect(next.status).toBe(safe ? TaskStatus.DISPATCHING : TaskStatus.QUEUED);
+        } else {
+          const claim = await tasks.claimDispatchAndProjectSession(
+            next.task_id,
+            TaskStatus.QUEUED,
+            fields
+          );
+          expect(claim.outcome).toBe(safe ? 'claimed' : 'condition_changed');
+        }
+      }
+    }
+  );
+
+  dbTest(
+    'fences new evidence for a different connected executor even with an old verified diagnosis',
+    async ({ db }) => {
+      const taskRepo = new TaskRepository(db);
+      const sessionId = await createSessionWithDeps(db);
+      const branchId = (await new SessionRepository(db).findById(sessionId))!.branch_id;
+      const task = await taskRepo.create(
+        createTaskData({
+          session_id: sessionId,
+          status: TaskStatus.RUNNING,
+          executor_connected_at: '2026-06-01T00:00:00.000Z',
+          executor_mode: 'templated',
+        })
+      );
+      const taskId = task.task_id;
+      await taskRepo.claimTermination({
+        taskId,
+        cause: 'user_stop',
+        errorMessage: 'Requested stop',
+        sdkFailure: {
+          reason: 'heartbeat_lost',
+          detected_at: new Date().toISOString(),
+          tool: 'codex',
+          termination: 'requested',
+        },
+      });
+      await taskRepo.claimTerminationCoordination({
+        taskId,
+        claimToken: 'owner',
+        leaseDurationMs: 30_000,
+        instanceId: 'daemon',
+        bootId: 'boot',
+      });
+      await expect(
+        taskRepo.settleTermination({
+          taskId,
+          outcome: 'verified_absent',
+          coordinationToken: 'owner',
+        })
+      ).resolves.toMatchObject({ task: { sdk_failure: { termination: 'verified' } } });
+      await expect(taskRepo.hasUnverifiedTerminationForBranch(branchId)).resolves.toBe(false);
+      const predicate = eq(tasksTable.task_id, taskId);
+      const saved = (await databaseWrapper.select(db).from(tasksTable).where(predicate).one())!;
+      await databaseWrapper
+        .update(db, tasksTable)
+        .set({
+          data: {
+            ...saved.data,
+            verified_executor_absence: {
+              ...saved.data.verified_executor_absence!,
+              executor_connected_at: '2026-06-01T00:00:01.000Z',
+            },
+          },
+        })
+        .where(predicate)
+        .run();
+      await expect(taskRepo.hasUnverifiedTerminationForBranch(branchId)).resolves.toBe(true);
+      await expect(new SessionRepository(db).delete(sessionId)).rejects.toThrow(
+        /unverified termination/
+      );
+    }
+  );
+
   dbTest('rejects retry admission behind a newer Task under the Session fence', async ({ db }) => {
     const repo = new TaskRepository(db);
     const sessionId = await createSessionWithDeps(db);

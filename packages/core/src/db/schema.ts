@@ -28,6 +28,7 @@ export const messages = schema.messages;
 export const boards = schema.boards;
 export const repos = schema.repos;
 export const branches = schema.branches;
+export const branchArchiveReceipts = schema.branchArchiveReceipts;
 export const branchOwners = schema.branchOwners;
 export const boardOwners = schema.boardOwners;
 export const groups = schema.groups;

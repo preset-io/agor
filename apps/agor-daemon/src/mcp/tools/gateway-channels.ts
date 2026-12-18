@@ -1,4 +1,5 @@
 import {
+  BranchMaintenanceRepository,
   BranchRepository,
   GatewayChannelRepository,
   SessionRepository,
@@ -103,6 +104,7 @@ import {
 import { teamsGraphCacheScope } from '../../utils/teams-connector-cache.js';
 import { getUploadLimits } from '../../utils/upload.js';
 import { getUploadStagingStore } from '../../utils/upload-staging.js';
+import { requestWorkspaceMaterialization } from '../../utils/workspace-materialization.js';
 import { resolveMcpCallerSandboxMounts } from '../caller-sandbox-mounts.js';
 import {
   mcpLimit,
@@ -2107,7 +2109,9 @@ export function registerGatewayChannelTools(server: McpServer, ctx: McpContext):
         branchId: session.branch_id,
         ref,
       });
-      const result = await requestExecutor(
+      const result = await requestWorkspaceMaterialization(
+        bindMcpRepositoryToTenantUnitOfWork(ctx, (db) => new BranchMaintenanceRepository(db)),
+        workspace.branch,
         {
           command: 'branch.upload.materialize',
           sessionToken: await issueExecutorCommandToken(

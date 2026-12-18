@@ -1,5 +1,8 @@
 import { EXECUTOR_RESPONSE_PROTOCOL } from '../executor-protocol';
-import { ENVIRONMENT_COMMAND_BUDGET as BUDGET } from '../types/environment-command';
+import {
+  ENVIRONMENT_COMMAND_BUDGET as BUDGET,
+  environmentCommandCredentialLifetimeMs,
+} from '../types/environment-command';
 import type { AgorConfig } from './types';
 
 /** No provider/SHA gate: this is an operator assertion about the trusted launcher. */
@@ -31,12 +34,10 @@ export function assertAsyncEnvironmentCommandConfig(config: AgorConfig): void {
       'HA hybrid environments require execution.environment_command_job_deadline_ms between 305000 and 485000, matching the external Job deadline INCLUDING termination grace'
     );
   }
-  if (
-    (config.execution.session_token_expiration_ms ?? 86_400_000) <
-    BUDGET.claimMs + BUDGET.commandMs + BUDGET.cleanupMs + BUDGET.reportMs + BUDGET.launchMs
-  ) {
+  const minimumCredentialMs = environmentCommandCredentialLifetimeMs(BUDGET.commandMs);
+  if ((config.execution.session_token_expiration_ms ?? 86_400_000) < minimumCredentialMs) {
     throw new Error(
-      'Environment command credentials must outlive launch, claim, execution, cleanup, and report budgets (at least 545000ms)'
+      `Environment command credentials must outlive launch, claim, execution, cleanup, and both reporting windows (at least ${minimumCredentialMs}ms)`
     );
   }
 }

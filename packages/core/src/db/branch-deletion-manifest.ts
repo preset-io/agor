@@ -30,6 +30,7 @@ export const BRANCH_DELETION_RELATIONS: Readonly<Record<string, BranchDeletionRe
   ),
   'schedules.branch_id': owned('Fence production before deleting schedules.'),
   'schedules.last_run_session_id': clear('Preserve schedules owned by other branches.'),
+  'branch_archive_receipts.branch_id': owned('Retain checked archive evidence until finalization.'),
   'branch_owners.branch_id': owned('Retain all authorization rows until finalization.'),
   'branch_group_grants.branch_id': owned(
     'Retain compatibility authorization rows until finalization.'

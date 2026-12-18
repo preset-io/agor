@@ -1,4 +1,6 @@
+import { eq } from 'drizzle-orm';
 import { expect } from 'vitest';
+import { generateId } from '../../lib/ids';
 import type { BranchMaintenanceClaim, UserID } from '../../types';
 import {
   BRANCH_WORKSPACE_OPERATION_BUDGET_MS,
@@ -6,12 +8,17 @@ import {
   getBranchCleanupBlockReason,
   projectBranchWorkspaceOperation,
 } from '../../types/branch-cleanup';
+import { select, update } from '../database-wrapper';
+import { branches, tasks as taskRows } from '../schema';
+import { runWithTenantDatabaseScope } from '../tenant-scope';
 import { ownedDbTest as test } from '../test-helpers';
 import { BranchMaintenanceRepository } from './branch-maintenance';
 import { BranchWorkspaceOperationRepository } from './branch-workspace-operations';
 import { BranchRepository } from './branches';
 import { seedEnvironmentCommandBranch } from './environment-commands.test-support';
 import { RepoRepository } from './repos';
+import { SessionRepository } from './sessions';
+import { TaskRepository } from './tasks';
 
 test('cleanup settles once, fences edits, preserves prior errors during retry and clears them only on success', async ({
   db,
@@ -156,6 +163,137 @@ test('a policy change before the invocation claim invalidates the snapshot witho
   ).toBeUndefined();
   await expect(maintenance.beginExecution(claim)).rejects.toThrow('reconciliation');
 });
+
+for (const change of [
+  'protection',
+  'unverified termination',
+  'unknown environment',
+  'superseded environment writer',
+] as const) {
+  test(`checked archive executor rejects ${change} without claiming execution`, async ({ db }) => {
+    await runWithTenantDatabaseScope(db, 'default', async (scoped) => {
+      const { branch, user } = await seedEnvironmentCommandBranch(scoped);
+      const repo = (await new RepoRepository(scoped).findById(branch.repo_id))!;
+      const session = await new SessionRepository(scoped).create({
+        branch_id: branch.branch_id,
+        agentic_tool: 'codex',
+        created_by: user.user_id,
+      });
+      const tasks = new TaskRepository(scoped);
+      const task = await tasks.create({
+        session_id: session.session_id,
+        created_by: user.user_id,
+        status: 'completed',
+      });
+      const maintenance = new BranchMaintenanceRepository(scoped);
+      const workspace = new BranchWorkspaceOperationRepository(scoped);
+      const precondition = await maintenance.getArchivePrecondition(
+        branch.branch_id,
+        user.user_id,
+        async () => {}
+      );
+      const { claim } = await maintenance.claim(
+        branch.branch_id,
+        'cleanup',
+        user.user_id,
+        undefined,
+        {
+          precondition: {
+            preconditionSha256: precondition.precondition_sha256,
+            requestId: '148987e975ba46d9a7ff979003bf370b',
+          },
+          operation: {
+            action: 'archive',
+            filesystem_action: 'deleted',
+            status: 'accepted',
+            requested_by: user.user_id,
+            requested_at: new Date().toISOString(),
+            deadline_at: new Date(Date.now() + 60_000).toISOString(),
+          },
+          snapshot: {
+            repo_id: branch.repo_id,
+            path: branch.path,
+            repo_path: repo.local_path!,
+            storage_mode: branch.storage_mode,
+          },
+        }
+      );
+      await workspace.archiveMetadata(claim);
+      const execution = await maintenance.beginExecution(claim);
+      const branchPredicate = eq(branches.branch_id, branch.branch_id);
+      if (change === 'protection') {
+        // The public edit is fenced. Inject the persisted state to exercise the final guard.
+        await update(scoped, branches)
+          .set({ cleanup_protected: true })
+          .where(branchPredicate)
+          .run();
+      } else if (change === 'unverified termination') {
+        // Seed late persisted evidence to exercise the executor's final guard.
+        const predicate = eq(taskRows.task_id, task.task_id);
+        const row = (await select(scoped).from(taskRows).where(predicate).one())!;
+        const detectedAt = new Date();
+        await update(scoped, taskRows)
+          .set({
+            termination_unverified_at: detectedAt,
+            data: {
+              ...row.data,
+              sdk_failure: {
+                reason: 'termination_unverified',
+                detected_at: detectedAt.toISOString(),
+                tool: 'codex',
+                termination: 'unverified',
+              },
+            },
+          })
+          .where(predicate)
+          .run();
+      } else {
+        const row = (await select(scoped).from(branches).where(branchPredicate).one())!;
+        const timestamp = new Date().toISOString();
+        const supersededWriter = change === 'superseded environment writer';
+        await update(scoped, branches)
+          .set({
+            data: {
+              ...row.data,
+              environment_instance: {
+                status: supersededWriter ? 'stopped' : 'error',
+                last_command: {
+                  action: supersededWriter ? 'stop' : 'start',
+                  status: supersededWriter ? 'succeeded' : 'unknown',
+                  timestamp,
+                },
+                ...(supersededWriter && {
+                  unverified_command_writers: [
+                    {
+                      id: generateId(),
+                      action: 'start',
+                      requested_by: user.user_id,
+                      claimed_at: timestamp,
+                    },
+                  ],
+                }),
+              },
+            },
+          })
+          .where(branchPredicate)
+          .run();
+      }
+      const error = {
+        protection: 'cleanup protection',
+        'unverified termination': 'termination is unverified',
+        'unknown environment': 'environment command outcome is unknown',
+        'superseded environment writer': 'environment command outcome is unknown',
+      }[change];
+      await expect(
+        maintenance.claimExecution(claim, execution, (tx) => workspace.validateLaunch(tx, claim))
+      ).rejects.toThrow(error);
+      const current = (await select(scoped).from(branches).where(branchPredicate).one())!;
+      expect(current.data.maintenance?.execution_claimed_at).toBeUndefined();
+      expect(current.data.workspace_operation?.status).toBe('accepted');
+      expect(current.filesystem_status).toBe('ready');
+    });
+  });
+}
 
 test('pre-dispatch failures settle visibly, but cannot release an invocation', async ({ db }) => {
   const { branch, user } = await seedEnvironmentCommandBranch(db);

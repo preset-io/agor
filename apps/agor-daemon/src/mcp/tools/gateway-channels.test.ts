@@ -4,6 +4,7 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { getBranchPath } from '@agor/core/config';
 import {
+  BranchMaintenanceRepository,
   BranchRepository,
   GatewayChannelRepository,
   SessionRepository,
@@ -2136,6 +2137,16 @@ describe('gateway agent-tool capability gating (MCP)', () => {
   });
 
   describe('agor_upload_materialize', () => {
+    beforeEach(() => {
+      vi.spyOn(
+        BranchMaintenanceRepository.prototype,
+        'reserveWorkspaceMaterialization'
+      ).mockResolvedValue('invocation');
+      vi.spyOn(
+        BranchMaintenanceRepository.prototype,
+        'finishWorkspaceMaterialization'
+      ).mockResolvedValue(undefined);
+    });
     const uploadRef = 'upl_00000000-0000-4000-8000-000000000001';
     const stagedUpload = {
       ref: uploadRef,
@@ -2165,6 +2176,10 @@ describe('gateway agent-tool capability gating (MCP)', () => {
 
       const tools = await captureTools('member');
       await tools.agor_upload_materialize.handler({ uploadRef });
+
+      expect(
+        BranchMaintenanceRepository.prototype.reserveWorkspaceMaterialization
+      ).toHaveBeenCalledWith('branch-1', BRANCH_PATH, 'branch.upload.materialize');
 
       expect(requestExecutor).toHaveBeenCalledWith(
         expect.objectContaining({

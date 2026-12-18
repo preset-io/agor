@@ -774,7 +774,8 @@ describe('ReposService.createBranch Git lifecycle execution', () => {
         filesystem_status: 'failed',
         error_message: 'Failed to spawn executor: launcher unavailable',
       },
-      undefined
+      undefined,
+      'not_launched'
     );
     expect(result).toEqual(failedBranch);
   });
@@ -1425,7 +1426,8 @@ describe('ReposService branch provisioning lifecycle', () => {
         filesystem_status: 'failed',
         error_message: expect.stringMatching(/failed to spawn executor/i),
       }),
-      'attempt-1'
+      'attempt-1',
+      'not_launched'
     );
     expect((result as { filesystem_status?: string }).filesystem_status).toBe('failed');
   });

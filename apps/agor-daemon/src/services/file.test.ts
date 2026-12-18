@@ -1,5 +1,6 @@
 import { getBranchPath } from '@agor/core/config';
 import {
+  BranchMaintenanceRepository,
   getCurrentTenantDatabaseScope,
   RepoRepository,
   runWithTenantContext,
@@ -59,6 +60,14 @@ describe('FileService executor failures', () => {
     vi.clearAllMocks();
     vi.restoreAllMocks();
     impersonationMocks.resolveDelegatedExecutionHomeKey.mockResolvedValue(undefined);
+    vi.spyOn(
+      BranchMaintenanceRepository.prototype,
+      'reserveWorkspaceMaterialization'
+    ).mockResolvedValue('preview-invocation');
+    vi.spyOn(
+      BranchMaintenanceRepository.prototype,
+      'finishWorkspaceMaterialization'
+    ).mockResolvedValue(undefined);
   });
 
   it('does not report executor failure as an empty repository', async () => {

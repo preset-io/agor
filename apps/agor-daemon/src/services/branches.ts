@@ -35,6 +35,7 @@ import {
 import {
   BoardObjectRepository,
   BoardRepository,
+  BranchArchiveAdmissionRejectedError,
   BranchMaintenanceRepository,
   BranchRepository,
   type BranchWithZoneAndSessions,
@@ -113,6 +114,7 @@ import {
   branchDeletionCommandId,
   ENVIRONMENT_COMMAND_BUDGET,
   type EnvironmentCommandAction,
+  environmentCommandCredentialLifetimeMs,
   environmentCommandTokenId,
   getBranchCleanupBlockReason,
   getTeammateConfig,
@@ -121,6 +123,7 @@ import {
   isBranchProvisioningProvenance,
   isCanonicalTeammateFrameworkRepo,
   isTeammate,
+  MANAGED_GIT_CREDENTIAL_RECONCILE,
   ROLES,
   resolveRepoCleanupPolicy,
   TEAMMATE_FRAMEWORK_REPO_URL,
@@ -129,7 +132,10 @@ import { resolveHostIpAddress } from '@agor/core/utils/host-ip';
 import { createPinnedFetch, isOutboundRefusal } from '@agor/core/utils/pinned-fetch';
 import { isAllowedHealthCheckUrl, isPublicHttpUrl } from '@agor/core/utils/url';
 import { DrizzleService, type Query } from '../adapters/drizzle';
-import { matchesExecutorCommandRuntimeScope } from '../auth/executor-runtime-scope.js';
+import {
+  authenticatedExecutorCommandRuntimeScope,
+  matchesExecutorCommandRuntimeScope,
+} from '../auth/executor-runtime-scope.js';
 import {
   EXECUTOR_COMMAND_TOKEN_PURPOSE,
   isExecutorSessionTokenPayload,
@@ -156,6 +162,7 @@ import {
   ExecutorLaunchRefusedError,
 } from '../utils/environment-command-dispatch.js';
 import { resolveDelegatedExecutionHomeKey } from '../utils/executor-delegated-home.js';
+import { isExecutorLaunchRefusal } from '../utils/executor-launch-refusal.js';
 import { assertManagedBranchPath, removalBranchesRoot } from '../utils/managed-branch-path.js';
 import { parseLastMessageTruncationLength } from '../utils/query-params.js';
 import { resolveOwnerHomeStore, resolveSandboxStoragePaths } from '../utils/sandbox-context.js';
@@ -444,12 +451,7 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
       execution.kind === 'command'
         ? await this.resolveEnvironmentExecutorContext(branch, params)
         : undefined;
-    const commandCredentialMs =
-      ENVIRONMENT_COMMAND_BUDGET.launchMs +
-      ENVIRONMENT_COMMAND_BUDGET.claimMs +
-      commandBudgetMs +
-      ENVIRONMENT_COMMAND_BUDGET.cleanupMs +
-      ENVIRONMENT_COMMAND_BUDGET.reportMs;
+    const commandCredentialMs = environmentCommandCredentialLifetimeMs(commandBudgetMs);
     if (
       context &&
       (config.execution?.session_token_expiration_ms ?? 86_400_000) < commandCredentialMs
@@ -479,6 +481,7 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
         action,
         attemptId,
         userId,
+        executionKind: execution.kind,
         commandBudgetMs,
         confirmationOf,
       })
@@ -579,7 +582,8 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
               ENVIRONMENT_COMMAND_BUDGET.claimMs +
               commandBudgetMs +
               ENVIRONMENT_COMMAND_BUDGET.cleanupMs +
-              ENVIRONMENT_COMMAND_BUDGET.reportMs,
+              ENVIRONMENT_COMMAND_BUDGET.reportMs +
+              ENVIRONMENT_COMMAND_BUDGET.containmentReportMs,
           });
         } else {
           spawnExecutor(payload, executorOptions);
@@ -849,6 +853,10 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
       issueExecutorCommandToken(this.app, 'environment-logs', executionUserId, branch.branch_id)
     );
     const managedPath = this.managedBranchPath(branch, params);
+    const maintenance = new BranchMaintenanceRepository(this.db);
+    const invocation = await this.withTenantDatabase(params, () =>
+      maintenance.reserveWorkspaceLogsInvocation(branch.branch_id, managedPath)
+    );
     const result = await requestExecutor(
       {
         command: 'environment.logs',
@@ -878,12 +886,26 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
       }
     );
 
+    const details = result.error?.details as
+      | { output?: string; workspaceQuiescent?: boolean }
+      | undefined;
+    const data = (result.data ?? {}) as {
+      logs?: string;
+      truncated?: boolean;
+      workspaceQuiescent?: boolean;
+    };
+    if (
+      isExecutorLaunchRefusal(result) ||
+      (result.success ? data.workspaceQuiescent : details?.workspaceQuiescent) === true
+    ) {
+      await this.withTenantDatabase(params, () =>
+        maintenance.finishWorkspaceLogsInvocation(branch.branch_id, invocation)
+      );
+    }
     if (!result.success) {
-      const details = result.error?.details as { output?: string } | undefined;
       throw new Error(result.error?.message || details?.output || 'Failed to fetch logs');
     }
 
-    const data = (result.data ?? {}) as { logs?: string; truncated?: boolean };
     return { stdout: data.logs ?? '', stderr: '', truncated: data.truncated ?? false };
   }
 
@@ -1479,7 +1501,7 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
 
   private async patchBranch(
     id: BranchID,
-    data: Partial<Branch>,
+    data: Partial<Branch> & { provisioning_claim?: true },
     params?: BranchParams,
     operationDb?: TenantScopedDatabase
   ): Promise<BranchWithZoneAndSessions> {
@@ -1487,7 +1509,7 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
       Object.hasOwn(data, 'provisioning_attempt_id') &&
       !Object.hasOwn(data, 'filesystem_status')
     ) {
-      const { provisioning_attempt_id: attemptId, ...provenance } = data;
+      const { provisioning_attempt_id: attemptId, provisioning_claim: claim, ...provenance } = data;
       const authenticated = params as AuthenticatedParams | undefined;
       const token = authenticated?.authentication?.payload;
       if (
@@ -1506,16 +1528,6 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
           'Source resolution requires this tenant, branch and provisioning attempt executor.'
         );
       }
-      if (
-        !isBranchProvisioningProvenance(provenance) ||
-        (provenance.base_source &&
-          stripGitUrlCredentials(provenance.base_source.remote_url) !==
-            provenance.base_source.remote_url)
-      ) {
-        throw new BadRequest(
-          'Source resolution must contain only valid, credential-free provenance.'
-        );
-      }
       const branch = await super.get(id, params);
       await ensureBranchWorkspaceAccess(
         this.branchRepo,
@@ -1526,13 +1538,40 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
         'write',
         this.app.get('config').execution?.allow_superadmin === true
       );
-      const saved = await this.branchRepo.recordProvisioningProvenance(id, provenance, attemptId);
+      let saved: Branch;
+      if (Object.hasOwn(data, 'provisioning_claim')) {
+        if (
+          claim !== true ||
+          typeof provenance.repo_id !== 'string' ||
+          Object.keys(provenance).length !== 1
+        ) {
+          throw new BadRequest(
+            'A materialization writer claim requires only its repository and attempt.'
+          );
+        }
+        saved = await this.branchRepo.claimProvisioningWriter(id, attemptId, provenance.repo_id);
+      } else {
+        if (
+          !isBranchProvisioningProvenance(provenance) ||
+          (provenance.base_source &&
+            stripGitUrlCredentials(provenance.base_source.remote_url) !==
+              provenance.base_source.remote_url)
+        ) {
+          throw new BadRequest(
+            'Source resolution must contain only valid, credential-free provenance.'
+          );
+        }
+        saved = await this.branchRepo.recordProvisioningProvenance(id, provenance, attemptId);
+      }
       return (await this.branchRepo.enrichWithZoneInfo(
         saved,
         canvasViewer(params)
       )) as BranchWithZoneAndSessions;
     }
-    if (params?.provider && Object.hasOwn(data, 'provisioning_operation'))
+    if (
+      Object.hasOwn(data, 'provisioning_claim') ||
+      (params?.provider && Object.hasOwn(data, 'provisioning_operation'))
+    )
       throw new BadRequest('Provisioning ownership is server-managed.');
     if (params?.provider && Object.hasOwn(data, 'filesystem_status')) {
       const token = (params as AuthenticatedParams).authentication?.payload;
@@ -1777,7 +1816,19 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
    * Session activity enrichment is opt-in via include_sessions query parameter
    */
   async get(id: BranchID, params?: BranchParams): Promise<BranchWithZoneAndSessions> {
-    return this.getCanonicalBranch(id, params);
+    const command = authenticatedExecutorCommandRuntimeScope(params);
+    const prefix = `${MANAGED_GIT_CREDENTIAL_RECONCILE}:`;
+    if (!command?.commandId.startsWith(prefix)) return this.getCanonicalBranch(id, params);
+    if (command.branchId !== id) throw new Forbidden('Clone credential repair branch changed');
+    const branch = await this.getCanonicalBranch(id, params);
+    await this.withTenantDatabase(params, () =>
+      new BranchMaintenanceRepository(this.db).claimCloneCredentialRepair(
+        branch.branch_id,
+        command.commandId.slice(prefix.length),
+        this.managedBranchPath(branch, params)
+      )
+    );
+    return branch;
   }
 
   /**
@@ -2056,6 +2107,29 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
     // Refuse an uncontained row before the claim; a post-dispatch throw would strand it.
     const cleanCwd =
       filesystemAction === 'cleaned' ? this.managedBranchPath(branch, params) : undefined;
+    const archiveOperation = (now: Date) => ({
+      action,
+      filesystem_action: filesystemAction,
+      status: 'accepted' as const,
+      requested_by: user.user_id as UserID,
+      requested_at: now.toISOString(),
+      deadline_at: new Date(now.getTime() + BRANCH_WORKSPACE_OPERATION_BUDGET_MS).toISOString(),
+    });
+    const snapshot = {
+      repo_id: branch.repo_id,
+      path: branch.path,
+      repo_path: repo.local_path ?? '',
+      storage_mode: branch.storage_mode,
+      policy,
+    };
+    const checkedArchive =
+      request.action === 'archive' && request.archivePrecondition
+        ? {
+            precondition: request.archivePrecondition,
+            operation: archiveOperation(new Date()),
+            snapshot,
+          }
+        : undefined;
     const admission = retireTeammate
       ? await runWithTenantDatabaseTransaction(this.db, tenantId, async (db) => {
           // Retirement clears User preferences under reference/Branch locks.
@@ -2070,42 +2144,36 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
             validate
           );
         })
-      : await this.withTenantDatabase(params, () =>
-          new BranchMaintenanceRepository(this.db).claim(
-            id,
-            needsFiles ? 'cleanup' : 'metadata_archive',
-            user.user_id as UserID,
-            validate
-          )
-        );
+      : await this.withTenantDatabase(params, async () => {
+          try {
+            return await new BranchMaintenanceRepository(this.db).claim(
+              id,
+              needsFiles ? 'cleanup' : 'metadata_archive',
+              user.user_id as UserID,
+              validate,
+              checkedArchive
+            );
+          } catch (error) {
+            // A definitive refusal is committed before it leaves the tenant transaction.
+            if (error instanceof BranchArchiveAdmissionRejectedError) return error;
+            throw error;
+          }
+        });
+    if (admission instanceof BranchArchiveAdmissionRejectedError) throw admission;
     if (!admission.acquired)
       throw new Conflict('Branch maintenance is already active or requires reconciliation');
+    const operation = checkedArchive?.operation ?? archiveOperation(new Date());
     let invocationStarted = false;
     try {
-      const now = new Date();
-      await this.withTenantDatabase(params, () =>
-        new BranchWorkspaceOperationRepository(this.db).prepare(
-          admission.claim,
-          {
-            operation_id: admission.claim.operation_id,
-            action,
-            filesystem_action: filesystemAction,
-            status: 'accepted',
-            requested_by: user.user_id as UserID,
-            requested_at: now.toISOString(),
-            deadline_at: new Date(
-              now.getTime() + BRANCH_WORKSPACE_OPERATION_BUDGET_MS
-            ).toISOString(),
-          },
-          {
-            repo_id: branch.repo_id,
-            path: branch.path,
-            repo_path: repo.local_path ?? '',
-            storage_mode: branch.storage_mode,
-            policy,
-          }
-        )
-      );
+      if (!checkedArchive) {
+        await this.withTenantDatabase(params, () =>
+          new BranchWorkspaceOperationRepository(this.db).prepare(
+            admission.claim,
+            { ...operation, operation_id: admission.claim.operation_id },
+            snapshot
+          )
+        );
+      }
       const context = needsFiles
         ? await this.resolveEnvironmentExecutorContext(branch, params)
         : undefined;
@@ -2209,7 +2277,7 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
                     ...context!.sandboxMounts,
                     cleanup: { command: policy!.command },
                   }),
-              deadlineAt: now.getTime() + BRANCH_WORKSPACE_OPERATION_BUDGET_MS,
+              deadlineAt: Date.parse(operation.deadline_at),
             },
           },
           {
@@ -2485,7 +2553,7 @@ export class BranchesService extends DrizzleService<Branch, Partial<Branch>, Bra
 
     const accepted = await this.requestWorkspaceOperation(
       id,
-      { action: 'archive', filesystemAction },
+      { action: 'archive', filesystemAction, archivePrecondition: options.archivePrecondition },
       params
     );
     return this.readCommittedBranch(accepted.branch_id, params);

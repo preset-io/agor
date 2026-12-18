@@ -783,6 +783,14 @@ export interface UsersService extends AgorService<User> {
  * Branches service with environment management
  */
 export interface BranchesService extends AgorService<Branch> {
+  patch(
+    id: string | null,
+    data:
+      | PatchPayload<Branch>
+      | { provisioning_claim: true; provisioning_attempt_id: string; repo_id: string },
+    params?: Params
+  ): Promise<Branch>;
+
   /**
    * Create or repair the primary Knowledge namespace for a teammate branch.
    * API/UI-only; not exposed through teammate MCP config mutation tools.

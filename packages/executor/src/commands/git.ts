@@ -26,7 +26,11 @@ import {
   isCanonicalTeammateFrameworkRepo,
   TEAMMATE_FRAMEWORK_REPO_URL,
 } from '@agor/core/types';
-import { diagnoseGit, resolveManagedBranchWorkspacePath } from '@agor/git';
+import {
+  assertBranchWorkspaceMarker,
+  diagnoseGit,
+  resolveManagedBranchWorkspacePath,
+} from '@agor/git';
 import type { UserGitEnvironment } from '@agor/git/pure';
 import { cloneDiagnostic } from '../git/clone-diagnostic.js';
 import { appendGitConfigParameterPairs } from '../git/config-parameters.js';
@@ -128,41 +132,54 @@ export async function handleGitManagedCredentialsReconcile(
   payload: GitManagedCredentialsReconcilePayload,
   options: CommandOptions
 ): Promise<ExecutorResult> {
+  if ('branchId' in payload.params && options.dryRun) {
+    return { success: true, data: { findings: 0, dryRun: true } };
+  }
   let client: AgorClient | null = null;
+  let credentialClaimed = false;
   try {
     client = await createExecutorClient(
       payload.daemonUrl || 'http://localhost:3030',
       payload.sessionToken
     );
-    const fetchAll = async (service: 'repos' | 'branches', query: Record<string, unknown>) => {
+    if ('branchId' in payload.params) {
+      const { branchId, repoId, branchesRoot } = payload.params;
+      // The command bearer binds the exact branch and reservation. The daemon
+      // consumes that reservation when resolving this checkout, before any write.
+      const branch = await resolveExecutorBranch(client, branchId);
+      credentialClaimed = true;
+      if (
+        branch.branch_id !== branchId ||
+        branch.repo_id !== repoId ||
+        branch.storage_mode !== 'clone'
+      ) {
+        throw new Error('Clone credential repair checkout identity changed');
+      }
+      const target = await resolveManagedBranchWorkspacePath(branch.path, branchesRoot);
+      await assertBranchWorkspaceMarker(target, branchId);
+      const findings = (await scrubGitConfigRemoteCredentials(target)).findings.length;
+      return { success: true, data: { findings, credentialClaimed } };
+    }
+    const fetchAllRepos = async () => {
       const rows: Array<{
         repo_id?: string;
         repo_type?: string;
         local_path?: string;
-        path?: string;
       }> = [];
       while (true) {
-        const result = await client!.service(service).find({
-          query: { ...query, $limit: 1000, $skip: rows.length },
+        const result = await client!.service('repos').find({
+          query: { $limit: 1000, $skip: rows.length },
         });
         const page = Array.isArray(result) ? result : result.data;
         rows.push(...page);
         if (Array.isArray(result) || page.length === 0 || rows.length >= result.total) return rows;
       }
     };
-    const repos = await fetchAll('repos', {});
+    const repos = await fetchAllRepos();
     let findings = 0;
     for (const repo of repos.filter((item) => item.repo_type === 'remote')) {
       if (!options.dryRun && repo.local_path)
         findings += (await scrubGitConfigRemoteCredentials(repo.local_path)).findings.length;
-      // Omitting `archived` intentionally returns both active and archived
-      // branches. The public branch query contract accepts an exact boolean,
-      // not a Feathers `$in` operator for this field.
-      const branches = await fetchAll('branches', { repo_id: repo.repo_id });
-      for (const branch of branches) {
-        if (!options.dryRun && branch.path)
-          findings += (await scrubGitConfigRemoteCredentials(branch.path)).findings.length;
-      }
     }
     return { success: true, data: { findings, dryRun: options.dryRun === true } };
   } catch (error) {
@@ -171,6 +188,7 @@ export async function handleGitManagedCredentialsReconcile(
       error: {
         code: 'GIT_MANAGED_CREDENTIALS_RECONCILE_FAILED',
         message: error instanceof Error ? error.message : String(error),
+        details: { credentialClaimed },
       },
     };
   } finally {
@@ -900,6 +918,7 @@ export async function handleGitBranchAdd(
     const repo = await client.service('repos').get(payload.params.repoId);
     const branchRecord = await resolveExecutorBranch(client, branchId);
     if (
+      !payload.params.provisioningAttemptId ||
       branchRecord.filesystem_status !== 'creating' ||
       branchRecord.provisioning_attempt_id !== payload.params.provisioningAttemptId
     )
@@ -922,6 +941,14 @@ export async function handleGitBranchAdd(
     // Fetch per-user git credentials via Feathers RPC
     const env = await fetchUserGitEnvironment(client);
     gitEnv = env;
+
+    // This committed claim excludes maintenance and replacement attempts until
+    // the executor writes its exact terminal acknowledgement.
+    await client.service('branches').patch(branchId, {
+      provisioning_attempt_id: payload.params.provisioningAttemptId,
+      provisioning_claim: true,
+      repo_id: payload.params.repoId,
+    });
 
     // Get parameters
     const repoId = payload.params.repoId;

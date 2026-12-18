@@ -2,7 +2,9 @@ import { getBranchPath } from '@agor/core/config';
 import {
   BoardObjectRepository,
   BoardRepository,
+  BranchMaintenanceRepository,
   BranchRepository,
+  BranchWorkspaceOperationRepository,
   CapabilityPolicyRepository,
   type Database,
   GroupRepository,
@@ -28,10 +30,12 @@ import {
   type UUID,
 } from '@agor/core/types';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { seedEnvironmentCommandBranch } from '../../../../packages/core/src/db/repositories/environment-commands.test-support';
 import { dbTest } from '../../../../packages/core/src/db/test-helpers';
 import { DrizzleService } from '../adapters/drizzle';
 import { requireAdminForEnvConfig } from '../utils/authorization.js';
 import { markBranchArchiveDeleteAuthorized } from '../utils/branch-archive-delete-authorization.js';
+import { recordExecutorLaunchRefusal } from '../utils/executor-launch-refusal.js';
 import { requestExecutor, spawnExecutor } from '../utils/spawn-executor.js';
 import { BRANCH_MATERIALIZATION_INTENT, BranchesService } from './branches';
 
@@ -236,6 +240,17 @@ const teammateContext = {
     displayName: 'Teammate',
   },
 };
+
+function mockWorkspaceLogsFence() {
+  return {
+    reserve: vi
+      .spyOn(BranchMaintenanceRepository.prototype, 'reserveWorkspaceLogsInvocation')
+      .mockResolvedValue('logs-invocation'),
+    finish: vi
+      .spyOn(BranchMaintenanceRepository.prototype, 'finishWorkspaceLogsInvocation')
+      .mockResolvedValue(undefined),
+  };
+}
 
 function createServiceHarness() {
   const boardObjectsService = {
@@ -556,6 +571,7 @@ describe('BranchesService environment start async behavior', () => {
 
   it('uses a reusable branch-scoped token when fetching shell logs via executor', async () => {
     const { service } = createServiceHarness();
+    const logsFence = mockWorkspaceLogsFence();
     const app = (service as unknown as { app: Application }).app as unknown as {
       sessionTokenService: { generateCommandToken: ReturnType<typeof vi.fn> };
     };
@@ -584,7 +600,11 @@ describe('BranchesService environment start async behavior', () => {
     } as never);
     mockedRequestExecutor.mockResolvedValue({
       success: true,
-      data: { logs: 'line 1\nline 2', timestamp: '2026-06-19T00:00:00.000Z' },
+      data: {
+        logs: 'line 1\nline 2',
+        timestamp: '2026-06-19T00:00:00.000Z',
+        workspaceQuiescent: true,
+      },
     });
 
     await expect(service.getLogs(branch.branch_id)).resolves.toMatchObject({
@@ -620,10 +640,137 @@ describe('BranchesService environment start async behavior', () => {
         },
       })
     );
+    expect(logsFence.reserve).toHaveBeenCalledWith(branch.branch_id, branch.path);
+    expect(logsFence.finish).toHaveBeenCalledWith(branch.branch_id, 'logs-invocation');
+    expect(logsFence.reserve.mock.invocationCallOrder[0]).toBeLessThan(
+      mockedRequestExecutor.mock.invocationCallOrder[0]!
+    );
+    expect(logsFence.finish.mock.invocationCallOrder[0]).toBeGreaterThan(
+      mockedRequestExecutor.mock.invocationCallOrder[0]!
+    );
+
+    logsFence.finish.mockClear();
+    mockedRequestExecutor.mockResolvedValueOnce({
+      success: false,
+      error: { code: 'EXECUTOR_TIMEOUT', message: 'timeout' },
+    });
+    expect(await service.getLogs(branch.branch_id)).toMatchObject({ error: 'timeout' });
+    expect(logsFence.finish).not.toHaveBeenCalled();
+
+    mockedRequestExecutor.mockClear();
+    logsFence.reserve.mockRejectedValueOnce(new Error('Branch maintenance in progress'));
+    expect(await service.getLogs(branch.branch_id)).toMatchObject({
+      error: 'Branch maintenance in progress',
+    });
+    expect(mockedRequestExecutor).not.toHaveBeenCalled();
   });
+
+  dbTest('distinguishes pre-launch refusal from unverified shell process exit', async ({ db }) =>
+    runWithTenantContext('checked-archive-shell-logs', async () => {
+      const { branch, user } = await seedEnvironmentCommandBranch(db, {
+        path: getBranchPath('logs-test/workspaces', generateId(), 'checked-archive-shell-logs'),
+      });
+      const app = {
+        get: () => ({}),
+        sessionTokenService: { generateCommandToken: vi.fn(async () => 'executor-token') },
+      } as unknown as Application;
+      const service = new BranchesService(db, app);
+      vi.spyOn(service as never, 'ensureCanTriggerEnv').mockResolvedValue(undefined as never);
+      vi.spyOn(service, 'get').mockResolvedValue(branch as never);
+      vi.spyOn(service as never, 'resolveEnvironmentCommand').mockResolvedValue({
+        kind: 'shell',
+        command: branch.logs_command,
+      } as never);
+      vi.spyOn(service as never, 'resolveEnvironmentExecutorContext').mockResolvedValue({
+        env: {},
+        executionUserId: user.user_id,
+        branchFsAccess: 'read',
+      } as never);
+
+      for (const code of [
+        'EXECUTOR_RESPONSE_BUSY',
+        'EXECUTOR_RESPONSE_DRAINING',
+        'EXECUTOR_RESPONSE_UNSUPPORTED',
+        'EXECUTOR_CWD_MISSING',
+        'EXECUTOR_LAUNCH_REFUSED',
+      ]) {
+        mockedRequestExecutor.mockResolvedValueOnce(
+          recordExecutorLaunchRefusal({
+            success: false,
+            error: { code, message: code },
+          })
+        );
+        await expect(service.getLogs(branch.branch_id)).resolves.toMatchObject({ error: code });
+      }
+      mockedRequestExecutor.mockResolvedValueOnce({
+        success: false,
+        error: {
+          code: 'ENVIRONMENT_LOGS_FAILED',
+          message: 'Logs command blocked by policy',
+          details: { workspaceQuiescent: true },
+        },
+      });
+      await expect(service.getLogs(branch.branch_id)).resolves.toMatchObject({
+        error: 'Logs command blocked by policy',
+      });
+      const maintenance = new BranchMaintenanceRepository(db);
+      const repo = await new RepoRepository(db).findById(branch.repo_id);
+      const claimCheckedArchive = async () => {
+        const proof = await maintenance.getArchivePrecondition(
+          branch.branch_id,
+          user.user_id,
+          async () => {}
+        );
+        return maintenance.claim(branch.branch_id, 'cleanup', user.user_id, undefined, {
+          precondition: {
+            preconditionSha256: proof.precondition_sha256,
+            requestId: generateId().replaceAll('-', ''),
+          },
+          operation: {
+            action: 'archive',
+            filesystem_action: 'deleted',
+            status: 'accepted',
+            requested_by: user.user_id,
+            requested_at: new Date().toISOString(),
+            deadline_at: new Date(Date.now() + 60000).toISOString(),
+          },
+          snapshot: {
+            repo_id: branch.repo_id,
+            path: branch.path,
+            repo_path: repo!.local_path!,
+            storage_mode: branch.storage_mode,
+          },
+        });
+      };
+      const archive = await claimCheckedArchive();
+      expect(archive.acquired).toBe(true);
+      const operations = new BranchWorkspaceOperationRepository(db);
+      await operations.failBeforeExecution(archive.claim);
+      await operations.dismissNotification(
+        branch.branch_id,
+        archive.claim.operation_id,
+        async () => {}
+      );
+      mockedRequestExecutor.mockResolvedValueOnce({
+        success: true,
+        data: { logs: 'foreground exited', workspaceQuiescent: false },
+      });
+      await expect(service.getLogs(branch.branch_id)).resolves.toMatchObject({
+        logs: 'foreground exited',
+      });
+      expect(mockedRequestExecutor).toHaveBeenCalledTimes(7);
+      await expect(claimCheckedArchive()).rejects.toThrow(
+        'shell logs execution is active or unverified'
+      );
+      const preserved = await new BranchRepository(db).findById(branch.branch_id);
+      expect(preserved?.workspace_operation).toBeUndefined();
+      expect(preserved?.filesystem_status).toBe('ready');
+    })
+  );
 
   it('forwards resolved sandbox mount inputs into the env-logs executor params', async () => {
     const { service } = createServiceHarness();
+    mockWorkspaceLogsFence();
     const branch = {
       branch_id: 'wt-sbx' as BranchID,
       repo_id: 'repo-1',
@@ -677,6 +824,7 @@ describe('BranchesService environment start async behavior', () => {
 
   it('resolves lifecycle credentials for the authenticated actor, not the branch creator', async () => {
     const { service } = createServiceHarness();
+    mockWorkspaceLogsFence();
     const app = (service as unknown as { app: Application }).app as unknown as {
       sessionTokenService: { generateCommandToken: ReturnType<typeof vi.fn> };
     };

@@ -31,6 +31,7 @@ import type { Id, Paginated, Session, SessionID, Task, TenantContext } from '@ag
 import {
   DAEMON_RESTART_RELEASED_MESSAGE,
   isTerminalTaskStatus,
+  MANAGED_GIT_CREDENTIAL_RECONCILE,
   SessionStatus,
 } from '@agor/core/types';
 import {
@@ -66,7 +67,10 @@ import { TeamsGatewayWorker } from './services/teams-gateway-worker.js';
 import { TeamsMessageDeliveryWorker } from './services/teams-message-delivery-worker.js';
 import type { TerminalsService } from './services/terminals.js';
 import { appendSystemMessage } from './utils/append-system-message.js';
-import { scrubManagedGitRemoteCredentials } from './utils/git-remote-credential-scan.js';
+import {
+  reconcileManagedCloneGitCredentials,
+  scrubManagedGitRemoteCredentials,
+} from './utils/git-remote-credential-scan.js';
 import {
   generateDaemonServiceToken,
   getDaemonUrl,
@@ -748,8 +752,8 @@ export async function startup(ctx: StartupContext): Promise<void> {
   runPostStartJob(
     'git-remote-credential-scrub',
     () =>
-      runStartupTenantDatabaseScope(ctx, async () => {
-        await scrubManagedGitRemoteCredentials(db);
+      runWithTenantContext(startupTenantParams(config).tenant.tenant_id, async () => {
+        await runStartupTenantDatabaseScope(ctx, () => scrubManagedGitRemoteCredentials(db));
         if (resolveMultiTenancyConfig(config).mode === 'required_from_auth') {
           // A later Cell/storage-admin reconciler must scrub physical configs:
           // one global executor cannot assume every tenant checkout is mounted.
@@ -757,7 +761,7 @@ export async function startup(ctx: StartupContext): Promise<void> {
         }
         const result = await requestExecutor(
           {
-            command: 'git.managed-credentials.reconcile',
+            command: MANAGED_GIT_CREDENTIAL_RECONCILE,
             sessionToken: generateDaemonServiceToken(
               app as unknown as { settings: { authentication?: { secret?: string } } }
             ),
@@ -769,6 +773,11 @@ export async function startup(ctx: StartupContext): Promise<void> {
         if (!result.success) {
           throw new Error(result.error?.message ?? 'Managed Git credential reconciliation failed');
         }
+        await reconcileManagedCloneGitCredentials(
+          app,
+          db,
+          startupTenantParams(config).tenant.tenant_id
+        );
       }),
     metrics
   );

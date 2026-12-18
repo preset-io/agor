@@ -1,4 +1,6 @@
 // src/types/branch.ts
+
+import type { BranchArchivePrecondition } from './branch-cleanup';
 import type { BranchDeletionStatus } from './branch-deletion';
 import type { BoardID, BranchID, UUID } from './id';
 import type { KnowledgeEditPolicy, KnowledgeNamespaceID, KnowledgeVisibility } from './knowledge';
@@ -64,8 +66,24 @@ export function isBranchProvisioningProvenance(
 
 /** Canonical request contract for the hooked branch archive/delete boundary. */
 export type BranchArchiveOrDeleteOptions =
-  | { metadataAction: 'archive'; filesystemAction: BranchFilesystemAction }
+  | {
+      metadataAction: 'archive';
+      filesystemAction: BranchFilesystemAction;
+      archivePrecondition?: BranchArchivePrecondition;
+    }
   | { metadataAction: 'delete'; filesystemAction: 'deleted' };
+
+function isBranchArchivePrecondition(value: unknown): value is BranchArchivePrecondition {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  return (
+    Object.keys(record).length === 2 &&
+    typeof record.preconditionSha256 === 'string' &&
+    /^[a-f0-9]{64}$/.test(record.preconditionSha256) &&
+    typeof record.requestId === 'string' &&
+    /^[a-f0-9]{32}$/.test(record.requestId)
+  );
+}
 
 export function isBranchArchiveOrDeleteOptions(
   value: unknown
@@ -73,9 +91,16 @@ export function isBranchArchiveOrDeleteOptions(
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const options = value as Record<string, unknown>;
   return (
+    Object.keys(options).every((key) =>
+      ['metadataAction', 'filesystemAction', 'archivePrecondition'].includes(key)
+    ) &&
     BRANCH_METADATA_ACTIONS.some((candidate) => candidate === options.metadataAction) &&
     BRANCH_FILESYSTEM_ACTIONS.some((candidate) => candidate === options.filesystemAction) &&
-    (options.metadataAction !== 'delete' || options.filesystemAction === 'deleted')
+    (options.metadataAction !== 'delete' || options.filesystemAction === 'deleted') &&
+    (!Object.hasOwn(options, 'archivePrecondition') ||
+      (options.metadataAction === 'archive' &&
+        options.filesystemAction === 'deleted' &&
+        isBranchArchivePrecondition(options.archivePrecondition)))
   );
 }
 
@@ -594,6 +619,8 @@ export interface BranchEnvironmentInstance {
     attempt: import('./environment-command').EnvironmentCommandAttempt;
     result?: BranchEnvironmentInstance['last_command'];
   }>;
+  /** Claimed commands with no exact containment evidence, independent of display history. */
+  unverified_command_writers?: import('./environment-command').UnverifiedEnvironmentWriter[];
   /**
    * Current environment status
    */

@@ -54,7 +54,10 @@ import {
   isBranchProvisioningOutcome,
   isBranchProvisioningProvenance,
 } from '../../types/branch';
-import { hasActiveEnvironmentCommand } from '../../types/environment-command';
+import {
+  hasActiveEnvironmentCommand,
+  hasUnverifiedEnvironmentWriter,
+} from '../../types/environment-command';
 import { getBranchUrl } from '../../utils/url';
 import { admitTeammateKnowledgeReferences } from '../branch-reference-admission';
 import type { Database } from '../client';
@@ -110,6 +113,18 @@ import {
 const BRANCH_PERMISSION_SOURCES = ['board', 'override'] as const;
 const FS_ACCESS_BRANCH_PERMISSIONS = ['read', 'write'] as const;
 
+/** A UI failure does not release a provisioning invocation that may be writing. */
+export function hasUnsettledBranchProvisioning(
+  row: Pick<BranchRow, 'data' | 'filesystem_status'>
+): boolean {
+  if (row.filesystem_status === 'creating') return true;
+  const writer = row.data.provisioning_writer;
+  if (writer) {
+    return writer.state !== 'released' || writer.attempt_id !== row.data.provisioning_attempt_id;
+  }
+  return row.filesystem_status === 'failed';
+}
+
 /**
  * Session activity summary for a branch
  */
@@ -164,6 +179,9 @@ export class BranchRepository implements BaseRepository<Branch, Partial<Branch>>
     const {
       maintenance: _maintenance,
       maintenance_generation: _maintenanceGeneration,
+      workspace_logs_invocation: _workspaceLogsInvocation,
+      workspace_materializations: _workspaceMaterializations,
+      provisioning_writer: _provisioningWriter,
       workspace_snapshot: _workspaceSnapshot,
       ...publicData
     } = row.data;
@@ -305,6 +323,12 @@ export class BranchRepository implements BaseRepository<Branch, Partial<Branch>>
     if (BRANCH_WORKSPACE_SERVER_FIELDS.some((key) => Object.hasOwn(branch, key)))
       throw new RepositoryError('Workspace operation state is server-managed');
     const insertData = this.branchToInsert(branch);
+    if (insertData.filesystem_status === 'creating' && insertData.data.provisioning_attempt_id) {
+      insertData.data.provisioning_writer = {
+        attempt_id: insertData.data.provisioning_attempt_id,
+        state: 'reserved',
+      };
+    }
     try {
       const row = await runDatabaseTransaction(
         this.db,
@@ -747,6 +771,11 @@ export class BranchRepository implements BaseRepository<Branch, Partial<Branch>>
   ): Promise<Branch> {
     if (BRANCH_WORKSPACE_SERVER_FIELDS.some((key) => Object.hasOwn(updates, key)))
       throw new RepositoryError('Workspace operation state is server-managed');
+    if (
+      Object.hasOwn(updates, 'provisioning_attempt_id') ||
+      Object.hasOwn(updates, 'provisioning_operation')
+    )
+      throw new RepositoryError('Provisioning attempt state is server-managed');
     if (Object.hasOwn(updates, 'primary_owner_user_id')) {
       throw new RepositoryError('Primary ownership is immutable');
     }
@@ -817,7 +846,9 @@ export class BranchRepository implements BaseRepository<Branch, Partial<Branch>>
         Object.hasOwn(updates, 'environment_instance') &&
         (current.environment_instance?.command_attempt ||
           updates.environment_instance?.command_attempt ||
-          updates.environment_instance?.command_history)
+          updates.environment_instance?.command_history ||
+          current.environment_instance?.unverified_command_writers?.length ||
+          updates.environment_instance?.unverified_command_writers)
       ) {
         throw new RepositoryError(
           'Executor-backed environment state must be changed through attempt-scoped reports'
@@ -840,12 +871,15 @@ export class BranchRepository implements BaseRepository<Branch, Partial<Branch>>
       }
 
       if (
-        current.filesystem_status === 'creating' &&
+        (current.filesystem_status === 'creating' ||
+          (currentRow.data.provisioning_writer !== undefined &&
+            hasUnsettledBranchProvisioning(currentRow))) &&
         (updates.archived === true ||
           [
             'path',
             'ref',
             'name',
+            'filesystem_status',
             'storage_mode',
             'clone_depth',
             'base_ref',
@@ -906,6 +940,9 @@ export class BranchRepository implements BaseRepository<Branch, Partial<Branch>>
       const insertData = this.branchToInsert(merged);
       insertData.data.maintenance = currentRow.data.maintenance;
       insertData.data.maintenance_generation = currentRow.data.maintenance_generation;
+      insertData.data.workspace_logs_invocation = currentRow.data.workspace_logs_invocation;
+      insertData.data.workspace_materializations = currentRow.data.workspace_materializations;
+      insertData.data.provisioning_writer = currentRow.data.provisioning_writer;
       insertData.data.workspace_snapshot = currentRow.data.workspace_snapshot;
       insertData.data.workspace_operation = currentRow.data.workspace_operation;
       insertData.data.cleanup_last_error = currentRow.data.cleanup_last_error;
@@ -990,15 +1027,22 @@ export class BranchRepository implements BaseRepository<Branch, Partial<Branch>>
           !eligible ||
           currentRow.deletion_status ||
           currentRow.data.maintenance ||
-          hasActiveEnvironmentCommand(current.environment_instance)
+          hasUnsettledBranchProvisioning(currentRow) ||
+          currentRow.data.workspace_logs_invocation ||
+          Object.keys(currentRow.data.workspace_materializations ?? {}).length ||
+          hasActiveEnvironmentCommand(current.environment_instance) ||
+          hasUnverifiedEnvironmentWriter(currentRow.data.environment_instance)
         ) {
           // Lost the race (or never eligible) — do not write, do not re-dispatch.
           return { claimed: false, branch: current };
         }
-        if (await new TaskRepository(tx).hasNonterminalForBranch(current.branch_id))
+        const tasks = new TaskRepository(tx);
+        if (await tasks.hasNonterminalForBranch(current.branch_id))
           throw new RepositoryError(
             'Branch has unfinished tasks; stop or cancel them before recovery'
           );
+        if (await tasks.hasUnverifiedTerminationForBranch(current.branch_id))
+          throw new RepositoryError('Branch has a task whose termination is unverified');
         if (
           current.environment_instance &&
           ['starting', 'running', 'stopping'].includes(current.environment_instance.status)
@@ -1022,6 +1066,7 @@ export class BranchRepository implements BaseRepository<Branch, Partial<Branch>>
             ...currentRow.data,
             error_message: undefined,
             provisioning_attempt_id: attemptId,
+            provisioning_writer: { attempt_id: attemptId, state: 'reserved' as const },
             provisioning_operation:
               options.restore || current.provisioning_operation === 'restore' ? 'restore' : 'retry',
           },
@@ -1053,10 +1098,9 @@ export class BranchRepository implements BaseRepository<Branch, Partial<Branch>>
    * alone is not enough: a superseded attempt's `onExit` can fire *after* a
    * retry has already claimed `creating`, and would otherwise mark the new,
    * healthy attempt `failed`. Pass the id the caller dispatched with and the
-   * write applies only while that attempt still owns the row. Omit it for
-   * callers that have independently established exclusive recovery authority
-   * and containment. The standalone startup reconciler uses that path; HA
-   * startup must not infer owner death from a `creating` row or restart alone.
+   * write applies only while that attempt still owns the row. An omitted ID
+   * matches only a legacy row without an attempt ID. Neither daemon restart
+   * nor the display failure itself can release a claimed writer.
    */
   async markProvisioningFailedIfCreating(
     id: string,
@@ -1088,17 +1132,29 @@ export class BranchRepository implements BaseRepository<Branch, Partial<Branch>>
         ) {
           return { changed: false, branch: current };
         }
-        if (
-          expectedAttemptId !== undefined &&
-          current.provisioning_attempt_id !== expectedAttemptId
-        ) {
+        if (current.provisioning_attempt_id !== expectedAttemptId) {
           // A newer attempt owns `creating` now — this acknowledgement is stale.
           return { changed: false, branch: current };
         }
         const insertData = {
           filesystem_status: 'failed',
           updated_at: new Date(),
-          data: { ...currentRow.data, error_message: message },
+          data: {
+            ...currentRow.data,
+            error_message: message,
+            // The locked transition away from creating prevents any delayed
+            // executor from claiming a still-reserved attempt. A claimed
+            // writer remains fenced until an exact terminal acknowledgement.
+            ...(currentRow.data.provisioning_writer?.state === 'reserved' &&
+            currentRow.data.provisioning_writer.attempt_id === expectedAttemptId
+              ? {
+                  provisioning_writer: {
+                    ...currentRow.data.provisioning_writer,
+                    state: 'released' as const,
+                  },
+                }
+              : {}),
+          },
         };
         const row = await update(tx, branches)
           .set(insertData)
@@ -1109,7 +1165,53 @@ export class BranchRepository implements BaseRepository<Branch, Partial<Branch>>
       },
       // Read-then-write provisioning fence: SQLite must take the write lock
       // up front so two concurrent attempts cannot both observe the old row.
-      { sqliteImmediate: true }
+      { sqliteImmediate: true, sqliteBusyRetries: 9 }
+    );
+  }
+
+  /** Acquire single writer ownership before any provisioning filesystem mutation. */
+  async claimProvisioningWriter(
+    id: string,
+    expectedAttemptId: string,
+    expectedRepoId: string
+  ): Promise<Branch> {
+    const existing = await this.findById(id);
+    if (!existing) throw new EntityNotFoundError('Branch', id);
+    const baseUrl = await getBaseUrl(this.db);
+    return runDatabaseTransaction(
+      this.db,
+      async (tx) => {
+        await lockRowForUpdate(tx, this.db, branches, eq(branches.branch_id, existing.branch_id));
+        const row = await select(tx)
+          .from(branches)
+          .where(eq(branches.branch_id, existing.branch_id))
+          .one();
+        if (!row) throw new EntityNotFoundError('Branch', id);
+        const writer = row.data.provisioning_writer;
+        if (
+          row.archived ||
+          row.deletion_status ||
+          row.data.maintenance ||
+          row.filesystem_status !== 'creating' ||
+          row.repo_id !== expectedRepoId ||
+          row.data.provisioning_attempt_id !== expectedAttemptId ||
+          (writer && (writer.state !== 'reserved' || writer.attempt_id !== expectedAttemptId))
+        ) {
+          throw new RepositoryError('Branch materialization writer is no longer admitted');
+        }
+        const saved = await update(tx, branches)
+          .set({
+            data: {
+              ...row.data,
+              provisioning_writer: { attempt_id: expectedAttemptId, state: 'claimed' },
+            },
+          })
+          .where(eq(branches.branch_id, existing.branch_id))
+          .returning()
+          .one();
+        return this.rowToBranch(saved, baseUrl);
+      },
+      { sqliteImmediate: true, sqliteBusyRetries: 9 }
     );
   }
 
@@ -1134,11 +1236,15 @@ export class BranchRepository implements BaseRepository<Branch, Partial<Branch>>
           .where(eq(branches.branch_id, existing.branch_id))
           .one();
         if (!row) throw new EntityNotFoundError('Branch', id);
+        const writer = row.data.provisioning_writer;
         if (
           row.archived ||
           row.deletion_status ||
           row.data.maintenance ||
-          row.filesystem_status !== 'creating' ||
+          (row.filesystem_status !== 'creating' &&
+            (row.filesystem_status !== 'failed' ||
+              writer?.state !== 'claimed' ||
+              writer.attempt_id !== expectedAttemptId)) ||
           row.data.provisioning_attempt_id !== expectedAttemptId ||
           row.data.provisioning_operation === 'restore'
         ) {
@@ -1155,14 +1261,15 @@ export class BranchRepository implements BaseRepository<Branch, Partial<Branch>>
           .one();
         return this.rowToBranch(saved, baseUrl);
       },
-      { sqliteImmediate: true }
+      { sqliteImmediate: true, sqliteBusyRetries: 9 }
     );
   }
 
   async acknowledgeProvisioningAttempt(
     id: string,
     acknowledgement: BranchProvisioningOutcome,
-    expectedAttemptId?: string
+    expectedAttemptId?: string,
+    evidence: 'executor_settled' | 'not_launched' = 'executor_settled'
   ): Promise<{ applied: boolean; branch: Branch }> {
     if (!isBranchProvisioningOutcome(acknowledgement)) {
       throw new RepositoryError(
@@ -1182,15 +1289,25 @@ export class BranchRepository implements BaseRepository<Branch, Partial<Branch>>
           .one();
         if (!currentRow) throw new EntityNotFoundError('Branch', id);
         const current = this.rowToBranch(currentRow, baseUrl);
-        const generationMatches = expectedAttemptId
-          ? current.provisioning_attempt_id === expectedAttemptId
-          : current.provisioning_attempt_id === undefined;
+        const generationMatches = current.provisioning_attempt_id === expectedAttemptId;
+        const writer = currentRow.data.provisioning_writer;
+        const claimed = writer?.attempt_id === expectedAttemptId && writer?.state === 'claimed';
+        const nonlaunch =
+          writer?.attempt_id === expectedAttemptId &&
+          writer?.state === 'reserved' &&
+          acknowledgement.filesystem_status === 'failed';
         if (
           current.archived ||
           currentRow.deletion_status ||
           currentRow.data.maintenance ||
-          current.filesystem_status !== 'creating' ||
-          !generationMatches
+          !generationMatches ||
+          (writer
+            ? evidence === 'executor_settled'
+              ? !claimed
+              : !nonlaunch
+            : current.filesystem_status !== 'creating') ||
+          (current.filesystem_status !== 'creating' &&
+            (current.filesystem_status !== 'failed' || !claimed))
         ) {
           return { applied: false, branch: current };
         }
@@ -1200,6 +1317,14 @@ export class BranchRepository implements BaseRepository<Branch, Partial<Branch>>
             updated_at: new Date(),
             data: {
               ...currentRow.data,
+              ...(expectedAttemptId
+                ? {
+                    provisioning_writer: {
+                      attempt_id: expectedAttemptId,
+                      state: 'released' as const,
+                    },
+                  }
+                : {}),
               error_message:
                 acknowledgement.filesystem_status === 'failed'
                   ? acknowledgement.error_message
@@ -1213,7 +1338,7 @@ export class BranchRepository implements BaseRepository<Branch, Partial<Branch>>
       },
       // Read-then-write provisioning fence: SQLite must take the write lock
       // up front so two concurrent attempts cannot both observe the old row.
-      { sqliteImmediate: true }
+      { sqliteImmediate: true, sqliteBusyRetries: 9 }
     );
   }
 

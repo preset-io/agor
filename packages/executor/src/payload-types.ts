@@ -23,6 +23,7 @@ import {
   BRANCH_DELETION_COMMAND,
   ENVIRONMENT_COMMAND_BUDGET as ENV_BUDGET,
   EXECUTOR_ADMISSION_CLASSES,
+  MANAGED_GIT_CREDENTIAL_RECONCILE,
 } from '@agor/core/types';
 import { z } from 'zod';
 
@@ -818,9 +819,18 @@ export const GitRepoInspectPayloadSchema = BasePayloadSchema.extend({
 export type GitRepoInspectPayload = z.infer<typeof GitRepoInspectPayloadSchema>;
 
 export const GitManagedCredentialsReconcilePayloadSchema = BasePayloadSchema.extend({
-  command: z.literal('git.managed-credentials.reconcile'),
+  command: z.literal(MANAGED_GIT_CREDENTIAL_RECONCILE),
   sessionToken: z.string(),
-  params: z.object({}),
+  params: z.union([
+    z
+      .object({
+        branchId: z.string().uuid(),
+        repoId: z.string().uuid(),
+        branchesRoot: z.string().min(1),
+      })
+      .strict(),
+    z.object({}).strict(),
+  ]),
 });
 export type GitManagedCredentialsReconcilePayload = z.infer<
   typeof GitManagedCredentialsReconcilePayloadSchema

@@ -1,6 +1,8 @@
 import { BRANCH_ARCHIVE_COMMAND, BRANCH_CLEANUP_COMMAND } from './branch-cleanup';
 import { BRANCH_DELETION_COMMAND } from './branch-deletion';
 
+export const MANAGED_GIT_CREDENTIAL_RECONCILE = 'git.managed-credentials.reconcile';
+
 /**
  * Admission class of an executor run. A launcher that gates admissions may
  * count `agent` runs differently from `utility` runs.
@@ -24,7 +26,7 @@ export const EXECUTOR_COMMAND_ADMISSION = {
   'git.repo.realign-origin': 'utility',
   'git.repo.delete': 'utility',
   'git.repo.inspect': 'utility',
-  'git.managed-credentials.reconcile': 'utility',
+  [MANAGED_GIT_CREDENTIAL_RECONCILE]: 'utility',
   [BRANCH_DELETION_COMMAND]: 'utility',
   [BRANCH_CLEANUP_COMMAND]: 'utility',
   [BRANCH_ARCHIVE_COMMAND]: 'utility',

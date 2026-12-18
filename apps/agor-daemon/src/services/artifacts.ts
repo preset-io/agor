@@ -20,6 +20,7 @@ import {
   ArtifactRepository,
   ArtifactTrustGrantRepository,
   BoardRepository,
+  BranchMaintenanceRepository,
   BranchRepository,
   bindRepositoryToTenantUnitOfWork,
   generateId,
@@ -83,6 +84,7 @@ import {
   sanitizeSandpackConfig,
 } from '../utils/sandpack-config.js';
 import { getDaemonUrl, requestExecutor } from '../utils/spawn-executor.js';
+import { requestWorkspaceMaterialization } from '../utils/workspace-materialization.js';
 import { issueExecutorCommandToken } from './session-token-service.js';
 import type { UsersService } from './users.js';
 
@@ -1131,7 +1133,9 @@ export class ArtifactsService extends DrizzleService<Artifact, Partial<Artifact>
       userId,
       branchId
     );
-    const result = await requestExecutor(
+    const result = await requestWorkspaceMaterialization(
+      bindRepositoryToTenantUnitOfWork(this.dbRef, new BranchMaintenanceRepository(this.dbRef)),
+      branch,
       {
         command: 'branch.artifact.land',
         sessionToken,

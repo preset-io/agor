@@ -53,7 +53,7 @@ describe('environment execution capability matrix', () => {
     { environment_command_job_deadline_ms: 486000 },
     { environment_command_job_deadline_ms: 1000 },
     { session_token_expiration_ms: 300000 },
-    { session_token_expiration_ms: 544999 },
+    { session_token_expiration_ms: 574999 },
   ])('rejects missing actual execution/deadline prerequisites: %j', (execution) => {
     expect(() =>
       assertAsyncEnvironmentCommandConfig({
@@ -66,7 +66,7 @@ describe('environment execution capability matrix', () => {
     expect(() =>
       assertAsyncEnvironmentCommandConfig({
         ...hybrid,
-        execution: { ...hybrid.execution, session_token_expiration_ms: 545000 },
+        execution: { ...hybrid.execution, session_token_expiration_ms: 575000 },
       })
     ).not.toThrow();
   });

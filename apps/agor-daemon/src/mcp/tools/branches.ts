@@ -1,5 +1,7 @@
 import { PAGINATION } from '@agor/core/config';
 import {
+  BranchArchiveAdmissionRejectedError,
+  BranchMaintenanceRepository,
   BranchRepository,
   CapabilityPolicyRepository,
   RepoRepository,
@@ -72,7 +74,11 @@ import {
 } from '../schema.js';
 import type { McpContext } from '../server.js';
 import { coerceString, sessionContextRequiredResult, textResult } from '../server.js';
-import { runWithMcpTenantDatabaseScope, runWithMcpTenantDatabaseWrite } from '../tenant-scope.js';
+import {
+  runWithMcpTenantDatabaseScope,
+  runWithMcpTenantDatabaseUnit,
+  runWithMcpTenantDatabaseWrite,
+} from '../tenant-scope.js';
 import { assertValidVariant } from './_environment-helpers.js';
 
 const BRANCH_NAME_PATTERN = /^[a-z0-9-]+$/;
@@ -1726,6 +1732,81 @@ export function registerBranchTools(server: McpServer, ctx: McpContext): void {
     }
   );
 
+  server.registerTool(
+    'agor_branches_get_archive_precondition',
+    {
+      description:
+        'Read the exact branch and managed inventory for checked filesystem-delete archive. Requires branch Manager and workspace write access.',
+      annotations: { readOnlyHint: true },
+      inputSchema: z.object({
+        branchId: mcpRequiredId('branchId', 'Branch', 'Branch ID (UUIDv7 or short ID)'),
+      }),
+    },
+    async (args) => {
+      const branchId = await resolveBranchId(ctx, coerceString(args.branchId)!);
+      return await runWithMcpTenantDatabaseUnit(ctx, async (db) => {
+        const evidence = await new BranchMaintenanceRepository(db).getArchivePrecondition(
+          branchId,
+          ctx.userId,
+          async (tx) => {
+            const repository = new BranchRepository(tx);
+            const branch = await repository.findById(branchId);
+            if (!branch) throw new Error('Branch not found');
+            await ensureBranchWorkspaceAccess(
+              repository,
+              branch,
+              ctx.baseServiceParams.user?.user_id,
+              ctx.baseServiceParams.user?.role as import('@agor/core/types').UserRole,
+              'all',
+              'write',
+              ctx.app.get('config').execution?.allow_superadmin === true
+            );
+          }
+        );
+        return textResult(evidence);
+      });
+    }
+  );
+
+  server.registerTool(
+    'agor_branches_get_archive_receipt',
+    {
+      description:
+        'Read the durable receipt for one exact checked filesystem-delete archive request. Requires the requesting branch Manager and workspace write access.',
+      annotations: { readOnlyHint: true },
+      inputSchema: z.strictObject({
+        branchId: mcpRequiredId('branchId', 'Branch', 'Branch ID (UUIDv7 or short ID)'),
+        requestId: z.string().regex(/^[a-f0-9]{32}$/),
+        preconditionSha256: z.string().regex(/^[a-f0-9]{64}$/),
+      }),
+    },
+    async (args) => {
+      const branchId = await resolveBranchId(ctx, coerceString(args.branchId)!);
+      const receipt = await runWithMcpTenantDatabaseUnit(ctx, async (db) =>
+        new BranchMaintenanceRepository(db).getArchiveReceipt(
+          branchId,
+          ctx.userId,
+          { requestId: args.requestId, preconditionSha256: args.preconditionSha256 },
+          async (tx) => {
+            const repository = new BranchRepository(tx);
+            const branch = await repository.findById(branchId);
+            if (!branch) throw new Error('Branch not found');
+            await ensureBranchWorkspaceAccess(
+              repository,
+              branch,
+              ctx.baseServiceParams.user?.user_id,
+              ctx.baseServiceParams.user?.role as import('@agor/core/types').UserRole,
+              'all',
+              'write',
+              ctx.app.get('config').execution?.allow_superadmin === true
+            );
+          }
+        )
+      );
+      return textResult(receipt);
+    }
+  );
+
   // Tool 6: agor_branches_archive
   server.registerTool(
     'agor_branches_archive',
@@ -1733,7 +1814,7 @@ export function registerBranchTools(server: McpServer, ctx: McpContext): void {
       description:
         'Archive a branch (soft delete). Requires idle tasks and a stopped environment; optionally cleans or deletes the filesystem, archives the branch metadata and all its sessions, and removes it from the board. Use agor_branches_unarchive to restore.',
       annotations: { destructiveHint: true },
-      inputSchema: z.object({
+      inputSchema: z.strictObject({
         branchId: mcpRequiredId('branchId', 'Branch', 'Branch ID to archive (UUIDv7 or short ID)'),
         filesystemAction: z
           .enum(['preserved', 'cleaned', 'deleted'])
@@ -1741,9 +1822,21 @@ export function registerBranchTools(server: McpServer, ctx: McpContext): void {
           .describe(
             'What to do with the branch files on disk. "preserved" leaves files untouched, "cleaned" runs the enabled repository cleanup command (default git clean -fdX, ignored files only), "deleted" removes the entire branch directory. Default: "cleaned" only when policy and execution access permit it; otherwise "preserved".'
           ),
+        archivePrecondition: z
+          .object({
+            preconditionSha256: z.string().regex(/^[a-f0-9]{64}$/),
+            requestId: z.string().regex(/^[a-f0-9]{32}$/),
+          })
+          .strict()
+          .optional()
+          .describe(
+            'Use with filesystemAction deleted to require the observed inventory and correlate durable operation readback.'
+          ),
       }),
     },
     async (args) => {
+      if (args.archivePrecondition && args.filesystemAction !== 'deleted')
+        throw new Error('Checked archive requires filesystemAction deleted');
       const branchId = await resolveBranchId(ctx, coerceString(args.branchId)!);
       const filesystemAction =
         (args.filesystemAction as BranchFilesystemAction | undefined) ??
@@ -1769,17 +1862,30 @@ export function registerBranchTools(server: McpServer, ctx: McpContext): void {
             return 'preserved' as const;
           }
         }));
-      const result = await ctx.app
-        .service('/branches/:id/archive-or-delete')
-        .create(
-          { metadataAction: 'archive', filesystemAction },
+      try {
+        const result = await ctx.app.service('/branches/:id/archive-or-delete').create(
+          {
+            metadataAction: 'archive',
+            filesystemAction,
+            ...(args.archivePrecondition ? { archivePrecondition: args.archivePrecondition } : {}),
+          },
           { ...ctx.baseServiceParams, route: { id: branchId } }
         );
-      return textResult({
-        success: true,
-        branch: result,
-        message: 'Archive accepted. Inspect branch workspace_operation for filesystem completion.',
-      });
+        return textResult({
+          success: true,
+          branch: result,
+          message:
+            'Archive accepted. Inspect branch workspace_operation for filesystem completion.',
+        });
+      } catch (error) {
+        if (
+          !(error instanceof BranchArchiveAdmissionRejectedError) ||
+          error.rejection.request_id !== args.archivePrecondition?.requestId ||
+          error.rejection.precondition_sha256 !== args.archivePrecondition?.preconditionSha256
+        )
+          throw error;
+        return textResult({ success: false, archive_rejection: error.rejection });
+      }
     }
   );
 

@@ -16,8 +16,12 @@ import type { Database } from '../client';
 import { lockRowForUpdate, runDatabaseTransaction, select, update } from '../database-wrapper';
 import { branches } from '../schema';
 import { EntityNotFoundError, RepositoryError } from './base';
+import {
+  archiveCheckoutIncarnation,
+  BranchArchiveReceiptRepository,
+} from './branch-archive-receipts';
 import { BranchMaintenanceRepository } from './branch-maintenance';
-import { BranchRepository } from './branches';
+import { BranchRepository, hasUnsettledBranchProvisioning } from './branches';
 import { RepoRepository } from './repos';
 
 /** Cleanup/archive data only. The shared maintenance repository owns admission and invocation identity. */
@@ -93,6 +97,17 @@ export class BranchWorkspaceOperationRepository {
     await new BranchMaintenanceRepository(this.db).withClaim(claim, async (tx, row) => {
       const operation = row.data.workspace_operation;
       if (operation?.operation_id === claim.operation_id) {
+        const finished = new Date();
+        if (operation.archive_request_id && operation.archive_precondition_sha256) {
+          await new BranchArchiveReceiptRepository(tx).settle(
+            claim.branch_id,
+            claim.operation_id,
+            operation.archive_request_id,
+            operation.archive_precondition_sha256,
+            'failed',
+            finished
+          );
+        }
         await update(tx, branches)
           .set({
             data: {
@@ -100,7 +115,7 @@ export class BranchWorkspaceOperationRepository {
               workspace_operation: {
                 ...operation,
                 status: 'failed',
-                finished_at: new Date().toISOString(),
+                finished_at: finished.toISOString(),
                 error:
                   'Workspace operation stopped before filesystem execution. Archive metadata may already have changed.',
               },
@@ -139,6 +154,21 @@ export class BranchWorkspaceOperationRepository {
       repo.local_path !== snapshot.repo_path
     )
       throw new RepositoryError('Workspace location changed before execution');
+    if (operation.archive_request_id) {
+      const checked = await new BranchArchiveReceiptRepository(tx).find(
+        claim.branch_id,
+        operation.archive_request_id
+      );
+      if (
+        !checked ||
+        checked.operation_id !== claim.operation_id ||
+        checked.outcome !== 'admitted' ||
+        checked.precondition_sha256 !== operation.archive_precondition_sha256 ||
+        checked.checkout_incarnation !== archiveCheckoutIncarnation(row, repo.local_path)
+      )
+        throw new RepositoryError('The checked archive request or checkout incarnation changed');
+      if (row.cleanup_protected) throw new RepositoryError('Branch cleanup protection is enabled');
+    }
     if (snapshot.policy) {
       const current = resolveRepoCleanupPolicy(repo.cleanup_policy);
       if (
@@ -180,6 +210,8 @@ export class BranchWorkspaceOperationRepository {
       const operation = row.data.workspace_operation;
       if (operation?.operation_id !== claim.operation_id || operation.action !== 'archive')
         throw new RepositoryError('An admitted archive operation is required');
+      if (hasUnsettledBranchProvisioning(row))
+        throw new RepositoryError('Branch filesystem materialization is active or unsettled');
       await update(tx, branches)
         .set({
           archived: true,
@@ -235,6 +267,16 @@ export class BranchWorkspaceOperationRepository {
               ? 'Workspace command outcome is unknown. The branch remains fenced pending reconciliation.'
               : 'Workspace command failed. Check executor storage mounts, checkout type and cleanup policy before retrying. Files may already have changed; there is no undo.';
         const cleanup = operation.filesystem_action === 'cleaned';
+        if (operation.archive_request_id && operation.archive_precondition_sha256) {
+          await new BranchArchiveReceiptRepository(tx).settle(
+            claim.branch_id,
+            claim.operation_id,
+            operation.archive_request_id,
+            operation.archive_precondition_sha256,
+            outcome,
+            new Date(at)
+          );
+        }
         await update(tx, branches)
           .set({
             ...(outcome === 'succeeded' && operation.action === 'archive'

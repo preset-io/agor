@@ -2,10 +2,24 @@ import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/p
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Branch, Repo } from '@agor/core/types';
+import {
+  BranchMaintenanceRepository,
+  BranchRepository,
+  generateId,
+  RepoRepository,
+  runWithTenantDatabaseScope,
+} from '@agor/core/db';
+import type {
+  Branch,
+  BranchProvisioningOutcome,
+  BranchProvisioningProvenance,
+  Repo,
+} from '@agor/core/types';
 import { createGit, resolveGitRef, simpleGit } from '@agor/git';
 import type { UserGitEnvironment } from '@agor/git/pure';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { seedEnvironmentCommandBranch } from '../../../core/src/db/repositories/environment-commands.test-support';
+import { dbTest } from '../../../core/src/db/test-helpers';
 import type { GitBranchAddPayload } from '../payload-types.js';
 import { createExecutorClient } from '../services/feathers-client.js';
 import { handleGitBranchAdd } from './git.js';
@@ -98,6 +112,141 @@ beforeEach(async () => {
 afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
+
+dbTest(
+  'the watchdog leaves a paused real provisioning writer fenced from archive and retry',
+  async ({ db }) => {
+    await runWithTenantDatabaseScope(db, 'default', async (scoped) => {
+      const { branch: seed, user } = await seedEnvironmentCommandBranch(scoped);
+      const rows = new BranchRepository(scoped);
+      const maintenance = new BranchMaintenanceRepository(scoped);
+      repo = await new RepoRepository(scoped).update(seed.repo_id, {
+        local_path: repo.local_path,
+        remote_url: repo.remote_url,
+        default_branch: 'trunk',
+      });
+      const attempt = payload.params.provisioningAttemptId!;
+      branch = await rows.create({
+        ...branch,
+        branch_id: generateId() as Branch['branch_id'],
+        repo_id: repo.repo_id,
+        created_by: user.user_id,
+      });
+      payload.params.branchId = branch.branch_id;
+      payload.params.repoId = repo.repo_id;
+
+      const owned = Promise.withResolvers<void>();
+      const proceed = Promise.withResolvers<void>();
+      patch.mockImplementation(
+        async (_id: string, data: Partial<Branch> & { provisioning_claim?: boolean }) => {
+          const {
+            provisioning_attempt_id: reportedAttempt,
+            provisioning_claim: claim,
+            ...update
+          } = data;
+          if (claim) {
+            const result = await rows.claimProvisioningWriter(
+              branch.branch_id,
+              reportedAttempt!,
+              data.repo_id!
+            );
+            owned.resolve();
+            await proceed.promise;
+            return result;
+          }
+          if (update.filesystem_status) {
+            const result = await rows.acknowledgeProvisioningAttempt(
+              branch.branch_id,
+              update as BranchProvisioningOutcome,
+              reportedAttempt
+            );
+            return result.branch;
+          }
+          return rows.recordProvisioningProvenance(
+            branch.branch_id,
+            update as BranchProvisioningProvenance,
+            reportedAttempt!
+          );
+        }
+      );
+
+      const checkedArchive = async () => {
+        const authorize = async () => {};
+        const preflight = await maintenance.getArchivePrecondition(
+          branch.branch_id,
+          user.user_id,
+          authorize
+        );
+        return maintenance.claim(branch.branch_id, 'cleanup', user.user_id, authorize, {
+          precondition: {
+            preconditionSha256: preflight.precondition_sha256,
+            requestId: generateId().replaceAll('-', ''),
+          },
+          operation: {
+            action: 'archive',
+            filesystem_action: 'deleted',
+            status: 'accepted',
+            requested_by: user.user_id,
+            requested_at: new Date().toISOString(),
+            deadline_at: new Date(Date.now() + 60_000).toISOString(),
+          },
+          snapshot: {
+            repo_id: repo.repo_id,
+            repo_path: repo.local_path,
+            path: branch.path,
+            storage_mode: 'worktree',
+          },
+        });
+      };
+
+      const execution = handleGitBranchAdd(payload, {});
+      try {
+        await Promise.race([
+          owned.promise,
+          execution.then((result) => {
+            throw new Error(`Executor exited before claim: ${JSON.stringify(result)}`);
+          }),
+        ]);
+        await expect(stat(branch.path)).rejects.toMatchObject({ code: 'ENOENT' });
+        await expect(
+          rows.markProvisioningFailedIfCreating(branch.branch_id, 'old watchdog', 'stale')
+        ).resolves.toMatchObject({ changed: false });
+        await expect(
+          rows.markProvisioningFailedIfCreating(branch.branch_id, 'current watchdog', attempt)
+        ).resolves.toMatchObject({ changed: true, branch: { filesystem_status: 'failed' } });
+        await expect(checkedArchive()).rejects.toThrow(
+          /filesystem materialization is active or unsettled/
+        );
+        for (const kind of ['metadata_archive', 'workspace_write'] as const) {
+          await expect(maintenance.claim(branch.branch_id, kind, user.user_id)).rejects.toThrow(
+            /filesystem materialization is active or unsettled/
+          );
+        }
+        await expect(stat(branch.path)).rejects.toMatchObject({ code: 'ENOENT' });
+        await expect(
+          rows.claimForProvisioning(branch.branch_id, 'replacement')
+        ).resolves.toMatchObject({ claimed: false });
+        await expect(
+          rows.claimProvisioningWriter(branch.branch_id, attempt, repo.repo_id)
+        ).rejects.toThrow(/no longer admitted/);
+        await expect(rows.update(branch.branch_id, { storage_mode: 'clone' })).rejects.toThrow(
+          /materialization inputs/
+        );
+      } finally {
+        proceed.resolve();
+        await execution;
+      }
+      await expect(execution).resolves.toMatchObject({ success: true });
+      expect(await readFile(join(branch.path, 'template'), 'utf8')).toBe('latest');
+      for (const kind of ['metadata_archive', 'workspace_write'] as const) {
+        const admitted = await maintenance.claim(branch.branch_id, kind, user.user_id);
+        expect(admitted.acquired).toBe(true);
+        await maintenance.release(admitted.claim);
+      }
+      await expect(checkedArchive()).resolves.toMatchObject({ acquired: true });
+    });
+  }
+);
 
 it.each(['behind', 'diverged', 'clone'])(
   'implicit alternate default on non-origin remote uses exact live SHA (%s), never resets the cache',
@@ -297,6 +446,7 @@ it.each(['teammate', 'ordinary', 'qualified'])(
     if (kind !== 'teammate') delete branch.custom_context;
     if (kind === 'qualified') branch.base_ref = 'upstream/trunk';
     const remote = repo.remote_url!;
+    patch.mockImplementationOnce(async () => branch);
     patch.mockImplementationOnce(async (_id: string, data: Partial<Branch>) => {
       Object.assign(branch, data);
       await rename(remote, `${remote}.unavailable`);
@@ -318,6 +468,7 @@ it.each(['worktree', 'clone'] as const)(
   'does not accept a ref race during %s provisioning',
   async (mode) => {
     branch.storage_mode = mode;
+    patch.mockImplementationOnce(async () => branch);
     patch.mockImplementationOnce(async (_id: string, data: Partial<Branch>) => {
       Object.assign(branch, data);
       const seed = simpleGit(join(root, 'seed'));

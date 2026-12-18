@@ -5,11 +5,13 @@ import {
   type BranchID,
   ENVIRONMENT_COMMAND_BUDGET as BUDGET,
   type EnvironmentCommandAction,
+  type EnvironmentCommandAttempt,
   type EnvironmentCommandReport,
   EXECUTOR_LAUNCH_REFUSED_MESSAGE,
   environmentStartConfirmation,
   hasActiveEnvironmentCommand,
   type UserID,
+  unverifiedEnvironmentWriters,
 } from '../../types';
 import { assertBranchActivityAllowed } from '../branch-admission';
 import type { Database } from '../client';
@@ -91,6 +93,7 @@ export class EnvironmentCommandRepository {
     action: EnvironmentCommandAction;
     attemptId: string;
     userId: UserID;
+    executionKind?: EnvironmentCommandAttempt['execution_kind'];
     commandBudgetMs?: number;
     confirmationOf?: string;
   }): Promise<Environment> {
@@ -146,14 +149,17 @@ export class EnvironmentCommandRepository {
         throw new RepositoryError('Invalid environment command budget');
       }
       const commandDeadline = now.getTime() + BUDGET.claimMs + commandBudgetMs;
+      const unverifiedWriters = unverifiedEnvironmentWriters(environment);
       const next: Environment = {
         ...environment,
+        ...(unverifiedWriters.length > 0 ? { unverified_command_writers: unverifiedWriters } : {}),
         status: input.action === 'start' ? 'starting' : 'stopping',
         command_attempt: {
           id: input.attemptId,
           action: input.action,
           requested_by: input.userId,
           requested_at: now.toISOString(),
+          ...(input.executionKind ? { execution_kind: input.executionKind } : {}),
           command_budget_ms: commandBudgetMs,
           claim_deadline: new Date(now.getTime() + BUDGET.claimMs).toISOString(),
           command_deadline: new Date(commandDeadline).toISOString(),
@@ -185,6 +191,17 @@ export class EnvironmentCommandRepository {
     options?: { expectedRequester?: UserID }
   ): Promise<Environment> {
     return this.mutate(report.branch_id, (environment, now, row) => {
+      if (report.kind === 'containment') {
+        if (!options?.expectedRequester) {
+          throw new EnvironmentCommandConflictError('Stale environment command containment report');
+        }
+        const next = recordEnvironmentCommandContainment(
+          expireEnvironmentCommand(environment, now),
+          report,
+          options.expectedRequester
+        );
+        return { value: next, environment: next };
+      }
       const attempt = environment.command_attempt;
       if (
         row.archived ||
@@ -198,7 +215,13 @@ export class EnvironmentCommandRepository {
         throw new EnvironmentCommandConflictError('Environment command actor changed');
       }
       if (report.kind === 'result' && attempt.finished_at) {
-        // Duplicate delivery is harmless; it never overwrites the first settlement.
+        // Keep display settlement immutable. Ask a late executor with a known
+        // result to use the containment path for the exact claimed writer.
+        if (environment.last_command?.status === 'unknown' && report.outcome !== 'unknown') {
+          throw new EnvironmentCommandConflictError(
+            'Environment command result is already unknown'
+          );
+        }
         return { value: environment };
       }
       if (attempt.finished_at || expireEnvironmentCommand(environment, now) !== environment) {
@@ -307,6 +330,42 @@ export class EnvironmentCommandRepository {
   }
 }
 
+function recordEnvironmentCommandContainment(
+  environment: Environment,
+  report: Extract<EnvironmentCommandReport, { kind: 'containment' }>,
+  requester: UserID
+): Environment {
+  const writers = unverifiedEnvironmentWriters(environment);
+  const attempt = [
+    ...writers,
+    environment.command_attempt,
+    ...(environment.command_history ?? []).map((item) => item.attempt),
+  ].find((candidate) => candidate?.id === report.attempt_id);
+  if (
+    !attempt?.claimed_at ||
+    ('execution_kind' in attempt && attempt.execution_kind === 'webhook') ||
+    attempt.action !== report.action ||
+    attempt.requested_by !== requester
+  ) {
+    throw new EnvironmentCommandConflictError('Stale environment command containment report');
+  }
+  const next: Environment = { ...environment };
+  const remaining = writers.filter((candidate) => candidate.id !== attempt.id);
+  if (remaining.length > 0) next.unverified_command_writers = remaining;
+  else delete next.unverified_command_writers;
+  if (next.command_attempt?.id === attempt.id) {
+    next.command_attempt = { ...next.command_attempt, workspace_writer_contained: true };
+  }
+  if (next.command_history) {
+    next.command_history = next.command_history.map((item) =>
+      item.attempt.id === attempt.id
+        ? { ...item, attempt: { ...item.attempt, workspace_writer_contained: true } }
+        : item
+    );
+  }
+  return next;
+}
+
 function settleEnvironmentCommand(
   environment: Environment,
   outcome: 'succeeded' | 'failed' | 'unknown',
@@ -339,6 +398,14 @@ function settleEnvironmentCommand(
   delete next.process;
   delete next.last_health_check;
   if (outcome !== 'succeeded') next.last_error = message;
+  if (
+    outcome === 'unknown' &&
+    attempt.claimed_at &&
+    attempt.execution_kind !== 'webhook' &&
+    !attempt.workspace_writer_contained
+  ) {
+    next.unverified_command_writers = unverifiedEnvironmentWriters(next);
+  }
   return next;
 }
 

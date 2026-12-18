@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { type ChildProcess, spawn } from 'node:child_process';
 import { ENVIRONMENT_COMMAND_BUDGET as BUDGET } from '@agor/core/types';
 import { assertEnvCommandAllowed } from '@agor/core/unix';
 
@@ -19,6 +19,16 @@ export class EnvironmentOutput {
   }
 }
 
+interface EnvironmentShellResult {
+  outcome: 'succeeded' | 'failed' | 'unknown';
+  message: string;
+  processGroupAbsent: boolean;
+}
+
+function rejectedBeforeSpawn(message: string): EnvironmentShellResult {
+  return { outcome: 'failed', message, processGroupAbsent: true };
+}
+
 /** Kill the owned process group even when the shell exits before its descendants. */
 export async function runBoundedEnvironmentShell(options: {
   command: string;
@@ -30,29 +40,40 @@ export async function runBoundedEnvironmentShell(options: {
   onStdout?: (chunk: Buffer) => void;
   onStderr?: (chunk: Buffer) => void;
   cleanupMs?: number;
-}): Promise<{ outcome: 'succeeded' | 'failed' | 'unknown'; message: string }> {
-  assertEnvCommandAllowed(options.command, options.action);
+}): Promise<EnvironmentShellResult> {
+  try {
+    assertEnvCommandAllowed(options.command, options.action);
+  } catch {
+    return rejectedBeforeSpawn(`${options.action} command blocked by policy`);
+  }
   if (Date.now() >= options.deadline)
-    return { outcome: 'unknown', message: 'Command deadline expired before execution' };
+    return {
+      outcome: 'unknown',
+      message: 'Command deadline expired before execution',
+      processGroupAbsent: true,
+    };
   if (process.platform === 'win32')
-    throw new Error('Bounded environment process groups require a POSIX executor');
-  const child = spawn(options.command, {
+    return rejectedBeforeSpawn('Bounded environment process groups require a POSIX executor');
+  if (!options.output && (!options.onStdout || !options.onStderr))
+    return rejectedBeforeSpawn('Environment shell output capture is required');
+  const spawnOptions = {
     cwd: options.cwd,
     env: { ...process.env, ...options.env },
     shell: true,
     detached: true,
     stdio: 'pipe',
-  });
-  child.stdin.end();
-  if (!options.output && (!options.onStdout || !options.onStderr)) {
-    throw new Error('Environment shell output capture is required');
+  } as const;
+  let child: ChildProcess;
+  try {
+    child = spawn(options.command, spawnOptions);
+  } catch (error) {
+    // The native spawn syscall and Node's argument validation run before ownership.
+    const failure = error instanceof Error ? (error as NodeJS.ErrnoException) : undefined;
+    const validationErrors = ['ERR_INVALID_ARG_VALUE', 'ERR_INVALID_ARG_TYPE', 'ERR_OUT_OF_RANGE'];
+    if (failure?.syscall !== 'spawn' && !validationErrors.includes(failure?.code ?? ''))
+      throw error;
+    return rejectedBeforeSpawn(`${options.action} command could not start`);
   }
-  child.stdout.on('data', (chunk: Buffer) =>
-    options.onStdout ? options.onStdout(chunk) : options.output!.append(chunk)
-  );
-  child.stderr.on('data', (chunk: Buffer) =>
-    options.onStderr ? options.onStderr(chunk) : options.output!.append(chunk)
-  );
   let cleanupFailed = false;
   const signalGroup = (signal: NodeJS.Signals) => {
     if (!child.pid) return;
@@ -62,17 +83,24 @@ export async function runBoundedEnvironmentShell(options: {
       if ((error as NodeJS.ErrnoException).code !== 'ESRCH') cleanupFailed = true;
     }
   };
+  const processGroupAbsent = () => {
+    if (!child.pid) return true;
+    try {
+      process.kill(-child.pid, 0);
+      return false;
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === 'ESRCH';
+    }
+  };
   let timedOut = false;
   let interrupted = false;
   let timer: NodeJS.Timeout | undefined;
   let killTimer: NodeJS.Timeout | undefined;
-  let complete: (result: { outcome: 'succeeded' | 'failed' | 'unknown'; message: string }) => void;
+  let complete: (result: EnvironmentShellResult) => void;
   let settling = false;
-  const result = new Promise<{ outcome: 'succeeded' | 'failed' | 'unknown'; message: string }>(
-    (resolve) => {
-      complete = resolve;
-    }
-  );
+  const result = new Promise<EnvironmentShellResult>((resolve) => {
+    complete = resolve;
+  });
   const settle = (code: number | null, spawnError = false) => {
     if (settling) return;
     settling = true;
@@ -85,9 +113,10 @@ export async function runBoundedEnvironmentShell(options: {
       if (finished) return;
       finished = true;
       signalGroup('SIGKILL');
-      child.stdout.destroy();
-      child.stderr.destroy();
+      child.stdout?.destroy();
+      child.stderr?.destroy();
       complete({
+        processGroupAbsent: processGroupAbsent(),
         outcome:
           timedOut || interrupted || cleanupFailed
             ? 'unknown'
@@ -105,15 +134,8 @@ export async function runBoundedEnvironmentShell(options: {
                 : `${options.action} command ${spawnError ? 'could not start' : `exited with code ${code}`}`,
       });
     };
-    let groupExists = false;
-    if (child.pid) {
-      try {
-        process.kill(-child.pid, 0);
-        groupExists = true;
-      } catch {}
-    }
     killTimer = setTimeout(finish, options.cleanupMs ?? BUDGET.cleanupMs);
-    if (!groupExists) child.once('close', finish);
+    if (processGroupAbsent()) child.once('close', finish);
   };
   const interrupt = () => {
     interrupted = true;
@@ -121,7 +143,14 @@ export async function runBoundedEnvironmentShell(options: {
   };
   process.once('SIGTERM', interrupt);
   process.once('SIGINT', interrupt);
-  child.once('error', () => settle(null, true));
+  child.once('error', (error: NodeJS.ErrnoException) => {
+    if (child.pid === undefined && error.syscall?.startsWith('spawn ') && !settling) {
+      settling = true;
+      complete(rejectedBeforeSpawn(`${options.action} command could not start`));
+    } else {
+      settle(null, true);
+    }
+  });
   child.once('exit', (code) => settle(code));
   timer = setTimeout(
     () => {
@@ -131,6 +160,13 @@ export async function runBoundedEnvironmentShell(options: {
     Math.max(1, options.deadline - Date.now())
   );
   try {
+    child.stdin?.end();
+    child.stdout?.on('data', (chunk: Buffer) =>
+      options.onStdout ? options.onStdout(chunk) : options.output!.append(chunk)
+    );
+    child.stderr?.on('data', (chunk: Buffer) =>
+      options.onStderr ? options.onStderr(chunk) : options.output!.append(chunk)
+    );
     return await result;
   } finally {
     if (timer) clearTimeout(timer);

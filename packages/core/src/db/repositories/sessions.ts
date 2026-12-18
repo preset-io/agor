@@ -48,7 +48,6 @@ import {
   txAsDb,
   update,
 } from '../database-wrapper';
-import { sanitizeDbError } from '../sanitize-error';
 import {
   branches,
   messages,
@@ -57,6 +56,7 @@ import {
   sessions,
   tasks,
 } from '../schema';
+import { unsettledTaskWorkspaceProducer } from '../task-workspace-liveness';
 import { tenantInventoryCondition } from '../tenant-inventory-condition';
 import {
   AmbiguousIdError,
@@ -95,6 +95,12 @@ export interface IncompleteScheduledSessionRef {
   created_at: number;
   tenant_id?: string;
 }
+
+export class SessionWorkspaceDeletionConflict extends RepositoryError {}
+
+export const SESSION_WORKSPACE_PRODUCER_ACTIVE = 'SESSION_WORKSPACE_PRODUCER_ACTIVE';
+
+export class SessionWorkspaceProducerConflict extends SessionWorkspaceDeletionConflict {}
 
 export type IncompleteScheduledSessionCursor = Pick<
   IncompleteScheduledSessionRef,
@@ -359,6 +365,24 @@ export class SessionRepository implements BaseRepository<Session, Partial<Sessio
         this.db,
         async (tx) => {
           await lockBranchForAdmission(tx, insertData.branch_id);
+          // Genealogy columns are not foreign keys. Lock existing parents so
+          // tree removal can close the child-admission window.
+          const parents = new Set([
+            insertData.parent_session_id,
+            insertData.forked_from_session_id,
+          ]);
+          for (const parent of [...parents].sort()) {
+            if (!parent) continue;
+            await lockRowForUpdate(tx, this.db, sessions, eq(sessions.session_id, parent));
+            if (
+              !(await select(tx, { id: sessions.session_id })
+                .from(sessions)
+                .where(eq(sessions.session_id, parent))
+                .one())
+            ) {
+              throw new EntityNotFoundError('Session', parent);
+            }
+          }
           await insert(tx, sessions).values(insertData).run();
         },
         { sqliteImmediate: true, sqliteBusyRetries: 9 }
@@ -967,7 +991,24 @@ export class SessionRepository implements BaseRepository<Session, Partial<Sessio
 
       // Use transaction to make read-merge-write atomic
       // This prevents race conditions where another update happens between read and write
-      const result = await this.db.transaction(async (tx) => {
+      const updateSession = async (tx: Database) => {
+        // Relocation can bring existing producers into or out of a checkout.
+        // Lock both branches before the session to share maintenance ordering.
+        let originalBranch: string | undefined;
+        const targetBranch = updates.branch_id;
+        if (targetBranch !== undefined) {
+          const binding = await select(tx, { branch_id: sessions.branch_id })
+            .from(sessions)
+            .where(eq(sessions.session_id, fullId))
+            .one();
+          if (!binding) throw new EntityNotFoundError('Session', id);
+          originalBranch = binding.branch_id;
+          if (targetBranch !== binding.branch_id) {
+            for (const branchId of [binding.branch_id, targetBranch].sort()) {
+              await lockBranchForAdmission(tx, branchId, { requireRecoveryReady: true });
+            }
+          }
+        }
         // STEP 0: Acquire row-level lock on PostgreSQL to prevent lost updates.
         // Without FOR UPDATE, two concurrent patches can both read the same state,
         // then the last writer silently overwrites the first writer's changes.
@@ -986,6 +1027,22 @@ export class SessionRepository implements BaseRepository<Session, Partial<Sessio
         }
 
         const currentRow = currentResult.sessions;
+        if (originalBranch !== undefined && currentRow.branch_id !== originalBranch) {
+          throw new RepositoryError('Session branch changed during admission');
+        }
+        if (targetBranch !== undefined && targetBranch !== currentRow.branch_id) {
+          // An executor keeps its original working directory after dispatch.
+          // Inspect the current child rows under the branch and session locks.
+          await lockRowForUpdate(tx, this.db, tasks, eq(tasks.session_id, fullId));
+          const unsettled = await select(tx, { id: tasks.task_id })
+            .from(tasks)
+            .where(and(eq(tasks.session_id, fullId), unsettledTaskWorkspaceProducer(tx)))
+            .limit(1)
+            .one();
+          if (unsettled) {
+            throw new RepositoryError('Session has unfinished tasks or unverified termination');
+          }
+        }
         const boardId = (currentResult.branches?.board_id ?? null) as UUID | null;
         const current = this.rowToSession(currentRow, boardId, baseUrl);
 
@@ -1017,6 +1074,12 @@ export class SessionRepository implements BaseRepository<Session, Partial<Sessio
         }
 
         const insertData = this.sessionToInsert(merged);
+        if (
+          insertData.parent_session_id !== currentRow.parent_session_id ||
+          insertData.forked_from_session_id !== currentRow.forked_from_session_id
+        ) {
+          throw new RepositoryError('Session parentage is immutable after creation');
+        }
 
         // STEP 3: Write merged session (within same transaction)
         // Pass all columns via insertData (matches branch repo pattern).
@@ -1052,6 +1115,10 @@ export class SessionRepository implements BaseRepository<Session, Partial<Sessio
           merged.archived_reason = undefined;
         }
         return attachHiddenTenant(merged, currentRow);
+      };
+      const result = await runDatabaseTransaction(this.db, updateSession, {
+        sqliteImmediate: true,
+        sqliteBusyRetries: 9,
       });
 
       return result;
@@ -1179,28 +1246,104 @@ export class SessionRepository implements BaseRepository<Session, Partial<Sessio
     return Number(result?.count ?? 0);
   }
 
-  /**
-   * Delete session by ID
-   */
+  /** Delete only this session, with the same producer fence as tree removal. */
   async delete(id: string): Promise<void> {
-    try {
-      const fullId = await this.resolveId(id);
+    await this.deleteWithExecutionFence([id], false);
+  }
 
-      const result = await deleteFrom(this.db, sessions)
-        .where(eq(sessions.session_id, fullId))
-        .run();
+  /** Remove the complete requested tree atomically, returning descendants for events. */
+  async deleteTree(ids: readonly string[], requireEmptyRoots = false): Promise<Session[]> {
+    return this.deleteWithExecutionFence(ids, true, requireEmptyRoots);
+  }
 
-      if (result.rowsAffected === 0) {
-        throw new EntityNotFoundError('Session', id);
-      }
-    } catch (error) {
-      console.error(`❌ [SessionRepo] Failed to delete session ${id}:`, sanitizeDbError(error));
-      if (error instanceof EntityNotFoundError) throw error;
-      throw new RepositoryError(
-        `Failed to delete session: ${error instanceof Error ? error.message : String(error)}`,
-        error
-      );
-    }
+  private async deleteWithExecutionFence(
+    ids: readonly string[],
+    includeChildren: boolean,
+    requireEmptyRoots = false
+  ): Promise<Session[]> {
+    if (!ids.length) return [];
+    const roots = [...new Set(await Promise.all(ids.map((id) => this.resolveId(id))))];
+    const baseUrl = await getBaseUrl(this.db);
+    return runDatabaseTransaction(
+      this.db,
+      async (tx) => {
+        const collect = async () => {
+          const rows = new Map<string, SessionRow>();
+          let frontier: SessionRow[] = await select(tx)
+            .from(sessions)
+            .where(inArray(sessions.session_id, roots))
+            .all();
+          if (frontier.length !== roots.length) throw new EntityNotFoundError('Session', ids[0]!);
+          while (frontier.length) {
+            const newRows = frontier.filter((row) => !rows.has(row.session_id));
+            for (const row of newRows) rows.set(row.session_id, row);
+            if (!includeChildren || !newRows.length) break;
+            const parents = newRows.map((row) => row.session_id);
+            frontier = await select(tx)
+              .from(sessions)
+              .where(
+                or(
+                  inArray(sessions.parent_session_id, parents),
+                  inArray(sessions.forked_from_session_id, parents)
+                )
+              )
+              .all();
+          }
+          return rows;
+        };
+        const snapshot = await collect();
+        const branchesToLock = [
+          ...new Set([...snapshot.values()].map((row) => row.branch_id)),
+        ].sort();
+        const boards = new Map<string, UUID | null>();
+        for (const branchId of branchesToLock) {
+          const branch = await lockBranchForAdmission(tx, branchId);
+          boards.set(branchId, (branch.board_id ?? null) as UUID | null);
+        }
+        const targets = [...snapshot.keys()].sort();
+        for (const id of targets) {
+          await lockRowForUpdate(tx, this.db, sessions, eq(sessions.session_id, id));
+        }
+        const locked = await collect();
+        if (
+          snapshot.size !== locked.size ||
+          targets.some((id) => locked.get(id)?.branch_id !== snapshot.get(id)?.branch_id)
+        ) {
+          throw new SessionWorkspaceDeletionConflict(
+            'Session tree changed during deletion. Refresh and try again.'
+          );
+        }
+        await lockRowForUpdate(tx, this.db, tasks, inArray(tasks.session_id, targets));
+        if (
+          requireEmptyRoots &&
+          (await select(tx, { id: tasks.task_id })
+            .from(tasks)
+            .where(inArray(tasks.session_id, roots))
+            .limit(1)
+            .one())
+        ) {
+          throw new SessionWorkspaceDeletionConflict(
+            'Cannot complete tool switch: the session has gained tasks. Refresh and try again — the in-flight work has not been touched.'
+          );
+        }
+        if (
+          await select(tx, { id: tasks.task_id })
+            .from(tasks)
+            .where(and(inArray(tasks.session_id, targets), unsettledTaskWorkspaceProducer(tx)))
+            .limit(1)
+            .one()
+        ) {
+          throw new SessionWorkspaceProducerConflict(
+            'Cannot delete the session tree while it has unfinished tasks or unverified termination.'
+          );
+        }
+        await deleteFrom(tx, sessions).where(inArray(sessions.session_id, targets)).run();
+        return [...locked.values()].map((row) =>
+          this.rowToSession(row, boards.get(row.branch_id) ?? null, baseUrl)
+        );
+      },
+      { sqliteImmediate: true, sqliteBusyRetries: 9 }
+    );
   }
 
   /**

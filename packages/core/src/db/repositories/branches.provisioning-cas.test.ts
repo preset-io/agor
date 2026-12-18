@@ -14,7 +14,9 @@ import { generateId } from '../../lib/ids';
 import { select, update } from '../database-wrapper';
 import { branches } from '../schema';
 import { dbTest, ensureTestUser } from '../test-helpers';
-import { BranchRepository } from './branches';
+import { BranchRepository, hasUnsettledBranchProvisioning } from './branches';
+import { EnvironmentCommandRepository } from './environment-commands';
+import { seedEnvironmentCommandBranch } from './environment-commands.test-support';
 import { RepoRepository } from './repos';
 import { SessionRepository } from './sessions';
 import { TaskRepository } from './tasks';
@@ -37,6 +39,10 @@ async function seedFailedBranch(
     local_path: '/tmp/base',
     default_branch: 'main',
   });
+  const operation =
+    (over.filesystem_status ?? 'failed') === 'failed'
+      ? String(over.provisioning_attempt_id ?? 'verified-fixture-attempt')
+      : undefined;
   const branch = await branchRepo.create({
     branch_id: generateId(),
     repo_id: repo.repo_id,
@@ -50,11 +56,65 @@ async function seedFailedBranch(
     filesystem_status: 'failed',
     error_message: 'boom',
     ...over,
+    ...(operation ? { filesystem_status: 'creating', provisioning_attempt_id: operation } : {}),
   });
+  if (operation)
+    await branchRepo.markProvisioningFailedIfCreating(branch.branch_id, 'boom', operation);
   return { branchRepo, branchId: branch.branch_id as UUID };
 }
 
+async function claimWriter(repo: BranchRepository, branchId: UUID, attempt: string) {
+  const branch = (await repo.findById(branchId))!;
+  return repo.claimProvisioningWriter(branchId, attempt, branch.repo_id);
+}
+
 describe('BranchRepository provisioning CAS', () => {
+  dbTest(
+    'restore waits for the exact predecessor even after its successor stops the environment',
+    async ({ db }) => {
+      const { branch, user } = await seedEnvironmentCommandBranch(db);
+      const branchRepo = new BranchRepository(db);
+      const commands = new EnvironmentCommandRepository(db);
+      const branchId = branch.branch_id;
+      const userId = user.user_id;
+      const start = { branch_id: branchId, action: 'start' as const, attempt_id: generateId() };
+      const stop = { branch_id: branchId, action: 'stop' as const, attempt_id: generateId() };
+      await commands.admit({ branch, userId, action: start.action, attemptId: start.attempt_id });
+      await commands.report({ ...start, kind: 'claim' });
+      await commands.report({
+        ...start,
+        kind: 'result',
+        outcome: 'unknown',
+        message: 'Result unavailable',
+      });
+      await commands.admit({ branch, userId, action: stop.action, attemptId: stop.attempt_id });
+      await commands.report({ ...stop, kind: 'claim' });
+      await commands.report({
+        ...stop,
+        kind: 'result',
+        outcome: 'succeeded',
+        message: 'Stop complete',
+      });
+      await branchRepo.update(branchId, { archived: true });
+      const before = await branchRepo.findById(branchId);
+      const restore = () =>
+        branchRepo.claimForProvisioning(branchId, 'replacement', { restore: true, archived: true });
+
+      await expect(restore()).resolves.toMatchObject({ claimed: false, branch: before });
+      expect(await branchRepo.findById(branchId)).toEqual(before);
+
+      await commands.report({ ...start, kind: 'containment' }, { expectedRequester: userId });
+      await expect(restore()).resolves.toMatchObject({
+        claimed: true,
+        branch: {
+          archived: false,
+          filesystem_status: 'creating',
+          provisioning_attempt_id: 'replacement',
+        },
+      });
+    }
+  );
+
   dbTest(
     'source provenance is a strict active-attempt CAS, not a materialization edit exemption',
     async ({ db }) => {
@@ -93,6 +153,7 @@ describe('BranchRepository provisioning CAS', () => {
         notes: 'Retained metadata',
       });
       expect(resolved.base_source).toBeUndefined();
+      await claimWriter(branchRepo, branchId, 'first');
       await branchRepo.acknowledgeProvisioningAttempt(
         branchId,
         { filesystem_status: 'failed' },
@@ -112,6 +173,7 @@ describe('BranchRepository provisioning CAS', () => {
         ).applied
       ).toBe(false);
       await branchRepo.recordProvisioningProvenance(branchId, provenance, 'second');
+      await claimWriter(branchRepo, branchId, 'second');
       await branchRepo.acknowledgeProvisioningAttempt(
         branchId,
         { filesystem_status: 'ready' },
@@ -272,9 +334,7 @@ describe('BranchRepository provisioning CAS', () => {
     expect(branch.error_message).toBe('attempt B exited non-zero');
   });
 
-  dbTest('an unfenced caller (startup watchdog) still transitions', async ({ db }) => {
-    // The watchdog runs when no attempt can still be live, so it deliberately
-    // targets whatever generation currently owns the row.
+  dbTest('watchdog must match the provisioning attempt it inspected', async ({ db }) => {
     const { branchRepo, branchId } = await seedFailedBranch(db, {
       filesystem_status: 'creating',
       error_message: undefined,
@@ -286,8 +346,8 @@ describe('BranchRepository provisioning CAS', () => {
       'interrupted by restart'
     );
 
-    expect(changed).toBe(true);
-    expect(branch.filesystem_status).toBe('failed');
+    expect(changed).toBe(false);
+    expect(branch.filesystem_status).toBe('creating');
   });
 
   dbTest(
@@ -304,6 +364,7 @@ describe('BranchRepository provisioning CAS', () => {
       expect(stale.applied).toBe(false);
       expect(stale.branch.filesystem_status).toBe('creating');
 
+      await claimWriter(branchRepo, branchId, 'attempt-B');
       const current = await branchRepo.acknowledgeProvisioningAttempt(
         branchId,
         { filesystem_status: 'ready' },
@@ -380,6 +441,7 @@ describe('BranchRepository provisioning CAS', () => {
         .where(eq(branches.branch_id, branchId))
         .run();
       expect((await branchRepo.claimForProvisioning(branchId, 'attempt-B')).claimed).toBe(true);
+      await claimWriter(branchRepo, branchId, 'attempt-B');
       expect(
         (
           await branchRepo.acknowledgeProvisioningAttempt(
@@ -404,6 +466,7 @@ describe('BranchRepository provisioning CAS', () => {
       branchRepo.update(branchId, { archived: true, filesystem_status: 'preserved' })
     ).rejects.toThrow(/provisioning is in progress/i);
 
+    await claimWriter(branchRepo, branchId, 'attempt-B');
     const result = await branchRepo.acknowledgeProvisioningAttempt(
       branchId,
       { filesystem_status: 'ready' },
@@ -482,6 +545,7 @@ dbTest(
         )
       ).changed
     ).toBe(false);
+    await claimWriter(branchRepo, branchId, 'retry');
     expect(
       (
         await branchRepo.acknowledgeProvisioningAttempt(
@@ -495,6 +559,7 @@ dbTest(
       await branchRepo.update(branchId, { filesystem_status: status });
       const admitted = await branchRepo.claimForProvisioning(branchId, status, { restore: true });
       expect(admitted.claimed).toBe(true);
+      await claimWriter(branchRepo, branchId, status);
       await branchRepo.acknowledgeProvisioningAttempt(
         branchId,
         { filesystem_status: 'ready' },
@@ -558,5 +623,56 @@ dbTest(
         },
       })
     ).rejects.toThrow('materialization inputs');
+  }
+);
+
+dbTest(
+  'watchdog failure preserves a claimed writer until its exact terminal acknowledgement',
+  async ({ db }) => {
+    const { branchRepo, branchId } = await seedFailedBranch(db);
+    await branchRepo.claimForProvisioning(branchId, 'live');
+    await claimWriter(branchRepo, branchId, 'live');
+    await expect(claimWriter(branchRepo, branchId, 'live')).rejects.toThrow(/no longer admitted/);
+    const watchdog = await branchRepo.markProvisioningFailedIfCreating(
+      branchId,
+      'watchdog',
+      'live'
+    );
+    expect(watchdog.branch.filesystem_status).toBe('failed');
+    const read = async () =>
+      (await select(db).from(branches).where(eq(branches.branch_id, branchId)).one())!;
+    expect(hasUnsettledBranchProvisioning(await read())).toBe(true);
+    expect((await branchRepo.claimForProvisioning(branchId, 'new')).claimed).toBe(false);
+    expect(
+      (
+        await branchRepo.acknowledgeProvisioningAttempt(
+          branchId,
+          { filesystem_status: 'failed' },
+          'live',
+          'not_launched'
+        )
+      ).applied
+    ).toBe(false);
+    expect(
+      (
+        await branchRepo.acknowledgeProvisioningAttempt(
+          branchId,
+          { filesystem_status: 'failed' },
+          'stale'
+        )
+      ).applied
+    ).toBe(false);
+    expect(
+      (
+        await branchRepo.acknowledgeProvisioningAttempt(
+          branchId,
+          { filesystem_status: 'failed' },
+          'live'
+        )
+      ).applied
+    ).toBe(true);
+    expect(hasUnsettledBranchProvisioning(await read())).toBe(false);
+    expect((await branchRepo.claimForProvisioning(branchId, 'new')).claimed).toBe(true);
+    await expect(claimWriter(branchRepo, branchId, 'live')).rejects.toThrow(/no longer admitted/);
   }
 );

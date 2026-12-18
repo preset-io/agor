@@ -66,12 +66,13 @@ import {
   runWithTenantContext,
   runWithTenantDatabaseScope,
   ScheduleRepository,
+  SESSION_WORKSPACE_PRODUCER_ACTIVE,
   SessionMCPServerRepository,
   SessionRepository,
   TaskRepository,
   UsersRepository,
 } from '@agor/core/db';
-import { BadRequest, Forbidden } from '@agor/core/feathers';
+import { BadRequest, Conflict, Forbidden } from '@agor/core/feathers';
 import type {
   AgenticToolName,
   Branch,
@@ -1632,20 +1633,17 @@ export class SchedulerService {
       sessionsToDelete.push(session);
     }
 
-    if (activeSkipped > 0) {
-      this.logWorkEvent('info', 'retention_deferred', {
-        schedule_id: schedule.schedule_id,
-        skipped_active_count: activeSkipped,
-        retention: schedule.retention,
-      });
-    }
-
+    let deleted = 0;
     if (sessionsToDelete.length > 0) {
       const sessionService = this.app.service('sessions');
       for (const session of sessionsToDelete) {
         try {
           await sessionService.remove(session.session_id, { provider: undefined });
         } catch (error) {
+          if (error instanceof Conflict && error.data?.code === SESSION_WORKSPACE_PRODUCER_ACTIVE) {
+            activeSkipped += 1;
+            continue;
+          }
           // Concurrent reconcilers may have deleted the same retained-out row.
           // Re-read once; absence is idempotent success, presence is a real
           // failure and keeps the schedule due for another bounded retry.
@@ -1654,11 +1652,21 @@ export class SchedulerService {
           );
           if (stillPresent) throw error;
         }
+        deleted += 1;
       }
+    }
 
+    if (activeSkipped > 0) {
+      this.logWorkEvent('info', 'retention_deferred', {
+        schedule_id: schedule.schedule_id,
+        skipped_active_count: activeSkipped,
+        retention: schedule.retention,
+      });
+    }
+    if (deleted > 0) {
       this.logWorkEvent('info', 'retention_deleted', {
         schedule_id: schedule.schedule_id,
-        deleted_count: sessionsToDelete.length,
+        deleted_count: deleted,
         retention: schedule.retention,
       });
     }

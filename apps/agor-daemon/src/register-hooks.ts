@@ -2538,6 +2538,13 @@ export function registerHooks(ctx: RegisterHooksContext): void {
         publishCommittedBoardMove,
       ],
       patch: [
+        (context: HookContext) => {
+          // Executor admission changes only private writer ownership.
+          const data = context.data;
+          if (data && 'provisioning_claim' in data && data.provisioning_claim === true)
+            context.event = null;
+          return context;
+        },
         invalidateRealtimeBranchFromResult,
         publishMarketplaceInvalidation,
         publishCommittedBoardMove,

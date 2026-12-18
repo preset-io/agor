@@ -51,6 +51,7 @@ import {
 } from './git.js';
 import { handleBranchKnowledgeRead, handleBranchKnowledgeWrite } from './knowledge.js';
 import { handleBranchUploadMaterialize } from './upload.js';
+import { assertWorkspaceExecutionClassified } from './workspace-execution-contract.js';
 import { handleZellijAttach, handleZellijTab } from './zellij.js';
 
 export interface CommandOptions {
@@ -92,6 +93,7 @@ export function registerCommand<T extends ExecutorPayload>(
   command: ExecutorCommandName,
   handler: CommandHandler<T>
 ): void {
+  assertWorkspaceExecutionClassified(command);
   commandHandlers.set(command, handler as CommandHandler<ExecutorPayload>);
 }
 
@@ -99,6 +101,7 @@ export function registerInteractiveCommand<T extends ExecutorPayload>(
   command: ExecutorCommandName,
   handler: InteractiveCommandHandler<T>
 ): void {
+  assertWorkspaceExecutionClassified(command);
   interactiveCommandHandlers.set(command, handler as InteractiveCommandHandler<ExecutorPayload>);
 }
 
@@ -173,7 +176,7 @@ export function hasCommand(command: string): boolean {
  * Get list of registered commands
  */
 export function getRegisteredCommands(): string[] {
-  return Array.from(commandHandlers.keys());
+  return [...new Set([...commandHandlers.keys(), ...interactiveCommandHandlers.keys()])];
 }
 
 // ═══════════════════════════════════════════════════════════

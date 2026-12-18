@@ -4,8 +4,12 @@ import {
   ENVIRONMENT_COMMAND_BUDGET as BUDGET,
   EXECUTOR_LAUNCH_REFUSED_MESSAGE,
   environmentStartConfirmation,
+  hasUnverifiedEnvironmentWriter,
+  type UserID,
 } from '../../types';
-import { dbTest } from '../test-helpers';
+import { runWithTenantDatabaseScope } from '../tenant-scope';
+import { dbTest, ownedDbTest } from '../test-helpers';
+import { BranchMaintenanceRepository } from './branch-maintenance';
 import { BranchRepository } from './branches';
 import { EnvironmentCommandRepository } from './environment-commands';
 import { seedEnvironmentCommandBranch } from './environment-commands.test-support';
@@ -176,6 +180,161 @@ describe('shared environment command admission and transitions', () => {
     expect(claimed.command_attempt).toMatchObject({ id: claimedId });
     expect(claimed.command_attempt?.finished_at).toBeUndefined();
   });
+
+  ownedDbTest(
+    'checked archive holds an expired Start across successful Stops until exact containment',
+    async ({ db }) => {
+      await runWithTenantDatabaseScope(db, 'default', async (scoped) => {
+        const { branch, user } = await seedEnvironmentCommandBranch(scoped);
+        vi.useFakeTimers({ toFake: ['Date'] });
+        const commands = new EnvironmentCommandRepository(scoped);
+        const maintenance = new BranchMaintenanceRepository(scoped);
+        const userId = user.user_id;
+        const branchId = branch.branch_id;
+        const start = { branch_id: branchId, action: 'start' as const, attempt_id: generateId() };
+        const admitted = await commands.admit({
+          branch,
+          action: start.action,
+          attemptId: start.attempt_id,
+          userId,
+        });
+        await commands.report({ ...start, kind: 'claim' });
+        vi.setSystemTime(Date.parse(admitted.command_attempt!.result_deadline) + 1);
+
+        const finallyStopped = async () => {
+          const stop = { branch_id: branchId, action: 'stop' as const, attempt_id: generateId() };
+          await commands.admit({ branch, action: stop.action, attemptId: stop.attempt_id, userId });
+          await commands.report({ ...stop, kind: 'claim' });
+          return commands.report({
+            ...stop,
+            kind: 'result',
+            outcome: 'succeeded',
+            message: 'Stop exited zero',
+          });
+        };
+        // Admission expires the Start under the same lock that admits its successor.
+        for (let i = 0; i < BUDGET.history; i += 1) await finallyStopped();
+        const stopped = await finallyStopped();
+        expect(stopped.status).toBe('stopped');
+        expect(stopped.command_history?.map((item) => item.attempt.id)).not.toContain(
+          start.attempt_id
+        );
+        expect(stopped.unverified_command_writers).toMatchObject([{ id: start.attempt_id }]);
+
+        const claimArchive = async () => {
+          const evidence = await maintenance.getArchivePrecondition(
+            branchId,
+            userId,
+            async () => {}
+          );
+          return maintenance.claim(branchId, 'cleanup', userId, undefined, {
+            precondition: {
+              preconditionSha256: evidence.precondition_sha256,
+              requestId: generateId(),
+            },
+            operation: {
+              action: 'archive',
+              filesystem_action: 'deleted',
+              status: 'accepted',
+              requested_by: userId,
+              requested_at: new Date().toISOString(),
+              deadline_at: new Date(Date.now() + 60_000).toISOString(),
+            },
+            snapshot: {
+              repo_id: branch.repo_id,
+              path: branch.path,
+              repo_path: '/tmp/environment-test',
+              storage_mode: branch.storage_mode,
+            },
+          });
+        };
+        await expect(claimArchive()).rejects.toThrow('environment command outcome is unknown');
+        await expect(
+          commands.report(
+            { ...start, kind: 'result', outcome: 'succeeded', message: 'Late result' },
+            { expectedRequester: userId }
+          )
+        ).rejects.toThrow('Stale');
+        await expect(
+          commands.report(
+            { ...start, kind: 'containment' },
+            { expectedRequester: generateId() as UserID }
+          )
+        ).rejects.toThrow('Stale');
+        await expect(
+          commands.report(
+            { ...start, action: 'stop', kind: 'containment' },
+            { expectedRequester: userId }
+          )
+        ).rejects.toThrow('Stale');
+        const contained = await commands.report(
+          { ...start, kind: 'containment' },
+          { expectedRequester: userId }
+        );
+        expect(hasUnverifiedEnvironmentWriter(contained)).toBe(false);
+        expect(contained.last_command).toEqual(stopped.last_command);
+        await expect(claimArchive()).resolves.toMatchObject({ acquired: true });
+      });
+    }
+  );
+
+  for (const order of [
+    'containment first',
+    'result first',
+    'without containment',
+    'definite non-launch',
+  ] as const) {
+    ownedDbTest(`shell result preserves exact writer evidence with ${order}`, async ({ db }) => {
+      await runWithTenantDatabaseScope(db, 'default', async (scoped) => {
+        const { branch, user } = await seedEnvironmentCommandBranch(scoped);
+        const commands = new EnvironmentCommandRepository(scoped);
+        const maintenance = new BranchMaintenanceRepository(scoped);
+        const userId = user.user_id;
+        const branchId = branch.branch_id;
+        const start = { branch_id: branchId, action: 'start' as const, attempt_id: generateId() };
+        const actor = { expectedRequester: userId };
+        await commands.admit({ branch, action: start.action, attemptId: start.attempt_id, userId });
+        await commands.report({ ...start, kind: 'claim' }, actor);
+        const contain = () => commands.report({ ...start, kind: 'containment' }, actor);
+        if (order === 'containment first') await contain();
+        const outcome = order === 'definite non-launch' ? 'failed' : 'unknown';
+        const reported = await commands.report(
+          {
+            ...start,
+            kind: 'result',
+            outcome,
+            message:
+              outcome === 'failed' ? 'Start command could not start' : 'Invalid lifecycle result',
+          },
+          actor
+        );
+        expect(hasUnverifiedEnvironmentWriter(reported)).toBe(
+          order !== 'containment first' && outcome === 'unknown'
+        );
+        if (order === 'result first') await contain();
+        const stop = { branch_id: branchId, action: 'stop' as const, attempt_id: generateId() };
+        await commands.admit({ branch, action: stop.action, attemptId: stop.attempt_id, userId });
+        await commands.report({ ...stop, kind: 'claim' }, actor);
+        const stopped = await commands.report(
+          {
+            ...stop,
+            kind: 'result',
+            outcome: 'succeeded',
+            message: 'Stop exited zero',
+          },
+          actor
+        );
+        expect(stopped.command_history?.at(-1)?.result?.status).toBe(outcome);
+        expect(hasUnverifiedEnvironmentWriter(stopped)).toBe(order === 'without containment');
+        const archive = maintenance.claim(branchId, 'cleanup', userId);
+        if (order === 'without containment') {
+          await expect(archive).rejects.toThrow('environment command outcome is unknown');
+        } else {
+          await expect(archive).resolves.toMatchObject({ acquired: true });
+        }
+      });
+    });
+  }
 
   dbTest(
     'independently expires lost claim/result and never lets late claims run',

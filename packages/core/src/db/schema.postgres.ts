@@ -403,6 +403,7 @@ export const tasks = pgTable(
         latest_executor_pulse?: Task['latest_executor_pulse'];
         sdk_failure?: Task['sdk_failure'];
         termination_request?: Task['termination_request'];
+        verified_executor_absence?: import('./task-workspace-liveness').VerifiedExecutorAbsence;
         sdk_watchdog_mode?: Task['sdk_watchdog_mode'];
         /**
          * Immutable filesystem authority projected when this executor was
@@ -893,6 +894,8 @@ export const branches = pgTable(
         // Daemon-private shared maintenance authority. Never accept through generic patches.
         maintenance?: import('../types/branch-deletion').BranchMaintenanceClaim;
         maintenance_generation?: number;
+        workspace_logs_invocation?: string;
+        workspace_materializations?: Record<string, string>;
         workspace_snapshot?: import('../types/branch-cleanup').BranchWorkspaceSnapshot;
         workspace_operation?: import('../types/branch-cleanup').BranchWorkspaceOperation;
         cleanup_last_error?: import('../types/branch-cleanup').BranchWorkspaceError;
@@ -917,6 +920,7 @@ export const branches = pgTable(
         // Generation owning the in-flight provisioning attempt. Fences stale
         // acknowledgements from a superseded attempt (see Branch type).
         provisioning_attempt_id?: string;
+        provisioning_writer?: { attempt_id: string; state: 'reserved' | 'claimed' | 'released' };
         provisioning_operation?: 'create' | 'retry' | 'restore';
 
         // Environment instance (runtime state only, no variables)
@@ -971,6 +975,40 @@ export const branches = pgTable(
       'branches_permission_binding_check',
       sql`${table.permission_binding} IN ('inherit','override')`
     ),
+  })
+);
+
+/** Replay and filesystem evidence for checked archive requests. */
+export const branchArchiveReceipts = pgTable(
+  'branch_archive_receipts',
+  {
+    tenant_id: text('tenant_id').notNull().default('default'),
+    branch_id: varchar('branch_id', { length: 36 }).notNull(),
+    request_id: text('request_id').notNull(),
+    precondition_sha256: text('precondition_sha256').notNull(),
+    requested_by: varchar('requested_by', { length: 36 }).notNull(),
+    checkout_incarnation: text('checkout_incarnation').notNull(),
+    outcome: text('outcome')
+      .$type<import('../types/branch-cleanup').BranchArchiveReceipt['outcome']>()
+      .notNull(),
+    operation_id: varchar('operation_id', { length: 36 }),
+    finished_at: t.timestamp('finished_at'),
+    filesystem_status: text('filesystem_status').$type<'deleted'>(),
+    rejection_reason:
+      text('rejection_reason').$type<
+        import('../types/branch-cleanup').BranchArchiveRejection['reason']
+      >(),
+    conflicting_operation_id: varchar('conflicting_operation_id', { length: 36 }),
+    conflicting_generation: integer('conflicting_generation'),
+  },
+  (table) => ({
+    tenantIdx: index('branch_archive_receipts_tenant_id_idx').on(table.tenant_id),
+    pk: primaryKey({ columns: [table.branch_id, table.request_id] }),
+    branchTenantFk: foreignKey({
+      name: 'branch_archive_receipts_tenant_branch_fk',
+      columns: [table.tenant_id, table.branch_id],
+      foreignColumns: [branches.tenant_id, branches.branch_id],
+    }).onDelete('cascade'),
   })
 );
 

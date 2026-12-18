@@ -1,6 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { BranchRepository, KnowledgeNamespaceRepository } from '@agor/core/db';
+import {
+  BranchMaintenanceRepository,
+  BranchRepository,
+  KnowledgeNamespaceRepository,
+} from '@agor/core/db';
 import { NotFound } from '@agor/core/feathers';
 import type {
   Branch,
@@ -60,6 +64,7 @@ import { ensureBranchWorkspaceAccess } from '../../utils/branch-workspace-path.j
 import { resolveDelegatedExecutionHomeKey } from '../../utils/executor-delegated-home.js';
 import { assertManagedBranchPath } from '../../utils/managed-branch-path.js';
 import { getDaemonUrl, requestExecutor } from '../../utils/spawn-executor.js';
+import { requestWorkspaceMaterialization } from '../../utils/workspace-materialization.js';
 import { resolveMcpCallerSandboxMounts } from '../caller-sandbox-mounts.js';
 import { resolveBranchId } from '../resolve-ids.js';
 import {
@@ -81,7 +86,10 @@ import {
   sessionContextRequiredResult,
   textResult,
 } from '../server.js';
-import { runWithMcpTenantDatabaseScope } from '../tenant-scope.js';
+import {
+  bindMcpRepositoryToTenantUnitOfWork,
+  runWithMcpTenantDatabaseScope,
+} from '../tenant-scope.js';
 
 const KnowledgeDocumentKindSchema = z.enum(KNOWLEDGE_DOCUMENT_KINDS);
 const KnowledgeDocumentStatusSchema = z.enum(KNOWLEDGE_DOCUMENT_STATUSES);
@@ -745,33 +753,37 @@ async function runBranchKnowledgeCommand(
     return { branch, fsAccess };
   });
   const sandboxMounts = await resolveMcpCallerSandboxMounts(ctx, workspace.branch);
-  const result = await requestExecutor(
-    {
-      command,
-      sessionToken: await issueExecutorCommandToken(ctx.app, command, ctx.userId, branchId),
-      daemonUrl: getDaemonUrl(),
-      params: {
-        ...params,
-        cwd: assertManagedBranchPath(
-          workspace.branch.path,
-          ctx.baseServiceParams.tenant?.tenant_id
-        ),
-        principalBranchAccess: workspace.fsAccess,
-        ...sandboxMounts,
-      },
+  const payload = {
+    command,
+    sessionToken: await issueExecutorCommandToken(ctx.app, command, ctx.userId, branchId),
+    daemonUrl: getDaemonUrl(),
+    params: {
+      ...params,
+      cwd: assertManagedBranchPath(workspace.branch.path, ctx.baseServiceParams.tenant?.tenant_id),
+      principalBranchAccess: workspace.fsAccess,
+      ...sandboxMounts,
     },
-    {
-      logPrefix: `[Knowledge ${command}]`,
-      delegatedHomeKey: await runWithMcpTenantDatabaseScope(ctx, (db) =>
-        resolveDelegatedExecutionHomeKey(db, ctx.authenticatedUser.user_id, ctx.app.get('config'))
-      ),
-      templateVariables: {
-        branch_id: workspace.branch.branch_id,
-        user_id: ctx.userId,
-        branch_fs_access: workspace.fsAccess,
-      },
-    }
-  );
+  };
+  const options = {
+    logPrefix: `[Knowledge ${command}]`,
+    delegatedHomeKey: await runWithMcpTenantDatabaseScope(ctx, (db) =>
+      resolveDelegatedExecutionHomeKey(db, ctx.authenticatedUser.user_id, ctx.app.get('config'))
+    ),
+    templateVariables: {
+      branch_id: workspace.branch.branch_id,
+      user_id: ctx.userId,
+      branch_fs_access: workspace.fsAccess,
+    },
+  };
+  const result =
+    command === 'branch.knowledge.write'
+      ? await requestWorkspaceMaterialization(
+          bindMcpRepositoryToTenantUnitOfWork(ctx, (db) => new BranchMaintenanceRepository(db)),
+          workspace.branch,
+          { ...payload, command },
+          options
+        )
+      : await requestExecutor(payload, options);
   if (!result.success) {
     throw new Error(`${command} failed: ${result.error?.message ?? 'unknown executor error'}`);
   }

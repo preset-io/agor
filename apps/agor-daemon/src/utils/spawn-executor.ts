@@ -20,7 +20,7 @@
  * own execution boundary.
  */
 
-import { type ChildProcess, spawn } from 'node:child_process';
+import { type ChildProcess, type SpawnOptions, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -61,6 +61,7 @@ import {
   untrackExecutorProcess,
 } from '../executor-tracking.js';
 import { withResolvedConfig } from './build-resolved-config-slice.js';
+import { recordExecutorLaunchRefusal } from './executor-launch-refusal.js';
 import { buildSandboxWrap, type SandboxRuntimePaths } from './sandbox-wrap.js';
 import { classifyExecutorExit } from './task-launch-state.js';
 import { buildTrustedLauncherEnvironment } from './trusted-launcher-environment.js';
@@ -1241,7 +1242,7 @@ export async function requestExecutor(
     executorCommandTemplate &&
     (responseConfig.externalProtocol !== EXECUTOR_RESPONSE_PROTOCOL || !responseConfig.originUrl)
   ) {
-    return {
+    return recordExecutorLaunchRefusal({
       success: false,
       error: {
         code: 'EXECUTOR_RESPONSE_UNSUPPORTED',
@@ -1250,7 +1251,7 @@ export async function requestExecutor(
           `execution.executor_response.external_protocol=${EXECUTOR_RESPONSE_PROTOCOL} ` +
           'and an exact origin_url',
       },
-    };
+    });
   }
 
   const timeoutResult: ExecutorCommandResult = {
@@ -1281,19 +1282,20 @@ export async function requestExecutor(
         : {}),
     });
   } catch (error) {
-    if (error instanceof ExecutorResponseAdmissionError) return error.result;
+    if (error instanceof ExecutorResponseAdmissionError)
+      return recordExecutorLaunchRefusal(error.result);
     throw error;
   }
-  const payloadWithConfig = {
-    ...withResolvedConfig(payload),
-    admissionClass: executorAdmissionClassFor(payload.command),
-    executorMode: 'request' as const,
-    executorResponse: response.descriptor,
-  };
-
+  let launch: (() => void) | undefined;
   try {
+    const payloadWithConfig = {
+      ...withResolvedConfig(payload),
+      admissionClass: executorAdmissionClassFor(payload.command),
+      executorMode: 'request' as const,
+      executorResponse: response.descriptor,
+    };
     if (executorCommandTemplate) {
-      requestExecutorWithTemplate(payloadWithConfig, response, {
+      launch = prepareExecutorRequestWithTemplate(payloadWithConfig, response, {
         ...options,
         timeoutMs,
         executorCommandTemplate,
@@ -1311,14 +1313,32 @@ export async function requestExecutor(
         logPrefix,
       });
     } else {
-      requestExecutorLocal(payloadWithConfig, response, { ...options, timeoutMs, logPrefix });
+      launch = prepareLocalExecutorRequest(payloadWithConfig, response, { ...options, logPrefix });
     }
+  } catch {
+    response.fail(
+      recordExecutorLaunchRefusal({
+        success: false,
+        error: {
+          code: 'EXECUTOR_SPAWN_ERROR',
+          message: 'Executor process did not start',
+          details: { command: commandName },
+        },
+      })
+    );
+    return response.result;
+  }
+
+  // Preparation cannot start a child. Once launch begins, a synchronous error
+  // may come from a started child or its input transport.
+  try {
+    launch?.();
   } catch {
     response.fail({
       success: false,
       error: {
         code: 'EXECUTOR_SPAWN_ERROR',
-        message: 'Executor process did not start',
+        message: 'Executor request could not be submitted',
         details: { command: commandName },
       },
     });
@@ -1326,20 +1346,21 @@ export async function requestExecutor(
   return response.result;
 }
 
-function requestExecutorLocal(
+function prepareLocalExecutorRequest(
   payload: Record<string, unknown>,
   response: ExecutorResponseReservation,
   options: RunExecutorCommandOptions
-): void {
+): (() => void) | undefined {
   const { logPrefix = '[Executor]' } = options;
   const location = resolveLocalExecutorLocation(options);
   const cwdFailure = resolveLocalExecutorCwdFailure(location);
   if (cwdFailure) {
-    response.fail(cwdFailure);
+    response.fail(recordExecutorLaunchRefusal(cwdFailure));
     return;
   }
   const prepared = prepareLocalExecutorSpawn(options, '--stdin', location);
   const { cmd, args, cwd, envWithDaemonUrl } = prepared;
+  const input = JSON.stringify(payload);
 
   let spawnCommand: ReturnType<typeof sandboxLocalExecutorCommand>;
   try {
@@ -1350,54 +1371,110 @@ function requestExecutorLocal(
       undefined
     );
   } catch (error) {
-    response.fail({
-      success: false,
-      error: {
-        code: 'EXECUTOR_SPAWN_ERROR',
-        message: `Executor sandbox setup failed: ${error instanceof Error ? error.message : 'unknown error'}`,
-        details: { command: payload.command },
-      },
-    });
+    response.fail(
+      recordExecutorLaunchRefusal({
+        success: false,
+        error: {
+          code: 'EXECUTOR_SPAWN_ERROR',
+          message: `Executor sandbox setup failed: ${error instanceof Error ? error.message : 'unknown error'}`,
+          details: { command: payload.command },
+        },
+      })
+    );
     return;
   }
 
   console.log(`${logPrefix} Running executor command: ${payload.command ?? '?'}`);
+  return () =>
+    launchLocalExecutorRequest(payload.command, input, cwd, spawnCommand, response, options);
+}
 
+function spawnRequestProcess(
+  executable: string,
+  args: string[],
+  options: SpawnOptions,
+  response: ExecutorResponseReservation,
+  details: Record<string, unknown>
+): ChildProcess | undefined {
   let child: ChildProcess;
   try {
-    child = spawn(spawnCommand.cmd, spawnCommand.args, {
-      cwd,
-      env: { ...spawnCommand.env },
-      stdio: ['pipe', 'pipe', 'pipe', ...(spawnCommand.inheritedFds ?? [])],
-      detached: false,
-    });
+    child = spawn(executable, args, options);
+  } catch (error) {
+    // Native spawn can reject during argument validation or at the OS boundary.
+    // Only those synchronous failures establish that it did not create a child.
+    if (!(error instanceof Error)) throw error;
+    const { code, syscall } = error as NodeJS.ErrnoException;
+    if (
+      syscall !== 'spawn' &&
+      code !== 'ERR_INVALID_ARG_VALUE' &&
+      code !== 'ERR_INVALID_ARG_TYPE' &&
+      code !== 'ERR_OUT_OF_RANGE'
+    )
+      throw error;
+    response.fail(
+      recordExecutorLaunchRefusal({
+        success: false,
+        error: { code: 'EXECUTOR_SPAWN_ERROR', message: 'Executor process did not start', details },
+      })
+    );
+    return;
+  }
+  child.on('error', (error: NodeJS.ErrnoException) => {
+    const result = {
+      success: false,
+      error: { code: 'EXECUTOR_SPAWN_ERROR', message: error.message, details },
+    };
+    // Node exposes no PID when the OS refused to create the child. Error events
+    // from an already-started process or later transport cannot prove absence.
+    response.fail(
+      child.pid === undefined && error.syscall?.startsWith('spawn ')
+        ? recordExecutorLaunchRefusal(result)
+        : result
+    );
+  });
+  return child;
+}
+
+function launchLocalExecutorRequest(
+  command: unknown,
+  input: string,
+  cwd: string,
+  spawnCommand: ReturnType<typeof sandboxLocalExecutorCommand>,
+  response: ExecutorResponseReservation,
+  { logPrefix = '[Executor]', sensitiveOutput }: RunExecutorCommandOptions
+): void {
+  let child: ChildProcess | undefined;
+  try {
+    child = spawnRequestProcess(
+      spawnCommand.cmd,
+      spawnCommand.args,
+      {
+        cwd,
+        env: { ...spawnCommand.env },
+        stdio: ['pipe', 'pipe', 'pipe', ...(spawnCommand.inheritedFds ?? [])],
+        detached: false,
+      },
+      response,
+      { command }
+    );
   } finally {
     for (const source of spawnCommand.ownedBindSources ?? []) source.close();
   }
+  if (!child) return;
 
   let stderrSeen = false;
   response.setFailureCleanup(() => child.kill('SIGTERM'));
   child.stdout?.on('data', (chunk: Buffer) => {
-    if (!options.sensitiveOutput) logChunkedOutput(logPrefix, 'stdout', chunk);
+    if (!sensitiveOutput) logChunkedOutput(logPrefix, 'stdout', chunk);
   });
   child.stderr?.on('data', (chunk: Buffer) => {
     stderrSeen = true;
-    if (!options.sensitiveOutput) logChunkedOutput(logPrefix, 'stderr', chunk);
+    if (!sensitiveOutput) logChunkedOutput(logPrefix, 'stderr', chunk);
   });
   child.stdin?.on('error', () => {
     response.fail({
       success: false,
       error: { code: 'EXECUTOR_STDIN_ERROR', message: 'Executor command input failed' },
-    });
-  });
-  child.on('error', (error) => {
-    response.fail({
-      success: false,
-      error: {
-        code: 'EXECUTOR_SPAWN_ERROR',
-        message: error.message,
-        details: { command: payload.command },
-      },
     });
   });
   child.on('exit', (code) => {
@@ -1407,7 +1484,7 @@ function requestExecutorLocal(
         code: 'EXECUTOR_RESULT_MISSING',
         message: `Executor exited with code ${code} before delivering a final response`,
         details: {
-          command: payload.command,
+          command,
           exitCode: code,
           stderr: stderrSeen ? '[redacted; enable executor debug logs]' : '',
         },
@@ -1415,47 +1492,66 @@ function requestExecutorLocal(
     });
   });
 
-  child.stdin?.write(JSON.stringify(payload));
+  child.stdin?.write(input);
   child.stdin?.end();
 }
 
-function requestExecutorWithTemplate(
+function prepareExecutorRequestWithTemplate(
   payload: Record<string, unknown>,
   response: ExecutorResponseReservation,
   options: RunExecutorCommandOptions & {
     executorCommandTemplate: string;
     templateVariables: ExecutorTemplateVariables;
   }
-): void {
+): () => void {
   const { executorCommandTemplate, templateVariables, logPrefix = '[Executor]' } = options;
   const logLevel = templateVariables.log_level ?? getCurrentLogLevel();
   const command = substituteTemplateVariables(executorCommandTemplate, templateVariables);
+  const env = resolveTemplateLauncherEnvironment(logLevel);
+  const input = JSON.stringify(payload);
 
   console.log(`${logPrefix} Running templated executor command: ${payload.command ?? '?'}`);
+  return () =>
+    launchTemplatedExecutorRequest(
+      command,
+      env,
+      input,
+      response,
+      logPrefix,
+      payload.command,
+      templateVariables.task_id
+    );
+}
 
-  const child = spawn('sh', ['-c', command], {
-    env: resolveTemplateLauncherEnvironment(logLevel),
-    // The authenticated response channel is the result protocol. Launcher
-    // stdout/stderr are untrusted diagnostics from a secret-bearing process
-    // and must never be relayed into daemon logs.
-    stdio: ['pipe', 'ignore', 'ignore'],
-  });
+function launchTemplatedExecutorRequest(
+  command: string,
+  env: ReturnType<typeof resolveTemplateLauncherEnvironment>,
+  input: string,
+  response: ExecutorResponseReservation,
+  logPrefix: string,
+  commandName: unknown,
+  taskId: ExecutorTemplateVariables['task_id']
+): void {
+  const child = spawnRequestProcess(
+    'sh',
+    ['-c', command],
+    {
+      env,
+      // The authenticated response channel is the result protocol. Launcher
+      // stdout/stderr are untrusted diagnostics from a secret-bearing process
+      // and must never be relayed into daemon logs.
+      stdio: ['pipe', 'ignore', 'ignore'],
+    },
+    response,
+    { command: commandName, taskId }
+  );
+  if (!child) return;
 
   response.setFailureCleanup(() => child.kill('SIGTERM'));
   child.stdin?.on('error', () => {
     response.fail({
       success: false,
       error: { code: 'EXECUTOR_STDIN_ERROR', message: 'Executor launcher input failed' },
-    });
-  });
-  child.on('error', (error) => {
-    response.fail({
-      success: false,
-      error: {
-        code: 'EXECUTOR_SPAWN_ERROR',
-        message: error.message,
-        details: { command: payload.command, taskId: templateVariables.task_id },
-      },
     });
   });
   child.on('exit', (code) => {
@@ -1466,10 +1562,12 @@ function requestExecutorWithTemplate(
       'refused'
     ) {
       console.error(`${logPrefix} Executor launcher refused admission`);
-      response.fail({
-        success: false,
-        error: { code: 'EXECUTOR_LAUNCH_REFUSED', message: EXECUTOR_LAUNCH_REFUSED_MESSAGE },
-      });
+      response.fail(
+        recordExecutorLaunchRefusal({
+          success: false,
+          error: { code: 'EXECUTOR_LAUNCH_REFUSED', message: EXECUTOR_LAUNCH_REFUSED_MESSAGE },
+        })
+      );
       return;
     }
     // A templated launcher may exit after submitting remote work. Its exit is
@@ -1479,7 +1577,7 @@ function requestExecutorWithTemplate(
     }
   });
 
-  child.stdin?.write(JSON.stringify(payload));
+  child.stdin?.write(input);
   child.stdin?.end();
 }
 

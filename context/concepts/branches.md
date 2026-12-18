@@ -88,6 +88,29 @@ Keep original storage locator rows until required removal has been verified.
 Do not replace those rows with an unbounded manifest on the branch or treat an
 empty descendant query as proof of filesystem/process containment.
 
+An automation can read `agor_branches_get_archive_precondition` before checking
+an exact worktree's identity, managed sessions, and tasks. Require
+`contract_version: 2` in the response. Use its `precondition_sha256` as
+`archivePrecondition.preconditionSha256` and supply a unique
+`archivePrecondition.requestId` when calling `agor_branches_archive` with
+`filesystemAction: "deleted"`. Admission compares the snapshot under the
+branch lock and keeps the exact outcome independently of the workspace
+notification.
+
+Use `agor_branches_get_archive_receipt` with the same branch, request ID and
+precondition digest. A committed `rejected` outcome permits a fresh request
+after reinspection. A transport error or missing receipt leaves the original
+request pending. A `succeeded` receipt is evidence of deletion only when the
+current checkout incarnation matches the receipt and the branch still reports
+an archived, deleted workspace. Dismissing a notification preserves the
+receipt. Restoring the branch gives the checkout a new incarnation.
+
+Shell logs and Knowledge, artifact, and upload materialization share branch
+admission and leave durable fences after unverified executor exits. Verify
+rollout has drained workspace commands launched by older daemons and executors.
+Independently admitted interactive and detached processes need separate
+containment evidence.
+
 ## Things that bite
 
 - **Port allocation** uses `branch.unique_id` (monotonic per repo). Templates like `{{add 9000 branch.unique_id}}` resolve in environment configs.

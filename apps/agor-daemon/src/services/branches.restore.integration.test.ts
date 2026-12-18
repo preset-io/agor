@@ -9,15 +9,20 @@ import {
   BranchMaintenanceRepository,
   BranchRepository,
   BranchWorkspaceOperationRepository,
+  branches,
   createTenantScopedDatabaseProxy,
+  EnvironmentCommandRepository,
+  eq,
   generateId,
   RepoRepository,
   runWithTenantContext,
   runWithTenantDatabaseScope,
   runWithTenantDatabaseTransaction,
   SessionRepository,
+  select,
   TaskRepository,
   UsersRepository,
+  update,
 } from '@agor/core/db';
 import type { AuthenticationService } from '@agor/core/feathers';
 import type { Branch, BranchID, HookContext, TenantID } from '@agor/core/types';
@@ -70,6 +75,7 @@ for (const scenario of [
   'active-delegated',
   'stale-registration',
   'interrupted',
+  'unverified-environment-writer',
   'deleted-git',
   'retained-ahead',
   'missing-retained-ahead',
@@ -600,6 +606,62 @@ for (const scenario of [
           expect((await rows.findById(branch.branch_id))?.filesystem_status).toBe('cleaned');
           expect(executions).toHaveLength(0);
         }
+        if (scenario === 'unverified-environment-writer') {
+          const scope = {
+            branch_id: branch.branch_id,
+            action: 'start' as const,
+            attempt_id: generateId(),
+          };
+          // Represent an older archived checkout after a successful Stop left
+          // an earlier Start unresolved. Current cleanup would not admit it.
+          await runWithTenantDatabaseScope(db, tenantId, async (scoped) => {
+            const filter = eq(branches.branch_id, branch.branch_id);
+            const current = (await select(scoped).from(branches).where(filter).one())!;
+            const time = new Date().toISOString();
+            await update(scoped, branches)
+              .set({
+                data: {
+                  ...current.data,
+                  environment_instance: {
+                    status: 'stopped',
+                    last_command: {
+                      action: 'stop',
+                      status: 'succeeded',
+                      timestamp: time,
+                      attempt_id: generateId(),
+                    },
+                    unverified_command_writers: [
+                      {
+                        id: scope.attempt_id,
+                        action: scope.action,
+                        requested_by: user.user_id,
+                        claimed_at: time,
+                      },
+                    ],
+                  },
+                },
+              })
+              .where(filter)
+              .run();
+          });
+          const before = await rows.findById(branch.branch_id);
+          const service = server.app.service('branches') as unknown as BranchesService;
+          await expect(
+            service.unarchive(branch.branch_id, undefined, { user, tenant })
+          ).rejects.toMatchObject({
+            code: 409,
+            data: { code: 'BRANCH_ENVIRONMENT_WRITER_UNVERIFIED' },
+          });
+          expect(executions).toHaveLength(0);
+          expect(await rows.findById(branch.branch_id)).toEqual(before);
+          expect(await readFile(join(path, 'personal.md'), 'utf8')).toBe('irreplaceable memory');
+          await runWithTenantDatabaseScope(db, tenantId, (scoped) =>
+            new EnvironmentCommandRepository(scoped).report(
+              { ...scope, kind: 'containment' },
+              { expectedRequester: user.user_id }
+            )
+          );
+        }
         if (scenario === 'active-concurrent') {
           const attempts = await Promise.allSettled([
             repos.retryBranchProvisioning(branch.branch_id, { user, tenant }),
@@ -659,7 +721,10 @@ for (const scenario of [
           );
           await repos.retryBranchProvisioning(branch.branch_id, { user, tenant });
         }
-        await Promise.all(executions.splice(0));
+        const results = await Promise.all(executions.splice(0));
+        if (scenario === 'active-concurrent') {
+          expect(results).toEqual([expect.objectContaining({ success: true })]);
+        }
         if (shouldFail) {
           const failed = await rows.findById(branch.branch_id);
           expect(failed?.filesystem_status).toBe('failed');

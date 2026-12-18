@@ -69,6 +69,7 @@ import type {
 import {
   getTeammateConfig,
   hasMinimumRole,
+  hasUnverifiedEnvironmentWriter,
   isCanonicalTeammateFrameworkRepo,
   isTeammate,
   ROLES,
@@ -1241,7 +1242,6 @@ export class ReposService extends DrizzleService<Repo, Partial<Repo>, RepoParams
       // REST uses short scopes; MCP may own an outer transaction. Neither the
       // attempt nor its command credential may be consumed before commit.
       if (
-        reason !== 'create' &&
         enqueueAfterTenantDatabaseCommit(async () => {
           const work = async () => {
             try {
@@ -1277,7 +1277,8 @@ export class ReposService extends DrizzleService<Repo, Partial<Repo>, RepoParams
           filesystem_status: 'failed',
           error_message: `Failed to spawn executor: ${message}`,
         },
-        attemptId
+        attemptId,
+        'not_launched'
       );
       if (applied) this.emitBranchPatched(failedBranch, params);
       return failedBranch;
@@ -1466,6 +1467,11 @@ export class ReposService extends DrizzleService<Repo, Partial<Repo>, RepoParams
         claimedBranch.filesystem_status === 'ready'
       )
         return claimedBranch;
+      if (hasUnverifiedEnvironmentWriter(claimedBranch.environment_instance))
+        throw new Conflict(
+          'Branch environment command outcome is unknown. Verify the prior environment operation before recovering the branch.',
+          { code: 'BRANCH_ENVIRONMENT_WRITER_UNVERIFIED', branchId: claimedBranch.branch_id }
+        );
       if (claimedBranch.filesystem_status === 'creating') {
         throw new Conflict(
           'Branch provisioning is already in progress. Wait for it to finish before retrying.',
@@ -1534,8 +1540,9 @@ export class ReposService extends DrizzleService<Repo, Partial<Repo>, RepoParams
     for (const branch of stuck) {
       const changed = await this.markBranchProvisioningFailedIfStuck(
         branch.branch_id,
-        'Branch provisioning was interrupted — the daemon restarted before it completed. Retry provisioning to try again.',
-        tenantId
+        'Branch provisioning was interrupted before completion. Retry is available once workspace activity is verified stopped.',
+        tenantId,
+        branch.provisioning_attempt_id
       );
       if (changed) summary.failed++;
     }

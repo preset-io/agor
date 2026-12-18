@@ -75,10 +75,14 @@ function migrationTenantTables(): string[] {
   const openCodeCheckpointMigration = readRepoFile(
     'packages/core/drizzle/postgres/0117_opencode_checkpoint_attempts.sql'
   );
+  const archiveReceiptMigration = readRepoFile(
+    'packages/core/drizzle/postgres/0121_branch_archive_receipts.sql'
+  );
   const retiredTables = retiredTenantTables();
   return [
     ...new Set(
       [
+        ...archiveReceiptMigration.matchAll(/CREATE TABLE "([^"]+)" \([\s\S]*?"tenant_id"/g),
         ...migration.matchAll(/ALTER TABLE "([^"]+)" ADD COLUMN "tenant_id"/g),
         ...presetsMigration.matchAll(/CREATE TABLE "([^"]+)" \([\s\S]*?"tenant_id"/g),
         ...uploadsMigration.matchAll(/CREATE TABLE "([^"]+)" \([\s\S]*?"tenant_id"/g),
@@ -123,6 +127,7 @@ function rlsPolicyTables(): string[] {
     readRepoFile('packages/core/drizzle/postgres/0118_teams_gateway_ha.sql'),
     readRepoFile('packages/core/drizzle/postgres/0112_kb_import_receipts.sql'),
     readRepoFile('packages/core/drizzle/postgres/0117_opencode_checkpoint_attempts.sql'),
+    readRepoFile('packages/core/drizzle/postgres/0121_branch_archive_receipts.sql'),
   ].join('\n');
   const retiredTables = retiredTenantTables();
   return [

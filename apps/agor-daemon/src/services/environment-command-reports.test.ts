@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import { getBranchesDir } from '@agor/core/config';
 import {
+  BranchMaintenanceRepository,
   BranchRepository,
   EnvironmentCommandRepository,
   generateId,
@@ -12,6 +13,7 @@ import {
   ENVIRONMENT_COMMAND_BUDGET,
   EXECUTOR_LAUNCH_REFUSED_MESSAGE,
   environmentCommandTokenId,
+  hasUnverifiedEnvironmentWriter,
   type TenantID,
 } from '@agor/core/types';
 import { afterEach, describe, expect, vi } from 'vitest';
@@ -111,7 +113,8 @@ describe('executor-owned command reports', () => {
           ENVIRONMENT_COMMAND_BUDGET.claimMs +
           ENVIRONMENT_COMMAND_BUDGET.standaloneCommandMs +
           ENVIRONMENT_COMMAND_BUDGET.cleanupMs +
-          ENVIRONMENT_COMMAND_BUDGET.reportMs
+          ENVIRONMENT_COMMAND_BUDGET.reportMs +
+          ENVIRONMENT_COMMAND_BUDGET.containmentReportMs
       );
     });
   });
@@ -158,6 +161,91 @@ describe('executor-owned command reports', () => {
       });
     });
   });
+
+  for (const unresolvedShell of [false, true]) {
+    dbTest(
+      `a failed webhook adds no checkout writer (existing shell writer: ${unresolvedShell})`,
+      async ({ db }) => {
+        const { branch, user } = await seedManagedBranch(db);
+        const app = {
+          get: () => ({
+            deployment: { mode: 'single' },
+            execution: { managed_envs_execution_mode: 'hybrid' },
+          }),
+          service: () => ({ emit: vi.fn() }),
+        } as unknown as Application;
+        const service = new BranchesService(db, app);
+        const branches = new BranchRepository(db);
+        vi.spyOn(service, 'get').mockImplementation(
+          async () => (await branches.findById(branch.branch_id))! as never
+        );
+        vi.spyOn(service as never, 'executeEnvironmentWebhook')
+          .mockRejectedValueOnce(new Error('synthetic controller failure') as never)
+          .mockResolvedValueOnce({ body: '', truncated: false, status: 200 } as never);
+        const params = {
+          provider: 'rest',
+          tenant: { tenant_id: tenantId, source: 'explicit' },
+          user: { ...user, role: 'member' },
+        } as AuthenticatedParams;
+
+        await runWithTenantContext(tenantId, async () => {
+          const commands = new EnvironmentCommandRepository(db);
+          const maintenance = new BranchMaintenanceRepository(db);
+          let confirmationOf: string | undefined;
+          if (unresolvedShell) {
+            confirmationOf = generateId();
+            const solidScope = {
+              branch_id: branch.branch_id,
+              action: 'start' as const,
+              attempt_id: confirmationOf,
+            };
+            await commands.admit({
+              branch,
+              action: 'start',
+              attemptId: confirmationOf,
+              userId: user.user_id,
+            });
+            await commands.report({ ...solidScope, kind: 'claim' });
+            await commands.report({
+              ...solidScope,
+              kind: 'result',
+              outcome: 'unknown',
+              message: 'Unverified shell',
+            });
+          }
+          await branches.update(branch.branch_id, {
+            start_command: 'https://controller.example.test/start',
+            stop_command: 'https://controller.example.test/stop',
+          });
+          const failure = await service.startEnvironment(branch.branch_id, params, confirmationOf);
+          expect(failure.environment_instance?.last_command).toMatchObject({ status: 'unknown' });
+          const webhook = failure.environment_instance?.command_attempt;
+          expect(webhook?.execution_kind).toBe('webhook');
+          expect(hasUnverifiedEnvironmentWriter(failure.environment_instance)).toBe(
+            unresolvedShell
+          );
+          expect(
+            failure.environment_instance?.unverified_command_writers?.map((writer) => writer.id) ??
+              []
+          ).toEqual(confirmationOf ? [confirmationOf] : []);
+          const stopped = await service.stopEnvironment(branch.branch_id, params);
+          expect(stopped.environment_instance?.status).toBe('stopped');
+          expect(stopped.environment_instance?.command_history?.at(-1)?.attempt).toMatchObject({
+            id: webhook?.id,
+            execution_kind: 'webhook',
+          });
+          expect(spawn).not.toHaveBeenCalled();
+          expect(dispatch).not.toHaveBeenCalled();
+          const archive = maintenance.claim(branch.branch_id, 'cleanup', user.user_id);
+          if (unresolvedShell) {
+            await expect(archive).rejects.toThrow('environment command outcome is unknown');
+          } else {
+            await expect(archive).resolves.toMatchObject({ acquired: true });
+          }
+        });
+      }
+    );
+  }
 
   dbTest(
     'maps a superseded (stale) report to a coded 409 instead of an uncoded 5xx',
@@ -257,6 +345,24 @@ describe('executor-owned command reports', () => {
             params
           )
         ).rejects.toMatchObject({ code: 409, name: 'Conflict' });
+
+        const scope = { branch_id: branch.branch_id, attempt_id: id, action: 'start' };
+        const containment = { ...scope, kind: 'containment' };
+        await expect(reporter.create(containment, params)).rejects.toMatchObject({ code: 409 });
+        await reporter.create({ ...scope, kind: 'claim' }, params);
+        await reporter.create(
+          { ...scope, kind: 'result', outcome: 'unknown', message: 'Unknown command outcome' },
+          params
+        );
+        await expect(
+          reporter.create(containment, { ...params, authentication: undefined })
+        ).rejects.toMatchObject({ code: 403 });
+        await expect(reporter.create(containment, params)).resolves.toBeDefined();
+        const contained = await new BranchRepository(db).findById(branch.branch_id);
+        expect(contained?.environment_instance?.command_attempt?.workspace_writer_contained).toBe(
+          true
+        );
+        expect(contained?.environment_instance?.unverified_command_writers).toBeUndefined();
       });
     }
   );
@@ -346,10 +452,14 @@ describe('executor-owned command reports', () => {
     async ({ db }) => {
       const { branch, user } = await seedManagedBranch(db);
       const emit = vi.fn();
-      const instanceConfig = { ...config, execution: { ...config.execution } };
+      const instanceConfig = {
+        ...config,
+        execution: { ...config.execution, session_token_expiration_ms: 574_999 },
+      };
+      const generateCommandToken = vi.fn(async () => 'test-credential');
       const app = {
         get: () => instanceConfig,
-        sessionTokenService: { generateCommandToken: vi.fn(async () => 'test-credential') },
+        sessionTokenService: { generateCommandToken },
         service: () => ({ emit }),
       } as unknown as Application;
       const service = new BranchesService(db, app);
@@ -367,8 +477,18 @@ describe('executor-owned command reports', () => {
         user: { ...user, role: 'member' },
       } as AuthenticatedParams;
       await runWithTenantContext(tenantId, async () => {
+        await expect(service.startEnvironment(branch.branch_id, params)).rejects.toThrow('575000');
+        expect(generateCommandToken).not.toHaveBeenCalled();
+        expect(dispatch).not.toHaveBeenCalled();
+        instanceConfig.execution.session_token_expiration_ms = 575_000;
         const admitted = await service.startEnvironment(branch.branch_id, params);
         const attempt = admitted.environment_instance!.command_attempt!;
+        expect(generateCommandToken).toHaveBeenCalledWith(
+          environmentCommandTokenId('start', attempt.id),
+          user.user_id,
+          branch.branch_id,
+          575_000
+        );
         expect(attempt.claimed_at).toBeUndefined();
         expect(attempt.finished_at).toBeUndefined();
         expect(dispatch).toHaveBeenCalledTimes(1);
@@ -393,7 +513,7 @@ describe('executor-owned command reports', () => {
         });
         query.mockResolvedValueOnce({
           success: true,
-          data: { logs: 'diagnostic snapshot', timestamp: 'now' },
+          data: { logs: 'diagnostic snapshot', timestamp: 'now', workspaceQuiescent: true },
         });
         expect(await service.getLogs(branch.branch_id, params)).toMatchObject({
           logs: 'diagnostic snapshot',

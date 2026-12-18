@@ -8,8 +8,8 @@ import { branches, sessions } from './schema';
  * Shared Branch-first admission boundary. Call inside a short write transaction
  * before locking a Session/Task or committing new branch work. Filesystem
  * producers must set requireRecoveryReady (historical-session work does so).
- * Only persisted restore lineage adds a new producer fence; unrelated legacy
- * cleaned/preserved rows keep historical admission. Session creation and
+ * Active provisioning writers and persisted restore lineage exclude new
+ * writers. Unrelated legacy cleaned/preserved rows keep historical admission. Session creation and
  * environment commands retain their separate, broader readiness rules.
  * Metadata references and initial Session bootstrap deliberately omit it.
  * Holding this lock is not a process-containment proof; lifecycle owners must settle admitted work.
@@ -53,8 +53,8 @@ export function assertBranchActivityAllowed(
   }
   if (
     options.requireRecoveryReady &&
-    branch.data.provisioning_operation === 'restore' &&
-    branch.filesystem_status !== 'ready'
+    ((branch.data.provisioning_operation === 'restore' && branch.filesystem_status !== 'ready') ||
+      (branch.data.provisioning_writer && branch.data.provisioning_writer.state !== 'released'))
   ) {
     throw new RepositoryError(
       'Branch filesystem is not ready; recover it before starting new activity'

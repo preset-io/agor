@@ -2,7 +2,9 @@
  * Read-only branch file browser. Tenant filesystem access is delegated to the executor.
  */
 import {
+  BranchMaintenanceRepository,
   type BranchRepository,
+  bindRepositoryToTenantUnitOfWork,
   requireCurrentTenantId,
   runWithTenantDatabaseScope,
   type TenantScopeAwareDatabase,
@@ -10,6 +12,7 @@ import {
 import { type Application, BadRequest, NotAuthenticated } from '@agor/core/feathers';
 import type {
   AuthenticatedParams,
+  BranchID,
   FileDetail,
   FileListItem,
   GitFileStatusSource,
@@ -29,7 +32,8 @@ import {
 import { ensureBranchWorkspaceAccess } from '../utils/branch-workspace-path.js';
 import { resolveDelegatedExecutionHomeKey } from '../utils/executor-delegated-home.js';
 import { assertManagedBranchPath } from '../utils/managed-branch-path.js';
-import { getDaemonUrl, requestExecutor } from '../utils/spawn-executor.js';
+import { getDaemonUrl } from '../utils/spawn-executor.js';
+import { requestWorkspaceMaterialization } from '../utils/workspace-materialization.js';
 import { issueExecutorCommandToken } from './session-token-service.js';
 
 export type FileParams = QueryParams<{
@@ -77,7 +81,6 @@ export class FileService
       resolved.userId,
       resolved.delegatedHomeKey,
       resolved.branchPath,
-      resolved.fsAccess,
       resolved.sandboxMounts
     );
     if (!result.success) {
@@ -101,7 +104,6 @@ export class FileService
       resolved.userId,
       resolved.delegatedHomeKey,
       resolved.branchPath,
-      resolved.fsAccess,
       resolved.sandboxMounts,
       {
         filePath: id.toString(),
@@ -118,16 +120,19 @@ export class FileService
 
   private async runCommand(
     command: 'branch.files.browse' | 'branch.files.read',
-    branchId: string,
+    branchId: BranchID,
     userId: string,
     delegatedHomeKey: string | undefined,
     branchPath: string,
-    fsAccess: 'read' | 'write',
     sandboxMounts: BranchExecutorSandboxMounts,
     extraParams: Record<string, unknown> = {}
   ) {
     const sessionToken = await issueExecutorCommandToken(this.app, command, userId, branchId);
-    return requestExecutor(
+    // Sandbox previews mount read-only. The same fence covers deployments where
+    // caller-supplied Git filters can run without OS-level mount enforcement.
+    return requestWorkspaceMaterialization(
+      bindRepositoryToTenantUnitOfWork(this.db, new BranchMaintenanceRepository(this.db)),
+      { branch_id: branchId, path: branchPath },
       {
         command,
         sessionToken,
@@ -136,7 +141,7 @@ export class FileService
           branchId,
           ...extraParams,
           cwd: branchPath,
-          principalBranchAccess: fsAccess,
+          principalBranchAccess: 'read',
           ...sandboxMounts,
         },
       },
@@ -146,7 +151,7 @@ export class FileService
         templateVariables: {
           branch_id: branchId,
           user_id: userId,
-          branch_fs_access: fsAccess,
+          branch_fs_access: 'read',
         },
       }
     );
@@ -165,7 +170,7 @@ export class FileService
       if (!branch) throw new Error(`Branch not found: ${branchId}`);
       const userId = params?.user?.user_id;
       if (!userId) throw new NotAuthenticated('Authentication required');
-      const fsAccess = await ensureBranchWorkspaceAccess(
+      await ensureBranchWorkspaceAccess(
         this.branchRepo,
         branch,
         userId,
@@ -192,7 +197,6 @@ export class FileService
         branchId: branch.branch_id,
         branchPath: assertManagedBranchPath(branch.path, tenantId),
         delegatedHomeKey,
-        fsAccess,
         userId,
         sandboxMounts,
       };

@@ -38,7 +38,7 @@ export async function readBoundedGit(
     });
   });
   try {
-    await git.raw(args);
+    await git.raw(['--no-optional-locks', '-c', 'core.fsmonitor=false', ...args]);
     if (exceeded) throw new Error('Git preview output limit exceeded');
     return Buffer.concat(chunks).toString('utf-8');
   } catch {

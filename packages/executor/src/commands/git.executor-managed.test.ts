@@ -118,6 +118,8 @@ const deleteRoots = { reposRoot: '/safe/repos', branchesRoot: '/safe/worktrees' 
 // Provisioning creates its server-derived root before containment; keep it real and writable.
 const BRANCHES_ROOT = mkdtempSync(join(tmpdir(), 'agor-branches-root-'));
 
+const DEFAULT_PROVISIONING_ATTEMPT = 'fixture-provisioning-attempt';
+
 function createClient(records: {
   gitEnv?: UserGitEnvironment;
   repo?: Record<string, unknown>;
@@ -189,7 +191,11 @@ function createClient(records: {
           get: vi.fn(async () => {
             if (records.branchGetError) throw records.branchGetError;
             return records.branch
-              ? { filesystem_status: 'creating', ...records.branch }
+              ? {
+                  filesystem_status: 'creating',
+                  provisioning_attempt_id: DEFAULT_PROVISIONING_ATTEMPT,
+                  ...records.branch,
+                }
               : undefined;
           }),
           find,
@@ -512,7 +518,12 @@ describe('managed executor git/fs commands', () => {
       {
         command: 'git.branch.add',
         sessionToken: 'tenant-token',
-        params: { branchesRoot: BRANCHES_ROOT, branchId, repoId },
+        params: {
+          provisioningAttemptId: DEFAULT_PROVISIONING_ATTEMPT,
+          branchesRoot: BRANCHES_ROOT,
+          branchId,
+          repoId,
+        },
       },
       {}
     );
@@ -565,6 +576,7 @@ describe('managed executor git/fs commands', () => {
         command: 'git.branch.add',
         sessionToken: 'tenant-token',
         params: {
+          provisioningAttemptId: DEFAULT_PROVISIONING_ATTEMPT,
           branchesRoot: BRANCHES_ROOT,
           branchId,
           repoId,
@@ -598,8 +610,12 @@ describe('managed executor git/fs commands', () => {
       `${branchId}\n`,
       { mode: 0o600 }
     );
-    expect(patchedBranches).toContainEqual({ filesystem_status: 'ready' });
     expect(patchedBranches).toContainEqual({
+      filesystem_status: 'ready',
+      provisioning_attempt_id: DEFAULT_PROVISIONING_ATTEMPT,
+    });
+    expect(patchedBranches).toContainEqual({
+      provisioning_attempt_id: DEFAULT_PROVISIONING_ATTEMPT,
       base_ref: 'trusted-base',
       base_sha: '0123456789abcdef0123456789abcdef01234567',
       base_source: {
@@ -639,6 +655,7 @@ describe('managed executor git/fs commands', () => {
           command: 'git.branch.add',
           sessionToken: 'fixture',
           params: {
+            provisioningAttemptId: DEFAULT_PROVISIONING_ATTEMPT,
             branchesRoot: BRANCHES_ROOT,
             branchId,
             repoId,
@@ -695,6 +712,7 @@ describe('managed executor git/fs commands', () => {
         command: 'git.branch.add',
         sessionToken: 'tenant-token',
         params: {
+          provisioningAttemptId: DEFAULT_PROVISIONING_ATTEMPT,
           branchesRoot: BRANCHES_ROOT,
           branchId,
           repoId,
@@ -723,6 +741,7 @@ describe('managed executor git/fs commands', () => {
       expect.objectContaining({ kind: 'remote_branch', remoteName: 'origin' })
     );
     expect(patchedBranches).toContainEqual({
+      provisioning_attempt_id: DEFAULT_PROVISIONING_ATTEMPT,
       base_ref: 'origin/main',
       base_sha: 'abcdef0123456789abcdef0123456789abcdef01',
       base_source: { name: 'main', remote_url: 'https://example.com/trusted/repo.git' },
@@ -792,6 +811,7 @@ describe('managed executor git/fs commands', () => {
             command: 'git.branch.add',
             sessionToken: 'tenant-token',
             params: {
+              provisioningAttemptId: DEFAULT_PROVISIONING_ATTEMPT,
               branchesRoot: BRANCHES_ROOT,
               branchId,
               repoId,
@@ -827,6 +847,7 @@ describe('managed executor git/fs commands', () => {
                   command: 'git.branch.add',
                   sessionToken: 'tenant-token',
                   params: {
+                    provisioningAttemptId: DEFAULT_PROVISIONING_ATTEMPT,
                     branchesRoot: BRANCHES_ROOT,
                     branchId,
                     repoId,
@@ -895,6 +916,7 @@ describe('managed executor git/fs commands', () => {
           command: 'git.branch.add' as const,
           sessionToken: 'tenant-token',
           params: {
+            provisioningAttemptId: DEFAULT_PROVISIONING_ATTEMPT,
             branchesRoot: BRANCHES_ROOT,
             branchId,
             repoId,
@@ -961,6 +983,7 @@ describe('managed executor git/fs commands', () => {
         command: 'git.branch.add',
         sessionToken: 'tenant-token',
         params: {
+          provisioningAttemptId: DEFAULT_PROVISIONING_ATTEMPT,
           branchesRoot: BRANCHES_ROOT,
           branchId,
           repoId,
@@ -1016,6 +1039,7 @@ describe('managed executor git/fs commands', () => {
         command: 'git.branch.add',
         sessionToken: 'tenant-token',
         params: {
+          provisioningAttemptId: DEFAULT_PROVISIONING_ATTEMPT,
           branchesRoot: BRANCHES_ROOT,
           branchId,
           repoId,
@@ -1065,6 +1089,7 @@ describe('managed executor git/fs commands', () => {
         command: 'git.branch.add',
         sessionToken: 'tenant-token',
         params: {
+          provisioningAttemptId: DEFAULT_PROVISIONING_ATTEMPT,
           branchesRoot: BRANCHES_ROOT,
           branchId,
           repoId,
@@ -1109,7 +1134,12 @@ describe('managed executor git/fs commands', () => {
         {
           command: 'git.branch.add',
           sessionToken: 'tenant-token',
-          params: { branchesRoot: BRANCHES_ROOT, branchId, repoId },
+          params: {
+            provisioningAttemptId: DEFAULT_PROVISIONING_ATTEMPT,
+            branchesRoot: BRANCHES_ROOT,
+            branchId,
+            repoId,
+          },
         },
         {}
       );
@@ -1149,6 +1179,7 @@ describe('managed executor git/fs commands', () => {
         command: 'git.branch.add',
         sessionToken: 'tenant-token',
         params: {
+          provisioningAttemptId: DEFAULT_PROVISIONING_ATTEMPT,
           branchesRoot: BRANCHES_ROOT,
           branchId,
           repoId,
@@ -1180,6 +1211,7 @@ describe('managed executor git/fs commands', () => {
         command: 'git.branch.add',
         sessionToken: 'other-tenant-token',
         params: {
+          provisioningAttemptId: DEFAULT_PROVISIONING_ATTEMPT,
           branchesRoot: BRANCHES_ROOT,
           branchId,
           repoId,
@@ -1347,7 +1379,7 @@ describe('managed executor git/fs commands', () => {
     expect(mocks.scrubGitConfigRemoteCredentials).not.toHaveBeenCalled();
   });
 
-  it('reconciles active and archived branches without an unsupported archived query operator', async () => {
+  it('reconciles base repository configuration without enumerating branch workspaces', async () => {
     const activePath = '/managed/active';
     const archivedPath = '/managed/archived';
     const branchFindQueries: Array<Record<string, unknown>> = [];
@@ -1370,9 +1402,50 @@ describe('managed executor git/fs commands', () => {
     );
 
     expect(result).toMatchObject({ success: true });
-    expect(mocks.scrubGitConfigRemoteCredentials).toHaveBeenCalledWith(activePath);
-    expect(mocks.scrubGitConfigRemoteCredentials).toHaveBeenCalledWith(archivedPath);
-    expect(branchFindQueries).toEqual([{ repo_id: repoId, $limit: 1000, $skip: 0 }]);
+    expect(mocks.scrubGitConfigRemoteCredentials).toHaveBeenCalledExactlyOnceWith('/managed/repo');
+    expect(branchFindQueries).toEqual([]);
+  });
+
+  it.each([false, true])(
+    'reconciles only a bound clone checkout, archived=%s',
+    async (archived) => {
+      const path = '/managed/org/repo/feature';
+      createClient({
+        branch: { branch_id: branchId, repo_id: repoId, storage_mode: 'clone', path, archived },
+      });
+      const result = await handleGitManagedCredentialsReconcile(
+        {
+          command: 'git.managed-credentials.reconcile',
+          sessionToken: 'exact-command-token',
+          params: { branchId, repoId, branchesRoot: '/managed' },
+        },
+        {}
+      );
+      expect(result.success).toBe(true);
+      expect(mocks.resolveManagedBranchWorkspacePath).toHaveBeenCalledWith(path, '/managed');
+      expect(mocks.scrubGitConfigRemoteCredentials).toHaveBeenCalledExactlyOnceWith(path);
+    }
+  );
+
+  it('refuses a linked worktree under a clone credential repair invocation', async () => {
+    createClient({
+      branch: {
+        branch_id: branchId,
+        repo_id: repoId,
+        storage_mode: 'worktree',
+        path: '/managed/org/repo/feature',
+      },
+    });
+    const result = await handleGitManagedCredentialsReconcile(
+      {
+        command: 'git.managed-credentials.reconcile',
+        sessionToken: 'exact-command-token',
+        params: { branchId, repoId, branchesRoot: '/managed' },
+      },
+      {}
+    );
+    expect(result.success).toBe(false);
+    expect(mocks.scrubGitConfigRemoteCredentials).not.toHaveBeenCalled();
   });
   it('verifies workspace removal within the daemon-provided tenant root', async () => {
     const tenantRoot = await mkdtemp(join(tmpdir(), 'agor-tenant-removal-'));
@@ -1748,6 +1821,12 @@ describe('local teammate materialization', () => {
           // independent clone creation and removal of all remotes settle.
           expect(patchedBranches).toEqual([
             {
+              provisioning_attempt_id: DEFAULT_PROVISIONING_ATTEMPT,
+              provisioning_claim: true,
+              repo_id: repoId,
+            },
+            {
+              provisioning_attempt_id: DEFAULT_PROVISIONING_ATTEMPT,
               base_ref: 'template/builder',
               base_sha: '0123456789abcdef0123456789abcdef01234567',
               base_source: {
@@ -1762,6 +1841,7 @@ describe('local teammate materialization', () => {
             command: 'git.branch.add',
             sessionToken: 'tenant-token',
             params: {
+              provisioningAttemptId: DEFAULT_PROVISIONING_ATTEMPT,
               branchesRoot: BRANCHES_ROOT,
               branchId,
               repoId,

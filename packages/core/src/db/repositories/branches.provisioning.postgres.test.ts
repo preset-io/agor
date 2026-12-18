@@ -1,14 +1,21 @@
-import { sql } from 'drizzle-orm';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { eq, sql } from 'drizzle-orm';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { generateId } from '../../lib/ids';
 import type { BranchID, TenantID, UserID } from '../../types';
 import { createDatabase, type Database } from '../client';
-import { executeRaw } from '../database-wrapper';
+import { executeRaw, lockRowForUpdate, rawRows, select, update } from '../database-wrapper';
 import { initializeDatabase } from '../migrate';
-import { createTenantScopedDatabaseProxy, runWithTenantDatabaseScope } from '../tenant-scope';
+import { branches } from '../schema';
+import {
+  createTenantScopedDatabaseProxy,
+  runWithTenantDatabaseScope,
+  runWithTenantDatabaseTransaction,
+} from '../tenant-scope';
 import { BranchMaintenanceRepository } from './branch-maintenance';
 import { BranchWorkspaceOverlapError } from './branch-path-overlap';
 import { BranchRepository } from './branches';
+import { EnvironmentCommandRepository } from './environment-commands';
+import { seedEnvironmentCommandBranch } from './environment-commands.test-support';
 import { RepoRepository } from './repos';
 import { UserPrimaryTeammateRepository } from './user-primary-teammate';
 import { UsersRepository } from './users';
@@ -85,6 +92,7 @@ describe.skipIf(!url || process.env.AGOR_DB_DIALECT !== 'postgresql')(
         expect(
           await rows.recordProvisioningProvenance(branch.branch_id, provenance, 'current')
         ).toMatchObject({ ...provenance, filesystem_status: 'creating' });
+        await rows.claimProvisioningWriter(branch.branch_id, 'current', branch.repo_id);
         expect(
           (
             await rows.acknowledgeProvisioningAttempt(
@@ -97,6 +105,109 @@ describe.skipIf(!url || process.env.AGOR_DB_DIALECT !== 'postgresql')(
         await expect(
           rows.recordProvisioningProvenance(branch.branch_id, provenance, 'current')
         ).rejects.toThrow('not admitted');
+      });
+    });
+    it('observes an unresolved environment writer committed while restore waits on the branch lock', async () => {
+      const tenant = `restore-environment-${generateId()}` as TenantID;
+      const { branch, user } = await runWithTenantDatabaseScope(first, tenant, (scoped) =>
+        seedEnvironmentCommandBranch(scoped)
+      );
+      const branchId = branch.branch_id;
+      const userId = user.user_id;
+      const filter = eq(branches.branch_id, branchId);
+      const start = { branch_id: branchId, action: 'start' as const, attempt_id: generateId() };
+      const stop = { branch_id: branchId, action: 'stop' as const, attempt_id: generateId() };
+      await runWithTenantDatabaseScope(first, tenant, async (scoped) => {
+        const commands = new EnvironmentCommandRepository(scoped);
+        await commands.admit({ branch, userId, action: start.action, attemptId: start.attempt_id });
+        await commands.report({ ...start, kind: 'claim' });
+      });
+
+      let competing!: Promise<PromiseSettledResult<unknown>[]>;
+      let resolvePeerPid!: (pid: number) => void;
+      let rejectPeerPid!: (error: unknown) => void;
+      const blocked = new Promise<number>((resolve, reject) => {
+        resolvePeerPid = resolve;
+        rejectPeerPid = reject;
+      });
+      const before = await runWithTenantDatabaseTransaction(first, tenant, async (tx) => {
+        await lockRowForUpdate(tx, first, branches, filter);
+        const current = (await select(tx).from(branches).where(filter).one())!;
+        const environment = current.data.environment_instance!;
+        await update(tx, branches)
+          .set({
+            data: {
+              ...current.data,
+              environment_instance: {
+                ...environment,
+                command_attempt: {
+                  ...environment.command_attempt!,
+                  result_deadline: '2000-01-01T00:00:00.000Z',
+                },
+              },
+            },
+          })
+          .where(filter)
+          .run();
+        const commands = new EnvironmentCommandRepository(tx);
+        await commands.admit({ branch, userId, action: stop.action, attemptId: stop.attempt_id });
+        await commands.report({ ...stop, kind: 'claim' });
+        await commands.report({
+          ...stop,
+          kind: 'result',
+          outcome: 'succeeded',
+          message: 'Stop complete',
+        });
+        const rows = new BranchRepository(tx);
+        await rows.update(branchId, { archived: true });
+        const held = await rows.findById(branchId);
+        expect(held?.environment_instance).toMatchObject({
+          status: 'stopped',
+          unverified_command_writers: [{ id: start.attempt_id }],
+        });
+
+        const operation = runWithTenantDatabaseTransaction(second, tenant, async (peer) => {
+          const [backend] = rawRows(await executeRaw(peer, sql`SELECT pg_backend_pid() AS pid`));
+          resolvePeerPid(Number(backend.pid));
+          return new BranchRepository(peer).claimForProvisioning(branchId, 'replacement', {
+            restore: true,
+            archived: true,
+          });
+        });
+        void operation.catch(rejectPeerPid);
+        competing = Promise.allSettled([operation]);
+        const peerPid = await blocked;
+        await vi.waitFor(
+          async () => {
+            const [row] = rawRows(
+              await executeRaw(tx, sql`SELECT pg_blocking_pids(${peerPid}) AS blockers`)
+            );
+            expect(row.blockers).toHaveLength(1);
+          },
+          { timeout: 5000, interval: 10 }
+        );
+        return held;
+      });
+
+      expect(await competing).toEqual([
+        expect.objectContaining({
+          status: 'fulfilled',
+          value: expect.objectContaining({ claimed: false, branch: before }),
+        }),
+      ]);
+      await runWithTenantDatabaseScope(first, tenant, async (scoped) => {
+        const rows = new BranchRepository(scoped);
+        expect(await rows.findById(branchId)).toEqual(before);
+        await new EnvironmentCommandRepository(scoped).report(
+          { ...start, kind: 'containment' },
+          { expectedRequester: userId }
+        );
+        await expect(
+          rows.claimForProvisioning(branchId, 'replacement', { restore: true, archived: true })
+        ).resolves.toMatchObject({
+          claimed: true,
+          branch: { archived: false, provisioning_attempt_id: 'replacement' },
+        });
       });
     });
     it.each(['failed', 'cleaned'] as const)(
@@ -118,7 +229,8 @@ describe.skipIf(!url || process.env.AGOR_DB_DIALECT !== 'postgresql')(
             local_path: '/fictional/repo',
             default_branch: 'main',
           });
-          return new BranchRepository(one).create({
+          const rows = new BranchRepository(one);
+          const row = await rows.create({
             branch_id: generateId() as BranchID,
             repo_id: repo.repo_id,
             created_by: user.user_id,
@@ -126,13 +238,20 @@ describe.skipIf(!url || process.env.AGOR_DB_DIALECT !== 'postgresql')(
             ref: 'main',
             path: '/fictional/branch',
             branch_unique_id: 1,
-            filesystem_status: status,
+            filesystem_status: status === 'failed' ? 'creating' : status,
             archived: false,
             archived_at: new Date().toISOString(),
             archived_by: user.user_id,
             provisioning_attempt_id: 'old',
             provisioning_operation: 'restore',
           });
+          if (status === 'failed')
+            await rows.markProvisioningFailedIfCreating(
+              row.branch_id,
+              'Fixture never launched',
+              'old'
+            );
+          return row;
         });
         const claims = await Promise.all(
           [one, two].map((db, i) =>
@@ -179,6 +298,22 @@ describe.skipIf(!url || process.env.AGOR_DB_DIALECT !== 'postgresql')(
               attempt
             )
           ).rejects.toThrow();
+        });
+        await runWithTenantDatabaseScope(one, a, () =>
+          new BranchRepository(one).claimProvisioningWriter(
+            branch.branch_id,
+            attempt!,
+            branch.repo_id
+          )
+        );
+        await runWithTenantDatabaseScope(two, a, async () => {
+          const rows = new BranchRepository(two);
+          await expect(
+            rows.markProvisioningFailedIfCreating(branch.branch_id, 'Watchdog', attempt)
+          ).resolves.toMatchObject({ changed: true });
+          await expect(
+            rows.claimForProvisioning(branch.branch_id, 'replacement', { restore: true })
+          ).resolves.toMatchObject({ claimed: false });
         });
         const outcomes = await Promise.all(
           [one, two].map((db, i) =>
