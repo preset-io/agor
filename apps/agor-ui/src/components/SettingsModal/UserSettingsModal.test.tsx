@@ -1082,6 +1082,26 @@ describe('UserSettingsModal', { timeout: 60_000 }, () => {
     expect(screen.queryByText('Force password change on next login')).not.toBeInTheDocument();
   });
 
+  it.each(['constructor', '__proto__', 'toString'])(
+    'falls back to Profile for the inherited property name %s',
+    async (tab) => {
+      const user = makeUser({ role: 'member' });
+      renderWithApp(
+        <UserSettingsModal
+          open
+          onClose={vi.fn()}
+          user={user}
+          currentUser={user}
+          client={null as AgorClient | null}
+          onUpdate={vi.fn()}
+          initialTab={tab}
+        />
+      );
+
+      await screen.findByRole('heading', { name: 'Profile' });
+    }
+  );
+
   it('never loads the caller API keys when an admin opens tokens while editing another user', async () => {
     // A Feathers stub that records which services are touched. If the
     // caller-scoped tokens panel ever mounts, PersonalApiKeysTab fetches the

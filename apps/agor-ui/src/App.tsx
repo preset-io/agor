@@ -90,6 +90,7 @@ import {
 import { usePinnedOpenRows } from './hooks/usePinnedRows';
 import { useSurfaceBranding } from './hooks/useSurfaceBranding';
 import { useUnarchiveBranch } from './hooks/useUnarchiveBranch';
+import { useUserSettingsDeepLink } from './hooks/useUserSettingsDeepLink';
 import { repoPatched, sessionCreated } from './store/agorRealtimeActions';
 import { agorStore, useAgorStore } from './store/agorStore';
 import { DeviceRouter } from './surfaces/DeviceRouter';
@@ -508,9 +509,11 @@ function AppContent() {
 
   // Onboarding state (for new users)
   const [settingsTabToOpen, setSettingsTabToOpen] = useState<string | null>(null);
-  const [openUserSettings, setOpenUserSettings] = useState(false);
+  // A `?user_settings=<panel>` link opens User Settings once the viewer is signed in.
+  const userSettingsDeepLink = useUserSettingsDeepLink(authenticated);
+  const [openUserSettings, setOpenUserSettings] = useState(userSettingsDeepLink !== null);
   const [userSettingsInitialTab, setUserSettingsInitialTab] = useState<string | undefined>(
-    undefined
+    userSettingsDeepLink ?? undefined
   );
   const [openNewBranch, setOpenNewBranch] = useState(false);
   const [credentialVersion, setCredentialVersion] = useState(0);
@@ -622,7 +625,9 @@ function AppContent() {
     connected &&
     workspaceSurfaceShouldRun &&
     currentSurface.startsWorkspaceRuntime &&
-    !loading;
+    !loading &&
+    // A setup link's User Settings panel comes first; onboarding may start once it closes.
+    !(userSettingsDeepLink !== null && openUserSettings);
   const {
     activeOwner: onboardingWizardOwner,
     open: onboardingWizardOpen,

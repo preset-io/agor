@@ -212,6 +212,9 @@ function ModalHarness({ motion }: { motion: boolean }) {
 
 async function openFiltersWithKeyboard() {
   await screen.findByRole('button', { name: 'Open DeepWiki' });
+  // The modal takes focus back when its entry animation ends, so let it finish before opening the sheet.
+  const host = screen.getByRole('dialog', { name: 'MCP Catalog' });
+  await expect.poll(() => host.className).not.toContain('ant-zoom');
   screen.getByRole('textbox', { name: 'Search MCP servers' }).focus();
   await userEvent.tab();
   expect(screen.getByRole('button', { name: 'Filters' })).toHaveFocus();

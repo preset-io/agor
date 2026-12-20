@@ -28,6 +28,12 @@ describe('buildLaunchInitUrl (direct-host entry)', () => {
     expect(new URL(href).origin).toBe('https://console.example.test');
   });
 
+  it('carries a User Settings deep link through the launch round trip', () => {
+    window.history.replaceState({}, '', '/ui/?user_settings=codex');
+    const href = buildLaunchInitUrl('https://console.example.test/launch-init', 'return_host');
+    expect(new URL(href).searchParams.get('return_to')).toBe('/ui/?user_settings=codex');
+  });
+
   it('returns the input unchanged when it is not a valid URL', () => {
     expect(buildLaunchInitUrl('not a url', 'return_host')).toBe('not a url');
   });

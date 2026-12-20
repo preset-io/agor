@@ -115,6 +115,14 @@ export function mcpOAuthReturnPath(): string {
   return '/connect/mcp/return';
 }
 
+/** Query parameter that opens User Settings on one panel (an agentic tool name or panel key). */
+export const USER_SETTINGS_QUERY_PARAM = 'user_settings';
+
+/** `/?user_settings=<panel>` — opens User Settings for whoever is signed in. */
+export function userSettingsPath(panel: string): string {
+  return `/?${USER_SETTINGS_QUERY_PARAM}=${encodeURIComponent(panel)}`;
+}
+
 function encodePathSegments(path: string): string {
   return path
     .split('/')
@@ -210,6 +218,16 @@ export function getMcpOAuthConnectUrl(baseUrl: string): string {
 /** Preserve any operator-configured base path while adding the UI mount. */
 export function getMcpOAuthReturnUrl(baseUrl: string): string {
   return fullUrl(mcpOAuthReturnPath(), baseUrl);
+}
+
+/** Generate the UI home URL, or an empty string without a base URL. */
+export function getHomeUrl(baseUrl: string): string {
+  return fullUrl('/', baseUrl);
+}
+
+/** Generate a User Settings deep link, or an empty string without a base URL. */
+export function getUserSettingsUrl(panel: string, baseUrl: string): string {
+  return fullUrl(userSettingsPath(panel), baseUrl);
 }
 
 /** Generate a Knowledge URL from namespace + optional document path. */
