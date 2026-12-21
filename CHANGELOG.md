@@ -39,8 +39,8 @@ Release preparation covers merged changes from `v0.29.1` (`2e73ca50`) through `3
 
 ### Features
 
-- **Claude Sonnet 5.6 is the new Claude default, and Claude Opus 5.6 is available** — adds `claude-sonnet-5-6` and `claude-opus-5-6`, both with native 1M context, and uses Sonnet 5.6 for new Claude sessions with no configured model. Sonnet 5.5, Opus 5.5 and the older models stay selectable. OpenCode's Anthropic catalog lists both models. The pinned Claude Agent SDK moves to 0.3.354 (Claude Code 2.1.354), the first release that knows both models; with it, Claude Code's `sonnet` and `opus` aliases resolve to the 5.6 models. ([#NNNN](https://github.com/preset-io/agor/pull/NNNN))
-- **Advisor warning for Sonnet 5.6** — Sonnet 5.6 accepts only a Fable, Opus 5 or later, or Sonnet 5.6 advisor, and Claude Code skips any other advisor without failing the turn. The advisor picker now warns about that pairing, and the config chip labels the advisor inactive. ([#NNNN](https://github.com/preset-io/agor/pull/NNNN))
+- **Claude Sonnet 5.6 is the new Claude default, and Claude Opus 5.6 is available** — adds `claude-sonnet-5-6` and `claude-opus-5-6`, both with native 1M context, and uses Sonnet 5.6 for new Claude sessions with no configured model. Sonnet 5.5, Opus 5.5 and the older models stay selectable. OpenCode's Anthropic catalog lists both models. The pinned Claude Agent SDK moves to 0.3.354 (Claude Code 2.1.354), the first release that knows both models; with it, Claude Code's `sonnet` and `opus` aliases resolve to the 5.6 models. ([#3364](https://github.com/preset-io/agor/pull/3364))
+- **Advisor warning for Sonnet 5.6** — Sonnet 5.6 accepts only a Fable, Opus 5 or later, or Sonnet 5.6 advisor, and Claude Code skips any other advisor without failing the turn. The advisor picker now warns about that pairing, and the config chip labels the advisor inactive. ([#3364](https://github.com/preset-io/agor/pull/3364))
 
 ### Security
 
