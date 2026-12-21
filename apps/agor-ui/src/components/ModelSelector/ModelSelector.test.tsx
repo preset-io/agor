@@ -428,6 +428,26 @@ describe('ModelSelector (Claude)', () => {
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 
+  it('warns when Sonnet 5.6 keeps a Sonnet 5.5 advisor Claude Code will skip', () => {
+    const view = render(
+      <ModelSelector
+        agentic_tool="claude-code"
+        value={{ mode: 'alias', model: 'claude-sonnet-5-6', advisorModel: 'claude-sonnet-5-5' }}
+      />
+    );
+    expect(screen.getByRole('status')).toHaveTextContent(
+      "Sonnet 5.6 only accepts a Fable, Opus 5 or later, or Sonnet 5.6 advisor, so this advisor won't run."
+    );
+
+    view.rerender(
+      <ModelSelector
+        agentic_tool="claude-code"
+        value={{ mode: 'alias', model: 'claude-sonnet-5-6', advisorModel: 'claude-opus-5-6' }}
+      />
+    );
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
   it('commits one advisor selection with a pending exact draft and no blur duplicate', () => {
     const onCommit = vi.fn();
     render(

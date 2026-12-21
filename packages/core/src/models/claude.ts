@@ -45,6 +45,11 @@ export function getClaudeContextWindowLimit(modelId?: string): number | undefine
 // Claude Code resolves the `fable` alias to Fable 5.2; it has no `mythos` alias.
 const FABLE_5_2_TIER_MODELS = new Set(['claude-fable-5-2', 'claude-mythos-5-2', 'fable']);
 
+// Claude Code resolves `sonnet` to Sonnet 5.6 and `opus`/`best` to Opus 5.6; Sonnet 5.5 and older rank too low.
+const SONNET_5_6_MODELS = new Set(['claude-sonnet-5-6', 'sonnet']);
+const SONNET_5_6_ADVISOR =
+  /^(fable|opus|best|sonnet|claude-sonnet-5-6|claude-(fable|mythos)-5(-\d+)?|claude-opus-5(-\d+)?)$/;
+
 /** Why Claude Code will skip this advisor for this model, or undefined when the pair can run. */
 export function getClaudeAdvisorPairingIssue(
   modelId?: string,
@@ -60,6 +65,9 @@ export function getClaudeAdvisorPairingIssue(
   if (!model || !advisor) return undefined;
   if (FABLE_5_2_TIER_MODELS.has(model) && !FABLE_5_2_TIER_MODELS.has(advisor)) {
     return "Fable 5.2 only accepts a Fable 5.2 or Mythos 5.2 advisor, so this advisor won't run.";
+  }
+  if (SONNET_5_6_MODELS.has(model) && !SONNET_5_6_ADVISOR.test(advisor)) {
+    return "Sonnet 5.6 only accepts a Fable, Opus 5 or later, or Sonnet 5.6 advisor, so this advisor won't run.";
   }
   return undefined;
 }
@@ -97,10 +105,18 @@ export const AVAILABLE_CLAUDE_MODEL_ALIASES: ClaudeModel[] = [
     contextWindow: CLAUDE_EXTENDED_CONTEXT_WINDOW,
   },
   {
+    id: 'claude-opus-5-6',
+    displayName: 'Claude Opus 5.6 · 1M',
+    family: 'claude-5',
+    description: 'Long-running agentic coding and knowledge work; native 1M context window',
+    contextWindow: CLAUDE_EXTENDED_CONTEXT_WINDOW,
+  },
+  {
     id: 'claude-opus-5-5',
     displayName: 'Claude Opus 5.5 · 200k',
     family: 'claude-5',
-    description: 'Frontier agentic coding and enterprise work; standard Claude Code context',
+    description:
+      'Previous Opus model for agentic coding and enterprise work; standard Claude Code context',
     contextWindow: CLAUDE_STANDARD_CONTEXT_WINDOW,
   },
   {
@@ -140,10 +156,17 @@ export const AVAILABLE_CLAUDE_MODEL_ALIASES: ClaudeModel[] = [
     contextWindow: CLAUDE_EXTENDED_CONTEXT_WINDOW,
   },
   {
+    id: 'claude-sonnet-5-6',
+    displayName: 'Claude Sonnet 5.6 · 1M',
+    family: 'claude-5',
+    description: 'Best combination of speed and intelligence; native 1M context window',
+    contextWindow: CLAUDE_EXTENDED_CONTEXT_WINDOW,
+  },
+  {
     id: 'claude-sonnet-5-5',
     displayName: 'Claude Sonnet 5.5 · 1M',
     family: 'claude-5',
-    description: 'Best combination of speed and intelligence; native 1M context window',
+    description: 'Previous Sonnet model; native 1M context window',
     contextWindow: CLAUDE_EXTENDED_CONTEXT_WINDOW,
   },
   {
@@ -240,6 +263,6 @@ export const AVAILABLE_CLAUDE_MODEL_ALIASES: ClaudeModel[] = [
 ];
 
 /**
- * Default Claude model for new sessions (uses Sonnet 5.5 for best speed/intelligence balance)
+ * Default Claude model for new sessions (uses Sonnet 5.6 for best speed/intelligence balance)
  */
-export const DEFAULT_CLAUDE_MODEL = 'claude-sonnet-5-5';
+export const DEFAULT_CLAUDE_MODEL = 'claude-sonnet-5-6';

@@ -33,9 +33,30 @@ Every release-version bump PR must include its finalized changelog section; a ve
 
 ## Unreleased
 
+## 0.29.2 (2026-12-21)
+
+Release preparation covers merged changes from `v0.29.1` (`2e73ca50`) through `34d9b0a2`, plus the Claude model and runtime update in this release: [compare merged changes](https://github.com/preset-io/agor/compare/v0.29.1...34d9b0a2878738f5091ede44fef055c1e6236893). This entry does not imply publication or deployment.
+
+### Features
+
+- **Claude Sonnet 5.6 is the new Claude default, and Claude Opus 5.6 is available** — adds `claude-sonnet-5-6` and `claude-opus-5-6`, both with native 1M context, and uses Sonnet 5.6 for new Claude sessions with no configured model. Sonnet 5.5, Opus 5.5 and the older models stay selectable. OpenCode's Anthropic catalog lists both models. The pinned Claude Agent SDK moves to 0.3.354 (Claude Code 2.1.354), the first release that knows both models; with it, Claude Code's `sonnet` and `opus` aliases resolve to the 5.6 models. ([#3364](https://github.com/preset-io/agor/pull/3364))
+- **Advisor warning for Sonnet 5.6** — Sonnet 5.6 accepts only a Fable, Opus 5 or later, or Sonnet 5.6 advisor, and Claude Code skips any other advisor without failing the turn. The advisor picker now warns about that pairing, and the config chip labels the advisor inactive. ([#3364](https://github.com/preset-io/agor/pull/3364))
+
+### Security
+
+- **Dependency security updates** — `@grpc/grpc-js` (certificate validation), `hono` (under the daemon's MCP endpoint), body-parser, fast-uri, qs, systeminformation and `@xmldom/xmldom` move to patched versions, and the images take zlib and util-linux from bookworm-security. ([#3340](https://github.com/preset-io/agor/pull/3340), [#3339](https://github.com/preset-io/agor/pull/3339), [#3338](https://github.com/preset-io/agor/pull/3338), [#3341](https://github.com/preset-io/agor/pull/3341))
+
 ### Fixes
 
 - **Actionable gateway setup replies** — a Slack sender without an Agor account is now told to open Agor once, with a link. On Slack, Discord, Teams, GitHub and Shortcut, a turn that fails because no AI account is connected now says which one to connect, with a link to its User Settings page, instead of a dead-end error. The signed-out page for external launch now simply asks people to sign in ([#3342](https://github.com/preset-io/agor/pull/3342))
+
+### Chores
+
+- **agor.live site updates** — `/events` pages with a reusable registration form, starting with the Jan 22 live demo. These are marketing-site changes, not product changes. ([#3326](https://github.com/preset-io/agor/pull/3326), [#3343](https://github.com/preset-io/agor/pull/3343))
+
+### Upgrade
+
+This release pins Claude Agent SDK 0.3.354 and has no database migrations. After publication and verification of all eight npm packages, packaged installations should drain tasks that still use the previous integrations, then install `agor-live@0.29.2` and run `agor install --sync` and `agor doctor` before restarting, according to [PUBLISH.md](PUBLISH.md). Agor Cloud rollout is a separate operator action, not a consequence of npm publication.
 
 ## 0.29.1 (2026-12-14)
 
