@@ -1770,6 +1770,96 @@ describe('SlackConnector.fetchChannelHistory', () => {
     ]);
   });
 
+  it('reads block-only messages from their blocks', async () => {
+    const connector = new SlackConnector({ bot_token: 'xoxb-test' });
+    (connector as unknown as { web: unknown }).web = {
+      conversations: {
+        history: async () => ({
+          ok: true,
+          has_more: false,
+          messages: [
+            {
+              ts: '1700000003.000000',
+              bot_id: 'B1',
+              text: 'top-level text wins',
+              blocks: [{ type: 'section', text: { type: 'mrkdwn', text: 'ignored block' } }],
+            },
+            {
+              ts: '1700000002.000000',
+              bot_id: 'B1',
+              text: '',
+              blocks: [{ type: 'section', text: { type: 'mrkdwn', text: 'from blocks' } }],
+              attachments: [
+                {
+                  blocks: [
+                    { type: 'section', text: { type: 'mrkdwn', text: 'from attachment blocks' } },
+                  ],
+                },
+              ],
+            },
+            {
+              ts: '1700000001.000000',
+              bot_id: 'B1',
+              text: '',
+              blocks: [
+                { type: 'header', text: { type: 'plain_text', text: 'Deploy failed' } },
+                { type: 'divider' },
+                {
+                  type: 'section',
+                  text: { type: 'mrkdwn', text: '*api* on production' },
+                  fields: [{ type: 'mrkdwn', text: 'Status: failed' }, null],
+                },
+                {
+                  type: 'context',
+                  elements: [{ type: 'mrkdwn', text: 'run 42' }, { type: 'image' }],
+                },
+                {
+                  type: 'rich_text',
+                  elements: [
+                    {
+                      type: 'rich_text_section',
+                      elements: [
+                        { type: 'text', text: 'ping ' },
+                        { type: 'user', user_id: 'U1' },
+                        { type: 'text', text: ' see ' },
+                        { type: 'link', url: 'https://example.com/run/42' },
+                        { type: 'emoji', name: 'fire' },
+                      ],
+                    },
+                    {
+                      type: 'rich_text_list',
+                      elements: [
+                        { type: 'rich_text_section', elements: [{ type: 'text', text: 'one' }] },
+                        { type: 'rich_text_section', elements: [{ type: 'text', text: 'two' }] },
+                      ],
+                    },
+                  ],
+                },
+                'malformed',
+              ],
+            },
+          ],
+        }),
+      },
+    };
+
+    const history = await connector.fetchChannelHistory({
+      channelId: 'C123',
+      includeBotMessages: true,
+    });
+
+    expect(history.messages.map((message) => message.text)).toEqual([
+      [
+        'Deploy failed',
+        '*api* on production\nStatus: failed',
+        'run 42',
+        'ping <@U1> see https://example.com/run/42:fire:\none\ntwo',
+      ].join('\n\n'),
+      'from blocks\n\nfrom attachment blocks',
+      'top-level text wins',
+    ]);
+  });
+
   it('keeps the most recent matches when the limit truncates', async () => {
     const connector = new SlackConnector({ bot_token: 'xoxb-test' });
     (connector as unknown as { web: unknown }).web = {

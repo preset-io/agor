@@ -799,33 +799,93 @@ const SLACK_NOT_VERIFIABLE = [
  * direct messages the moment any whitelist is configured. The whitelist only
  * governs channel-like surfaces (`channel`/`group`/`mpim`).
  */
+function nonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.trim() !== '';
+}
+
+/** Text of one rich-text element and its children, in reading order. */
+function slackRichTextElementText(raw: unknown): string {
+  if (!raw || typeof raw !== 'object') return '';
+  const element = raw as Record<string, unknown>;
+  if (Array.isArray(element.elements)) {
+    // A list holds one section per item; every other container holds inline runs.
+    return element.elements
+      .map(slackRichTextElementText)
+      .join(element.type === 'rich_text_list' ? '\n' : '');
+  }
+  switch (element.type) {
+    case 'link':
+      return nonEmptyString(element.text) ? element.text : String(element.url ?? '');
+    case 'user':
+      return typeof element.user_id === 'string' ? `<@${element.user_id}>` : '';
+    case 'channel':
+      return typeof element.channel_id === 'string' ? `<#${element.channel_id}>` : '';
+    case 'emoji':
+      return typeof element.name === 'string' ? `:${element.name}:` : '';
+    default:
+      return typeof element.text === 'string' ? element.text : '';
+  }
+}
+
+/**
+ * Text of a Slack message's `blocks`, for history readers: header, section,
+ * context and rich-text blocks, one paragraph per block. Blocks that carry no
+ * text (dividers, images, actions) and malformed entries are dropped.
+ */
+export function slackBlocksText(raw: unknown): string {
+  if (!Array.isArray(raw)) return '';
+  const textOf = (value: unknown): unknown =>
+    value && typeof value === 'object' ? (value as Record<string, unknown>).text : undefined;
+  const paragraphs: string[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const block = item as Record<string, unknown>;
+    let lines: unknown[] = [];
+    if (block.type === 'header' || block.type === 'section') {
+      lines = [
+        textOf(block.text),
+        ...(Array.isArray(block.fields) ? block.fields.map(textOf) : []),
+      ];
+    } else if (block.type === 'context' && Array.isArray(block.elements)) {
+      lines = block.elements.map(textOf);
+    } else if (block.type === 'rich_text' && Array.isArray(block.elements)) {
+      lines = block.elements.map(slackRichTextElementText);
+    }
+    const text = lines.filter(nonEmptyString).join('\n');
+    if (text) paragraphs.push(text);
+  }
+  return paragraphs.join('\n\n');
+}
+
 /**
  * Text of a Slack message's legacy `attachments`, for history readers.
  *
  * Integrations such as Prometheus Alertmanager post the whole message as an
  * attachment and leave the top-level `text` empty. Each attachment becomes one
- * paragraph of `pretext`, `title`, `text` and its fields as `title: value`,
- * or its `fallback` when it has none of those. Malformed entries are dropped.
+ * paragraph of `pretext`, `title`, `text` and its fields as `title: value`.
+ * An attachment with none of those contributes its own `blocks`, or else its
+ * `fallback`. Malformed entries are dropped.
  */
 export function slackAttachmentsText(raw: unknown): string {
   if (!Array.isArray(raw)) return '';
-  const nonEmpty = (value: unknown): value is string =>
-    typeof value === 'string' && value.trim() !== '';
   const paragraphs: string[] = [];
   for (const item of raw) {
     if (!item || typeof item !== 'object') continue;
     const attachment = item as Record<string, unknown>;
-    const lines = [attachment.pretext, attachment.title, attachment.text].filter(nonEmpty);
+    const lines = [attachment.pretext, attachment.title, attachment.text].filter(nonEmptyString);
     if (Array.isArray(attachment.fields)) {
       for (const entry of attachment.fields) {
         if (!entry || typeof entry !== 'object') continue;
         const field = entry as Record<string, unknown>;
-        const line = [field.title, field.value].filter(nonEmpty).join(': ');
+        const line = [field.title, field.value].filter(nonEmptyString).join(': ');
         if (line) lines.push(line);
       }
     }
-    if (lines.length > 0) paragraphs.push(lines.join('\n'));
-    else if (nonEmpty(attachment.fallback)) paragraphs.push(attachment.fallback);
+    const text =
+      lines.join('\n') ||
+      slackBlocksText(attachment.blocks) ||
+      (nonEmptyString(attachment.fallback) ? attachment.fallback : '');
+    if (text) paragraphs.push(text);
   }
   return paragraphs.join('\n\n');
 }
@@ -2391,12 +2451,14 @@ export class SlackConnector implements GatewayConnector {
               : undefined;
         const actorLabel = userName ?? botName ?? userId ?? botId ?? 'unknown';
         const topLevelText = typeof raw.text === 'string' ? raw.text : '';
-        // Attachment-only messages (most alerting integrations) have no
-        // top-level text; read them from their attachments instead.
+        // Integrations often post with no top-level text; read those
+        // messages from their blocks and attachments instead.
         const text =
           topLevelText.trim() !== ''
             ? topLevelText
-            : slackAttachmentsText(raw.attachments) || topLevelText;
+            : [slackBlocksText(raw.blocks), slackAttachmentsText(raw.attachments)]
+                .filter((part) => part !== '')
+                .join('\n\n') || topLevelText;
         const files = extractSlackInboundFiles(raw.files).map(({ id, name, mimetype, size }) => ({
           id,
           name,
