@@ -11,9 +11,11 @@ describe('AVAILABLE_CLAUDE_MODEL_ALIASES', () => {
   it('includes current Claude model aliases', () => {
     const ids = AVAILABLE_CLAUDE_MODEL_ALIASES.map((model) => model.id);
 
+    expect(ids).toContain('claude-opus-5-6');
     expect(ids).toContain('claude-opus-5-5');
     expect(ids).toContain('claude-opus-5');
     expect(ids).toContain('claude-opus-4-8');
+    expect(ids).toContain('claude-sonnet-5-6');
     expect(ids).toContain('claude-sonnet-5-5');
     expect(ids).toContain('claude-sonnet-5');
     expect(ids).toContain('claude-opus-4-7');
@@ -32,6 +34,8 @@ describe('AVAILABLE_CLAUDE_MODEL_ALIASES', () => {
     expect(ids).toContain('claude-opus-4-7[1m]');
     expect(ids).toContain('claude-opus-4-6[1m]');
     expect(ids).not.toContain('claude-fable-5-2[1m]');
+    expect(ids).not.toContain('claude-opus-5-6[1m]');
+    expect(ids).not.toContain('claude-sonnet-5-6[1m]');
     expect(ids).not.toContain('claude-haiku-5-5[1m]');
     expect(ids).not.toContain('claude-sonnet-5-5[1m]');
     expect(ids).not.toContain('claude-sonnet-5[1m]');
@@ -47,6 +51,8 @@ describe('hasNativeMillionContext', () => {
     'claude-fable-5-2',
     'claude-fable-5-1',
     'claude-fable-5',
+    'claude-opus-5-6',
+    'claude-sonnet-5-6',
     'claude-sonnet-5-5',
     'claude-sonnet-5',
     'claude-haiku-5-5',
@@ -79,6 +85,8 @@ describe('Claude context-window accounting fallback', () => {
     expect(getClaudeContextWindowLimit('claude-opus-5-5[1m]')).toBe(1_000_000);
     expect(getClaudeContextWindowLimit('claude-opus-5')).toBe(200_000);
     expect(getClaudeContextWindowLimit('claude-opus-5[1m]')).toBe(1_000_000);
+    expect(getClaudeContextWindowLimit('claude-opus-5-6')).toBe(1_000_000);
+    expect(getClaudeContextWindowLimit('claude-sonnet-5-6')).toBe(1_000_000);
     expect(getClaudeContextWindowLimit('claude-sonnet-5-5')).toBe(1_000_000);
     expect(getClaudeContextWindowLimit('claude-haiku-5-5')).toBe(1_000_000);
     expect(getClaudeContextWindowLimit('claude-sonnet-5')).toBe(1_000_000);
