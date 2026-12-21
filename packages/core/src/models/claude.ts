@@ -45,6 +45,11 @@ export function getClaudeContextWindowLimit(modelId?: string): number | undefine
 // Claude Code resolves the `fable` alias to Fable 5.2; it has no `mythos` alias.
 const FABLE_5_2_TIER_MODELS = new Set(['claude-fable-5-2', 'claude-mythos-5-2', 'fable']);
 
+// Claude Code resolves `sonnet` to Sonnet 5.6 and `opus`/`best` to Opus 5.6; Sonnet 5.5 and older rank too low.
+const SONNET_5_6_MODELS = new Set(['claude-sonnet-5-6', 'sonnet']);
+const SONNET_5_6_ADVISOR =
+  /^(fable|opus|best|sonnet|claude-sonnet-5-6|claude-(fable|mythos)-5(-\d+)?|claude-opus-5(-\d+)?)$/;
+
 /** Why Claude Code will skip this advisor for this model, or undefined when the pair can run. */
 export function getClaudeAdvisorPairingIssue(
   modelId?: string,
@@ -60,6 +65,9 @@ export function getClaudeAdvisorPairingIssue(
   if (!model || !advisor) return undefined;
   if (FABLE_5_2_TIER_MODELS.has(model) && !FABLE_5_2_TIER_MODELS.has(advisor)) {
     return "Fable 5.2 only accepts a Fable 5.2 or Mythos 5.2 advisor, so this advisor won't run.";
+  }
+  if (SONNET_5_6_MODELS.has(model) && !SONNET_5_6_ADVISOR.test(advisor)) {
+    return "Sonnet 5.6 only accepts a Fable, Opus 5 or later, or Sonnet 5.6 advisor, so this advisor won't run.";
   }
   return undefined;
 }

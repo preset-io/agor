@@ -111,6 +111,10 @@ describe('getClaudeAdvisorPairingIssue', () => {
     ['fable', 'claude-mythos-5-1'],
     ['claude-mythos-5-2', 'opus'],
     [' Claude-Fable-5-2[1m] ', 'claude-sonnet-5-5'],
+    ['claude-sonnet-5-6', 'claude-sonnet-5-5'],
+    ['claude-sonnet-5-6', 'claude-sonnet-5'],
+    ['claude-sonnet-5-6', 'claude-opus-4-8[1m]'],
+    ['sonnet', 'claude-haiku-5-5'],
   ])('flags %s with a %s advisor', (model, advisor) => {
     expect(getClaudeAdvisorPairingIssue(model, advisor)).toMatch(/won't run/);
   });
@@ -122,6 +126,15 @@ describe('getClaudeAdvisorPairingIssue', () => {
     ['claude-mythos-5-2', 'claude-fable-5-2'],
     ['claude-fable-5-1', 'claude-fable-5-1'],
     ['claude-opus-5-5', 'claude-sonnet-5-5'],
+    ['claude-sonnet-5-5', 'claude-sonnet-5-5'],
+    ['claude-sonnet-5-6', 'claude-sonnet-5-6'],
+    ['claude-sonnet-5-6', 'sonnet'],
+    ['claude-sonnet-5-6', 'claude-opus-5-6'],
+    ['claude-sonnet-5-6', 'claude-opus-5[1m]'],
+    ['claude-sonnet-5-6', 'opus'],
+    ['claude-sonnet-5-6', 'claude-fable-5-2'],
+    ['claude-sonnet-5-6', 'claude-mythos-5-1'],
+    ['claude-opus-5-6', 'claude-opus-5-5'],
     ['claude-fable-5-2', undefined],
     [undefined, 'claude-fable-5-1'],
   ])('accepts %s with a %s advisor', (model, advisor) => {
