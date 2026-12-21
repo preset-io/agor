@@ -1711,6 +1711,65 @@ describe('SlackConnector.fetchChannelHistory', () => {
     });
   });
 
+  it('reads attachment-only messages from their attachments', async () => {
+    const connector = new SlackConnector({ bot_token: 'xoxb-test' });
+    (connector as unknown as { web: unknown }).web = {
+      conversations: {
+        history: async () => ({
+          ok: true,
+          has_more: false,
+          messages: [
+            {
+              ts: '1700000003.000000',
+              bot_id: 'B1',
+              text: 'top-level text wins',
+              attachments: [{ text: 'ignored attachment' }],
+            },
+            {
+              ts: '1700000002.000000',
+              bot_id: 'B1',
+              text: '',
+              attachments: [{ fallback: 'fallback only' }, null, { color: '#ff0000' }],
+            },
+            {
+              ts: '1700000001.000000',
+              bot_id: 'B1',
+              text: '',
+              attachments: [
+                {
+                  pretext: 'Alert firing',
+                  title: '[FIRING:1] DiskFull',
+                  text: 'Disk is 95% full',
+                  fallback: 'not used when other content exists',
+                  fields: [
+                    { title: 'severity', value: 'critical' },
+                    { title: '', value: 'value only' },
+                    { title: 'empty', value: ' ' },
+                    'malformed',
+                  ],
+                },
+                { title: 'Second attachment' },
+              ],
+            },
+            { ts: '1700000000.000000', bot_id: 'B1', text: '' },
+          ],
+        }),
+      },
+    };
+
+    const history = await connector.fetchChannelHistory({
+      channelId: 'C123',
+      includeBotMessages: true,
+    });
+
+    expect(history.messages.map((message) => message.text)).toEqual([
+      '',
+      'Alert firing\n[FIRING:1] DiskFull\nDisk is 95% full\nseverity: critical\nvalue only\nempty\n\nSecond attachment',
+      'fallback only',
+      'top-level text wins',
+    ]);
+  });
+
   it('keeps the most recent matches when the limit truncates', async () => {
     const connector = new SlackConnector({ bot_token: 'xoxb-test' });
     (connector as unknown as { web: unknown }).web = {

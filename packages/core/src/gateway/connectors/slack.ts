@@ -800,6 +800,37 @@ const SLACK_NOT_VERIFIABLE = [
  * governs channel-like surfaces (`channel`/`group`/`mpim`).
  */
 /**
+ * Text of a Slack message's legacy `attachments`, for history readers.
+ *
+ * Integrations such as Prometheus Alertmanager post the whole message as an
+ * attachment and leave the top-level `text` empty. Each attachment becomes one
+ * paragraph of `pretext`, `title`, `text` and its fields as `title: value`,
+ * or its `fallback` when it has none of those. Malformed entries are dropped.
+ */
+export function slackAttachmentsText(raw: unknown): string {
+  if (!Array.isArray(raw)) return '';
+  const nonEmpty = (value: unknown): value is string =>
+    typeof value === 'string' && value.trim() !== '';
+  const paragraphs: string[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const attachment = item as Record<string, unknown>;
+    const lines = [attachment.pretext, attachment.title, attachment.text].filter(nonEmpty);
+    if (Array.isArray(attachment.fields)) {
+      for (const entry of attachment.fields) {
+        if (!entry || typeof entry !== 'object') continue;
+        const field = entry as Record<string, unknown>;
+        const line = [field.title, field.value].filter(nonEmpty).join(': ');
+        if (line) lines.push(line);
+      }
+    }
+    if (lines.length > 0) paragraphs.push(lines.join('\n'));
+    else if (nonEmpty(attachment.fallback)) paragraphs.push(attachment.fallback);
+  }
+  return paragraphs.join('\n\n');
+}
+
+/**
  * Normalize a Slack event's `files` array into provider-neutral
  * {@link InboundFile} entries, dropping malformed items. Slack file objects
  * carry many more fields; only the ones the gateway needs survive — notably
@@ -2359,7 +2390,13 @@ export class SlackConnector implements GatewayConnector {
               ? raw.username
               : undefined;
         const actorLabel = userName ?? botName ?? userId ?? botId ?? 'unknown';
-        const text = typeof raw.text === 'string' ? raw.text : '';
+        const topLevelText = typeof raw.text === 'string' ? raw.text : '';
+        // Attachment-only messages (most alerting integrations) have no
+        // top-level text; read them from their attachments instead.
+        const text =
+          topLevelText.trim() !== ''
+            ? topLevelText
+            : slackAttachmentsText(raw.attachments) || topLevelText;
         const files = extractSlackInboundFiles(raw.files).map(({ id, name, mimetype, size }) => ({
           id,
           name,
