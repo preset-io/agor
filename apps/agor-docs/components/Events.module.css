@@ -88,6 +88,35 @@
   line-height: 1.62;
 }
 
+/* Listing hero with the demo teaser video on the right. The text column
+   left-aligns here; the plain centered .hero stays for pages without video. */
+.heroSplit {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+  gap: clamp(32px, 5vw, 56px);
+  align-items: center;
+}
+
+.heroSplit .hero {
+  margin: 0;
+  text-align: left;
+}
+
+.heroSplit .sub {
+  margin-left: 0;
+  margin-right: 0;
+}
+
+.heroVideo {
+  margin: 0;
+}
+
+@media (max-width: 820px) {
+  .heroSplit {
+    grid-template-columns: 1fr;
+  }
+}
+
 .section {
   margin-top: clamp(48px, 6vw, 72px);
 }
