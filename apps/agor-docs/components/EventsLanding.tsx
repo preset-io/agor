@@ -24,12 +24,9 @@ export function EventsLanding() {
               like agents to take on.
             </p>
           </header>
-          <figure className={styles.heroVideo}>
+          <div className={styles.heroVideo}>
             <YouTubeFacade videoId={TEASER_VIDEO_ID} title={TEASER_VIDEO_TITLE} />
-            <figcaption className={styles.heroVideoCaption}>
-              A 2-minute preview of the live demo
-            </figcaption>
-          </figure>
+          </div>
         </div>
         <EventLists renderedAt={Date.now()} />
       </div>

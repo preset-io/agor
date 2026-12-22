@@ -111,14 +111,6 @@
   margin: 0;
 }
 
-.heroVideoCaption {
-  margin-top: 12px;
-  color: var(--landing-muted);
-  font-family: var(--font-mono-stack);
-  font-size: 0.75rem;
-  letter-spacing: 0.08em;
-}
-
 @media (max-width: 820px) {
   .heroSplit {
     grid-template-columns: 1fr;
