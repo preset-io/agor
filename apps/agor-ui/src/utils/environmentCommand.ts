@@ -1,6 +1,14 @@
 import { type BranchEnvironmentInstance, hasActiveEnvironmentCommand } from '@agor/core/types';
 
-const actionLabels = { start: 'Start', stop: 'Stop', restart: 'Restart', nuke: 'Nuke' };
+type CommandAction = NonNullable<BranchEnvironmentInstance['last_command']>['action'];
+
+const actionLabels: Record<CommandAction, string> = {
+  start: 'Start',
+  stop: 'Stop',
+  restart: 'Restart',
+  nuke: 'Nuke',
+  sync: 'Sync',
+};
 
 /** Command completion is deliberately separate from application health. */
 export function getEnvironmentCommandStatus(environment?: BranchEnvironmentInstance): {

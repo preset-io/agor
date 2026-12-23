@@ -716,6 +716,105 @@ export const EnvironmentTab: React.FC<EnvironmentTabProps> = ({
     <div style={{ width: '100%', maxHeight: '70vh', overflowY: 'auto' }}>
       <Space orientation="vertical" size="large" style={{ width: '100%' }}>
         <EnvironmentDisclaimer markdown={featuresConfig?.environmentDisclaimerMarkdown} />
+        {asynchronous && (
+          <Alert
+            type="info"
+            showIcon
+            title="Bounded remote-environment commands"
+            description="Start, Stop, and Nuke report command outcomes, not proof of provider resource ownership or readiness. Restart is unavailable: Stop, inspect the result, then Start. Applications are not hosted in the executor."
+          />
+        )}
+        {shellLogsUnavailable && (
+          <Alert
+            type="info"
+            showIcon
+            title="Shell Logs unavailable"
+            description={featuresConfig?.environmentCommands?.shellLogsReason}
+          />
+        )}
+        {environment?.command_attempt && (
+          <Alert
+            type={environment.last_command?.status === 'unknown' ? 'warning' : 'info'}
+            showIcon
+            title={
+              commandActive
+                ? environment.command_attempt.claimed_at
+                  ? 'Command executing'
+                  : 'Command dispatched; awaiting executor claim'
+                : environment.last_command?.status === 'unknown'
+                  ? 'Outcome unknown'
+                  : environment.last_command?.message
+            }
+            description={
+              <Space orientation="vertical" style={{ width: '100%', minWidth: 0 }}>
+                {commandActive && (
+                  <span>Result deadline: {environment.command_attempt.result_deadline}</span>
+                )}
+                {environment.last_command?.status !== 'succeeded' && !commandActive && (
+                  <span>
+                    Retry Stop to request cleanup, or explicitly confirm Start anyway. An earlier
+                    command or provider operation may overlap; Agor does not automatically retry
+                    mutations.
+                  </span>
+                )}
+                <span>
+                  {environment.command_attempt.output_truncated
+                    ? 'Output truncated.'
+                    : 'Available command output (may be incomplete after executor loss).'}
+                </span>
+                <pre
+                  style={{
+                    maxHeight: 200,
+                    overflow: 'auto',
+                    whiteSpace: 'pre-wrap',
+                    overflowWrap: 'anywhere',
+                    margin: 0,
+                  }}
+                >
+                  {environment.command_attempt.output || 'No command output received.'}
+                </pre>
+                {environment.command_history?.map((entry) => (
+                  <details key={entry.attempt.id}>
+                    <summary>
+                      Previous {entry.attempt.action}: {entry.result?.status ?? 'unknown'}
+                    </summary>
+                    <p>{entry.result?.message}</p>
+                    <pre
+                      style={{
+                        maxHeight: 160,
+                        overflow: 'auto',
+                        whiteSpace: 'pre-wrap',
+                        overflowWrap: 'anywhere',
+                      }}
+                    >
+                      {entry.attempt.output || 'No output received.'}
+                    </pre>
+                  </details>
+                ))}
+              </Space>
+            }
+          />
+        )}
+        {environment?.source_sync && (
+          <Alert
+            type={environment.source_sync.last_error ? 'warning' : 'info'}
+            showIcon
+            title={
+              environment.source_sync.active_attempt
+                ? `Syncing source ${environment.source_sync.active_attempt.revision.slice(0, 12)}`
+                : environment.source_sync.applied_revision ===
+                    environment.source_sync.desired_revision
+                  ? `Applied source ${environment.source_sync.applied_revision.slice(0, 12)}`
+                  : `Source Sync pending for ${environment.source_sync.desired_revision.slice(0, 12)}`
+            }
+            description={
+              environment.source_sync.last_error?.message ??
+              (environment.source_sync.applied_revision !== environment.source_sync.desired_revision
+                ? 'The running environment has not acknowledged the requested commit yet.'
+                : undefined)
+            }
+          />
+        )}
         <EnvironmentAccessLinks environment={environment} appUrl={branch.app_url} />
         {/* ====== Environment Controls (top — unchanged from prior behavior) ====== */}
         {hasEnvironmentConfig && (

@@ -43,6 +43,7 @@ export const EXECUTOR_COMMAND_ADMISSION = {
   'branch.agor-yml.export': 'utility',
   'environment.lifecycle': 'utility',
   'environment.logs': 'utility',
+  'environment.sync': 'utility',
   'codex.auth-file': 'utility',
   'claude.auth-file': 'utility',
 } as const satisfies Record<string, ExecutorAdmissionClass>;
