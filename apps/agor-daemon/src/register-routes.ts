@@ -1,5 +1,9 @@
 import { resolveClaudeOAuthCapability } from '@agor/core/config';
-import { getPostgresSqlState, isPostgresDatabaseHandle } from '@agor/core/db';
+import {
+  getPostgresSqlState,
+  isPostgresDatabaseHandle,
+  retryOnTransientDbError,
+} from '@agor/core/db';
 import {
   BRANCH_WORKSPACE_NOTIFICATION_DISMISS_SERVICE,
   PRODUCT_ANALYTICS_SERVICE,
@@ -47,6 +51,7 @@ import {
   getCurrentTenantId,
   getMCPEgressGatewayMode,
   isScheduledInitialTaskRevoked,
+  isTransientDbConnectionError,
   MCPCatalogCandidateRepository,
   MCPServerRepository,
   MessagesRepository,
@@ -328,6 +333,13 @@ import {
 } from './utils/task-initial-message.js';
 import { buildTaskLaunchState } from './utils/task-launch-state.js';
 import { normalizeMessageSource, runExistingTask } from './utils/task-runner.js';
+import {
+  MAX_TASK_START_RETRIES,
+  planTaskStartRetry,
+  type SubmitPrompt,
+  submitTaskStartRetry,
+  wasExecutorSpawnAttempted,
+} from './utils/task-start-recovery.js';
 import { isAgenticToolEnabledForTenant } from './utils/tenant-agentic-tool-validation.js';
 import { createTenantScopedAuthenticatedRouteRegistrar } from './utils/tenant-authenticated-route.js';
 import {
@@ -1955,6 +1967,69 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
    * Both repository admission paths append session.tasks atomically before
    * entering this post-commit launch path.
    */
+  /**
+   * Re-admit a prompt whose launch lost its database connection (see
+   * task-start-recovery.ts). When it cannot be re-admitted, announce the
+   * failure; gateway turn-end delivery skips Tasks planned for a retry.
+   */
+  async function recoverFailedTaskStart(taskId: TaskID, sessionId: SessionID): Promise<void> {
+    const tenantId = getCurrentTenantId();
+    if (!tenantId) return;
+    try {
+      const failed = await retryOnTransientDbError(() =>
+        inCurrentTenantDatabaseScope(() => new TaskRepository(db).findById(taskId))
+      );
+      const plan = failed && planTaskStartRetry(failed);
+      if (!failed || !plan) throw new Error('Task start is no longer retryable');
+      await new Promise((resolve) => setTimeout(resolve, 2_000 * plan.attempt));
+      const user = await inCurrentTenantDatabaseScope(() =>
+        new UsersRepository(db).findById(failed.created_by)
+      );
+      if (!user) throw new Error('Task actor no longer exists');
+      const promptService = app.service('/sessions/:id/prompt') as unknown as {
+        create: SubmitPrompt;
+      };
+      const retry = await retryOnTransientDbError(() =>
+        submitTaskStartRetry(promptService.create.bind(promptService), user, failed, plan, tenantId)
+      );
+      await retryOnTransientDbError(() =>
+        inCurrentTenantDatabaseScope(async () => {
+          const repo = new TaskRepository(db);
+          const latest = await repo.findById(taskId);
+          if (latest?.metadata?.startup_recovery)
+            await repo.update(taskId, {
+              metadata: {
+                ...latest.metadata,
+                startup_recovery: { ...latest.metadata.startup_recovery, status: 'readmitted' },
+              },
+            });
+        })
+      ).catch(() => console.warn('[task.start_recovery] Failed to record re-admission outcome'));
+      console.warn(
+        `[task.start_recovery] task=${shortId(taskId)} lost its database connection at launch; re-admitted as ${shortId(retry.task_id)} (retry ${plan.attempt} of ${MAX_TASK_START_RETRIES})`
+      );
+    } catch (error) {
+      console.error(
+        `[task.start_recovery] task=${shortId(taskId)} not re-admitted sqlstate=${getPostgresSqlState(error) ?? 'unknown'}`
+      );
+      await inCurrentTenantDatabaseScope(async () => {
+        const repo = new TaskRepository(db);
+        const latest = await repo.findById(taskId);
+        if (latest?.metadata?.startup_recovery)
+          await repo.update(taskId, {
+            metadata: {
+              ...latest.metadata,
+              startup_recovery: { ...latest.metadata.startup_recovery, status: 'abandoned' },
+            },
+          });
+      }).catch(() => undefined);
+      const gateway = app.service('gateway') as unknown as GatewayService;
+      await retryOnTransientDbError(() =>
+        gateway.flushOutboundBuffer(sessionId, { taskId, ignoreStartRetry: true })
+      ).catch(() => console.warn(`[task.start_recovery] task=${shortId(taskId)} notice failed`));
+    }
+  }
+
   async function spawnTaskExecutor(
     task: Task,
     options: {
@@ -2056,58 +2131,16 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
     const updatedTask = dispatchClaim.task;
     if (admittedLaunch) recordDispatchClaim(getDaemonMetrics(app), dispatchClaim);
 
-    // Alt D — write the user-message row before spawning. Gated by kill switch.
-    // The executor's createUserMessage has a skip-if-exists guard so a duplicate
-    // write is harmless if the daemon path is enabled.
-    // Prefer task.metadata.source (set when the task was queued) over the
-    // request's messageSource — the latter applies only to this drain tick.
-    if (stableInitialMessageId) {
-      await reconcileStableInitialUserMessage(updatedTask, params, stableInitialMessageId, {
-        messageStartIndex,
-        startTimestamp,
-        messageSource: runtimeMessageSource,
-      });
-    } else {
-      await ensureInitialUserMessage(task, params, {
-        messageStartIndex,
-        startTimestamp,
-        messageSource: runtimeMessageSource,
-      });
-    }
-
-    // Both admission paths have committed the Session projection. Re-apply
-    // status through Feathers for existing hooks/realtime, but never overwrite
-    // its authoritative task list from a preflight snapshot.
-    await runWithTenantDatabaseScope(db, tenantId, () =>
-      app.service('sessions').patch(
-        task.session_id,
-        {
-          status: SessionStatus.RUNNING,
-          ready_for_prompt: false,
-        },
-        params
-      )
-    );
-
-    // Tag the bytes shipped to the executor with `[Prompted by: ...]` when a
-    // non-owner is prompting. The prompter identity comes from `task.created_by`
-    // (NOT `params.user`): every persisted Task row requires `created_by`
-    // (`createPending` for the prompt/queue/callback paths and `create` for
-    // pre-created tasks run via `/tasks/:id/run`), so it survives the queue
-    // / hook / drain hop intact. `params.user` can drop on hook-triggered drains
-    // that don't carry `queued_by_user_id` and is therefore not authoritative.
-    // See `./utils/build-prompter-prefix.ts` for the helper + tests.
-    const { prompt: promptForExecutor } = await buildPrompterPrefixedPrompt({
-      rawPrompt: task.full_prompt,
-      sessionCreatedBy: session.created_by,
-      prompterUserId: task.created_by,
-      usersRepo: bindRepositoryToTenantUnitOfWork(db, new UsersRepository(db)),
-    });
-
-    const useStreaming = options.stream !== false;
+    const launchOptions = {
+      permissionMode:
+        task.metadata?.launch_options?.permissionMode ??
+        options.permissionMode ??
+        session.permission_config?.mode,
+      stream: task.metadata?.launch_options?.stream ?? options.stream !== false,
+    };
+    const useStreaming = launchOptions.stream;
     const sessionId = task.session_id;
     const taskId = task.task_id;
-    const promptOrigin = resolvePromptOrigin(updatedTask, session);
 
     // Background spawn + failure handling. Returning the patched Task to the
     // caller before this resolves matches the previous behavior — the HTTP
@@ -2117,94 +2150,192 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
     // names the Task's own prompter: a drained Task may run inside another
     // caller's request, whose user must not be inherited.
     const dispatchLogContext = { session_id: sessionId, task_id: taskId, user_id: task.created_by };
+    // The first transcript row remains synchronous, but every fallible step
+    // after the dispatch claim shares the same deferred failure settlement.
+    try {
+      // Alt D — write the user-message row before spawning. Gated by kill switch.
+      // The executor's createUserMessage has a skip-if-exists guard so a duplicate
+      // write is harmless if the daemon path is enabled.
+      // Prefer task.metadata.source (set when the task was queued) over the
+      // request's messageSource — the latter applies only to this drain tick.
+      if (stableInitialMessageId) {
+        await reconcileStableInitialUserMessage(updatedTask, params, stableInitialMessageId, {
+          messageStartIndex,
+          startTimestamp,
+          messageSource: runtimeMessageSource,
+        });
+      } else {
+        await ensureInitialUserMessage(task, params, {
+          messageStartIndex,
+          startTimestamp,
+          messageSource: runtimeMessageSource,
+        });
+      }
+    } catch (error) {
+      deferInFreshTenantLogScope(params, dispatchLogContext, () => failLaunchStart(error));
+      return updatedTask;
+    }
+
     deferInFreshTenantLogScope(params, dispatchLogContext, async () => {
       try {
+        // Admission already committed the projection. Publish the current row,
+        // never re-apply RUNNING after Stop acquired the turn lock.
+        const projection = await runWithTenantDatabaseScope(db, tenantId, async () => {
+          const current = await bindRepositoryToTenantUnitOfWork(
+            db,
+            new TaskRepository(db)
+          ).findById(taskId);
+          if (current?.status !== TaskStatus.DISPATCHING) return null;
+          return sessionsRepository.findById(sessionId);
+        });
+        if (!projection) return;
+        emitServiceEvent(app, {
+          path: 'sessions',
+          event: 'patched',
+          data: projection,
+          params,
+          id: sessionId,
+        });
+
+        // Tag the bytes shipped to the executor with `[Prompted by: ...]` when a
+        // non-owner is prompting. The prompter identity comes from `task.created_by`
+        // (NOT `params.user`): every persisted Task row requires `created_by`
+        // (`createPending` for the prompt/queue/callback paths and `create` for
+        // pre-created tasks run via `/tasks/:id/run`), so it survives the queue
+        // / hook / drain hop intact. `params.user` can drop on hook-triggered drains
+        // that don't carry `queued_by_user_id` and is therefore not authoritative.
+        // See `./utils/build-prompter-prefix.ts` for the helper + tests.
+        const { prompt: promptForExecutor } = await buildPrompterPrefixedPrompt({
+          rawPrompt: task.full_prompt,
+          sessionCreatedBy: session.created_by,
+          prompterUserId: task.created_by,
+          usersRepo: bindRepositoryToTenantUnitOfWork(db, new UsersRepository(db)),
+        });
+
         console.log(
           `🚀 [Daemon] Routing ${session.agentic_tool} to Feathers/WebSocket executor (task ${shortId(taskId)})`
         );
 
-        await sessionsService.executeTask(
-          sessionId,
-          {
-            taskId,
-            prompt: promptForExecutor,
-            permissionMode: options.permissionMode,
-            stream: useStreaming,
-            messageSource: runtimeMessageSource,
-            promptOrigin,
-          },
-          params
+        // A dropped database connection during launch preparation rolls back
+        // with the dead socket and the pool reconnects, so the launch is
+        // repeated in place, never after the executor spawn was reached.
+        await retryOnTransientDbError(
+          () =>
+            sessionsService.executeTask(
+              sessionId,
+              {
+                taskId,
+                prompt: promptForExecutor,
+                permissionMode: launchOptions.permissionMode,
+                stream: useStreaming,
+                messageSource: runtimeMessageSource,
+                promptOrigin: resolvePromptOrigin(updatedTask, session),
+              },
+              params
+            ),
+          { shouldRetry: (error) => !wasExecutorSpawnAttempted(error) }
         );
 
         console.log(
           `✅ [Daemon] Executor spawned for session ${shortId(sessionId)}, waiting for task completion`
         );
       } catch (error) {
-        const errorMessage = error instanceof Error ? error.message : String(error);
-        // This is a daemon-owned lifecycle transition. Preserve the authenticated
-        // actor and trusted tenant context for hooks/publication, but do not send
-        // the originating transport provider back through server-managed write
-        // guards: external callers cannot finalize Task or Message state.
-        const failureParams = { ...params, provider: undefined };
-        console.error(
-          `❌ [Daemon] Executor spawn failed for session=${shortId(sessionId)} task=${shortId(taskId)} agent=${session.agentic_tool} unix_username=${session.unix_username ?? 'null'}: ${errorMessage}`,
-          error
-        );
-        await patchUnlessRemoved(
+        await failLaunchStart(error);
+      }
+    });
+
+    async function failLaunchStart(error: unknown): Promise<void> {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      // This is a daemon-owned lifecycle transition. Preserve the authenticated
+      // actor and trusted tenant context for hooks/publication, but do not send
+      // the originating transport provider back through server-managed write
+      // guards: external callers cannot finalize Task or Message state.
+      const failureParams = { ...params, provider: undefined };
+      console.error(
+        `❌ [Daemon] Executor spawn failed for session=${shortId(sessionId)} task=${shortId(taskId)} agent=${session.agentic_tool} unix_username=${session.unix_username ?? 'null'}: ${errorMessage}`,
+        error
+      );
+      // Without this write the Task stays dispatching and new gateway
+      // prompts queue silently behind it, so it retries the same errors.
+      const completedAt = new Date().toISOString();
+      const recoveryCandidate: Task = {
+        ...updatedTask,
+        status: TaskStatus.FAILED,
+        metadata: {
+          ...updatedTask.metadata,
+          startup_recovery: {
+            status: 'pending',
+            expires_at: new Date(Date.now() + 60_000).toISOString(),
+            launch_options: launchOptions,
+          },
+        },
+      };
+      // An unspecified native mode cannot be replayed against a potentially
+      // broader Session default. Only a pinned effective mode is reproducible.
+      const recoveryMetadata =
+        launchOptions.permissionMode !== undefined &&
+        !session.scheduled_from_branch &&
+        !wasExecutorSpawnAttempted(error) &&
+        isTransientDbConnectionError(error) &&
+        planTaskStartRetry(recoveryCandidate)
+          ? recoveryCandidate.metadata
+          : { ...updatedTask.metadata, startup_recovery: undefined };
+      await retryOnTransientDbError(() =>
+        patchUnlessRemoved(
           app,
           'tasks',
           taskId,
           {
             status: TaskStatus.FAILED,
-            completed_at: new Date().toISOString(),
+            completed_at: completedAt,
             error_message: errorMessage,
+            metadata: recoveryMetadata,
           },
           'Task',
           failureParams
+        )
+      );
+
+      // Synthesize a system message so the chat surfaces *why* the agent
+      // didn't respond. Without this the transcript shows only the user
+      // prompt and silence even though the task list reads FAILED.
+      try {
+        // Recompute the next index instead of trusting `messageStartIndex
+        // + 1` — the daemon-write user-message above is wrapped in a
+        // try/catch and may have been swallowed, leaving a gap at
+        // `messageStartIndex`. countMessages always reports the live row
+        // count, so it lands the system error at the true tail whether
+        // the user-message row exists or not (no gap, no collision).
+        const errorContent = `⚠️ The agent failed to start.\n\n${errorMessage}`;
+        // Deferred work carries tenant identity only; open the DB unit here.
+        await inCurrentTenantDatabaseScope(() =>
+          appendSystemMessage({
+            app,
+            db,
+            sessionId,
+            taskId,
+            content: errorContent,
+            role: MessageRole.ASSISTANT,
+            metadata: { is_meta: true, is_task_start_failure: true },
+            params: failureParams,
+          })
         );
-
-        // Synthesize a system message so the chat surfaces *why* the agent
-        // didn't respond. Without this the transcript shows only the user
-        // prompt and silence even though the task list reads FAILED.
-        try {
-          // Recompute the next index instead of trusting `messageStartIndex
-          // + 1` — the daemon-write user-message above is wrapped in a
-          // try/catch and may have been swallowed, leaving a gap at
-          // `messageStartIndex`. countMessages always reports the live row
-          // count, so it lands the system error at the true tail whether
-          // the user-message row exists or not (no gap, no collision).
-          const errorContent = `⚠️ The agent failed to start.\n\n${errorMessage}`;
-          // Deferred work carries tenant identity only; open the DB unit here.
-          await inCurrentTenantDatabaseScope(() =>
-            appendSystemMessage({
-              app,
-              db,
-              sessionId,
-              taskId,
-              content: errorContent,
-              role: MessageRole.ASSISTANT,
-              metadata: { is_meta: true },
-              params: failureParams,
-            })
-          );
-        } catch (sysErr) {
-          console.warn(
-            '[Daemon] Failed to write system error message after spawn failure:',
-            sysErr
-          );
-        }
-
-        try {
-          app.service('tasks').emit('failed', {
-            task_id: taskId,
-            session_id: sessionId,
-            error_message: errorMessage,
-          });
-        } catch (emitErr) {
-          console.warn('[Daemon] Failed to emit tasks:failed event:', emitErr);
-        }
+      } catch (sysErr) {
+        console.warn('[Daemon] Failed to write system error message after spawn failure:', sysErr);
       }
-    });
+
+      try {
+        app.service('tasks').emit('failed', {
+          task_id: taskId,
+          session_id: sessionId,
+          error_message: errorMessage,
+        });
+      } catch (emitErr) {
+        console.warn('[Daemon] Failed to emit tasks:failed event:', emitErr);
+      }
+
+      await recoverFailedTaskStart(taskId, sessionId);
+    }
 
     return updatedTask;
   }
@@ -2472,6 +2603,10 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
             const taskMetadata = buildPromptTaskMetadata(data.metadata, messageSource, createdBy, {
               trustedInternalMetadata: !params.provider,
             });
+            taskMetadata.launch_options = {
+              permissionMode: data.permissionMode,
+              stream: data.stream !== false,
+            };
             if (data.idempotencyTaskId) {
               taskMetadata.initial_message_id = data.idempotencyTaskId as MessageID;
             }
@@ -2527,6 +2662,7 @@ export async function registerRoutes(ctx: RegisterRoutesContext): Promise<void> 
                   status: TaskStatus.QUEUED,
                   metadata: Object.keys(taskMetadata).length > 0 ? taskMetadata : undefined,
                   dispatchIfIdle: preparedLaunch?.updates,
+                  retryOfTaskId: taskMetadata.startup_retry?.previous_task_id,
                 });
               }
             );

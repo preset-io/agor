@@ -5,7 +5,8 @@
  * Covers the security invariants introduced by the superadmin role feature.
  */
 
-import type { BranchRepository } from '@agor/core/db';
+import { AmbiguousIdError, type BranchRepository } from '@agor/core/db';
+import { NotFound } from '@agor/core/feathers';
 import type { Branch, BranchPermissionLevel, HookContext, Session } from '@agor/core/types';
 import { ROLES } from '@agor/core/types';
 import { describe, expect, it, vi } from 'vitest';
@@ -623,8 +624,8 @@ describe('request-scoped RBAC loading', () => {
   });
 
   // Every id-addressed verb must resolve here. A verb missing from the branch
-  // falls through to the `session_id not found` throw, which surfaces as a 500
-  // and denies the request for the wrong reason.
+  // falls through to the `session_id not found` throw, which denies the request
+  // for the wrong reason.
   it.each(['get', 'update', 'patch', 'remove'])(
     'resolves id-addressed message %s context from the stored record, not spoofed query',
     async (method) => {
@@ -658,6 +659,87 @@ describe('request-scoped RBAC loading', () => {
       });
     }
   );
+});
+
+describe('resolveSessionContext lookup errors', () => {
+  const user = { user_id: USER_ID, role: ROLES.MEMBER };
+
+  function idContext(method: string, get: () => Promise<unknown>) {
+    return {
+      path: 'tasks',
+      method,
+      id: 'task-missing',
+      params: { provider: 'mcp', user },
+      service: { get: vi.fn(get) },
+    } as unknown as HookContext;
+  }
+
+  it.each(['get', 'patch', 'remove'])(
+    'returns NotFound when the %s target is missing',
+    async (method) => {
+      const ctx = idContext(method, async () => {
+        throw new NotFound('Task not found: task-missing');
+      });
+
+      await expect(resolveSessionContext()(ctx)).rejects.toMatchObject({
+        code: 404,
+        className: 'not-found',
+      });
+    }
+  );
+
+  it('returns the same NotFound for an ambiguous ID as for a missing one', async () => {
+    const matches = [
+      '01a1f11e-0000-7000-8000-000000000001',
+      '01a1f11e-0000-7000-8000-000000000002',
+    ];
+    const ambiguous = await resolveSessionContext()(
+      idContext('get', async () => {
+        throw new AmbiguousIdError('Task', '01a1f11e', matches);
+      })
+    ).catch((e: unknown) => e);
+    const missing = await resolveSessionContext()(
+      idContext('get', async () => {
+        throw new NotFound('Task not found: task-missing');
+      })
+    ).catch((e: unknown) => e);
+
+    expect(ambiguous).toMatchObject({ code: 404, className: 'not-found' });
+    expect(JSON.stringify(ambiguous)).toBe(JSON.stringify(missing));
+    expect(JSON.stringify(ambiguous)).not.toContain(matches[0]);
+  });
+
+  it('hides unexpected lookup failures behind an uncoded server error', async () => {
+    const ctx = idContext('get', async () => {
+      throw new Error('select * from tasks where task_id = $1');
+    });
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const error = await resolveSessionContext()(ctx).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(Error);
+    expect((error as { code?: unknown }).code).toBeUndefined();
+    expect((error as Error).message).toBe('Failed to resolve session context');
+    expect(log).toHaveBeenCalled();
+    log.mockRestore();
+  });
+
+  it.each([
+    ['omitted', {}],
+    ['malformed', { session_id: {} }],
+  ])('rejects a create whose session_id is %s as BadRequest', async (_label, data) => {
+    const ctx = {
+      path: 'tasks',
+      method: 'create',
+      data,
+      params: { provider: 'mcp', user },
+    } as unknown as HookContext;
+
+    await expect(resolveSessionContext()(ctx)).rejects.toMatchObject({
+      code: 400,
+      className: 'bad-request',
+    });
+  });
 });
 
 describe('paginateClientSide', () => {

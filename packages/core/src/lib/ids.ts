@@ -29,6 +29,7 @@ export {
   completionCallbackTaskId,
   gatewayInboundSessionId,
   gatewayInboundTaskId,
+  taskStartRetryTaskId,
   widgetAutoResumeTaskId,
 } from './durable-task-ids';
 export { findByShortIdPrefix, SHORT_ID_LENGTH, shortId, toShortId, URL_SHORT_ID_LENGTH };

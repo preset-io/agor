@@ -122,6 +122,7 @@ async function seedSession(
 async function seedTask(
   db: Database,
   opts: {
+    taskId?: string;
     sessionId: string;
     createdBy: string;
     createdAt: Date;
@@ -160,7 +161,7 @@ async function seedTask(
 
   await insert(db, tasks)
     .values({
-      task_id: generateId(),
+      task_id: opts.taskId ?? generateId(),
       session_id: opts.sessionId,
       created_at: opts.createdAt,
       completed_at: opts.completedAt,
@@ -798,8 +799,13 @@ describe('LeaderboardService session-cumulative usage', () => {
       const parent = await seedOneSession(db, 'codex', 'sess-parent');
       const fork = await seedOneSession(db, 'codex', 'sess-fork', parent);
       // Equal completion times must still use task ID to pick the final report.
-      for (const costUsd of [2, 3]) {
+      // Fixed IDs: generated ones have no defined order within a millisecond.
+      for (const [taskId, costUsd] of [
+        ['01960000-0000-7000-8000-000000000001', 2],
+        ['01960000-0000-7000-8000-000000000002', 3],
+      ] as const) {
         await seedTask(db, {
+          taskId,
           sessionId: parent,
           createdBy: userId,
           createdAt: tsAt(),

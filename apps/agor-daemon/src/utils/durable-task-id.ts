@@ -3,5 +3,6 @@ export {
   completionCallbackTaskId,
   gatewayInboundSessionId,
   gatewayInboundTaskId,
+  taskStartRetryTaskId,
   widgetAutoResumeTaskId,
 } from '@agor/core/ids';

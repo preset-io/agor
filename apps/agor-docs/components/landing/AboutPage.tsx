@@ -33,7 +33,7 @@ const TRY_CLOUD_LABELS: Record<CloudCtaVariant, string> = {
   console: 'Try Agor Cloud Open Beta',
   waitlist: 'Try Agor Cloud Open Beta',
   capacity: 'Try Agor Cloud Open Beta',
-  hubspot_modal: 'Try Agor Cloud Open Beta',
+  request_invite: 'Try Agor Cloud Open Beta',
 };
 
 function TryCloudButton({ placement, className }: { placement: string; className: string }) {

@@ -12,14 +12,15 @@ import {
 
 describe('Codex model registry', () => {
   it('keeps current defaults on supported Codex models', () => {
-    expect(DEFAULT_CODEX_MODEL).toBe('gpt-6.2-astra');
+    expect(DEFAULT_CODEX_MODEL).toBe('gpt-6.3-astra');
     expect(CODEX_MINI_MODEL).toBe('gpt-6.1-terra');
   });
 
   it('surfaces supported and provider-dependent models newest-first', () => {
     const selectableIds = Object.keys(CODEX_MODEL_METADATA);
 
-    expect(selectableIds.slice(0, 8)).toEqual([
+    expect(selectableIds.slice(0, 9)).toEqual([
+      'gpt-6.3-astra',
       'gpt-6.2-astra',
       'gpt-6.2-sol',
       'gpt-6-astra',
@@ -30,6 +31,7 @@ describe('Codex model registry', () => {
       'gpt-5.6-terra',
     ]);
     for (const model of [
+      'gpt-6.3-astra',
       'gpt-6.2-astra',
       'gpt-6.2-sol',
       'gpt-6-astra',
@@ -51,7 +53,7 @@ describe('Codex model registry', () => {
     expect(CODEX_MODEL_REGISTRY['gpt-5-codex']).toMatchObject({
       selectable: false,
       availability: 'unsupported',
-      replacement: 'gpt-6.2-astra',
+      replacement: 'gpt-6.3-astra',
     });
   });
 
@@ -68,6 +70,9 @@ describe('Codex model registry', () => {
     );
     expect(getCodexModelLifecycle('gpt-6-luna-2026-09-04')).toBe(
       CODEX_MODEL_REGISTRY['gpt-6-luna']
+    );
+    expect(getCodexModelLifecycle('gpt-6.3-astra-2026-12-11')).toBe(
+      CODEX_MODEL_REGISTRY['gpt-6.3-astra']
     );
     expect(getCodexModelLifecycle('gpt-6.2-astra-2026-11-17')).toBe(
       CODEX_MODEL_REGISTRY['gpt-6.2-astra']
@@ -94,13 +99,14 @@ describe('Codex model registry', () => {
     const message = formatUnsupportedAgorCodexModelMessage('gpt-5-codex');
 
     expect(message).toContain('gpt-5-codex');
-    expect(message).toContain('gpt-6.2-astra');
+    expect(message).toContain('gpt-6.3-astra');
     expect(message).toContain('user defaults');
     expect(message).toContain('omit modelConfig');
   });
 
   it('accepts curated aliases and rejects unknown alias selections actionably', () => {
     expect(getCodexModelSelectionError({ mode: 'alias', model: 'gpt-6-astra' })).toBeUndefined();
+    expect(getCodexModelSelectionError({ mode: 'alias', model: 'gpt-6.3-astra' })).toBeUndefined();
     expect(getCodexModelSelectionError({ mode: 'alias', model: 'gpt-6.2-astra' })).toBeUndefined();
     expect(getCodexModelSelectionError({ mode: 'alias', model: 'gpt-6.2-sol' })).toBeUndefined();
     expect(getCodexModelSelectionError({ mode: 'alias', model: 'gpt-6.1-sol' })).toBeUndefined();

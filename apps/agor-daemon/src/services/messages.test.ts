@@ -3,6 +3,12 @@ import type { Server } from 'node:http';
 import { type AgorClient, createRestClient } from '@agor/core/api';
 import { MESSAGE_PAGINATION } from '@agor/core/config';
 import {
+  DiscordMessageDeliveryRepository,
+  GatewayChannelRepository,
+  TeamsMessageDeliveryRepository,
+  ThreadSessionMapRepository,
+} from '@agor/core/db';
+import {
   AuthenticationService,
   authenticate,
   errorHandler,
@@ -108,6 +114,81 @@ async function createMessages(
   for (const item of messageList) created.push(await repository.create(item));
   return created;
 }
+
+describe('registered Messages gateway outbox admission', () => {
+  for (const channelType of ['discord', 'teams'] as const) {
+    dbTest(`keeps launch diagnostics out of the mapped ${channelType} outbox`, async ({ db }) => {
+      const sessionId = await createTestSession(db);
+      const session = (await new SessionRepository(db).findById(sessionId))!;
+      const channels = new GatewayChannelRepository(db);
+      const draft = await channels.create({
+        name: 'Diagnostic fixture',
+        channel_type: channelType,
+        created_by: session.created_by,
+        target_branch_id: session.branch_id,
+        agor_user_id: session.created_by,
+        enabled: false,
+        config:
+          channelType === 'discord'
+            ? {
+                application_id: '111111111111111111',
+                bot_token: 'disposable-fixture-value',
+                guild_id: '222222222222222222',
+                allowed_channel_ids: ['333333333333333333'],
+                allowed_user_ids: ['444444444444444444'],
+                allowed_role_ids: [],
+                message_content_enabled: true,
+                thread_mode: 'public_thread_per_summon',
+                align_discord_users: false,
+              }
+            : {
+                app_id: '111111111111111111',
+                app_password: 'disposable-fixture-value',
+                microsoft_tenant_id: '11111111-1111-4111-8111-111111111111',
+              },
+      });
+      const channel = await channels.updateWithVerifiedProviderInstallation(
+        draft.id,
+        { enabled: true },
+        '111111111111111111',
+        draft.provider_config_generation
+      );
+      const mapping = await new ThreadSessionMapRepository(db).create({
+        channel_id: channel.id,
+        session_id: sessionId,
+        branch_id: session.branch_id,
+        thread_id: 'mapped-thread',
+      });
+      const discord = new DiscordMessageDeliveryRepository(db);
+      const teams = new TeamsMessageDeliveryRepository(db);
+      const app = feathers();
+      app.use(
+        'messages',
+        createMessagesService(db, async (tx, row) => {
+          await discord.enqueueForMessageInTransaction(tx, row);
+          await teams.enqueueForMessageInTransaction(tx, row);
+        }),
+        { methods: [...MESSAGES_SERVICE_TRANSPORT_METHODS] }
+      );
+      const content =
+        '⚠️ The agent failed to start.\n\nFailed query: fixture params: private diagnostic';
+      const diagnostic = await app.service('messages').create({
+        ...message(sessionId, 0),
+        type: 'system',
+        content,
+        content_preview: content,
+        metadata: { is_task_start_failure: true },
+      });
+      const deliveries = channelType === 'discord' ? discord : teams;
+      expect(await deliveries.findByMessageId(diagnostic.message_id)).toBeNull();
+      expect((await app.service('messages').get(diagnostic.message_id)).content).toBe(content);
+      const ordinary = await app.service('messages').create(message(sessionId, 1));
+      expect(await deliveries.findByMessageId(ordinary.message_id)).toMatchObject({
+        thread_session_map_id: mapping.id,
+      });
+    });
+  }
+});
 
 describe('MessagesService.find pagination', () => {
   dbTest(

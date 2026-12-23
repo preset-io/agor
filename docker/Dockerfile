@@ -57,6 +57,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 FROM node:22-slim AS base
 
 # Install system dependencies (including git for repo cloning)
+# The node:22-slim base can lag Debian security updates; take these from the
+# bookworm-security archive: PAM (CVE-2025-6020, 1.5.2-6+deb12u3), zlib
+# (CVE-2026-85091, 1:1.2.13.dfsg-1+deb12u1) and util-linux
+# (CVE-2026-13595, 2.38.1-5+deb12u4).
 RUN apt-get update && apt-get install -y \
   sqlite3 \
   git \
@@ -76,6 +80,11 @@ RUN apt-get update && apt-get install -y \
   ripgrep \
   libcap2 \
   util-linux \
+  && apt-get install -y --only-upgrade \
+  libpam0g libpam-modules libpam-modules-bin libpam-runtime \
+  zlib1g \
+  util-linux util-linux-extra bsdutils mount \
+  libblkid1 libmount1 libsmartcols1 libuuid1 \
   && rm -rf /var/lib/apt/lists/*
 COPY --from=bubblewrap-builder /tmp/bubblewrap-install/usr/local/bin/bwrap /usr/local/bin/bwrap
 RUN bwrap --version | grep -F 'bubblewrap 0.12.0' \

@@ -23,12 +23,14 @@ import { sessions, tasks as tasksTable } from '../schema';
 import { ownedDbTest as dbTest, setTestBranchUserRole } from '../test-helpers';
 import { AmbiguousIdError, EntityNotFoundError, RepositoryError } from './base';
 import { BranchRepository } from './branches';
+import { GatewayChannelRepository } from './gateway-channels';
 import { MCPServerRepository } from './mcp-servers';
 import { MessagesRepository } from './messages';
 import { RepoRepository } from './repos';
 import { SessionMCPServerRepository } from './session-mcp-servers';
 import { SessionRepository } from './sessions';
 import { MISSING_TASK_ACTOR_ERROR, TaskRepository } from './tasks';
+import { ThreadSessionMapRepository } from './thread-session-map';
 import { UsersRepository } from './users';
 
 /**
@@ -3500,6 +3502,53 @@ function dispatchFields(): TaskLaunchFields {
 }
 
 describe('TaskRepository.createPending', () => {
+  dbTest('rejects retry admission behind a newer Task under the Session fence', async ({ db }) => {
+    const repo = new TaskRepository(db);
+    const sessionId = await createSessionWithDeps(db);
+    const input = createPendingInput({ session_id: sessionId, status: TaskStatus.QUEUED });
+    const original = await repo.createPending(input);
+    await repo.update(original.task_id, { status: TaskStatus.FAILED });
+    await repo.createPending(input);
+    await expect(repo.createPending({ ...input, retryOfTaskId: original.task_id })).rejects.toThrow(
+      'newer Task'
+    );
+  });
+
+  dbTest(
+    'rejects retry admission after a newer dormant Task outside the Session projection',
+    async ({ db }) => {
+      const repo = new TaskRepository(db);
+      const sessionId = await createSessionWithDeps(db);
+      const input = createPendingInput({ session_id: sessionId, status: TaskStatus.QUEUED });
+      const original = await repo.createPending({ ...input, dispatchIfIdle: dispatchFields() });
+      expect(original.status).toBe(TaskStatus.DISPATCHING);
+      await repo.update(original.task_id, { status: TaskStatus.FAILED });
+      await repo.create({
+        session_id: sessionId,
+        created_by: original.created_by,
+        full_prompt: 'newer dormant prompt',
+        status: TaskStatus.CREATED,
+      });
+      await expect(
+        repo.createPending({ ...input, retryOfTaskId: original.task_id })
+      ).rejects.toThrow('newer Task');
+    }
+  );
+
+  dbTest('rejects retry admission with another Session as its parent', async ({ db }) => {
+    const repo = new TaskRepository(db);
+    const sessionId = await createSessionWithDeps(db);
+    const foreign = await repo.createPending(
+      createPendingInput({ session_id: await createSessionWithDeps(db), status: TaskStatus.QUEUED })
+    );
+    await expect(
+      repo.createPending({
+        ...createPendingInput({ session_id: sessionId, status: TaskStatus.QUEUED }),
+        retryOfTaskId: foreign.task_id,
+      })
+    ).rejects.toThrow('newer Task');
+  });
+
   dbTest('directly admits an idle prompt and atomically projects its Session', async ({ db }) => {
     const repo = new TaskRepository(db);
     const sessionId = await createSessionWithDeps(db);
@@ -4339,6 +4388,191 @@ describe('TaskRepository sentinel invariants', () => {
       }
     }
   });
+});
+
+describe('Task failure notice leases', () => {
+  dbTest(
+    'claims across repositories, expires interrupted senders and fences stale acknowledgements',
+    async ({ db }) => {
+      const first = new TaskRepository(db);
+      const second = new TaskRepository(db);
+      const sessionId = await createSessionWithDeps(db);
+      const at = new Date('2026-12-07T12:00:00Z');
+      const task = await first.create(
+        createTaskData({
+          session_id: sessionId,
+          status: TaskStatus.FAILED,
+          executor_connected_at: at.toISOString(),
+          metadata: {
+            gateway_task_source: {
+              gateway_channel_id: 'channel',
+              channel_type: 'slack',
+              thread_id: 'thread',
+              provider_user_id: 'provider-user',
+            },
+          },
+        })
+      );
+      expect(await first.claimGatewayFailureNotice(task.task_id, 'first', at)).toBe(true);
+      expect(await second.claimGatewayFailureNotice(task.task_id, 'second', at)).toBe(false);
+      expect((await first.findTaskStartNoticePage({ now: at })).tasks).toHaveLength(0);
+      const expired = new Date(at.getTime() + 300_001);
+      expect(
+        (await second.findTaskStartNoticePage({ now: expired })).tasks.map((t) => t.task_id)
+      ).toEqual([task.task_id]);
+      expect(await second.claimGatewayFailureNotice(task.task_id, 'second', expired)).toBe(true);
+      expect(await first.settleGatewayFailureNotice(task.task_id, 'first', true, expired)).toBe(
+        false
+      );
+      expect(await first.settleGatewayFailureNotice(task.task_id, 'first', false, expired)).toBe(
+        false
+      );
+      expect(await second.settleGatewayFailureNotice(task.task_id, 'second', false, expired)).toBe(
+        true
+      );
+      expect((await first.findTaskStartNoticePage({ now: expired })).tasks).toHaveLength(1);
+      expect(await first.claimGatewayFailureNotice(task.task_id, 'third', expired)).toBe(true);
+      expect(
+        (await first.findById(task.task_id))?.metadata?.gateway_failure_notice
+      ).toBeUndefined();
+      expect(await first.settleGatewayFailureNotice(task.task_id, 'third', true, expired)).toBe(
+        true
+      );
+      expect((await first.findTaskStartNoticePage({ now: expired })).tasks).toHaveLength(0);
+      expect(await second.claimGatewayFailureNotice(task.task_id, 'fourth', expired)).toBe(false);
+    }
+  );
+});
+
+describe('Task start notice discovery', () => {
+  dbTest(
+    'discovers UI launch failures only in mapped Sessions and retries failed or interrupted notices',
+    async ({ db }) => {
+      const repo = new TaskRepository(db);
+      const sessionId = await createSessionWithDeps(db);
+      const session = await new SessionRepository(db).findById(sessionId);
+      const channel = await new GatewayChannelRepository(db).create({
+        name: 'Notice destination',
+        channel_type: 'slack',
+        enabled: false,
+        created_by: 'test-user' as UserID,
+        target_branch_id: session!.branch_id,
+        config: {},
+      });
+      await new ThreadSessionMapRepository(db).create({
+        channel_id: channel.id,
+        session_id: sessionId,
+        branch_id: session!.branch_id,
+        thread_id: 'C000-1.1',
+      });
+      const now = new Date();
+      const expires = new Date(now.getTime() + 60_000);
+      const metadata: Task['metadata'] = {
+        source: 'agor',
+        startup_recovery: {
+          status: 'pending',
+          expires_at: expires.toISOString(),
+          launch_options: { permissionMode: 'default', stream: true },
+        },
+      };
+      const task = await repo.create(
+        createTaskData({ session_id: sessionId, status: TaskStatus.FAILED, metadata })
+      );
+      const unmapped = await repo.create(
+        createTaskData({
+          session_id: await createSessionWithDeps(db),
+          status: TaskStatus.FAILED,
+          metadata,
+        })
+      );
+      // Even a failed turn-end send must not make an unmapped Session sweepable.
+      await repo.claimGatewayFailureNotice(unmapped.task_id, 'unmapped', now);
+      await repo.settleGatewayFailureNotice(unmapped.task_id, 'unmapped', false, now);
+      expect((await repo.findTaskStartNoticePage({ now })).tasks).toEqual([]);
+      expect(
+        (await repo.findTaskStartNoticePage({ now: expires })).tasks.map((t) => t.task_id)
+      ).toEqual([task.task_id]);
+      expect(await repo.claimGatewayFailureNotice(task.task_id, 'interrupted', expires)).toBe(true);
+      const afterLease = new Date(expires.getTime() + 300_001);
+      expect(
+        (await repo.findTaskStartNoticePage({ now: afterLease })).tasks.map((t) => t.task_id)
+      ).toEqual([task.task_id]);
+      expect(await repo.claimGatewayFailureNotice(task.task_id, 'retry', afterLease)).toBe(true);
+      expect(
+        await repo.settleGatewayFailureNotice(task.task_id, 'interrupted', true, afterLease)
+      ).toBe(false);
+      await repo.settleGatewayFailureNotice(task.task_id, 'retry', false, afterLease);
+      expect(
+        (await repo.findTaskStartNoticePage({ now: afterLease })).tasks.map((t) => t.task_id)
+      ).toEqual([task.task_id]);
+      await repo.claimGatewayFailureNotice(task.task_id, 'delivered', afterLease);
+      await repo.settleGatewayFailureNotice(task.task_id, 'delivered', true, afterLease);
+      expect((await repo.findTaskStartNoticePage({ now: afterLease })).tasks).toEqual([]);
+    }
+  );
+
+  dbTest(
+    'pages expired pending and abandoned launches without hiding later tasks behind undeliverable ones',
+    async ({ db }) => {
+      const repo = new TaskRepository(db);
+      const sessionId = await createSessionWithDeps(db);
+      const now = new Date();
+      const baseMetadata: NonNullable<Task['metadata']> = {
+        gateway_task_source: {
+          gateway_channel_id: 'channel',
+          channel_type: 'slack',
+          thread_id: 'thread',
+          provider_user_id: 'provider-user',
+        },
+        startup_recovery: {
+          status: 'pending',
+          expires_at: new Date(now.getTime() - 1000).toISOString(),
+          launch_options: { permissionMode: 'default', stream: true },
+        },
+      };
+      const create = (metadata: Task['metadata'], extra: Partial<Task> = {}) =>
+        repo.create(
+          createTaskData({
+            session_id: sessionId,
+            status: TaskStatus.FAILED,
+            metadata,
+            ...extra,
+          })
+        );
+      const expired = await create(baseMetadata);
+      const abandoned = await create({
+        ...baseMetadata,
+        startup_recovery: { ...baseMetadata.startup_recovery!, status: 'abandoned' },
+      });
+      await create({
+        ...baseMetadata,
+        startup_recovery: {
+          ...baseMetadata.startup_recovery!,
+          expires_at: new Date(now.getTime() + 60_000).toISOString(),
+        },
+      });
+      await create({
+        ...baseMetadata,
+        startup_recovery: { ...baseMetadata.startup_recovery!, status: 'readmitted' },
+      });
+      await create({ ...baseMetadata, gateway_failure_notice: now.toISOString() });
+      await create({ ...baseMetadata, gateway_task_source: undefined });
+      await create(baseMetadata, { executor_connected_at: now.toISOString() });
+      await create(baseMetadata, { status: TaskStatus.COMPLETED });
+      const first = await repo.findTaskStartNoticePage({ now, limit: 1 });
+      expect(first.tasks.map((t) => t.task_id)).toEqual([expired.task_id]);
+      const second = await repo.findTaskStartNoticePage({ now, limit: 1, after: first.nextTaskId });
+      expect(second.tasks.map((t) => t.task_id)).toEqual([abandoned.task_id]);
+      expect(second.nextTaskId).toBeUndefined();
+      await repo.recordGatewayFailureNotice(expired.task_id);
+      expect((await repo.findTaskStartNoticePage({ now })).tasks.map((t) => t.task_id)).toEqual([
+        abandoned.task_id,
+      ]);
+      await expect(repo.findTaskStartNoticePage({ limit: 101 })).rejects.toThrow(
+        /between 1 and 100/
+      );
+    }
+  );
 });
 
 describe('TaskRepository MCP Slack recovery notice CAS', () => {

@@ -17,6 +17,8 @@ describe('ClaudeCodeNormalizer context-window precedence', () => {
     ['claude-opus-5[1m]', 1_000_000],
     ['claude-opus-5-5', 200_000],
     ['claude-opus-5-5[1m]', 1_000_000],
+    ['claude-opus-5-6', 1_000_000],
+    ['claude-sonnet-5-6', 1_000_000],
     ['claude-sonnet-5-5', 1_000_000],
   ] as const)('uses the selected %s registry capacity for legacy result shapes', (model, limit) => {
     const normalized = new ClaudeCodeNormalizer().normalize(

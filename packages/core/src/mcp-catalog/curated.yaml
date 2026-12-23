@@ -155,6 +155,14 @@ entries:
     # 2026-10-09: the endpoint moved from no-auth to OAuth (401 challenge;
     # authorization server https://clerk.clerk.com with DCR, PKCE S256, public
     # clients). One test registration with an Agor callback was accepted.
+    # 2026-12-10: Clerk now answers an unauthenticated `initialize` and
+    # `tools/list` with 200 (47 tools) and challenges only on `tools/call`
+    # (401 + WWW-Authenticate with the same resource metadata and scopes).
+    # Connect sees no challenge and, without a reviewed client, installs the
+    # entry with auth `none`, so every account tool then fails with 401.
+    # Hidden until the catalog can declare OAuth for a DCR entry with a pinned
+    # issuer (https://clerk.clerk.com); existing connections are unaffected.
+    hidden: true
     category: dev-tools
     capabilities: [docs, code-search, projects]
     benefit: Pull Clerk's own SDK guidance for the framework you are in, and inspect your Clerk applications and users when you ask.

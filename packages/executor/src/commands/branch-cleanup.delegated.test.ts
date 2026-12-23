@@ -1,5 +1,15 @@
 import { randomUUID } from 'node:crypto';
-import { lstat, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -25,7 +35,7 @@ let storage: DelegatedBranchWorkspaceStorage;
 let actualStat: typeof stat;
 beforeEach(async () => {
   actualStat = (await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')).stat;
-  root = await mkdtemp(join(tmpdir(), 'agor-external-cleanup-test-'));
+  root = await realpath(await mkdtemp(join(tmpdir(), 'agor-external-cleanup-test-')));
   const tenantDataRoot = join(root, 'tenant-a');
   storage = {
     tenantDataRoot,
@@ -233,19 +243,61 @@ it('does not accept delegated linked-worktree payloads or extra storage fields',
   }
 });
 
-it('retains unknown outcome when removal throws or its completion report is lost', async () => {
+it('keeps the archive unknown when the checkout still exists', async () => {
   vi.mocked(removeBranchWorkspace).mockRejectedValueOnce(new Error('uncertain removal'));
   expect(await handleBranchArchive(request('deleted'), {})).toMatchObject({
     error: { code: 'CLEANUP_OUTCOME_UNKNOWN' },
   });
   expect(reports()).toEqual(['claim', 'unknown']);
-  vi.mocked(fetch).mockClear();
+  await expect(lstat(storage.branchPath)).resolves.toBeDefined();
+  await assertNeighbors();
+});
+
+it.each([true, false])(
+  'settles an interrupted removal only from the original mount (same mount: %s)',
+  async (sameMount) => {
+    vi.mocked(removeBranchWorkspace).mockImplementationOnce(async () => {
+      await rm(storage.branchPath, { recursive: true });
+      if (!sameMount) {
+        const liveStat = vi.mocked(stat).getMockImplementation()!;
+        vi.mocked(stat).mockImplementation((async (...args: Parameters<typeof stat>) => {
+          const result = await liveStat(...args);
+          if (args[0] === storage.branchesRoot)
+            Object.defineProperty(result, 'ino', { value: Number(result.ino) + 1 });
+          return result;
+        }) as typeof stat);
+      }
+      throw new Error('uncertain removal');
+    });
+    expect(await handleBranchArchive(request('deleted'), {})).toMatchObject({ success: sameMount });
+    expect(reports()).toEqual(['claim', sameMount ? 'succeeded' : 'unknown']);
+    await expect(lstat(storage.branchPath)).rejects.toMatchObject({ code: 'ENOENT' });
+    await assertNeighbors();
+  }
+);
+
+it.each(['transport', 'daemon'] as const)(
+  'retries an unsettled terminal report without running removal twice (%s)',
+  async (failure) => {
+    vi.mocked(removeBranchWorkspace).mockClear();
+    const send = vi.mocked(fetch).mockResolvedValueOnce(new Response('{"ok":true}'));
+    if (failure === 'transport') send.mockRejectedValueOnce(new Error('lost report'));
+    else send.mockResolvedValueOnce(new Response('{}', { status: 503 }));
+    expect(await handleBranchArchive(request('deleted'), {})).toEqual({ success: true });
+    expect(reports()).toEqual(['claim', 'succeeded', 'succeeded']);
+    expect(send.mock.calls[2]?.[1]?.body).toBe(send.mock.calls[1]?.[1]?.body);
+    expect(removeBranchWorkspace).toHaveBeenCalledTimes(1);
+  }
+);
+
+it('keeps an unacknowledged archive unknown when the bounded report retry fails', async () => {
   vi.mocked(fetch)
     .mockResolvedValueOnce(new Response('{"ok":true}'))
-    .mockRejectedValueOnce(new Error('lost report'));
+    .mockRejectedValue(new Error('lost report'));
   expect(await handleBranchArchive(request('deleted'), {})).toMatchObject({
     error: { code: 'CLEANUP_REPORT_UNKNOWN' },
   });
+  expect(reports()).toEqual(['claim', 'succeeded', 'succeeded']);
   await expect(lstat(storage.branchPath)).rejects.toMatchObject({ code: 'ENOENT' });
   await assertNeighbors();
 });
