@@ -58,6 +58,11 @@ returned. A ready or in-progress repository is not replaced. Retrying does not
 delete repository files; if Git reports a nonempty invalid destination, have an
 operator inspect it before removing anything.
 
+If an older Agor version was stopped partway through a clone, the repository directory
+can still point at Agor's temporary clone directory. When nothing was checked out in it,
+a retry renames it to `<directory>.unfinished-<id>` and clones again. An operator can
+delete the renamed directory.
+
 ## Install paths
 
 Use whichever install method fits your setup:
