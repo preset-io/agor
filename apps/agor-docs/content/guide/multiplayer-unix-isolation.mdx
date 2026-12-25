@@ -81,17 +81,21 @@ hosted OpenCode keeps live state and the prompter's key on Job-local scratch and
 stores only sealed conversation checkpoints in the branch home.
 Credentials remain caller-scoped rather than being copied into the shared
 branch home. Codex API keys are injected through the environment; Codex
-subscription auth uses a caller-specific file overlay in local sandbox mode.
-The daemon opens that caller's existing `.codex/auth.json` without following
-symlinks, passes the pinned inode to bubblewrap, and mounts it read/write over
-an empty `auth.json` mountpoint in the branch Codex home. Codex refreshes the
-caller's credential file in place, while no credential bytes are copied into
-branch-owned storage. This requires `home_mode: per_user`, functional
-`--bind-fd`, and bubblewrap 0.12.0 or newer; Agor fails closed without that
-boundary. Importing replacement credentials or logging out durably requests
-termination of that actor's live branch-scoped Codex Tasks: their sandboxes
-pin the prior inode, and the next prompt must bind the new pathname. A reviewed
-delegated launcher may provide an equivalent caller-scoped overlay.
+subscription auth uses the caller's own credential directory in local sandbox
+mode. The per-user sandbox overlays the caller's private home at `$HOME`, and
+the branch Codex home holds only symlinks from `auth.json` and `auth.lock` to
+`$HOME/.codex/auth.json` and `$HOME/.codex/auth.lock`. Inside each sandbox those
+links resolve to that caller's own files, so a Codex token refresh from any
+branch replaces the caller's one credential file and every later session reads
+the refreshed grant; refreshes from different branches share one lock. No
+credential bytes are copied into branch-owned storage. Before spawn the daemon
+opens the caller's `.codex/auth.json` without following symlinks and fails
+closed when it is missing or unsafe. This requires `home_mode: per_user` and
+bubblewrap 0.12.0 or newer; Agor fails closed without that boundary. Importing
+replacement credentials or logging out durably requests termination of that
+actor's live branch-scoped Codex Tasks, because a running Codex process keeps
+the tokens it already loaded. A reviewed delegated launcher may provide an
+equivalent caller-scoped overlay.
 
 ### Web terminals
 

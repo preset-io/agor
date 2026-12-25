@@ -162,7 +162,9 @@ export interface SandboxPathContext {
    * {@link branchSdkHomeDir}. File descriptors are child-process descriptor
    * numbers, not host paths; this prevents a symlink swap between validation
    * and bubblewrap setup. Destinations must already exist and stay below the
-   * branch SDK home. Currently used only for Codex `auth.json`.
+   * branch SDK home. Codex `auth.json` does not use this: a file mount makes
+   * Codex's atomic refresh rename fail with EBUSY, so branch Codex homes link
+   * to `$HOME/.codex` instead (see the daemon's branch SDK-home launch).
    */
   branchSdkCredentialBinds?: Array<{ fd: number; destination: string }>;
 }
@@ -425,7 +427,9 @@ export function resolveBwrapArgs(sandbox: AgorSandboxSettings, ctx: SandboxPathC
     // refresh or split the cross-replica flock across two inodes. `/dev/null`
     // may be unreadable when rebound onto a nodev store, which is an acceptable
     // stronger mask and is covered by the pinned runtime/live tests.
-    // Do NOT mask .codex/auth.json: Codex containment remains separate work.
+    // Do NOT mask .codex/auth.json: Codex containment remains separate work,
+    // and branch-scoped Codex sessions reach the caller credential through
+    // branch-home links to `$HOME/.codex/{auth.json,auth.lock}`.
     const authorityFilenames = [
       '.credentials.json',
       ...CREDENTIAL_AUTHORITY_SIDECAR_FILENAMES,

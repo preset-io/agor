@@ -2,6 +2,7 @@ import path from 'node:path';
 
 import { resolveOpenCodeCapabilities } from '@agor/agentic-tool-opencode/daemon';
 import { getAgenticToolIntegration } from '@agor/agentic-tools';
+import { ensureCredentialRedirectLink } from '@agor/core/codex/credential-file';
 import type { AgorConfig, KeyResolutionContext } from '@agor/core/config';
 import { getBranchHomePath, resolveApiKey } from '@agor/core/config';
 import type { AgenticToolName, SessionSdkHomeScope, UserID } from '@agor/core/types';
@@ -272,6 +273,48 @@ export function resolveBranchSdkHomeLaunch(input: {
     dirs.add(dir);
   }
   return { branchHomeDir, envVars, ensureDirs: [...dirs] };
+}
+
+/**
+ * Codex files that must resolve to the caller's own credential directory from
+ * a branch `CODEX_HOME`. `auth.json` is the credential Codex reads and
+ * atomically replaces on refresh; `auth.lock` is the file Codex flocks around
+ * that read/modify/write (codex-rs/login/src/auth/storage.rs).
+ */
+export const BRANCH_CODEX_CREDENTIAL_LINK_NAMES = ['auth.json', 'auth.lock'] as const;
+
+/**
+ * Link a branch `CODEX_HOME`'s credential files to `$HOME/.codex` inside the
+ * per-user sandbox.
+ *
+ * The per_user sandbox overlays the prompt actor's private home store at
+ * `sandboxHomeDir`, so `$HOME/.codex` there is the actor's own credential
+ * directory. Codex follows these links: its refresh writes a temp file beside
+ * the actor's `auth.json`, renames it over that file, and locks the actor's
+ * `auth.lock`. A refresh from any branch is therefore written back to the one
+ * file every later session reads, and refreshes from different branches are
+ * serialized on one lock. The former layout bind-mounted the credential FILE
+ * over an empty branch-owned `auth.json`; Codex's rename onto that mountpoint
+ * fails with EBUSY after the single-use refresh token is already consumed.
+ *
+ * The branch state holds only these links, never credential bytes. Outside a
+ * sandbox they resolve to the daemon account's own `~/.codex`, which a
+ * same-account unsandboxed process can already read.
+ */
+export async function prepareBranchCodexCredentialLinks(input: {
+  branchCodexHome: string;
+  /** In-sandbox `$HOME` (the passwd home the per-user store is bound over). */
+  sandboxHomeDir: string;
+}): Promise<void> {
+  if (!path.isAbsolute(input.sandboxHomeDir) || input.sandboxHomeDir === path.sep) {
+    throw new Error('Codex credential links require an absolute sandbox home below /');
+  }
+  for (const name of BRANCH_CODEX_CREDENTIAL_LINK_NAMES) {
+    await ensureCredentialRedirectLink(
+      path.join(input.branchCodexHome, name),
+      path.join(input.sandboxHomeDir, '.codex', name)
+    );
+  }
 }
 
 /** Project the launch owner's selected home without relocating historical SDK state. */
