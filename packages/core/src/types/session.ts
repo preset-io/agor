@@ -651,10 +651,26 @@ export const SCHEDULER_INITIALIZATION_FAILURE_CODES = [
   'schedule_prompt_unavailable',
   'schedule_permission_revoked',
   'mcp_server_not_usable',
+  'initialization_retries_exhausted',
 ] as const;
 
 export type SchedulerInitializationFailureCode =
   (typeof SCHEDULER_INITIALIZATION_FAILURE_CODES)[number];
+
+/**
+ * Transient scheduler initialization failures are retried with backoff, but
+ * not forever: an occurrence that is still unfinished stays counted as busy by
+ * its schedule, so a non-concurrent schedule would skip every later run. After
+ * this many failed attempts the occurrence is recorded as the permanent
+ * failure `initialization_retries_exhausted`.
+ */
+export const SCHEDULER_INIT_MAX_RETRY_ATTEMPTS = 20;
+
+/**
+ * Same cap measured in time since the occurrence was admitted (its Session
+ * `created_at`), whichever of the two limits is reached first.
+ */
+export const SCHEDULER_INIT_MAX_RETRY_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 /** Session data accepted before defaults and configuration references are materialized. */
 export type CreateSessionInput = Omit<

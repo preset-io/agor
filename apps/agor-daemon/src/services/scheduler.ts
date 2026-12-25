@@ -72,6 +72,7 @@ import {
   UsersRepository,
 } from '@agor/core/db';
 import { BadRequest, Forbidden } from '@agor/core/feathers';
+import { escapePromptProvenanceSentinels } from '@agor/core/templates/prompt-provenance';
 import type {
   AgenticToolName,
   Branch,
@@ -1332,7 +1333,16 @@ export class SchedulerService {
         stage: diagnosed.stage,
       })
     );
-    if (transition.recorded) {
+    if (transition.recorded && transition.exhausted) {
+      this.logWorkEvent('error', 'occurrence_initialization_permanent_failure', {
+        schedule_id: session.schedule_id,
+        session_id: session.session_id,
+        failure_code: 'initialization_retries_exhausted',
+        failure_stage: diagnosed.stage,
+        attempt: transition.attempt,
+        retryable: false,
+      });
+    } else if (transition.recorded) {
       const delayMs = Math.min(15 * 60_000, 5_000 * 2 ** Math.min(transition.attempt - 1, 8));
       this.logWorkEvent('warn', 'occurrence_initialization_retry_scheduled', {
         schedule_id: session.schedule_id,
@@ -1364,7 +1374,11 @@ export class SchedulerService {
       try {
         await this.enforceRetentionPolicy(schedule);
         if (runTestHooks) await this.config.testHooks?.afterRetention?.(session);
-        await this.updateScheduleMetadata(schedule, scheduledRunAt, session.session_id, now);
+        // A late recovery of an older occurrence must not rewind last_run_* or
+        // move next_run_at past a slot that is already due.
+        if ((schedule.last_run_at ?? 0) <= scheduledRunAt) {
+          await this.updateScheduleMetadata(schedule, scheduledRunAt, session.session_id, now);
+        }
         if (runTestHooks) await this.config.testHooks?.afterMetadata?.(session);
       } catch (error) {
         const stillExists = await this.withTenantDatabase(() =>
@@ -1408,6 +1422,31 @@ export class SchedulerService {
       // Session ID and is safe across every recovering daemon.
       (session.session_id as TaskID);
     const existingInitialTask = existingTasks.find((task) => task.task_id === initialTaskId);
+    const renderedPrompt = stored?.rendered_prompt ?? input.fallbackPrompt;
+    if (input.recovering && existingInitialTask && !isTaskPendingDispatch(existingInitialTask)) {
+      // The initial Task already crossed dispatch admission (it is running or
+      // finished), so only the completion marker is missing. Settle the
+      // occurrence from that Task instead of prompting again: background
+      // recovery has no prompt caller, and a retried admission that keeps
+      // failing would hold a non-concurrent schedule busy.
+      if (
+        existingInitialTask.session_id !== session.session_id ||
+        existingInitialTask.created_by !== session.created_by ||
+        existingInitialTask.full_prompt !== escapePromptProvenanceSentinels(renderedPrompt).text
+      ) {
+        throw new ScheduledInitializationError(
+          'prompt_admission',
+          new Error('Scheduled initial task does not match its session and prompt')
+        );
+      }
+      this.logWorkEvent('info', 'occurrence_recovered', {
+        schedule_id: scheduleId,
+        session_id: session.session_id,
+        task_id: existingInitialTask.task_id,
+        task_status: existingInitialTask.status,
+      });
+      return existingInitialTask;
+    }
     let creator = input.creator;
     if (!creator && (!existingInitialTask || isTaskPendingDispatch(existingInitialTask))) {
       const recoveredCreator = await this.atInitializationStage('creator_load', () =>
@@ -1421,7 +1460,6 @@ export class SchedulerService {
       }
       creator = recoveredCreator;
     }
-    const renderedPrompt = stored?.rendered_prompt ?? input.fallbackPrompt;
     const snapshotMcpIds = stored?.schedule_config_snapshot?.mcp_server_ids;
     const effectiveMcpIds = snapshotMcpIds ?? input.fallbackMcpIds;
 

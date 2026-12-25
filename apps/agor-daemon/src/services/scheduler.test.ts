@@ -15,9 +15,14 @@ import {
   UsersRepository,
 } from '@agor/core/db';
 import { resolveSessionDefaults } from '@agor/core/sessions';
+import {
+  escapePromptProvenanceSentinels,
+  PROMPT_PROVENANCE_OPEN_TAG,
+} from '@agor/core/templates/prompt-provenance';
 import type { Branch, Schedule, Session, Task, UserID } from '@agor/core/types';
 import {
   capabilityPolicyPresetCapabilities,
+  SCHEDULER_INIT_MAX_RETRY_ATTEMPTS,
   SessionStatus,
   TaskStatus,
   USER_DEFAULT_AGENTIC_CONFIGURATION,
@@ -327,83 +332,290 @@ describe('scheduler HA occurrence recovery', () => {
     }
   });
 
+  for (const mismatch of [null, 'owner', 'prompt'] as const) {
+    dbTest(
+      mismatch
+        ? `refuses to settle a durable initial task with mismatched ${mismatch}`
+        : 'already-dispatched recovery settles without prompting or reloading the creator',
+      async ({ db }) => {
+        const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(NOW);
+        let creatorLookup: MockInstance<UsersRepository['findById']> | undefined;
+        try {
+          const { creator, schedule } = await seedRunnableSchedule(
+            db,
+            {
+              email: `scheduler-durable-recovery-${generateId()}@example.test`,
+              name: 'Schedule creator',
+            },
+            { agentic_tool: 'claude-code' }
+          );
+          await new ScheduleRepository(db).update(schedule.schedule_id, { enabled: false });
+          const initialTaskId = generateId();
+          const renderedPrompt = `Process ${PROMPT_PROVENANCE_OPEN_TAG}`;
+          const taskCreator =
+            mismatch === 'owner'
+              ? await new UsersRepository(db).create({
+                  email: `scheduler-other-${generateId()}@example.test`,
+                  name: 'Other owner',
+                })
+              : creator;
+          const session = await new SessionRepository(db).create({
+            session_id: generateId(),
+            branch_id: schedule.branch_id,
+            created_by: creator.user_id,
+            agentic_tool: 'claude-code',
+            status: SessionStatus.IDLE,
+            scheduled_from_branch: true,
+            scheduled_run_at: NOW,
+            schedule_id: schedule.schedule_id,
+            custom_context: {
+              scheduled_run: {
+                rendered_prompt: renderedPrompt,
+                run_index: 1,
+                initial_task_id: initialTaskId,
+                schedule_config_snapshot: {
+                  schedule_id: schedule.schedule_id,
+                  cron: schedule.cron_expression,
+                  timezone: 'UTC',
+                  retention: schedule.retention,
+                  allow_concurrent_runs: schedule.allow_concurrent_runs,
+                  mcp_server_ids: [],
+                },
+              },
+            },
+          });
+          const tasks = new TaskRepository(db);
+          const pending = await tasks.createPending({
+            task_id: initialTaskId,
+            session_id: session.session_id,
+            full_prompt:
+              mismatch === 'prompt'
+                ? 'A different prompt'
+                : escapePromptProvenanceSentinels(renderedPrompt).text,
+            created_by: taskCreator.user_id,
+            status: TaskStatus.CREATED,
+          });
+          await tasks.claimDispatchAndProjectSession(pending.task_id, TaskStatus.CREATED, {
+            status: TaskStatus.DISPATCHING,
+            started_at: new Date(NOW).toISOString(),
+            message_range: {
+              start_index: 0,
+              end_index: 1,
+              start_timestamp: new Date(NOW).toISOString(),
+            },
+          });
+
+          creatorLookup = vi
+            .spyOn(UsersRepository.prototype, 'findById')
+            .mockRejectedValue(new Error('durable recovery must not reload the creator'));
+          const { app, prompt } = createSchedulerApp(db);
+          await (
+            new SchedulerService(db, app, { tenantId: 'default' }) as unknown as {
+              tick(): Promise<unknown>;
+            }
+          ).tick();
+
+          expect(creatorLookup).not.toHaveBeenCalled();
+          expect(prompt).not.toHaveBeenCalled();
+          const sessions = new SessionRepository(db);
+          expect(await sessions.isScheduledInitializationComplete(session.session_id)).toBe(
+            !mismatch
+          );
+          if (mismatch) {
+            expect(await sessions.findById(session.session_id)).toMatchObject({
+              scheduler_init_failure_code: 'initialization_transient',
+              scheduler_init_failure_stage: 'prompt_admission',
+              scheduler_init_retry_at: expect.any(String),
+            });
+          }
+        } finally {
+          creatorLookup?.mockRestore();
+          nowSpy.mockRestore();
+        }
+      }
+    );
+  }
+
   dbTest(
-    'already-dispatched recovery does not reload mutable creator launch state',
+    'a completed initial task without its completion marker does not block the next cron occurrence',
     async ({ db }) => {
       const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(NOW);
-      let creatorLookup: MockInstance<UsersRepository['findById']> | undefined;
       try {
         const { creator, schedule } = await seedRunnableSchedule(
           db,
-          {
-            email: `scheduler-durable-recovery-${Math.random()}@example.com`,
-            name: 'Schedule creator',
-          },
+          { email: `scheduler-completed-recovery-${generateId()}@example.test`, name: 'Owner' },
           { agentic_tool: 'claude-code' }
         );
-        await new ScheduleRepository(db).update(schedule.schedule_id, { enabled: false });
-        const initialTaskId = generateId();
-        const session = await new SessionRepository(db).create({
-          session_id: generateId(),
-          branch_id: schedule.branch_id,
-          created_by: creator.user_id,
-          agentic_tool: 'claude-code',
-          status: SessionStatus.IDLE,
-          scheduled_from_branch: true,
-          scheduled_run_at: NOW,
-          schedule_id: schedule.schedule_id,
-          custom_context: {
-            scheduled_run: {
-              rendered_prompt: 'already durably dispatching',
-              run_index: 1,
-              initial_task_id: initialTaskId,
-              schedule_config_snapshot: {
-                schedule_id: schedule.schedule_id,
-                cron: schedule.cron_expression,
-                timezone: 'UTC',
-                retention: schedule.retention,
-                allow_concurrent_runs: schedule.allow_concurrent_runs,
-                mcp_server_ids: [],
-              },
+        const { app, prompt } = createSchedulerApp(db);
+        const sessions = new SessionRepository(db);
+        const tasks = new TaskRepository(db);
+        const schedules = new ScheduleRepository(db);
+        const scheduler = new SchedulerService(db, app, { tenantId: 'default' });
+        const tick = () => (scheduler as unknown as { tick(): Promise<unknown> }).tick();
+
+        // The occurrence ran its initial task, but the process died before the
+        // scheduler wrote the completion marker.
+        const interrupted = new SchedulerService(db, app, {
+          testHooks: {
+            afterMetadata: () => {
+              throw new Error('simulated kill at afterMetadata');
             },
           },
         });
-        const tasks = new TaskRepository(db);
-        const pending = await tasks.createPending({
-          task_id: initialTaskId,
-          session_id: session.session_id,
-          full_prompt: 'already durably dispatching',
+        await expect(
+          interrupted.executeScheduleNow({
+            scheduleId: schedule.schedule_id,
+            triggeredBy: creator.user_id,
+          })
+        ).rejects.toThrow('simulated kill at afterMetadata');
+        const [prior] = await sessions.findByScheduleId(schedule.schedule_id);
+        const stored = prior.custom_context!.scheduled_run!;
+        const task = await tasks.createPending({
+          task_id: stored.initial_task_id!,
+          session_id: prior.session_id,
           created_by: creator.user_id,
+          full_prompt: escapePromptProvenanceSentinels(stored.rendered_prompt!).text,
           status: TaskStatus.CREATED,
         });
-        await tasks.claimDispatchAndProjectSession(pending.task_id, TaskStatus.CREATED, {
-          status: TaskStatus.DISPATCHING,
-          started_at: new Date(NOW).toISOString(),
-          message_range: {
-            start_index: 0,
-            end_index: 1,
-            start_timestamp: new Date(NOW).toISOString(),
-          },
+        await tasks.update(task.task_id, {
+          status: TaskStatus.COMPLETED,
+          completed_at: new Date(NOW).toISOString(),
+        });
+        // Recovery had already failed once and is waiting for its retry.
+        await sessions.update(prior.session_id, {
+          status: SessionStatus.IDLE,
+          scheduler_init_failure_code: 'initialization_transient',
+          scheduler_init_failure_stage: 'prompt_admission',
+          scheduler_init_attempt_count: 1,
+          scheduler_init_retry_at: new Date(Date.parse('2999-01-01T00:00:00Z')).toISOString(),
+        });
+        // Like the real prompt route, background recovery has no caller.
+        prompt.mockClear();
+        const promptWithUser = prompt.getMockImplementation()!;
+        prompt.mockImplementation(async (data, params) => {
+          if (!params.user) throw new Error('Authentication required to prompt a session');
+          return promptWithUser(data, params);
         });
 
-        creatorLookup = vi
-          .spyOn(UsersRepository.prototype, 'findById')
-          .mockRejectedValue(new Error('durable recovery must not reload the creator'));
-        const { app, prompt } = createSchedulerApp(db);
-        await (
-          new SchedulerService(db, app, { tenantId: 'default' }) as unknown as {
-            tick(): Promise<unknown>;
-          }
-        ).tick();
+        // While the occurrence is unfinished, the next slot is skipped as busy.
+        const skippedSlot = NOW + 60 * 60_000;
+        nowSpy.mockReturnValue(skippedSlot + 1_000);
+        await tick();
+        expect(await sessions.findByScheduleId(schedule.schedule_id)).toHaveLength(1);
+        expect((await schedules.findById(schedule.schedule_id))?.last_run_at).toBe(skippedSlot);
 
-        expect(creatorLookup).not.toHaveBeenCalled();
+        // The retry becomes due: recovery settles it from the completed task.
+        await sessions.update(prior.session_id, {
+          scheduler_init_retry_at: new Date(NOW).toISOString(),
+        });
+        nowSpy.mockReturnValue(skippedSlot + 10 * 60_000);
+        await tick();
+
+        expect(prompt).not.toHaveBeenCalled();
+        expect(await sessions.isScheduledInitializationComplete(prior.session_id)).toBe(true);
+        expect(await sessions.findById(prior.session_id)).toMatchObject({
+          scheduler_init_failure_code: undefined,
+          scheduler_init_retry_at: undefined,
+        });
+        // Settling an older occurrence does not rewind the schedule.
+        expect(await schedules.findById(schedule.schedule_id)).toMatchObject({
+          last_run_at: skippedSlot,
+          last_run_session_id: prior.session_id,
+        });
+
+        const nextSlot = skippedSlot + 60 * 60_000;
+        nowSpy.mockReturnValue(nextSlot + 1_000);
+        await tick();
+
         expect(prompt).toHaveBeenCalledOnce();
-        expect(prompt.mock.calls[0][1].user).toBeUndefined();
-        expect(
-          await new SessionRepository(db).isScheduledInitializationComplete(session.session_id)
-        ).toBe(true);
+        const [latest] = await sessions.findByScheduleId(schedule.schedule_id, {
+          orderByScheduledRunAt: 'desc',
+        });
+        expect(latest.session_id).not.toBe(prior.session_id);
+        expect(latest.scheduled_run_at).toBe(nextSlot);
+        expect(await schedules.findById(schedule.schedule_id)).toMatchObject({
+          last_run_at: nextSlot,
+          last_run_session_id: latest.session_id,
+        });
+        expect(await tasks.findBySession(prior.session_id)).toHaveLength(1);
       } finally {
-        creatorLookup?.mockRestore();
+        nowSpy.mockRestore();
+      }
+    }
+  );
+
+  dbTest(
+    'initialization retries stop at the cap and the exhausted occurrence no longer blocks its schedule',
+    async ({ db }) => {
+      const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(NOW);
+      try {
+        const { creator, schedule } = await seedRunnableSchedule(
+          db,
+          { email: `scheduler-retry-cap-${generateId()}@example.test`, name: 'Owner' },
+          { agentic_tool: 'claude-code' }
+        );
+        const { app, prompt } = createSchedulerApp(db);
+        const sessions = new SessionRepository(db);
+        const schedules = new ScheduleRepository(db);
+        const scheduler = new SchedulerService(db, app, { tenantId: 'default' });
+        const tick = () => (scheduler as unknown as { tick(): Promise<unknown> }).tick();
+
+        const interrupted = new SchedulerService(db, app, {
+          testHooks: {
+            afterSessionAdmission: () => {
+              throw new Error('simulated kill at afterSessionAdmission');
+            },
+          },
+        });
+        await expect(
+          interrupted.executeScheduleNow({
+            scheduleId: schedule.schedule_id,
+            triggeredBy: creator.user_id,
+          })
+        ).rejects.toThrow('simulated kill at afterSessionAdmission');
+        const [stuck] = await sessions.findByScheduleId(schedule.schedule_id);
+        // One retry left before the cap; it is due now.
+        await sessions.update(stuck.session_id, {
+          scheduler_init_failure_code: 'initialization_transient',
+          scheduler_init_failure_stage: 'prompt_admission',
+          scheduler_init_attempt_count: SCHEDULER_INIT_MAX_RETRY_ATTEMPTS - 1,
+          scheduler_init_retry_at: new Date(NOW).toISOString(),
+        });
+        const promptWorks = prompt.getMockImplementation()!;
+        prompt.mockRejectedValue(new Error('prompt admission unavailable'));
+
+        await tick();
+
+        expect(prompt).toHaveBeenCalledOnce();
+        expect(await sessions.findById(stuck.session_id)).toMatchObject({
+          status: SessionStatus.FAILED,
+          scheduler_init_failure_code: 'initialization_retries_exhausted',
+          scheduler_init_failure_stage: 'prompt_admission',
+          scheduler_init_attempt_count: SCHEDULER_INIT_MAX_RETRY_ATTEMPTS,
+          scheduler_init_retry_at: undefined,
+        });
+        expect(await sessions.isScheduledInitializationComplete(stuck.session_id)).toBe(false);
+
+        // A later tick does not retry it again.
+        nowSpy.mockReturnValue(NOW + 20 * 60_000);
+        await tick();
+        expect(prompt).toHaveBeenCalledOnce();
+
+        prompt.mockImplementation(promptWorks);
+        const nextSlot = NOW + 60 * 60_000;
+        nowSpy.mockReturnValue(nextSlot + 1_000);
+        await tick();
+
+        expect(prompt).toHaveBeenCalledTimes(2);
+        const [latest] = await sessions.findByScheduleId(schedule.schedule_id, {
+          orderByScheduledRunAt: 'desc',
+        });
+        expect(latest.session_id).not.toBe(stuck.session_id);
+        expect(latest.scheduled_run_at).toBe(nextSlot);
+        expect((await schedules.findById(schedule.schedule_id))?.last_run_session_id).toBe(
+          latest.session_id
+        );
+      } finally {
         nowSpy.mockRestore();
       }
     }
