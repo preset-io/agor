@@ -5,7 +5,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MessageRole } from '../../types.js';
 import { classifyClaudeResultFailure, MESSAGES } from './claude-error.js';
 import { type ProcessedEvent, SDKMessageProcessor } from './message-processor.js';
-import { ClaudePromptService, SAVED_CONVERSATION_NOT_FOUND_NOTICE } from './prompt-service.js';
+import {
+  ClaudePromptService,
+  describeMissingTranscript,
+  SAVED_CONVERSATION_NOT_FOUND_NOTICE,
+} from './prompt-service.js';
 import { setupQuery } from './query-builder.js';
 
 vi.mock('./query-builder.js', () => ({ setupQuery: vi.fn() }));
@@ -67,7 +71,7 @@ function freshTurn(): SDKMessage[] {
   ] as unknown as SDKMessage[];
 }
 
-function query(messages: SDKMessage[]) {
+function query(messages: SDKMessage[], resumeTarget?: unknown) {
   const iterator = (async function* () {
     yield* messages;
   })();
@@ -82,6 +86,7 @@ function query(messages: SDKMessage[]) {
     },
     resolvedModel: 'claude',
     getStderrMetadata: () => ({ hasStderr: true, byteLength: 64 }),
+    resumeTarget,
   } as never;
 }
 
@@ -202,6 +207,44 @@ describe('Claude resume/fork of a missing transcript', () => {
     });
     expect(setupQuery).toHaveBeenCalledTimes(1);
     expect(events).toContainEqual({ type: 'stopped' });
+  });
+
+  it('logs the full sdk_session_id it drops and the cwd the CLI searched', async () => {
+    const sessions = {
+      findById: vi.fn().mockResolvedValue({ sdk_session_id: PARENT_SDK_ID }),
+      update: vi.fn().mockResolvedValue({}),
+    };
+    const promptService = new ClaudePromptService({} as never, sessions as never);
+    promptService.logger = { error: vi.fn() };
+    vi.mocked(setupQuery)
+      .mockResolvedValueOnce(
+        query([missingTranscriptResult()], { sdkSessionId: PARENT_SDK_ID, cwd: '/branches/b1' })
+      )
+      .mockResolvedValueOnce(query(freshTurn()));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await drain(promptService, new AbortController());
+      const lines = warn.mock.calls.map((args) => String(args[0]));
+      const line = lines.find((text) => text.includes('saved conversation not found'));
+      expect(line).toContain(`dropping sdk_session_id=${PARENT_SDK_ID}`);
+      expect(line).toContain('cwd=/branches/b1');
+      expect(sessions.update).toHaveBeenCalledWith(sessionId, { sdk_session_id: null });
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('names the fork source id and says it stays on the parent', () => {
+    const parent = generateId() as SessionID;
+    const line = describeMissingTranscript(sessionId, {
+      sdkSessionId: PARENT_SDK_ID,
+      forkedFromSessionId: parent,
+      cwd: '/branches/b1',
+    });
+    expect(line).toContain(`fork source sdk_session_id=${PARENT_SDK_ID}`);
+    expect(line).toContain('kept on parent session');
+    expect(line).not.toContain('dropping');
+    expect(line).toContain('cwd=/branches/b1');
   });
 });
 
