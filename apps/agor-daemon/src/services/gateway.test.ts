@@ -17,6 +17,7 @@ import {
   runWithTenantDatabaseScope,
   SessionRepository,
   shortId,
+  TenantAgenticToolSettingsRepository,
   ThreadSessionMapRepository,
   UserMCPOAuthTokenRepository,
   UsersRepository,
@@ -272,6 +273,7 @@ function makeGatewayHarness(args: {
   sessionOwnerUserId?: UserID;
   outboundSeed?: GatewayOutboundMessage | null;
   setMCPServers?: (sessionId: SessionID, serverIds: string[], label: string) => Promise<void>;
+  accountsCreatedOnOpen?: boolean;
 }) {
   const channel = args.channel ?? slackChannel;
   const executionUser = args.user ?? user;
@@ -314,7 +316,7 @@ function makeGatewayHarness(args: {
     },
   };
   const db = args.db ?? ({ run: vi.fn() } as unknown as TenantScopeAwareDatabase);
-  const service = new GatewayService(db, app as never);
+  const service = new GatewayService(db, app as never, args.accountsCreatedOnOpen);
   // The shared harness models the standalone listener path. Tests exercising
   // PostgreSQL ownership opt in explicitly so connector selection never
   // depends on how a minimal database double happens to be detected.
@@ -818,7 +820,8 @@ describe('GatewayService user alignment operational logs', () => {
   async function createAlignedMessage(
     platform: 'Slack' | 'GitHub' | 'Shortcut',
     matchedUser: User | null = null,
-    includeEmail = true
+    includeEmail = true,
+    accountsCreatedOnOpen = false
   ) {
     const channelType = platform.toLowerCase() as 'slack' | 'github' | 'shortcut';
     const channel = {
@@ -835,6 +838,7 @@ describe('GatewayService user alignment operational logs', () => {
       channel,
       alignedUser: matchedUser,
       connector: { sendMessage },
+      accountsCreatedOnOpen,
     });
     const metadata: Record<string, unknown> = {
       ...(channelType === 'slack' ? { channel_type: 'im' } : { processing_comment_id: 42 }),
@@ -1253,6 +1257,52 @@ describe('GatewayService user alignment operational logs', () => {
       `[gateway] Slack user alignment succeeded: agor_user=${shortId(alignedUser.user_id)}`
     );
     expectNoSensitiveValues(log);
+  });
+
+  it.each([
+    [true, 'You need to open Agor once as', 'Ask an admin to create an account'],
+    [false, 'Ask an admin to create an account', 'You need to open Agor once as'],
+  ])(
+    'tells a Slack sender without an account what to do (created on open: %s)',
+    async (accountsCreatedOnOpen, expected, unexpected) => {
+      vi.spyOn(console, 'log').mockImplementation(() => undefined);
+      vi.stubEnv('AGOR_BASE_URL', 'https://team.example.com');
+      try {
+        const { sendMessage } = await createAlignedMessage(
+          'Slack',
+          null,
+          true,
+          accountsCreatedOnOpen
+        );
+        expect(sendMessage).toHaveBeenCalledOnce();
+        const { text } = (sendMessage.mock.calls as unknown as [[{ text: string }]])[0][0];
+        expect(text).toContain(expected);
+        expect(text).not.toContain(unexpected);
+        expect(text.includes('https://team.example.com/ui/?user_settings=claude-code')).toBe(
+          accountsCreatedOnOpen
+        );
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    }
+  );
+
+  it.each([
+    ['user_preferred', '<https://team.example.com/ui/?user_settings=claude-code|'],
+    ['tenant_required', '<https://team.example.com/ui/|'],
+  ] as const)('links a Slack sender without an account by policy (%s)', async (policy, link) => {
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    vi.spyOn(TenantAgenticToolSettingsRepository.prototype, 'resolutionPolicy').mockResolvedValue(
+      policy
+    );
+    vi.stubEnv('AGOR_BASE_URL', 'https://team.example.com');
+    try {
+      const { sendMessage } = await createAlignedMessage('Slack', null, true, true);
+      const { text } = (sendMessage.mock.calls as unknown as [[{ text: string }]])[0][0];
+      expect(text).toContain(link);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it.each([

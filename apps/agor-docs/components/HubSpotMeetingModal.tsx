@@ -2,12 +2,15 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { AGOR_CLOUD_DEMO_URL } from '../lib/links';
+import { SETUP_OFFER } from '../lib/setupOffer';
 import styles from './HubSpotMeetingModal.module.css';
 
 interface HubSpotMeetingModalProps {
   isOpen: boolean;
   onClose: () => void;
   title?: string;
+  /** Show SETUP_OFFER.intro above the calendar (the setup-call offer). */
+  showIntro?: boolean;
 }
 
 /**
@@ -23,9 +26,14 @@ declare global {
   }
 }
 
-/** Spinner-gated scheduler iframe — shared by the meeting modal and the
- * contact page. */
-export function MeetingEmbed() {
+/** Spinner-gated scheduler iframe, shared by the meeting modal and the
+ * /get-started-with-agor page. */
+export function MeetingEmbed({
+  label = 'Book a demo',
+}: {
+  /** Names the calendar for assistive tech: "<label>: scheduling calendar". */
+  label?: string;
+}) {
   const [frameReady, setFrameReady] = useState(false);
 
   // "Opened" isn't something HubSpot's meeting embed reports back to us: the
@@ -36,6 +44,7 @@ export function MeetingEmbed() {
   // "opened the scheduler" moment is something we already know ourselves —
   // this component mounting IS that moment, in every context it's used.
   useEffect(() => {
+    window.gtag?.('event', 'demo_scheduler_open', { form_name: 'agor_cloud_demo' });
     window.dataLayer = window.dataLayer || [];
     window.dataLayer.push({ event: 'hubspot_meeting_open' });
   }, []);
@@ -52,7 +61,7 @@ export function MeetingEmbed() {
         className={
           frameReady ? `${styles.meetingFrame} ${styles.meetingFrameReady}` : styles.meetingFrame
         }
-        title="Book a demo — scheduling calendar"
+        title={`${label}: scheduling calendar`}
         onLoad={() => setFrameReady(true)}
       />
     </>
@@ -63,6 +72,7 @@ export function HubSpotMeetingModal({
   isOpen,
   onClose,
   title = 'Book a demo',
+  showIntro = false,
 }: HubSpotMeetingModalProps) {
   const closeButtonRef = useRef<HTMLButtonElement>(null);
 
@@ -115,7 +125,8 @@ export function HubSpotMeetingModal({
           ✕
         </button>
         <h2 className={styles.title}>{title}</h2>
-        <MeetingEmbed />
+        {showIntro && <p className={styles.intro}>{SETUP_OFFER.intro}</p>}
+        <MeetingEmbed label={title} />
       </div>
     </div>
   );

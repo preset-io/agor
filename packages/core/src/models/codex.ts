@@ -5,7 +5,7 @@
  */
 
 /** Default Codex model */
-export const DEFAULT_CODEX_MODEL = 'gpt-6.2-astra';
+export const DEFAULT_CODEX_MODEL = 'gpt-6.3-astra';
 
 /** Codex Mini model for cost-effective usage */
 export const CODEX_MINI_MODEL = 'gpt-6.1-terra';
@@ -30,9 +30,16 @@ export type CodexModelLifecycleMetadata = {
  * Uses `as const satisfies` to preserve literal key types for CodexModel.
  */
 const _CODEX_MODEL_REGISTRY = {
-  'gpt-6.2-astra': {
-    name: 'GPT-6.2 Astra (Recommended)',
+  'gpt-6.3-astra': {
+    name: 'GPT-6.3 Astra (Recommended)',
     description: 'Most capable model for complex reasoning, coding, and end-to-end work',
+    status: 'current',
+    selectable: true,
+    availability: 'provider-dependent',
+  },
+  'gpt-6.2-astra': {
+    name: 'GPT-6.2 Astra',
+    description: 'Previous Astra model for complex reasoning, coding, and end-to-end work',
     status: 'current',
     selectable: true,
     availability: 'provider-dependent',
@@ -46,7 +53,7 @@ const _CODEX_MODEL_REGISTRY = {
   },
   'gpt-6-astra': {
     name: 'GPT-6 Astra',
-    description: 'Previous Astra model for complex reasoning, coding, and end-to-end work',
+    description: 'Earlier Astra model for complex reasoning, coding, and end-to-end work',
     status: 'current',
     selectable: true,
     availability: 'provider-dependent',
@@ -387,6 +394,7 @@ const DEFAULT_CODEX_CONTEXT_LIMIT = 200_000;
  * Unknown models fall back to 200k.
  */
 export const CODEX_CONTEXT_LIMITS: Record<string, number> = {
+  'gpt-6.3-astra': 1_050_000,
   'gpt-6.2-astra': 1_050_000,
   'gpt-6.2-sol': 1_050_000,
   'gpt-6-astra': 1_050_000,

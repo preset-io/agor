@@ -4,6 +4,7 @@ import { estimateCodexCostUsd, getLiteLlmPricingForModel } from './litellm-prici
 describe('LiteLLM Codex pricing snapshot', () => {
   it('contains current Codex default model pricing', () => {
     for (const model of [
+      'gpt-6.3-astra',
       'gpt-6.2-astra',
       'gpt-6.2-sol',
       'gpt-6-astra',

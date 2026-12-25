@@ -316,6 +316,9 @@ export interface Message {
      * `is_missing_credential_failure` / `is_zero_turn_result` flags, not this one. */
     is_task_failure?: boolean;
 
+    /** Daemon launch diagnostic: transcript-only, never provider-bound. */
+    is_task_start_failure?: boolean;
+
     /** Set only when the executor's scoped credential preflight fails. */
     is_missing_credential_failure?: boolean;
 

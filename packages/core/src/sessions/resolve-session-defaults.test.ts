@@ -164,7 +164,7 @@ describe('resolveSessionDefaults', () => {
       const r = resolveSessionDefaults({ agenticTool: 'claude-code', now });
       expect(r.model_config).toEqual({
         mode: 'alias',
-        model: 'claude-sonnet-5-5',
+        model: 'claude-sonnet-5-6',
         updated_at: now.toISOString(),
       });
     });
@@ -178,7 +178,7 @@ describe('resolveSessionDefaults', () => {
       const r = resolveSessionDefaults({ agenticTool: 'codex', now });
       expect(r.model_config).toMatchObject({
         mode: 'alias',
-        model: 'gpt-6.2-astra',
+        model: 'gpt-6.3-astra',
       });
       expect(r.model_config).not.toHaveProperty('effort');
     });
@@ -190,7 +190,7 @@ describe('resolveSessionDefaults', () => {
         now,
       });
       expect(r.model_config).toMatchObject({
-        model: 'gpt-6.2-astra',
+        model: 'gpt-6.3-astra',
         effort: 'xhigh',
       });
     });
@@ -229,7 +229,7 @@ describe('resolveSessionDefaults', () => {
       });
       expect(r.model_config).toEqual({
         mode: 'alias',
-        model: 'claude-sonnet-5-5',
+        model: 'claude-sonnet-5-6',
         effort: 'max',
         updated_at: now.toISOString(),
       });

@@ -1,3 +1,4 @@
+import { TRANSIENT_DB_CONNECTION_ERROR_REASON } from '@agor/core/db';
 /**
  * Idempotence guard around the executor's fail-safe terminal patches.
  *
@@ -85,6 +86,25 @@ describe('tryMarkTaskTerminal', () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
+
+  it.each(['ECONNRESET', 'EPIPE'])(
+    'retries a terminal patch after a serialized daemon %s verdict',
+    async () => {
+      const { client, tasks } = makeClient(TaskStatus.RUNNING);
+      tasks.patch.mockRejectedValueOnce(
+        JSON.parse(
+          JSON.stringify({
+            name: 'Unavailable',
+            className: 'unavailable',
+            code: 503,
+            data: { reason: TRANSIENT_DB_CONNECTION_ERROR_REASON },
+          })
+        )
+      );
+      await tryMarkTaskTerminal(client, 't1', TaskStatus.FAILED, 'fixture');
+      expect(tasks.patch).toHaveBeenCalledTimes(2);
+    }
+  );
 
   it('patches the task when it is still in-flight', async () => {
     const { client, tasks } = makeClient(TaskStatus.RUNNING);

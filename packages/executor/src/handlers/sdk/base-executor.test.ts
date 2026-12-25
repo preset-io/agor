@@ -82,6 +82,23 @@ function makeSuccessfulClient(capture: { data?: unknown }) {
 }
 
 describe('resolveApiKeyForTask', () => {
+  it('never repeats credential resolution that may refresh managed OAuth', async () => {
+    const create = vi.fn().mockRejectedValue(
+      Object.assign(new Error('write CONNECTION_CLOSED db.example.invalid:5432'), {
+        code: 'CONNECTION_CLOSED',
+      })
+    );
+    await expect(
+      resolveApiKeyForTask(
+        'OPENAI_API_KEY',
+        { service: () => ({ create }) } as never,
+        'task-1' as never,
+        'codex'
+      )
+    ).rejects.toThrow('CONNECTION_CLOSED');
+    expect(create).toHaveBeenCalledOnce();
+  });
+
   it('uses the authenticated executor connection without resending its bearer', async () => {
     const capture: { data?: unknown } = {};
 

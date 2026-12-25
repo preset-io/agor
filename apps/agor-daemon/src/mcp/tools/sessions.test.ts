@@ -2229,7 +2229,7 @@ describe('agor_models_list', () => {
 
     expect(Object.keys(parsed)).toEqual(AGENTIC_TOOL_NAMES);
 
-    expect(parsed['claude-code'].default).toBe('claude-sonnet-5-5');
+    expect(parsed['claude-code'].default).toBe('claude-sonnet-5-6');
     expect(Array.isArray(parsed['claude-code'].models)).toBe(true);
     expect(parsed['claude-code'].models[0]).toMatchObject({
       id: expect.any(String),
@@ -2239,6 +2239,8 @@ describe('agor_models_list', () => {
     // Sanity: the canonical aliases an agent would want to pin should be discoverable
     const claudeIds = parsed['claude-code'].models.map((m: { id: string }) => m.id);
     expect(claudeIds).toContain('claude-opus-4-6');
+    expect(claudeIds).toContain('claude-opus-5-6');
+    expect(claudeIds).toContain('claude-sonnet-5-6');
     expect(claudeIds).toContain('claude-sonnet-5-5');
     expect(claudeIds).toContain('claude-sonnet-5');
     expect(parsed.opencode).toMatchObject({
@@ -2267,8 +2269,9 @@ describe('agor_models_list', () => {
     expect(parsed.codex.note).toContain('omit modelConfig');
 
     const codexIds = parsed.codex.models.map((m: { id: string }) => m.id);
-    expect(parsed.codex.default).toBe('gpt-6.2-astra');
-    expect(codexIds.slice(0, 8)).toEqual([
+    expect(parsed.codex.default).toBe('gpt-6.3-astra');
+    expect(codexIds.slice(0, 9)).toEqual([
+      'gpt-6.3-astra',
       'gpt-6.2-astra',
       'gpt-6.2-sol',
       'gpt-6-astra',

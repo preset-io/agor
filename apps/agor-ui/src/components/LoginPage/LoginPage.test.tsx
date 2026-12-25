@@ -16,7 +16,7 @@ describe('LoginPage external launch redirect', () => {
 
     expect(screen.getByPlaceholderText('Email address')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Sign In' })).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Return to workspace' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Sign in' })).not.toBeInTheDocument();
     expect(container.querySelector('[data-gradient-backdrop="page"]')).toHaveAttribute(
       'aria-hidden',
       'true'
@@ -40,11 +40,12 @@ describe('LoginPage external launch redirect', () => {
       />
     );
 
-    const returnLink = screen.getByRole('link', { name: 'Return to workspace' });
+    const returnLink = screen.getByRole('link', { name: 'Sign in' });
     expect(returnLink).toHaveAttribute(
       'href',
       `https://workspace.example.com/open?return_to=${encodeURIComponent(currentPath())}`
     );
+    expect(screen.getByText('Sign in to open Agor')).toBeInTheDocument();
     expect(screen.queryByPlaceholderText('Email address')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Sign In' })).not.toBeInTheDocument();
   });
@@ -66,7 +67,7 @@ describe('LoginPage external launch redirect', () => {
       />
     );
 
-    const returnLink = screen.getByRole('link', { name: 'Return to workspace' });
+    const returnLink = screen.getByRole('link', { name: 'Sign in' });
     const href = returnLink.getAttribute('href');
     expect(href).toBe(
       `https://workspace.example.com/open?source=agor&return_to=${encodeURIComponent(currentPath())}`
@@ -83,7 +84,7 @@ describe('LoginPage external launch redirect', () => {
       />
     );
 
-    const returnLink = screen.getByRole('link', { name: 'Return to workspace' });
+    const returnLink = screen.getByRole('link', { name: 'Sign in' });
     const href = new URL(returnLink.getAttribute('href') ?? '');
     expect(href.searchParams.getAll('return_to')).toEqual([currentPath()]);
   });
@@ -111,7 +112,7 @@ describe('LoginPage external launch redirect', () => {
       />
     );
 
-    expect(screen.getByRole('link', { name: 'Return to workspace' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Sign in' })).toBeInTheDocument();
     expect(
       screen.queryByRole('button', { name: 'Use local login instead' })
     ).not.toBeInTheDocument();
@@ -135,7 +136,7 @@ describe('LoginPage external launch redirect', () => {
     );
 
     expect(screen.getByText('Launch sign-in failed')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Return to workspace' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Sign in' })).toHaveAttribute(
       'href',
       `https://workspace.example.com/open?return_to=${encodeURIComponent(currentPath())}`
     );

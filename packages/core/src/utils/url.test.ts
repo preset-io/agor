@@ -6,9 +6,11 @@ import {
   getArtifactUrl,
   getBoardUrl,
   getBranchUrl,
+  getHomeUrl,
   getKnowledgeUrl,
   getMcpSlackRecoveryUrl,
   getSessionUrl,
+  getUserSettingsUrl,
   isAllowedHealthCheckUrl,
   normalizeHttpBaseUrl,
   normalizeOptionalHttpUrl,
@@ -22,6 +24,31 @@ describe('getMcpSlackRecoveryUrl', () => {
     expect(getMcpSlackRecoveryUrl('https://example.test/agor/ui/')).toBe(
       'https://example.test/agor/ui/recover/mcp'
     );
+  });
+});
+
+describe('getUserSettingsUrl', () => {
+  it('opens one User Settings panel under the UI mount without a double prefix', () => {
+    expect(getUserSettingsUrl('codex', 'https://example.test')).toBe(
+      'https://example.test/ui/?user_settings=codex'
+    );
+    expect(getUserSettingsUrl('codex', 'https://example.test/agor/ui/')).toBe(
+      'https://example.test/agor/ui/?user_settings=codex'
+    );
+  });
+
+  it('encodes the panel value and returns no link without a base URL', () => {
+    expect(getUserSettingsUrl('a&b=c', 'https://example.test')).toBe(
+      'https://example.test/ui/?user_settings=a%26b%3Dc'
+    );
+    expect(getUserSettingsUrl('codex', '')).toBe('');
+  });
+});
+
+describe('getHomeUrl', () => {
+  it('opens the UI root, or returns no link without a base URL', () => {
+    expect(getHomeUrl('https://example.test/agor/ui/')).toBe('https://example.test/agor/ui/');
+    expect(getHomeUrl('')).toBe('');
   });
 });
 

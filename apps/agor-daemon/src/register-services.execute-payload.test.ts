@@ -1,6 +1,6 @@
 import type { AgorConfig } from '@agor/core/config';
 import { runWithTenantContext } from '@agor/core/db';
-import type { Session } from '@agor/core/types';
+import type { PermissionMode, Session } from '@agor/core/types';
 import { describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
@@ -46,9 +46,13 @@ const baseSession = {
 type LaunchOptions = {
   config?: AgorConfig;
   fsAccess?: 'none' | 'read' | 'write';
+  permissionMode?: PermissionMode;
 };
 
-async function executePrompt(session: Session, { config = {}, fsAccess = 'write' }: LaunchOptions) {
+async function executePrompt(
+  session: Session,
+  { config = {}, fsAccess = 'write', permissionMode }: LaunchOptions
+) {
   mocks.session = session;
   mocks.spawnExecutor.mockReset();
   const ctx = {
@@ -74,7 +78,7 @@ async function executePrompt(session: Session, { config = {}, fsAccess = 'write'
     tasksService as never
   );
   await runWithTenantContext('tenant-1', () =>
-    execute('session-1', { taskId: 'task-1', prompt: 'hello' }, {})
+    execute('session-1', { taskId: 'task-1', prompt: 'hello', permissionMode }, {})
   );
 }
 
@@ -85,6 +89,14 @@ async function launchPrompt(session: Session, options: LaunchOptions = {}) {
 }
 
 describe('execute handler prompt payload', () => {
+  it('preserves explicit default instead of falling back to a broader Session mode', async () => {
+    const payload = await launchPrompt(
+      { ...baseSession, permission_config: { mode: 'bypassPermissions' } },
+      { permissionMode: 'default' }
+    );
+    expect(payload.permissionMode).toBe('default');
+  });
+
   it('carries the configured session model verbatim', async () => {
     const params = await launchPrompt({
       ...baseSession,

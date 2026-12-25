@@ -197,7 +197,13 @@ describe('session footer MCP link read recovery', () => {
     const retry = await screen.findByRole('button', { name: 'Retry' });
     expect(screen.getByText('MCP servers unavailable')).toBeInTheDocument();
     expect(screen.getByRole('combobox')).toBeDisabled();
-    expect(screen.getByRole('dialog').querySelector('.ant-select-loading')).not.toBeInTheDocument();
+    // The server list resolves on its own tick, so the select can still show
+    // its loading state when Retry first appears; it must settle to not loading.
+    await waitFor(() =>
+      expect(
+        screen.getByRole('dialog').querySelector('.ant-select-loading')
+      ).not.toBeInTheDocument()
+    );
     expect(agorStore.getState().sessionMcpLoaded.has('session-a')).toBe(false);
     fireEvent.click(retry);
     await waitFor(() => expect(findLinks).toHaveBeenCalledTimes(2));

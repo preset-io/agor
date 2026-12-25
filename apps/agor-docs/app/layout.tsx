@@ -6,8 +6,9 @@ import { type ReactNode, Suspense } from 'react';
 import { CookieConsent } from '../components/CookieConsent';
 import { DocsAuroraBackground } from '../components/DocsAuroraBackground';
 import { GoogleAnalytics } from '../components/GoogleAnalytics';
-import { ADS_CONVERSIONS, adsConversionSnippet, consentBootScript } from '../lib/consent';
+import { consentBootScript } from '../lib/consent';
 import { crtIntroBootScript } from '../lib/crtIntro';
+import { hubspotMeetingTrackingScript } from '../lib/hubspotTracking';
 import { AGOR_CLOUD_DEMO_URL, DISCORD_INVITE_URL, GITHUB_REPO_URL } from '../lib/links';
 import {
   BRAND_NAME,
@@ -160,40 +161,10 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         {/* The cookie banner. It also loads HubSpot's tracking code (portal
             246818610) and Microsoft Clarity, only once consent allows. */}
         <CookieConsent />
-        {/* GTM events for the "Book a demo" HubSpot meeting scheduler.
-            The scheduler is a cross-origin iframe (meetings-na2.hubspot.com)
-            with a narrow postMessage contract — confirmed by reading its shipped JS bundle
-            (MeetingsPublic .../bundles/project.js): it only ever posts a
-            consent-readiness handshake, an iframe-resize notice, and a
-            final `{meetingBookSucceeded}`/`{meetingBookFailed}` on booking
-            completion. There's no "opened" or "in progress" signal — the
-            scheduler never tells the embedder someone's picking a date.
-            "Opened" is tracked separately, client-side, in MeetingEmbed
-            (HubSpotMeetingModal.tsx), since we already know that moment
-            ourselves without needing HubSpot's cooperation. Origin-checked
-            because a different origin is posting to us. */}
+        {/* GA4 + GTM events when a demo is booked in the HubSpot scheduler
+            (lib/hubspotTracking.ts). MeetingEmbed reports the open. */}
         <Script id="hs-meeting-book-tracking" strategy="afterInteractive">
-          {`(function () {
-            window.addEventListener('message', function (event) {
-              if (event.origin !== '${hubspotMeetingOrigin}') {
-                return;
-              }
-              var payload = event.data;
-              if (!payload || typeof payload !== 'object') {
-                return;
-              }
-              window.dataLayer = window.dataLayer || [];
-              if (payload.meetingBookSucceeded) {
-                window.dataLayer.push({
-                  event: 'hubspot_meeting_booked',
-                  form_name: 'agor_cloud_demo',
-                });
-                ${adsConversionSnippet(ADS_CONVERSIONS.demo)}
-              } else if (payload.meetingBookFailed) {
-                window.dataLayer.push({ event: 'hubspot_meeting_book_failed' });
-              }
-            });
-          })();`}
+          {hubspotMeetingTrackingScript(hubspotMeetingOrigin)}
         </Script>
       </body>
     </html>

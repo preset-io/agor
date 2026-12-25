@@ -105,7 +105,7 @@ export function deliveryMessageText(message: Message): string {
 
 /** Only non-empty final assistant text is delivered; "Thinking..." placeholders are not. */
 function isRoutableAssistantMessage(message: Message): boolean {
-  if (message.role !== 'assistant') return false;
+  if (message.role !== 'assistant' || message.metadata?.is_task_start_failure) return false;
   const text = deliveryMessageText(message).trim();
   return text.length > 0 && !/^thinking\s*\.{3}$/i.test(text);
 }

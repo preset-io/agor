@@ -43,12 +43,34 @@ describe('Claude model discovery materialization', () => {
     ]);
   });
 
+  it('materializes the Claude Opus 5.6 alias as native 1M without a suffixed variant', () => {
+    expect(toModelOptions([model('claude-opus-5-6', 'Claude Opus 5.6')])).toEqual([
+      {
+        id: 'claude-opus-5-6',
+        displayName: 'Claude Opus 5.6 · 1M',
+        description: 'Long-running agentic coding and knowledge work; native 1M context window',
+        source: 'dynamic',
+      },
+    ]);
+  });
+
+  it('materializes the Claude Sonnet 5.6 alias as native 1M without a suffixed variant', () => {
+    expect(toModelOptions([model('claude-sonnet-5-6', 'Claude Sonnet 5.6')])).toEqual([
+      {
+        id: 'claude-sonnet-5-6',
+        displayName: 'Claude Sonnet 5.6 · 1M',
+        description: 'Best combination of speed and intelligence; native 1M context window',
+        source: 'dynamic',
+      },
+    ]);
+  });
+
   it('materializes the Claude Sonnet 5.5 alias as native 1M without a suffixed variant', () => {
     expect(toModelOptions([model('claude-sonnet-5-5', 'Claude Sonnet 5.5')])).toEqual([
       {
         id: 'claude-sonnet-5-5',
         displayName: 'Claude Sonnet 5.5 · 1M',
-        description: 'Best combination of speed and intelligence; native 1M context window',
+        description: 'Previous Sonnet model; native 1M context window',
         source: 'dynamic',
       },
     ]);

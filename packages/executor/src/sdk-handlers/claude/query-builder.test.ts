@@ -2,6 +2,7 @@ import type {
   BranchID,
   MCPRuntimeRefreshRequest,
   MCPRuntimeReprojection,
+  Session,
   SessionID,
   TaskID,
 } from '@agor/core/types';
@@ -1573,32 +1574,35 @@ describe('setupQuery - Local Settings Support', () => {
     }
   });
 
-  it.each(['claude-opus-5-5', 'claude-opus-5-5[1m]', 'claude-sonnet-5-5'])(
-    'passes %s unchanged to the bundled SDK runtime',
-    async (model) => {
-      const deps = createMockDeps();
-      const session = await deps.sessionsRepo.findById('test-session' as SessionID);
-      if (!session) throw new Error('Missing test session');
-      vi.mocked(deps.sessionsRepo.findById).mockResolvedValue({
-        ...session,
-        model_config: {
-          mode: 'alias',
-          model,
-          effort: 'high',
-          updated_at: new Date().toISOString(),
-        },
-      });
+  it.each([
+    'claude-opus-5-6',
+    'claude-sonnet-5-6',
+    'claude-opus-5-5',
+    'claude-opus-5-5[1m]',
+    'claude-sonnet-5-5',
+  ])('passes %s unchanged to the bundled SDK runtime', async (model) => {
+    const deps = createMockDeps();
+    const session = await deps.sessionsRepo.findById('test-session' as SessionID);
+    if (!session) throw new Error('Missing test session');
+    vi.mocked(deps.sessionsRepo.findById).mockResolvedValue({
+      ...session,
+      model_config: {
+        mode: 'alias',
+        model,
+        effort: 'high',
+        updated_at: new Date().toISOString(),
+      },
+    });
 
-      await setupQuery('test-session' as SessionID, 'test prompt', deps);
+    await setupQuery('test-session' as SessionID, 'test prompt', deps);
 
-      const { options } = claudeQuery.mock.calls[0][0];
-      expect(options.model).toBe(model);
-      expect(options.effort).toBe('high');
-      expect(options.pathToClaudeCodeExecutable).toBeUndefined();
-      expect(options.betas).toBeUndefined();
-      expect(options.fallbackModel).toBeUndefined();
-    }
-  );
+    const { options } = claudeQuery.mock.calls[0][0];
+    expect(options.model).toBe(model);
+    expect(options.effort).toBe('high');
+    expect(options.pathToClaudeCodeExecutable).toBeUndefined();
+    expect(options.betas).toBeUndefined();
+    expect(options.fallbackModel).toBeUndefined();
+  });
 
   it('passes session advisorModel through the --advisor CLI flag, NOT settings', async () => {
     const deps = createMockDeps();
@@ -1742,8 +1746,13 @@ describe('setupQuery - canUseTool registration', () => {
     expect(callArgs.options.permissionMode).toBe('bypassPermissions');
   });
 
-  it('registers canUseTool in default permission mode', async () => {
+  it('preserves explicit default and its permission hook when the Session is broader', async () => {
     const deps = createPermissionDeps();
+    vi.mocked(deps.sessionsRepo.findById).mockResolvedValue({
+      session_id: 'test-session' as SessionID,
+      branch_id: 'test-branch' as BranchID,
+      permission_config: { mode: 'bypassPermissions' },
+    } as Session);
 
     await setupQuery('test-session' as SessionID, 'test prompt', deps, {
       taskId: 'test-task' as TaskID,
@@ -1752,6 +1761,7 @@ describe('setupQuery - canUseTool registration', () => {
 
     const callArgs = claudeQuery.mock.calls[0][0];
     expect(callArgs.options.canUseTool).toBeTypeOf('function');
+    expect(callArgs.options.permissionMode).toBe('default');
   });
 
   it('does not register canUseTool when required deps are missing (no taskId)', async () => {

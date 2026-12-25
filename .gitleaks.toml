@@ -1,0 +1,27 @@
+title = "agor gitleaks config"
+
+[extend]
+useDefault = true
+
+# Narrow allowlist: test fixtures, docs placeholders and public identifiers
+# flagged by the 2026-12 org scan. None of these are live credentials.
+[[allowlists]]
+description = "Test fixtures and placeholder values"
+condition = "OR"
+paths = [
+  '''(^|/)[^/]+\.(test|spec)\.(ts|tsx|mjs)$''',
+  '''(^|/)__fixtures__/''',
+  '''^apps/agor-ui/src/pages/marketing/fixtureData\.ts$''',
+  '''^apps/agor-docs/demo-videos/e2e/support/cast\.ts$''',
+  '''^context/explorations/''',
+  '''^docs/internal/''',
+]
+
+[[allowlists]]
+description = "Public Segment write key (client-side by design) and password blocklist digest"
+paths = [
+  '''^packages/core/src/telemetry/logger\.ts$''',
+  '''^packages/core/src/config/password-policy-contract\.ts$''',
+  '''^packages/core/src/config/tenant-agentic-tool-resolver\.ts$''',
+  '''^apps/agor-daemon/src/services/gateway\.ts$''',
+]
