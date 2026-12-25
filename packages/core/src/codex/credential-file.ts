@@ -9,7 +9,17 @@ import {
   mkdirSync,
   openSync,
 } from 'node:fs';
-import { type FileHandle, lstat, mkdir, open, realpath, rename, rm } from 'node:fs/promises';
+import {
+  type FileHandle,
+  lstat,
+  mkdir,
+  open,
+  readlink,
+  realpath,
+  rename,
+  rm,
+  symlink,
+} from 'node:fs/promises';
 import { basename, dirname, join, parse, resolve, sep } from 'node:path';
 import { parseCodexAuthJson } from './auth-file.js';
 import {
@@ -52,7 +62,7 @@ interface CredentialLock {
 }
 
 // Keep this sensitive storage primitive's ambient filesystem authority behind
-// seven narrow adapters. Besides making the operations auditable by Agor's
+// nine narrow adapters. Besides making the operations auditable by Agor's
 // daemon-filesystem boundary registry, callers cannot accidentally bypass the
 // directory-capability path with a one-off fs call.
 async function openPath(path: string, flags: string | number, mode?: number): Promise<FileHandle> {
@@ -107,6 +117,14 @@ async function replacePath(from: string, to: string): Promise<void> {
 
 async function removePath(path: string, recursive = false): Promise<void> {
   await rm(path, { recursive, force: true });
+}
+
+async function readLinkTarget(path: string): Promise<string> {
+  return readlink(path);
+}
+
+async function createLink(linkTarget: string, path: string): Promise<void> {
+  await symlink(linkTarget, path);
 }
 
 function spawnLockAcquirer(lockHandle: FileHandle) {
@@ -372,53 +390,63 @@ async function currentGeneration(path: string): Promise<number> {
 }
 
 /**
- * Prepare the empty branch-owned destination for a caller credential overlay.
- * Unlike credential authority, this file must never contain credentials or be
- * rewritten: replacing its dentry under a writable parent detaches existing
- * bubblewrap file mounts in other sessions on the same branch. Exclusive
- * creation elects one creator across processes; subsequent launches only
- * validate. In particular, do not use stableInodeWrite here: truncation from
- * inside a sandbox could instead erase the caller credential mounted on it.
+ * Point one shared branch-state entry at a fixed in-sandbox credential path.
+ *
+ * Branch-scoped Codex sessions share `<branch home>/codex` across every
+ * collaborator, but each sandbox overlays its own caller's private home at the
+ * same `$HOME`. A symlink to `$HOME/.codex/<name>` therefore resolves to the
+ * caller's own credential inside every sandbox, while the branch state itself
+ * never holds credential bytes. Codex follows this link for reads, for its
+ * atomic temp-file + rename replacement, and for its `auth.lock` flock, so a
+ * token refresh lands in the one per-user file every later session reads.
+ *
+ * Replaces only entries that hold no credential bytes: an existing symlink
+ * (repaired atomically when its target differs) or an empty singly-linked
+ * regular file (the former file mountpoint, or an empty Codex lock file).
+ * Directories, FIFOs, hard links, and non-empty files fail closed. Live
+ * sandboxes that still had a caller inode mounted on the former mountpoint
+ * lose that mount when it is replaced and then resolve the link to the same
+ * caller file through their own `$HOME`.
  *
  * Uses the credential directory capability (trusted home anchor, no-follow
- * writable leaf). Unsafe/nonempty placeholders require offline repair, not
- * automatic replacement while other sandboxes may still be using them.
+ * writable leaf), so a concurrently swapped `codex` directory cannot redirect
+ * the write into another branch or tenant.
  */
-export async function ensureEmptyCredentialMountpoint(
-  target: string,
+export async function ensureCredentialRedirectLink(
+  link: string,
+  linkTarget: string,
   testOptions: Pick<CredentialDirectoryTestOptions, 'afterDirectoryOpenForTest'> = {}
 ): Promise<void> {
   if (process.platform !== 'linux') {
-    throw new Error('Credential mountpoint preparation requires Linux');
+    throw new Error('Credential redirect links require Linux');
   }
-  const directory = await openCredentialDirectory(target, true);
+  if (!linkTarget.startsWith(sep)) {
+    throw new Error('Credential redirect link target must be absolute');
+  }
+  const directory = await openCredentialDirectory(link, true);
   try {
     await testOptions.afterDirectoryOpenForTest?.();
-    const path = join(directory.path, basename(resolve(target)));
-    // Read-only even when creating. NONBLOCK lets us reject a hostile FIFO
-    // without hanging the daemon; NOFOLLOW also applies to the EEXIST arm.
-    const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
-    let handle: FileHandle;
+    const name = basename(resolve(link));
+    const path = join(directory.path, name);
+    let metadata: Awaited<ReturnType<typeof inspectLink>> | undefined;
     try {
-      handle = await openPath(path, flags | constants.O_CREAT | constants.O_EXCL, 0o600);
+      metadata = await inspectLink(path);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-      handle = await openPath(path, flags);
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
+    if (metadata?.isSymbolicLink()) {
+      if ((await readLinkTarget(path)) === linkTarget) return;
+    } else if (metadata && (!metadata.isFile() || metadata.nlink !== 1 || metadata.size !== 0)) {
+      throw new Error(
+        'Credential redirect link path must be a symlink or an empty singly-linked regular file'
+      );
+    }
+    const temporary = join(directory.path, `.${name}.${randomBytes(6).toString('hex')}`);
     try {
-      const metadata = await handle.stat();
-      if (
-        !metadata.isFile() ||
-        metadata.nlink !== 1 ||
-        metadata.size !== 0 ||
-        (metadata.mode & 0o7777) !== 0o600
-      ) {
-        throw new Error(
-          'Credential mountpoint must be an empty private singly-linked regular file'
-        );
-      }
+      await createLink(linkTarget, temporary);
+      await replacePath(temporary, path);
     } finally {
-      await handle.close();
+      await removePath(temporary);
     }
     await syncDirectory(directory);
   } finally {

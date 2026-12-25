@@ -12,16 +12,13 @@ import { BranchCleanupStepsService } from './services/branch-cleanup-steps.js';
  */
 
 import { createHash, randomBytes } from 'node:crypto';
-import { type FileHandle, mkdir } from 'node:fs/promises';
+import { mkdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { OPENCODE_DAEMON_CONTRIBUTION } from '@agor/agentic-tool-opencode/daemon';
 import { AGENTIC_TOOL_DISPLAY_NAMES } from '@agor/agentic-tools';
-import {
-  ensureEmptyCredentialMountpoint,
-  openCredentialFileForBind,
-} from '@agor/core/codex/credential-file';
+import { openCredentialFileForBind } from '@agor/core/codex/credential-file';
 import {
   type AgorConfig,
   getBaseUrl,
@@ -175,6 +172,7 @@ import { authenticatedTaskExecutorRuntimeScope } from './auth/executor-runtime-s
 import {
   hasSecureLocalCredentialOverlay,
   isHostedOpenCode,
+  prepareBranchCodexCredentialLinks,
   resolveBranchSdkHomeCompatibility,
   resolveBranchSdkHomeLaunch,
   resolveExecutionSdkHomeEnv,
@@ -1553,9 +1551,7 @@ export function createExecuteHandler(
     let sandboxBranchSdkHome: string | undefined;
     let branchSdkHomeEnv: Record<string, string> | undefined;
     let branchSdkHomeTemplatePath = '';
-    let branchCodexAuthBind:
-      | { source: string; destination: string; handle?: FileHandle }
-      | undefined;
+    let branchCodexCredentialFile: string | undefined;
     const useBranchSdkHome = sessionUsesBranchSdkHome({
       sessionScope: session.sdk_home_scope,
       branchSdkHomeIntent,
@@ -1619,18 +1615,24 @@ export function createExecuteHandler(
           if (!branchCodexHome) {
             throw new Error('Codex branch SDK-home launch is missing CODEX_HOME');
           }
-          const destination = join(branchCodexHome, 'auth.json');
-          // Bubblewrap requires an existing file mountpoint. Keep the
-          // branch-owned inode deliberately empty: the caller credential is
-          // visible only as a per-executor mount and is never copied into
-          // shared branch state. Never replace this dentry: existing executors
-          // on this branch have their caller overlays attached to it. Unsafe
-          // or nonempty mountpoints fail closed rather than being repaired live.
-          await ensureEmptyCredentialMountpoint(destination);
-          branchCodexAuthBind = {
-            source: join(credentialRoute.codexHome, 'auth.json'),
-            destination,
-          };
+          // The per_user sandbox overlays this actor's home store at the
+          // passwd home, so `$HOME/.codex` inside the sandbox IS the credential
+          // directory the auth route reads and writes. Refuse any drift between
+          // the two rather than linking a branch to some other directory.
+          if (!sandboxHomeStore || credentialRoute.codexHome !== join(sandboxHomeStore, '.codex')) {
+            throw new BadRequest(
+              'Codex subscription auth requires the per-user sandbox home to hold the credential'
+            );
+          }
+          // Branch state holds only links to `$HOME/.codex/{auth.json,auth.lock}`
+          // (never credential bytes). Codex follows them, so its atomic refresh
+          // and its lock land in the actor's own credential directory and every
+          // later session on any branch reads the refreshed grant.
+          await prepareBranchCodexCredentialLinks({
+            branchCodexHome,
+            sandboxHomeDir: homedir(),
+          });
+          branchCodexCredentialFile = join(credentialRoute.codexHome, 'auth.json');
         }
         // Bind the branch home into the sandbox (consumed by buildSandboxWrap).
         // Harmless when the sandbox is disabled (buildSandboxWrap returns null).
@@ -1854,13 +1856,14 @@ export function createExecuteHandler(
 
     const logPrefix = `[Executor ${shortId(sessionId)}]`;
 
-    // Open as late as possible and keep the capability alive only through
-    // child_process.spawn(). The directory-capability helper rejects every
-    // symlink component and the final file; `--bind-fd` then mounts this exact
-    // inode even if another sandbox renames the pathname concurrently.
-    if (branchCodexAuthBind) {
+    // Fail closed before spawn when the actor has no usable credential. The
+    // directory-capability helper rejects every symlink component and the
+    // final file, and requires a singly-linked regular file. Nothing is
+    // mounted from this descriptor: the sandbox reaches the file through the
+    // actor's own `$HOME/.codex`, so close it at once.
+    if (branchCodexCredentialFile) {
       try {
-        branchCodexAuthBind.handle = await openCredentialFileForBind(branchCodexAuthBind.source);
+        await (await openCredentialFileForBind(branchCodexCredentialFile)).close();
       } catch {
         throw new BadRequest(CODEX_SUBSCRIPTION_CREDENTIALS_UNAVAILABLE_MESSAGE);
       }
@@ -1878,16 +1881,10 @@ export function createExecuteHandler(
       delegatedHomeKey: delegatedHomeKeyResolution.delegatedHomeKey || undefined,
       preparedEnv: executorEnv,
       logPrefix,
-      ...(branchCodexAuthBind?.handle
-        ? {
-            localSandboxFileBinds: [
-              {
-                sourceFd: branchCodexAuthBind.handle.fd,
-                destination: branchCodexAuthBind.destination,
-              },
-            ],
-          }
-        : {}),
+      // Branch Codex credential links resolve to the actor's own credential
+      // only inside the per-user sandbox; never fall back to an unsandboxed
+      // launch where they would reach the daemon account's `~/.codex`.
+      ...(branchCodexCredentialFile ? { requireLocalSandbox: true } : {}),
       templateVariables: {
         session_id: sessionId,
         task_id: taskId,
@@ -2077,13 +2074,7 @@ export function createExecuteHandler(
             });
             await ready.promise;
           } else {
-            try {
-              spawnExecutor(executorPayload, executorOptions());
-            } finally {
-              // The child inherits its own descriptor during synchronous spawn.
-              // Close only the daemon's copy once spawn returns or throws.
-              await branchCodexAuthBind?.handle?.close().catch(() => undefined);
-            }
+            spawnExecutor(executorPayload, executorOptions());
           }
         }
       );
