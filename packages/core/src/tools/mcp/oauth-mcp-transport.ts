@@ -20,7 +20,11 @@ import type {
 import { MCP_OAUTH_DEFAULT_DCR_MODE } from '../../types/mcp.js';
 import { assertSafeOAuthUrl, safeOutboundFetch } from '../../utils/safe-outbound-fetch';
 import { asMCPExternalError } from './external-error.js';
-import { applyTokenEndpointClientAuth, type OAuthTokenResponse } from './oauth-auth.js';
+import {
+  applyTokenEndpointClientAuth,
+  type OAuthTokenResponse,
+  selectTokenEndpointAuthMethod,
+} from './oauth-auth.js';
 import { resolveTokenExpiry } from './oauth-token-expiry.js';
 
 export interface OAuthMetadata {
@@ -1489,7 +1493,11 @@ export async function performMCPOAuthFlow(
       actualClientId,
       clientSecret,
       typeof resourceMetadata.resource === 'string' ? resourceMetadata.resource : undefined,
-      true
+      true,
+      false,
+      clientSecret
+        ? selectTokenEndpointAuthMethod(authServerMetadata.token_endpoint_auth_methods_supported)
+        : undefined
     );
 
     console.log('[MCP OAuth] Access token received successfully');
@@ -1633,8 +1641,11 @@ export interface OAuthFlowContext {
   /** Require `iss` when the AS advertised RFC 9207 support for this flow. */
   authorizationResponseIssuerParameterSupported: boolean;
   /**
-   * Confidential-client token auth from the install's catalog recipe, set by
-   * the daemon at completion; never persisted. Absent means HTTP Basic.
+   * Confidential-client token auth for the code exchange. Start picks it from
+   * the AS's advertised `token_endpoint_auth_methods_supported`
+   * ({@link selectTokenEndpointAuthMethod}); the daemon replaces it with the
+   * catalog recipe's method for a catalog install, and records the method it
+   * used on the grant so refresh reuses it. Absent means HTTP Basic.
    */
   tokenEndpointAuthMethod?: MCPOAuthTokenEndpointAuthMethod;
   /** Narrow standalone-development exception; durable daemon flows leave this false. */
@@ -2392,6 +2403,9 @@ async function startMCPOAuthFlowWithAS(opts: {
   }
 
   opts.assertCurrent?.();
+  const tokenEndpointAuthMethod = resolvedClient.clientSecret
+    ? selectTokenEndpointAuthMethod(authServerMetadata?.token_endpoint_auth_methods_supported)
+    : undefined;
   return {
     metadataUrl: cacheKey,
     resourceUri,
@@ -2406,6 +2420,7 @@ async function startMCPOAuthFlowWithAS(opts: {
     pkceVerifier: pkce.verifier,
     clientId: resolvedClient.clientId,
     clientSecret: resolvedClient.clientSecret,
+    ...(tokenEndpointAuthMethod ? { tokenEndpointAuthMethod } : {}),
     clientRegistrationId: resolvedClient.clientRegistrationId,
     clientSource: resolvedClient.method === 'configured' ? 'configured' : 'dcr',
     ...(resolvedClient.clientName ? { clientName: resolvedClient.clientName } : {}),

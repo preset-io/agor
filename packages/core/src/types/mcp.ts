@@ -299,6 +299,12 @@ export interface MCPOAuthPendingFlowSealedMaterial {
   pkceVerifier: string;
   clientId: string;
   clientSecret?: string;
+  /**
+   * Client auth start picked from the AS's advertised methods; absent means
+   * HTTP Basic. Not a binding, so no version bump: a daemon that ignores it
+   * exchanges with Basic, which a post-only provider refuses (fails closed).
+   */
+  tokenEndpointAuthMethod?: MCPOAuthTokenEndpointAuthMethod;
   /** Exact durable DCR UUID epoch used by this attempt. */
   clientRegistrationId?: MCPOAuthClientRegistrationID;
   compatibilityMode: MCPOAuthRuntimeCompatibilityMode;
