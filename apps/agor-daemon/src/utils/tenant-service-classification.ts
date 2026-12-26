@@ -242,6 +242,10 @@ export const TENANT_SERVICE_CLASSIFICATIONS: Record<string, TenantServiceClassif
     scopeClass: 'identity-only',
     why: 'Long route that crosses the executor spawn boundary: the authorization read, the repo lookup, the failed -> creating CAS and the dispatch each open their own short unit via reposService.withTenantDatabase, so no transaction is held across the spawn.',
   },
+  'branches/:id/set-environment-commands': {
+    scopeClass: 'identity-only',
+    why: 'Long authenticated route like its environment siblings, so nothing upstream arms a scope: the authorization check and branch read open one short unit (loadEnvironmentForAction), the execution-policy validation reads process-local config only, and the patch opens its own unit via BranchesService.withTenantDatabase. Admin-only, enforced in BranchesService.setEnvironmentCommands.',
+  },
 
   // --------------------------------------------------------------------------
   // Repository `.agor.yml` import. The file is read by an executor, so like
