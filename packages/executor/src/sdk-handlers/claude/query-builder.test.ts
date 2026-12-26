@@ -541,16 +541,18 @@ describe('setupQuery - live MCP reprojection', () => {
     vi.useRealTimers();
   });
 
-  it('applies a refresh queued during startup after the startup sets, never before', async () => {
-    let connectAgor!: (value: unknown) => void;
-    const setMcpServers = vi.fn((servers: Record<string, unknown>) =>
-      Object.keys(servers).join() === 'agor'
-        ? new Promise((resolve) => {
-            connectAgor = resolve;
-          })
-        : Promise.resolve({ added: [], removed: [], errors: {} })
-    );
-    claudeQuery.mockReturnValue({ setMcpServers } as any);
+  it.each(['fresh', 'resume', 'fork'])('orders MCP startup and refresh on %s', async (mode) => {
+    let connect!: () => void;
+    const connected = new Promise<void>((resolve) => {
+      connect = resolve;
+    });
+    const setMcpServers = vi
+      .fn(async (_servers: Record<string, unknown>) => ({ added: [], removed: [], errors: {} }))
+      .mockImplementationOnce(async () => {
+        await connected;
+        return { added: [], removed: [], errors: {} };
+      });
+    claudeQuery.mockReturnValue({ setMcpServers });
     vi.mocked(getMcpServersForSession).mockResolvedValueOnce([
       { server: { name: 'stale', transport: 'http', url: 'https://stale.example/mcp' } } as any,
     ]);
@@ -558,29 +560,50 @@ describe('setupQuery - live MCP reprojection', () => {
     const deps = {
       ...refreshDeps(vi.fn().mockResolvedValue(readyProjection()), reportRefresh, undefined, {
         mcp_token: 'test-token',
+        sdk_session_id: mode === 'resume' ? 'sdk-session' : undefined,
       }),
       mcpServerRepo: {} as any,
     };
+    if (mode === 'fork') {
+      deps.sessionsRepo.findById
+        .mockResolvedValueOnce({
+          session_id: 'test-session',
+          branch_id: 'test-branch',
+          mcp_token: 'test-token',
+          genealogy: { forked_from_session_id: 'parent' },
+        })
+        .mockResolvedValueOnce({ sdk_session_id: 'parent-sdk' });
+    }
 
     const setup = await setupQuery('test-session' as SessionID, 'test prompt', deps, {
       taskId: 'test-task' as TaskID,
     });
-    const input = claudeQuery.mock.calls[0][0].prompt[Symbol.asyncIterator]();
-    const first = input.next();
+    const { options, prompt } = claudeQuery.mock.calls[0][0];
+    expect(options.resume).toBe(
+      mode === 'fresh' ? undefined : mode === 'fork' ? 'parent-sdk' : 'sdk-session'
+    );
+    const input = prompt[Symbol.asyncIterator]();
+    const delivered = vi.fn();
+    const first = input.next().then(delivered);
     await vi.waitFor(() => expect(setMcpServers).toHaveBeenCalledTimes(1));
-    // A refresh lands while the blocking Agor apply is still connecting.
+    expect(delivered).not.toHaveBeenCalled();
+    // The CLI compares tools with the transcript as soon as it takes the first message.
+    expect(Object.keys(setMcpServers.mock.calls[0][0]).sort()).toEqual(
+      mode === 'fresh' ? ['agor'] : ['agor', 'stale']
+    );
     const refresh = setup.refreshMcp?.({
       request_id: 'refresh-1',
       reason: 'authority_changed',
       expected_generation: 3,
     });
-    connectAgor({ added: ['agor'], removed: [], errors: {} });
+    connect();
     await first;
     void input.next();
     await refresh;
+    setup.query.releaseInput();
 
     expect(setMcpServers.mock.calls.map(([servers]) => Object.keys(servers).sort())).toEqual([
-      ['agor'],
+      ...(mode === 'fresh' ? [['agor']] : []),
       ['agor', 'stale'],
       ['agor', 'fresh'],
     ]);
