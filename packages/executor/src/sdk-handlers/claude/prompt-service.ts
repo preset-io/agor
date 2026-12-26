@@ -45,7 +45,7 @@ import {
   sanitizeClaudeExecutionError,
 } from './claude-error.js';
 import { type ProcessedEvent, SDKMessageProcessor } from './message-processor.js';
-import { setupQuery } from './query-builder.js';
+import { type ClaudeResumeTarget, setupQuery } from './query-builder.js';
 import { aggregateClaudeResults } from './result-aggregation.js';
 
 export interface PromptResult {
@@ -68,6 +68,27 @@ export interface PromptResult {
   inputTokens: number;
   /** Number of output tokens */
   outputTokens: number;
+}
+
+/** Shown to the user and the model when a resume or fork falls back to a clean start. */
+export const SAVED_CONVERSATION_NOT_FOUND_NOTICE =
+  'The saved Claude Code conversation for this session could not be found, so this prompt started a new conversation without the earlier history.';
+
+/**
+ * Warning for a resume or fork whose transcript the CLI could not find. It names
+ * the full SDK session id being given up and the cwd the CLI looked under, so an
+ * operator can locate or restore the transcript if it was only unavailable.
+ */
+export function describeMissingTranscript(
+  sessionId: SessionID,
+  target: ClaudeResumeTarget | undefined
+): string {
+  const head = `[claude-code] saved conversation not found for session ${shortId(sessionId)}`;
+  if (!target) return `${head}; starting a new conversation`;
+  const source = target.forkedFromSessionId
+    ? `fork source sdk_session_id=${target.sdkSessionId} (kept on parent session ${shortId(target.forkedFromSessionId)})`
+    : `dropping sdk_session_id=${target.sdkSessionId}`;
+  return `${head}; ${source}; cwd=${target.cwd}; starting a new conversation`;
 }
 
 export class ClaudePromptService {
@@ -202,15 +223,63 @@ If you continue to see authentication errors, please contact your Agor administr
     onActivity?: SdkActivityCallback,
     promptOrigin?: PromptOrigin
   ): AsyncGenerator<ProcessedEvent> {
-    yield* this.promptSessionEvents(sessionId, prompt, {
+    const options = {
       taskId,
       permissionMode,
       abortController,
       onActivity,
       promptOrigin,
-      resume: true,
       enableTokenStreaming: ClaudePromptService.ENABLE_TOKEN_STREAMING,
-    });
+    };
+    let transcriptMissing = false;
+    let resumeTarget: ClaudeResumeTarget | undefined;
+    for await (const event of this.promptSessionEvents(sessionId, prompt, {
+      ...options,
+      resume: true,
+      onResumeTarget: (target) => {
+        resumeTarget = target;
+      },
+    })) {
+      // The CLI refused to resume (or fork from) a conversation whose transcript
+      // is gone. Retrying the same resume can never succeed, so start clean once.
+      if (event.type === 'result' && event.failure?.category === 'session_not_found') {
+        transcriptMissing = true;
+        continue;
+      }
+      yield event;
+    }
+    if (!transcriptMissing) return;
+    // Stop can land during any await before the restart (including while the
+    // consumer persists the notice), so check right before each step.
+    const stopped = () => abortController?.signal.aborted === true;
+    if (stopped()) {
+      yield { type: 'stopped' };
+      return;
+    }
+
+    console.warn(describeMissingTranscript(sessionId, resumeTarget));
+    // Drop the dead id so this and later prompts start from the new conversation.
+    await this.sessionsRepo?.update(sessionId, { sdk_session_id: null });
+    if (stopped()) {
+      yield { type: 'stopped' };
+      return;
+    }
+    yield {
+      type: 'complete',
+      role: MessageRole.SYSTEM,
+      content: [{ type: 'text', text: SAVED_CONVERSATION_NOT_FOUND_NOTICE }],
+      toolUses: undefined,
+      parent_tool_use_id: null,
+    };
+    if (stopped()) {
+      yield { type: 'stopped' };
+      return;
+    }
+    yield* this.promptSessionEvents(
+      sessionId,
+      `[Agor notice: ${SAVED_CONVERSATION_NOT_FOUND_NOTICE}]\n\n${prompt}`,
+      { ...options, resume: false }
+    );
   }
 
   private async *promptSessionEvents(
@@ -224,6 +293,7 @@ If you continue to see authentication errors, please contact your Agor administr
       promptOrigin?: PromptOrigin;
       resume: boolean;
       enableTokenStreaming: boolean;
+      onResumeTarget?: (target: ClaudeResumeTarget | undefined) => void;
     }
   ): AsyncGenerator<ProcessedEvent> {
     const { taskId, permissionMode, abortController, onActivity, promptOrigin } = options;
@@ -305,6 +375,7 @@ If you continue to see authentication errors, please contact your Agor administr
     }
 
     const { query: result, getStderrMetadata, refreshMcp } = setupResult;
+    options.onResumeTarget?.(setupResult.resumeTarget);
 
     let processor: SDKMessageProcessor | undefined;
     const backgroundTasks = new ClaudeBackgroundTaskLifecycle();

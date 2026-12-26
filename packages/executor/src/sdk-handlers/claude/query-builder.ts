@@ -161,6 +161,18 @@ function projectedClaudeMcpConfig(servers: MCPServer[], alwaysLoad: boolean): MC
   return config;
 }
 
+/**
+ * Where a resumed query looked for its transcript. Kept for diagnostics when the
+ * CLI reports the conversation missing: the id is the only way back to it.
+ */
+export interface ClaudeResumeTarget {
+  sdkSessionId: string;
+  /** Set when the query forked the parent's conversation instead of resuming its own. */
+  forkedFromSessionId?: SessionID;
+  /** The CLI keys transcripts by working directory, so a moved branch path hides them. */
+  cwd: string;
+}
+
 export async function setupQuery(
   sessionId: SessionID,
   prompt: string,
@@ -177,6 +189,8 @@ export async function setupQuery(
   resolvedModel: string;
   getStderrMetadata: () => { hasStderr: boolean; byteLength: number };
   refreshMcp?: (request: MCPRuntimeRefreshRequest) => Promise<MCPRuntimeReprojection>;
+  /** The saved conversation this query asked the CLI to resume, if any. */
+  resumeTarget?: ClaudeResumeTarget;
 }> {
   const { taskId, permissionMode, resume = true, abortController, promptOrigin } = options;
 
@@ -414,9 +428,7 @@ export async function setupQuery(
           `⚠️  [MCP] MCP servers were added after the last SDK sync - current session won't see them!`
         );
         console.warn(`   🔧 SOLUTION: Clearing sdk_session_id to force fresh session start`);
-        console.warn(
-          `   Previous SDK session: ${shortId(session.sdk_session_id)} (will be discarded)`
-        );
+        console.warn(`   Previous SDK session: ${session.sdk_session_id} (will be discarded)`);
 
         // Clear SDK session ID to force fresh start with new MCP config
         if (deps.sessionsRepo) {
@@ -437,7 +449,7 @@ export async function setupQuery(
 
         if (isLikelyStale) {
           console.warn(
-            `⚠️  Resume session ${shortId(session.sdk_session_id)} appears stale (${Math.round(hoursSinceUpdate)}h old) - starting fresh`
+            `⚠️  Resume session ${session.sdk_session_id} appears stale (${Math.round(hoursSinceUpdate)}h old) - starting fresh`
           );
 
           // Clear stale session ID to prevent exit code 1
@@ -946,5 +958,15 @@ export async function setupQuery(
     resolvedModel: model,
     getStderrMetadata,
     refreshMcp,
+    resumeTarget:
+      typeof queryOptions.resume === 'string'
+        ? {
+            sdkSessionId: queryOptions.resume,
+            ...(queryOptions.forkSession === true && session.genealogy?.forked_from_session_id
+              ? { forkedFromSessionId: session.genealogy.forked_from_session_id }
+              : {}),
+            cwd,
+          }
+        : undefined,
   };
 }

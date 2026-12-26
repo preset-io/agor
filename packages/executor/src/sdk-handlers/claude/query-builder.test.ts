@@ -834,6 +834,45 @@ describe('setupQuery - Local Settings Support', () => {
     expect(callArgs.options).not.toHaveProperty('env.CLAUDE_CONFIG_DIR');
   });
 
+  it('reports the transcript it resumes or forks, so a missing one can be traced', async () => {
+    const now = new Date().toISOString();
+    const base = {
+      branch_id: 'test-branch' as BranchID,
+      created_at: now,
+      last_updated: now,
+    };
+
+    const resumeDeps = createMockDeps();
+    vi.mocked(resumeDeps.sessionsRepo.findById).mockResolvedValue({
+      ...base,
+      session_id: 'own-session' as SessionID,
+      sdk_session_id: 'own-sdk-session',
+    } as any);
+    const resumed = await setupQuery('own-session' as SessionID, 'continue', resumeDeps);
+    expect(resumed.resumeTarget).toEqual({
+      sdkSessionId: 'own-sdk-session',
+      cwd: vi.mocked(Claude.query).mock.calls.at(-1)![0].options.cwd,
+    });
+
+    const forkDeps = createMockDeps();
+    vi.mocked(forkDeps.sessionsRepo.findById)
+      .mockResolvedValueOnce({
+        ...base,
+        session_id: 'fork-session' as SessionID,
+        genealogy: { forked_from_session_id: 'parent-session' as SessionID },
+      } as any)
+      .mockResolvedValueOnce({ ...base, sdk_session_id: 'parent-sdk-session' } as any);
+    const forked = await setupQuery('fork-session' as SessionID, 'continue', forkDeps);
+    expect(forked.resumeTarget).toEqual({
+      sdkSessionId: 'parent-sdk-session',
+      forkedFromSessionId: 'parent-session',
+      cwd: vi.mocked(Claude.query).mock.calls.at(-1)![0].options.cwd,
+    });
+
+    const fresh = await setupQuery('test-session' as SessionID, 'hi', createMockDeps());
+    expect(fresh.resumeTarget).toBeUndefined();
+  });
+
   it.each(['root', 'fork', 'nested-fork', 'spawn'])(
     'sends trusted current identity on first and resumed %s queries without changing user input',
     async (kind) => {
