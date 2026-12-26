@@ -1258,6 +1258,30 @@ export class BranchRepository implements BaseRepository<Branch, Partial<Branch>>
   }
 
   /**
+   * Record activity in the branch (e.g. a new session) by advancing
+   * `last_used`. Activity is not an edit of the branch, so `updated_at` and
+   * every other field are left untouched.
+   */
+  async touchLastUsed(id: string, at: Date = new Date()): Promise<void> {
+    const existing = await this.findById(id);
+    if (!existing) {
+      throw new EntityNotFoundError('Branch', id);
+    }
+    await runDatabaseTransaction(this.db, async (tx) => {
+      await lockRowForUpdate(tx, this.db, branches, eq(branches.branch_id, existing.branch_id));
+      const row = await select(tx)
+        .from(branches)
+        .where(eq(branches.branch_id, existing.branch_id))
+        .one();
+      if (!row) throw new EntityNotFoundError('Branch', id);
+      await update(tx, branches)
+        .set({ data: { ...row.data, last_used: at.toISOString() } })
+        .where(eq(branches.branch_id, existing.branch_id))
+        .run();
+    });
+  }
+
+  /**
    * Delete branch by ID
    */
   async delete(id: string): Promise<void> {

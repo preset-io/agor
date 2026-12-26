@@ -681,6 +681,7 @@ export class SessionsService extends DrizzleService<Session, SessionUpdate, Sess
         }
       }
       if (admission.adoptBranch) await branchRepo.adoptSdkHome(branch.branch_id);
+      await branchRepo.touchLastUsed(branch.branch_id);
 
       const createdSession = await new SessionRepository(scoped).create({
         ...createData,
