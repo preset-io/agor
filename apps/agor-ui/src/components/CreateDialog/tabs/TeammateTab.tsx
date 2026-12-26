@@ -82,6 +82,7 @@ export const TeammateTab: React.FC<TeammateTabProps> = ({
     customRepoSelected,
     setCustomRepoSelected,
     validateForm,
+    handleValuesChange,
     handleDisplayNameChange,
     handleTemplateChange,
   } = useTeammateForm(frameworkRepo);
@@ -179,7 +180,12 @@ export const TeammateTab: React.FC<TeammateTabProps> = ({
   };
 
   return (
-    <Form form={form} layout="vertical" onFieldsChange={validateForm}>
+    <Form
+      form={form}
+      layout="vertical"
+      onFieldsChange={validateForm}
+      onValuesChange={handleValuesChange}
+    >
       <TeammateFormFields
         form={form}
         onTemplateChange={handleTemplateChange}
