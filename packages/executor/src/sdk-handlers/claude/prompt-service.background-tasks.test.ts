@@ -8,6 +8,7 @@ vi.mock('./query-builder.js', () => ({
 }));
 
 import { isExecutorCleanupUnverified } from '../../termination-state.js';
+import type { ProcessedEvent } from './message-processor.js';
 import { ClaudePromptService } from './prompt-service.js';
 import { setupQuery } from './query-builder.js';
 
@@ -521,6 +522,255 @@ describe('ClaudePromptService background task query lifetime', () => {
       );
       expect(resultIds(events)).toEqual(['empty']);
       expect(JSON.stringify(events)).toContain(SAFE_ZERO_TURN_PROVIDER_RESULT_MESSAGE);
+    });
+  });
+
+  describe('post-result continuation boundary', () => {
+    const grace = ClaudePromptService.POST_RESULT_CONTINUATION_GRACE_MS;
+    const startTask = (id: string): SDKMessage => ({
+      type: 'system',
+      subtype: 'task_started',
+      task_id: id,
+      description: 'Background task',
+      uuid:
+        id === 'one'
+          ? '00000000-0000-4000-8000-000000000001'
+          : '00000000-0000-4000-8000-000000000002',
+      session_id: 'sdk-session',
+    });
+    const finishTask = (id: string): SDKMessage => ({
+      type: 'system',
+      subtype: 'task_notification',
+      task_id: id,
+      status: 'completed',
+      output_file: '/tmp/task',
+      summary: 'done',
+      uuid:
+        id === 'one'
+          ? '00000000-0000-4000-8000-000000000003'
+          : '00000000-0000-4000-8000-000000000004',
+      session_id: 'sdk-session',
+    });
+    const assistant = (uuid: string, parent: string | null | undefined, tool = false) =>
+      ({
+        type: 'assistant',
+        message: {
+          role: 'assistant',
+          content: tool
+            ? [{ type: 'tool_use', id: 'foreground-tool', name: 'Bash', input: {} }]
+            : [{ type: 'text', text: 'Working' }],
+        },
+        ...(parent === undefined ? {} : { parent_tool_use_id: parent }),
+        uuid,
+        session_id: 'sdk-session',
+      }) as unknown as SDKMessage;
+    const delta = (parent: string | null | undefined) =>
+      ({
+        type: 'stream_event',
+        event: {
+          type: 'content_block_delta',
+          index: 0,
+          delta: { type: 'text_delta', text: 'Continuing' },
+        },
+        ...(parent === undefined ? {} : { parent_tool_use_id: parent }),
+        uuid: 'continuation-delta',
+        session_id: 'sdk-session',
+      }) as unknown as SDKMessage;
+
+    async function drive(
+      messages: Parameters<typeof fakeQuery>[0],
+      advanceMs: number,
+      abortController?: AbortController
+    ) {
+      const query = fakeQuery(messages);
+      const startedAt = Date.now();
+      const interruptedAt: number[] = [];
+      query.interrupt.mockImplementation(() => {
+        interruptedAt.push(Date.now() - startedAt);
+      });
+      vi.mocked(setupQuery).mockResolvedValue({
+        query: query as never,
+        resolvedModel: 'claude-sonnet-4-6',
+        getStderrMetadata: () => ({ hasStderr: false, byteLength: 0 }),
+      });
+      const activity = vi.fn();
+      const events: ProcessedEvent[] = [];
+      const drained = (async () => {
+        for await (const event of service().promptSessionStreaming(
+          sessionId,
+          'prompt',
+          undefined,
+          undefined,
+          undefined,
+          abortController,
+          activity
+        )) {
+          events.push(event);
+        }
+      })();
+      await vi.advanceTimersByTimeAsync(advanceMs);
+      await drained;
+      return { query, events, interruptedAt, activity };
+    }
+
+    it.each(['assistant', 'stream_event'] as const)(
+      'lets a proven top-level %s continuation finish after the grace',
+      async (frame) => {
+        vi.useFakeTimers();
+        try {
+          const { query, events, interruptedAt } = await drive(
+            (transportClosed) =>
+              (async function* () {
+                yield assistant('parent-assistant', null);
+                yield startTask('one');
+                yield sdkResult('parent-result');
+                yield finishTask('one');
+                yield frame === 'assistant'
+                  ? assistant('continuation-tool', null, true)
+                  : delta(null);
+                const finished = await Promise.race([
+                  new Promise<boolean>((resolve) => setTimeout(() => resolve(true), grace * 1.5)),
+                  transportClosed.then(() => false),
+                ]);
+                if (!finished) return;
+                yield assistant('continuation-assistant', null);
+                yield sdkResult('continuation-result');
+              })(),
+            grace * 2
+          );
+          expect(interruptedAt).toEqual([]);
+          expect(
+            events
+              .filter((event) => event.type === 'result')
+              .map((event) => event.raw_sdk_message.uuid)
+          ).toEqual(['parent-result', 'continuation-result']);
+          expect(query.releaseInput).toHaveBeenCalledOnce();
+          expect(query.return).toHaveBeenCalledOnce();
+          expect(query.getContextUsage).toHaveBeenCalledOnce();
+        } finally {
+          vi.useRealTimers();
+        }
+      }
+    );
+
+    it.each([
+      ['nested assistant', assistant('nested-assistant', 'parent-tool')],
+      ['unknown assistant', assistant('unknown-assistant', undefined)],
+      ['nested stream_event', delta('parent-tool')],
+      ['unknown stream_event', delta(undefined)],
+    ] as const)('does not lift the grace for %s', async (_label, frame) => {
+      vi.useFakeTimers();
+      try {
+        const { query, events, interruptedAt, activity } = await drive(
+          (transportClosed) =>
+            (async function* () {
+              yield assistant('parent-assistant', null);
+              yield startTask('one');
+              yield sdkResult('parent-result');
+              yield finishTask('one');
+              yield frame;
+              await transportClosed;
+            })(),
+          grace + 10
+        );
+        expect(interruptedAt).toEqual([grace]);
+        expect(
+          events
+            .filter((event) => event.type === 'result')
+            .map((event) => event.raw_sdk_message.uuid)
+        ).toEqual(['parent-result']);
+        expect(activity).toHaveBeenCalledWith('progress', 'background_task.complete');
+        expect(query.releaseInput).toHaveBeenCalledOnce();
+        expect(query.return).toHaveBeenCalledOnce();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('still honors cancellation after the continuation has begun and outlasted the grace', async () => {
+      vi.useFakeTimers();
+      try {
+        const controller = new AbortController();
+        const stopAt = grace * 1.5;
+        setTimeout(() => controller.abort(), stopAt);
+        const { query, events, interruptedAt, activity } = await drive(
+          (transportClosed) =>
+            (async function* () {
+              yield assistant('parent-assistant', null);
+              yield startTask('one');
+              yield sdkResult('parent-result');
+              yield finishTask('one');
+              yield assistant('continuation-tool', null, true);
+              const stopped = await Promise.race([
+                new Promise<boolean>((resolve) => {
+                  controller.signal.addEventListener('abort', () => resolve(true), { once: true });
+                }),
+                transportClosed.then(() => false),
+              ]);
+              if (!stopped) return;
+              const error = new Error('aborted');
+              error.name = 'AbortError';
+              throw error;
+            })(),
+          stopAt + 10,
+          controller
+        );
+        expect(interruptedAt).toEqual([]);
+        expect(events).toContainEqual({ type: 'stopped' });
+        expect(
+          events
+            .filter((event) => event.type === 'result')
+            .map((event) => event.raw_sdk_message.uuid)
+        ).toEqual(['parent-result']);
+        expect(activity).toHaveBeenCalledWith('progress', 'background_task.complete');
+        expect(query.releaseInput).toHaveBeenCalledOnce();
+        expect(query.return).toHaveBeenCalledOnce();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('re-arms the grace when the continuation itself leaves a background task running', async () => {
+      vi.useFakeTimers();
+      try {
+        const delay = grace * 1.5;
+        const { query, events, interruptedAt, activity } = await drive(
+          (transportClosed) =>
+            (async function* () {
+              yield assistant('parent-assistant', null);
+              yield startTask('one');
+              yield sdkResult('parent-result');
+              yield finishTask('one');
+              yield assistant('continuation-tool', null, true);
+              const finished = await Promise.race([
+                new Promise<boolean>((resolve) => setTimeout(() => resolve(true), delay)),
+                transportClosed.then(() => false),
+              ]);
+              if (!finished) return;
+              yield startTask('two');
+              yield sdkResult('second-held-result');
+              yield finishTask('two');
+              await transportClosed;
+            })(),
+          delay + grace + 10
+        );
+        expect(interruptedAt).toEqual([delay + grace]);
+        expect(
+          events
+            .filter((event) => event.type === 'result')
+            .map((event) => event.raw_sdk_message.uuid)
+        ).toContain('second-held-result');
+        expect(
+          activity.mock.calls.filter((args) => args[1] === 'background_task.start')
+        ).toHaveLength(2);
+        expect(
+          activity.mock.calls.filter((args) => args[1] === 'background_task.complete')
+        ).toHaveLength(2);
+        expect(query.releaseInput).toHaveBeenCalledOnce();
+        expect(query.return).toHaveBeenCalledOnce();
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 
