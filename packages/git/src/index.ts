@@ -15,7 +15,9 @@ import {
   readdir,
   readFile,
   realpath,
+  rename,
   rm,
+  rmdir,
   stat,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -1252,6 +1254,75 @@ export {
   stripGitUrlCredentials,
 } from './pure';
 
+/**
+ * Reserve a private directory next to `targetPath`, so a clone can be finished
+ * there and renamed into place in one step.
+ *
+ * Returns null when the target cannot be put in place by a rename, for example
+ * because it is itself a mount point or its parent is not writable. The caller
+ * then has to clone straight into the target.
+ */
+async function reserveCloneStaging(targetPath: string): Promise<string | null> {
+  const parent = dirname(targetPath);
+  const prefix = `.${basename(targetPath)}.agor-clone-`;
+  let staging: string;
+  try {
+    staging = await mkdtemp(join(parent, prefix));
+  } catch {
+    return null;
+  }
+  try {
+    // Only ever removes an empty directory. Windows cannot rename over one, and
+    // a mount point reports itself here instead of after the whole clone.
+    await rmdir(targetPath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      await rm(staging, { recursive: true, force: true });
+      return null;
+    }
+  }
+
+  // Attempts that were killed leave their staging directory behind. Take each
+  // one over with a rename before deleting it, so an attempt that is somehow
+  // still running fails its own final rename instead of installing a repository
+  // that is being deleted.
+  for (const entry of await readdir(parent).catch(() => [])) {
+    if (!entry.startsWith(prefix) || entry.length !== basename(staging).length) continue;
+    if (entry === basename(staging)) continue;
+    try {
+      const abandoned = join(staging, entry);
+      await rename(join(parent, entry), abandoned);
+      await rm(abandoned, { recursive: true, force: true });
+    } catch (error) {
+      console.warn(
+        `Could not remove abandoned clone staging ${join(parent, entry)}:`,
+        error instanceof Error ? error.message : String(error)
+      );
+    }
+  }
+  return staging;
+}
+
+/**
+ * Recognize a target left by a clone that died while its objects were copied
+ * out of private staging: `origin` still names that staging directory and no
+ * file was ever checked out, so the directory cannot hold anyone's work.
+ */
+async function isUnfinishedStagingTransfer(targetPath: string, origin: string): Promise<boolean> {
+  const [stagingRoot = '', stagedClone] = origin.split(/[\\/]/).slice(-2);
+  if (
+    !isAbsolute(origin) ||
+    stagedClone !== 'repository' ||
+    !/^agor-git-clone-[A-Za-z0-9]{6}$/.test(stagingRoot)
+  ) {
+    return false;
+  }
+  const entries = await readdir(targetPath, { withFileTypes: true });
+  if (entries.length !== 1 || entries[0].name !== '.git' || !entries[0].isDirectory()) return false;
+  const gitEntries = await readdir(join(targetPath, '.git'));
+  return !gitEntries.includes('index') && !gitEntries.includes('worktrees');
+}
+
 /** Clone a Git repository to the caller-owned, explicitly resolved target directory. */
 export async function cloneRepo(options: CloneOptions): Promise<CloneResult> {
   const cloneUrl = assertSafeGitRemoteUrl(stripGitUrlCredentials(options.url));
@@ -1285,14 +1356,23 @@ export async function cloneRepo(options: CloneOptions): Promise<CloneResult> {
     }
     // Check if it's a valid git repository
     const isValid = await isGitRepo(targetPath);
+    const origin = isValid ? await getRemoteUrl(targetPath) : null;
 
-    if (isValid) {
-      const origin = await getRemoteUrl(targetPath);
+    if (origin && (await isUnfinishedStagingTransfer(targetPath, origin))) {
+      // Retrying never deletes repository files, so keep the leftover under
+      // another name and clone again.
+      const setAside = `${targetPath}.unfinished-${randomUUID()}`;
+      await rename(targetPath, setAside);
+      console.warn(`Moved the unfinished clone at ${targetPath} to ${setAside}, cloning again`);
+    } else if (isValid) {
       const canonical = (url: string) =>
         stripGitUrlCredentials(url)
           .replace(/\/+$/, '')
           .replace(/\.git$/, '');
       if (!origin || canonical(origin) !== canonical(cloneUrl)) {
+        console.warn(
+          `Refusing to reuse ${targetPath}: origin is ${origin ? redactGitUrlCredentials(origin) : 'not set'}, expected ${redactGitUrlCredentials(cloneUrl)}`
+        );
         throw new Error(
           'The existing repository directory belongs to a different remote. Ask an administrator to inspect repository storage; no files were changed.'
         );
@@ -1399,15 +1479,23 @@ export async function cloneRepo(options: CloneOptions): Promise<CloneResult> {
   console.log(
     `Cloning ${redactGitUrlCredentials(cloneUrl)} to ${targetPath}${options.branch ? ` (branch: ${options.branch})` : ''}...`
   );
-  await cloneWithoutCredentialsAtCheckout({
-    remoteUrl: cloneUrl,
-    targetPath,
-    cloneArgs,
-    env: options.env,
-    bare: options.bare,
-  });
-
-  await scrubGitConfigRemoteCredentials(targetPath);
+  // Finish the clone beside the target and rename it into place, so a process
+  // killed at any point leaves either no repository or a complete one.
+  const cloneStaging = await reserveCloneStaging(targetPath);
+  const clonePath = cloneStaging ? join(cloneStaging, 'repository') : targetPath;
+  try {
+    await cloneWithoutCredentialsAtCheckout({
+      remoteUrl: cloneUrl,
+      targetPath: clonePath,
+      cloneArgs,
+      env: options.env,
+      bare: options.bare,
+    });
+    await scrubGitConfigRemoteCredentials(clonePath);
+    if (cloneStaging) await rename(clonePath, targetPath);
+  } finally {
+    if (cloneStaging) await rm(cloneStaging, { recursive: true, force: true });
+  }
 
   // Default branch: prefer the explicit pin (so the DB record matches what's
   // on disk); fall back to the remote's HEAD when the caller didn't pin one.
