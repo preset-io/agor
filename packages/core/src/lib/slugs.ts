@@ -37,6 +37,8 @@ export function generateSlug(name: string): string {
       .replace(/^-|-$/g, '')
       // Limit length
       .slice(0, 64)
+      // The cut can land right after a separator; trim it again
+      .replace(/-$/, '')
   );
 }
 
