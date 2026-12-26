@@ -15,7 +15,11 @@ import type {
   UserID,
   UUID,
 } from '@agor/core/types';
-import { SessionStatus } from '@agor/core/types';
+import {
+  SCHEDULER_INIT_MAX_RETRY_ATTEMPTS,
+  SCHEDULER_INIT_MAX_RETRY_WINDOW_MS,
+  SessionStatus,
+} from '@agor/core/types';
 import {
   and,
   asc,
@@ -1366,12 +1370,20 @@ export class SessionRepository implements BaseRepository<Session, Partial<Sessio
     return result.rowsAffected === 1;
   }
 
-  /** Persist a sanitized retry diagnosis without reviving a completed occurrence. */
+  /**
+   * Persist a sanitized retry diagnosis without reviving a completed occurrence.
+   *
+   * Retries are capped by SCHEDULER_INIT_MAX_RETRY_ATTEMPTS and
+   * SCHEDULER_INIT_MAX_RETRY_WINDOW_MS (since the occurrence was admitted).
+   * Past either cap the occurrence is settled as the permanent failure
+   * `initialization_retries_exhausted` (`exhausted: true`), so it stops counting
+   * as an initializing run of its schedule.
+   */
   async markScheduledInitializationRetry(input: {
     sessionId: SessionID;
     code: 'initialization_transient';
     stage: SchedulerInitializationStage;
-  }): Promise<{ recorded: boolean; attempt: number; retryAt: number }> {
+  }): Promise<{ recorded: boolean; attempt: number; retryAt: number; exhausted: boolean }> {
     return runDatabaseTransaction(this.db, async (txDb) => {
       await lockRowForUpdate(txDb, this.db, sessions, eq(sessions.session_id, input.sessionId));
       const current = await select(txDb)
@@ -1390,13 +1402,39 @@ export class SessionRepository implements BaseRepository<Session, Partial<Sessio
         .one();
       const databaseNow = Number(databaseNowRow?.now ?? Date.now());
       const retryAt = databaseNow + delayMs;
-      if (!current) return { recorded: false, attempt, retryAt };
+      if (!current) return { recorded: false, attempt, retryAt, exhausted: false };
       if (
         !current.scheduled_from_branch ||
         current.scheduler_init_completed_at ||
         (current.scheduler_init_failure_code && !current.scheduler_init_retry_at)
       ) {
-        return { recorded: false, attempt, retryAt };
+        return { recorded: false, attempt, retryAt, exhausted: false };
+      }
+      // created_at is written from the application clock, so measure its age
+      // on that clock too.
+      const admittedAt = new Date(current.created_at).getTime();
+      const exhausted =
+        attempt >= SCHEDULER_INIT_MAX_RETRY_ATTEMPTS ||
+        Date.now() - admittedAt >= SCHEDULER_INIT_MAX_RETRY_WINDOW_MS;
+      if (exhausted) {
+        // A Session that already owns a Task keeps that run's own status; only
+        // an occurrence that never started is shown as failed.
+        const durableTask = await select(txDb, { one: sql<number>`1` })
+          .from(tasks)
+          .where(eq(tasks.session_id, input.sessionId))
+          .limit(1)
+          .one();
+        const result = await update(txDb, sessions)
+          .set({
+            ...(durableTask ? {} : { status: SessionStatus.FAILED }),
+            scheduler_init_failure_code: 'initialization_retries_exhausted',
+            scheduler_init_failure_stage: input.stage,
+            scheduler_init_attempt_count: attempt,
+            scheduler_init_retry_at: null,
+          })
+          .where(eq(sessions.session_id, input.sessionId))
+          .run();
+        return { recorded: result.rowsAffected === 1, attempt, retryAt, exhausted: true };
       }
       const result = await update(txDb, sessions)
         .set({
@@ -1407,7 +1445,7 @@ export class SessionRepository implements BaseRepository<Session, Partial<Sessio
         })
         .where(eq(sessions.session_id, input.sessionId))
         .run();
-      return { recorded: result.rowsAffected === 1, attempt, retryAt };
+      return { recorded: result.rowsAffected === 1, attempt, retryAt, exhausted: false };
     });
   }
 
@@ -1591,7 +1629,9 @@ export class SessionRepository implements BaseRepository<Session, Partial<Sessio
               // New scheduled Sessions remain initialization-active until the
               // scheduler writes its internal completion marker. Migrations
               // backfill historical Sessions so old no-Task rows do not block
-              // a schedule forever.
+              // a schedule forever. Transient retries are capped (see
+              // markScheduledInitializationRetry), after which the row is a
+              // permanent failure and drops out of this branch.
               and(
                 isNull(sessions.scheduler_init_completed_at),
                 or(
