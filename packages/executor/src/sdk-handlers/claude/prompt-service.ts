@@ -544,6 +544,19 @@ If you continue to see authentication errors, please contact your Agor administr
         }
 
         const msg = iteration.value;
+        // The post-result budget only bounds the wait for a continuation to
+        // begin. Once the top-level model resumes, a foreground tool may run
+        // silently for longer than that grace. Leave normal turn supervision
+        // in charge until another held result re-arms this wait.
+        // Only an explicit null parent identifies top-level output on the wire:
+        // nested or missing parent IDs are not proof that the turn resumed.
+        if (
+          awaitingPostResultContinuation &&
+          (msg.type === 'assistant' || msg.type === 'stream_event') &&
+          msg.parent_tool_use_id === null
+        ) {
+          awaitingPostResultContinuation = false;
+        }
         reportSdkActivity(onActivity, 'claude-code', msg.type);
         // On resume the CLI reports background tasks orphaned by the previous
         // process (e.g. a shell stopped by Agor's background-task timeout) as a
