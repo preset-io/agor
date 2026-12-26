@@ -44,10 +44,10 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@feathersjs/authentication-client": "^5.0.54",
-    "@feathersjs/feathers": "^5.0.54",
-    "@feathersjs/rest-client": "^5.0.54",
-    "@feathersjs/socketio-client": "^5.0.54",
+    "@feathersjs/authentication-client": "^5.0.57",
+    "@feathersjs/feathers": "^5.0.57",
+    "@feathersjs/rest-client": "^5.0.57",
+    "@feathersjs/socketio-client": "^5.0.57",
     "js-yaml": "^4.3.2",
     "socket.io-client": "^4.8.4"
   },
