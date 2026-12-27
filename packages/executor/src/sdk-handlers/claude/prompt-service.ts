@@ -35,6 +35,7 @@ import type { MessagesService, SessionsPatchClient, TasksService } from '../base
 import {
   BACKGROUND_TASK_TIMEOUT_EVENT,
   ClaudeBackgroundTaskLifecycle,
+  TERMINAL_TASK_STATUSES,
 } from './background-task-lifecycle.js';
 import { AWAIT_TIMEOUT, awaitWithTimeout } from './bounded-await.js';
 import {
@@ -44,7 +45,7 @@ import {
   sanitizeClaudeExecutionError,
 } from './claude-error.js';
 import { type ProcessedEvent, SDKMessageProcessor } from './message-processor.js';
-import { setupQuery } from './query-builder.js';
+import { type ClaudeResumeTarget, setupQuery } from './query-builder.js';
 import { aggregateClaudeResults } from './result-aggregation.js';
 
 export interface PromptResult {
@@ -67,6 +68,27 @@ export interface PromptResult {
   inputTokens: number;
   /** Number of output tokens */
   outputTokens: number;
+}
+
+/** Shown to the user and the model when a resume or fork falls back to a clean start. */
+export const SAVED_CONVERSATION_NOT_FOUND_NOTICE =
+  'The saved Claude Code conversation for this session could not be found, so this prompt started a new conversation without the earlier history.';
+
+/**
+ * Warning for a resume or fork whose transcript the CLI could not find. It names
+ * the full SDK session id being given up and the cwd the CLI looked under, so an
+ * operator can locate or restore the transcript if it was only unavailable.
+ */
+export function describeMissingTranscript(
+  sessionId: SessionID,
+  target: ClaudeResumeTarget | undefined
+): string {
+  const head = `[claude-code] saved conversation not found for session ${shortId(sessionId)}`;
+  if (!target) return `${head}; starting a new conversation`;
+  const source = target.forkedFromSessionId
+    ? `fork source sdk_session_id=${target.sdkSessionId} (kept on parent session ${shortId(target.forkedFromSessionId)})`
+    : `dropping sdk_session_id=${target.sdkSessionId}`;
+  return `${head}; ${source}; cwd=${target.cwd}; starting a new conversation`;
 }
 
 export class ClaudePromptService {
@@ -201,15 +223,63 @@ If you continue to see authentication errors, please contact your Agor administr
     onActivity?: SdkActivityCallback,
     promptOrigin?: PromptOrigin
   ): AsyncGenerator<ProcessedEvent> {
-    yield* this.promptSessionEvents(sessionId, prompt, {
+    const options = {
       taskId,
       permissionMode,
       abortController,
       onActivity,
       promptOrigin,
-      resume: true,
       enableTokenStreaming: ClaudePromptService.ENABLE_TOKEN_STREAMING,
-    });
+    };
+    let transcriptMissing = false;
+    let resumeTarget: ClaudeResumeTarget | undefined;
+    for await (const event of this.promptSessionEvents(sessionId, prompt, {
+      ...options,
+      resume: true,
+      onResumeTarget: (target) => {
+        resumeTarget = target;
+      },
+    })) {
+      // The CLI refused to resume (or fork from) a conversation whose transcript
+      // is gone. Retrying the same resume can never succeed, so start clean once.
+      if (event.type === 'result' && event.failure?.category === 'session_not_found') {
+        transcriptMissing = true;
+        continue;
+      }
+      yield event;
+    }
+    if (!transcriptMissing) return;
+    // Stop can land during any await before the restart (including while the
+    // consumer persists the notice), so check right before each step.
+    const stopped = () => abortController?.signal.aborted === true;
+    if (stopped()) {
+      yield { type: 'stopped' };
+      return;
+    }
+
+    console.warn(describeMissingTranscript(sessionId, resumeTarget));
+    // Drop the dead id so this and later prompts start from the new conversation.
+    await this.sessionsRepo?.update(sessionId, { sdk_session_id: null });
+    if (stopped()) {
+      yield { type: 'stopped' };
+      return;
+    }
+    yield {
+      type: 'complete',
+      role: MessageRole.SYSTEM,
+      content: [{ type: 'text', text: SAVED_CONVERSATION_NOT_FOUND_NOTICE }],
+      toolUses: undefined,
+      parent_tool_use_id: null,
+    };
+    if (stopped()) {
+      yield { type: 'stopped' };
+      return;
+    }
+    yield* this.promptSessionEvents(
+      sessionId,
+      `[Agor notice: ${SAVED_CONVERSATION_NOT_FOUND_NOTICE}]\n\n${prompt}`,
+      { ...options, resume: false }
+    );
   }
 
   private async *promptSessionEvents(
@@ -223,6 +293,7 @@ If you continue to see authentication errors, please contact your Agor administr
       promptOrigin?: PromptOrigin;
       resume: boolean;
       enableTokenStreaming: boolean;
+      onResumeTarget?: (target: ClaudeResumeTarget | undefined) => void;
     }
   ): AsyncGenerator<ProcessedEvent> {
     const { taskId, permissionMode, abortController, onActivity, promptOrigin } = options;
@@ -304,6 +375,7 @@ If you continue to see authentication errors, please contact your Agor administr
     }
 
     const { query: result, getStderrMetadata, refreshMcp } = setupResult;
+    options.onResumeTarget?.(setupResult.resumeTarget);
 
     let processor: SDKMessageProcessor | undefined;
     const backgroundTasks = new ClaudeBackgroundTaskLifecycle();
@@ -349,6 +421,8 @@ If you continue to see authentication errors, please contact your Agor administr
     // finalization `for await` did on break (see the `finally` below).
     const iterator = result[Symbol.asyncIterator]();
     let awaitingPostResultContinuation = false;
+    let orphanedTaskNoticeSeen = false;
+    let heldZeroTurnResult: SDKResultMessage | undefined;
     const readNext = async () => {
       try {
         return await iterator.next();
@@ -374,8 +448,22 @@ If you continue to see authentication errors, please contact your Agor administr
               ? ClaudePromptService.BACKGROUND_TASK_ACTIVE_TIMEOUT_MS
               : ClaudePromptService.POST_RESULT_CONTINUATION_GRACE_MS;
           iteration = await awaitWithTimeout(readNext(), budget);
+        } else if (heldZeroTurnResult) {
+          iteration = await awaitWithTimeout(
+            readNext(),
+            ClaudePromptService.POST_RESULT_CONTINUATION_GRACE_MS
+          );
         } else {
           iteration = await readNext();
+        }
+
+        if (heldZeroTurnResult && (iteration === AWAIT_TIMEOUT || iteration.done)) {
+          // Our prompt's turn never started after the held zero-turn result:
+          // settle on it through the normal path (zero-turn failure) rather
+          // than holding the Task running with input held.
+          iteration = { done: false, value: heldZeroTurnResult };
+          heldZeroTurnResult = undefined;
+          orphanedTaskNoticeSeen = false;
         }
 
         if (iteration === AWAIT_TIMEOUT) {
@@ -457,6 +545,44 @@ If you continue to see authentication errors, please contact your Agor administr
 
         const msg = iteration.value;
         reportSdkActivity(onActivity, 'claude-code', msg.type);
+        // On resume the CLI reports background tasks orphaned by the previous
+        // process (e.g. a shell stopped by Agor's background-task timeout) as a
+        // terminal task notification, then emits a zero-turn `result` for each
+        // transcript-only notice BEFORE starting our prompt's turn. Nothing of
+        // ours can have started a task before the first assistant message, so
+        // such a notification there is an orphan notice. Hold each following
+        // zero-turn result until our turn visibly starts (model output, an API
+        // request/retry, compaction) or another result arrives; housekeeping
+        // like `init` keeps the hold. A stream that goes quiet or closes while
+        // held settles on the held result as the zero-turn failure (see above).
+        if (
+          msg.type === 'assistant' ||
+          msg.type === 'stream_event' ||
+          msg.type === 'result' ||
+          (msg.type === 'system' &&
+            (msg.subtype === 'api_retry' || (msg.subtype === 'status' && msg.status !== null)))
+        ) {
+          heldZeroTurnResult = undefined;
+        }
+        if (processor.getState().assistantMessageCount === 0) {
+          if (
+            msg.type === 'system' &&
+            msg.subtype === 'task_notification' &&
+            TERMINAL_TASK_STATUSES.has(msg.status)
+          ) {
+            orphanedTaskNoticeSeen = true;
+          } else if (
+            orphanedTaskNoticeSeen &&
+            msg.type === 'result' &&
+            msg.subtype === 'success' &&
+            msg.is_error !== true &&
+            msg.num_turns === 0
+          ) {
+            heldZeroTurnResult = msg;
+            console.log('⏭️  Holding zero-turn result for orphaned background task notice');
+            continue;
+          }
+        }
         const lifecycleTransition = backgroundTasks.observe(msg);
         const { resultDisposition } = lifecycleTransition;
         if (

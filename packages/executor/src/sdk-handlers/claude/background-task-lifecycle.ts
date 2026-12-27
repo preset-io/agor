@@ -9,7 +9,7 @@ type ResultDisposition = 'not-result' | 'await-background-tasks' | 'terminal';
 // each only ever emits its own subset — so a task that settles as `killed` and
 // is reported only via `task_updated` still drains instead of waiting out the
 // active-task timeout.
-const TERMINAL_TASK_STATUSES = new Set(['completed', 'failed', 'stopped', 'killed']);
+export const TERMINAL_TASK_STATUSES = new Set(['completed', 'failed', 'stopped', 'killed']);
 
 /**
  * Stable identifier for the rare "the agent ended its turn with background work
