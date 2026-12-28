@@ -261,8 +261,18 @@ export class SDKMessageProcessor {
   async process(msg: SDKMessage): Promise<ProcessedEvent[]> {
     this.state.messageCount++;
 
-    // Capture session ID from first message that has it
-    if (!this.state.capturedAgentSessionId && 'session_id' in msg && msg.session_id) {
+    // Capture session ID from first message that has it. An error result that
+    // arrives before any other message is a start that never created a session
+    // (e.g. `--resume` of a missing transcript; with `--fork-session` its id is
+    // a fresh one the CLI never wrote). Storing it would make every later
+    // prompt resume a conversation that does not exist.
+    const failedStart = msg.type === 'result' && msg.is_error === true;
+    if (
+      !this.state.capturedAgentSessionId &&
+      !failedStart &&
+      'session_id' in msg &&
+      msg.session_id
+    ) {
       const events = this.captureSessionId(msg.session_id);
       // Continue processing the message after capturing session ID
       const messageEvents = await this.routeMessage(msg);
