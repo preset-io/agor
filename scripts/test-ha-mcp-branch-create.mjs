@@ -23,6 +23,7 @@
  */
 
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 
 if (process.env.AGOR_HA_INTEGRATION !== '1') {
@@ -53,6 +54,7 @@ function mintMcpToken({ sessionId, userId, tenantId }) {
     sub: sessionId,
     uid: userId,
     tid: tenantId,
+    tsk: seedLiveTask({ tenantId, sessionId, userId }),
     aud: MCP_TOKEN_AUDIENCE,
     iss: MCP_TOKEN_ISSUER,
     iat: now,
@@ -62,6 +64,46 @@ function mintMcpToken({ sessionId, userId, tenantId }) {
   const data = `${b64url(header)}.${b64url(payload)}`;
   const sig = crypto.createHmac('sha256', JWT_SECRET).update(data).digest('base64url');
   return `${data}.${sig}`;
+}
+
+// Session MCP tokens must name a live task, as executor-minted ones do. Seed a
+// running, connected task row with the `docker exec postgres psql` pattern from
+// scripts/test-daemon-ha.mjs. The heartbeat stays NULL so the stale-heartbeat
+// sweep never reaps this executor-less fixture mid-run.
+const composeProject = process.env.COMPOSE_PROJECT_NAME ?? 'agor-ha-integration';
+const compose = ['compose', '-f', 'docker-compose.ha.yml', '-p', composeProject];
+function seedLiveTask({ tenantId, sessionId, userId }) {
+  for (const value of [tenantId, sessionId, userId]) {
+    assert.match(value, /^[A-Za-z0-9_-]+$/, 'live-task fixture ids must be plain identifiers');
+  }
+  const taskId = crypto.randomUUID();
+  const data = JSON.stringify({
+    full_prompt: 'ha live-task fixture',
+    message_range: { start_index: 0, end_index: 0, start_timestamp: new Date().toISOString() },
+    git_state: { ref_at_start: 'main', sha_at_start: '' },
+  });
+  const result = spawnSync(
+    'docker',
+    [
+      ...compose,
+      'exec',
+      '-T',
+      'postgres',
+      'psql',
+      '--set',
+      'ON_ERROR_STOP=1',
+      '--username',
+      'agor_bootstrap',
+      '--dbname',
+      'agor',
+      '--command',
+      `INSERT INTO tasks (tenant_id, task_id, session_id, created_at, started_at, executor_connected_at, status, created_by, data) VALUES ('${tenantId}', '${taskId}', '${sessionId}', now(), now(), now(), 'running', '${userId}', '${data}'::jsonb)`,
+    ],
+    { encoding: 'utf8', env: process.env }
+  );
+  assert.equal(result.status, 0, result.stderr || 'live-task fixture insert failed');
+  assert.match(result.stdout, /INSERT 0 1/);
+  return taskId;
 }
 
 async function loginPersona({ tenant, persona }, base = daemonA) {
@@ -177,9 +219,8 @@ async function mcpCreateBranch(base, token, sid, args) {
   return { isError: result.isError === true, text, payload };
 }
 
-async function registerRepo(base, headers, slug) {
-  // A remote row is enough for branch metadata creation; the clone itself is a
-  // fire-and-forget executor step and is not what this test exercises.
+async function registerRepo(base, headers, slug, tenantId) {
+  // The executor clones this remote; sessions wait for it in createSession.
   const res = await fetch(`${base}/repos`, {
     method: 'POST',
     headers,
@@ -189,8 +230,8 @@ async function registerRepo(base, headers, slug) {
       repo_type: 'remote',
       remote_url: 'https://github.com/octocat/Hello-World.git',
       default_branch: 'master',
-      clone_status: 'ready',
-      local_path: `/home/agor/.agor/repos/${slug}`,
+      // Hosted mode accepts only the managed path (docker/ha/config.yaml isolates tenants).
+      local_path: `/home/agor/.agor/tenants/${tenantId}/repos/${slug}`,
     }),
   });
   const body = await res.text();
@@ -207,7 +248,21 @@ async function firstBoardId(base, headers) {
   return boards[0].board_id;
 }
 
+// Sessions are refused (409) until the branch's working copy is provisioned.
+async function waitForBranchReady(base, headers, branchId) {
+  for (let attempt = 0; attempt < 120; attempt += 1) {
+    const res = await fetch(`${base}/branches/${branchId}`, { headers });
+    assert.equal(res.status, 200, `branch read failed: ${res.status}`);
+    const { filesystem_status: status } = await res.json();
+    if (status === 'ready') return;
+    assert.notEqual(status, 'failed', `branch ${branchId} provisioning failed`);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  assert.fail(`branch ${branchId} was not provisioned within 60s`);
+}
+
 async function createSession(base, headers, branchId) {
+  await waitForBranchReady(base, headers, branchId);
   const res = await fetch(`${base}/sessions`, {
     method: 'POST',
     headers,
@@ -267,7 +322,7 @@ const aHeaders = {
 };
 const aUserId = alice.user.user_id;
 const aBoardId = await firstBoardId(daemonA, aHeaders);
-const aRepoId = await registerRepo(daemonA, aHeaders, `ha-mcp-${stamp}`);
+const aRepoId = await registerRepo(daemonA, aHeaders, `ha-mcp/a-${stamp}`, 'acme');
 
 // REST control: this path enters the tenant DB scope via the route around hook.
 const restRes = await fetch(`${daemonA}/repos/${aRepoId}/branches`, {
@@ -401,7 +456,7 @@ const bHeaders = {
 };
 const bUserId = beatrice.user.user_id;
 const bBoardId = await firstBoardId(daemonB, bHeaders);
-const bRepoId = await registerRepo(daemonB, bHeaders, `ha-mcp-b-${stamp}`);
+const bRepoId = await registerRepo(daemonB, bHeaders, `ha-mcp/b-${stamp}`, 'globex');
 const bBranchRes = await fetch(`${daemonB}/repos/${bRepoId}/branches`, {
   method: 'POST',
   headers: bHeaders,
