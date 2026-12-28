@@ -72,9 +72,9 @@ overrides:
   engine.io: '>=6.6.13 <7'
   socket.io-parser: '>=4.2.7 <5'
   systeminformation: '>=5.33.16 <6'
-  # Stay on tar 7: 8 removes the stream API that node-gyp 8 (sqlite3 5's
-  # source-build fallback) pipes Node headers into. No sqlite3 release accepts
-  # tar 8 yet (sqlite3 6.0.1 pins node-gyp 12 -> tar 7).
+  # Nothing resolves tar today: its only path was a stale sqlite3 optional peer
+  # of drizzle-orm (Agor uses the libsql and postgres-js drivers). Keep the
+  # floor so a future consumer can't pull an older tar 7.
   tar@<7.5.24: '>=7.5.24 <8'
   tar-fs@<2.1.6: '>=2.1.6 <3'
   tar-fs@>=3.0.0 <3.1.4: '>=3.1.4 <4'
@@ -109,7 +109,6 @@ allowBuilds:
   # Registry tarball is already built; preinstall is an echo-only no-op.
   '@google/genai@1.52.0': false
   'sharp@0.34.5': true
-  'sqlite3@5.1.7': true
   'tree-sitter-bash@0.25.0': true
   # Scalar's React wrapper uses its Vue core; vue-demi selects the installed Vue runtime.
   'vue-demi@0.14.10': true
