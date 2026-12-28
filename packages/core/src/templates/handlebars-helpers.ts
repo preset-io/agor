@@ -252,6 +252,8 @@ export function registerHandlebarsHelpers(): void {
 export type { RenderTemplateOnError } from '../types/template';
 
 export interface RenderTemplateOptions {
+  /** Preserve raw values for non-HTML consumers. Default: false. */
+  noEscape?: boolean;
   /** Behavior when rendering throws. Default: `'empty'`. */
   onError?: RenderTemplateOnError;
   /** Internal value-free failure signal for callers that must fail closed. */
@@ -287,7 +289,7 @@ export function renderTemplate(
     registerHandlebarsHelpers();
   }
   try {
-    const template = Handlebars.compile(templateString);
+    const template = Handlebars.compile(templateString, { noEscape: options.noEscape });
     return template(context);
   } catch (error) {
     // Handlebars exceptions can quote the source line, helper arguments, or a

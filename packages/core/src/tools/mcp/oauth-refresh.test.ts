@@ -827,6 +827,36 @@ describe('refreshAndPersistToken', () => {
     expect(init.headers.Authorization).toBe(expectedAuth);
   });
 
+  it('rejects historical templated clients before fetch', async () => {
+    for (const field of ['oauth_client_id', 'oauth_client_secret'] as const) {
+      mockGetToken.mockResolvedValue({
+        user_id: USER_ID,
+        mcp_server_id: SERVER_ID,
+        oauth_access_token: 'old-a',
+        oauth_refresh_token: 'rt-1',
+      });
+      mockFindById.mockResolvedValue({
+        url: 'https://srv.example.com/mcp',
+        auth: {
+          oauth_token_url: 'https://auth.example.com/token',
+          oauth_client_id: 'literal-client',
+          [field]: '{{ user.env.CLIENT }}',
+        },
+      });
+      globalThis.fetch = vi.fn() as unknown as typeof globalThis.fetch;
+      await expect(
+        refreshAndPersistToken({
+          db: { run: () => undefined } as unknown as Database,
+          userId: USER_ID,
+          mcpServerId: SERVER_ID,
+          observedRefreshVersion: observedVersion(),
+          validateGrant: async () => true,
+        })
+      ).rejects.toBeInstanceOf(MissingClientIdError);
+      expect(globalThis.fetch).not.toHaveBeenCalled();
+    }
+  });
+
   it('throws MissingClientIdError when neither token row nor server config has client_id', async () => {
     mockGetToken.mockResolvedValue({
       user_id: USER_ID,

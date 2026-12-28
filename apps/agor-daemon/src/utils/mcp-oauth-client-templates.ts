@@ -51,7 +51,7 @@ export class MCPOAuthClientTemplateError extends Error {
   ) {
     super(
       missingVars.length > 0
-        ? `This MCP server's OAuth client configuration uses environment variable(s) that are not set for your account: ${missingVars.join(', ')}. Define them in Settings → Environment Variables, then retry.`
+        ? `This MCP server's OAuth client configuration uses environment variable(s) that are not set with Global scope for your account: ${missingVars.join(', ')}. Define them with Global scope in Settings → Environment Variables, then retry. Session-scoped variables are not available during Connect.`
         : `This MCP server's OAuth client configuration has template(s) that did not resolve to a usable value: ${unresolvedFields.join(', ')}. Check the templates and your environment variables, then retry.`
     );
     this.name = 'MCPOAuthClientTemplateError';

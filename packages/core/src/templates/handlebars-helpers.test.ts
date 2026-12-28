@@ -1572,3 +1572,10 @@ export ENV={{#if (eq branch.unique_id 1)}}production{{else}}development{{/if}}
     });
   });
 });
+
+describe('renderTemplate escaping policy', () => {
+  it('keeps HTML escaping by default and supports raw non-HTML values', () => {
+    expect(renderTemplate('{{value}}', { value: 'a&b==' })).toBe('a&amp;b&#x3D;&#x3D;');
+    expect(renderTemplate('{{value}}', { value: 'a&b==' }, { noEscape: true })).toBe('a&b==');
+  });
+});

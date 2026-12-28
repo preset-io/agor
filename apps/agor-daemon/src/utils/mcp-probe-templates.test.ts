@@ -61,6 +61,7 @@ describe('resolveProbeServerTemplates', () => {
       // Error must point at the failing field AND tell the user where to fix it.
       expect(result.error).toContain('auth.token');
       expect(result.error).toContain('Settings');
+      expect(result.error).toContain('Global');
     }
   });
 
@@ -169,6 +170,7 @@ describe('resolveProbeServerTemplates', () => {
     if (!result.ok) {
       expect(result.error).toContain('auth.oauth_client_secret');
       expect(result.error).toContain('Settings');
+      expect(result.error).toContain('Global');
       // Resolved fields must NOT appear in the error.
       expect(result.error).not.toContain('auth.oauth_client_id');
       expect(result.error).not.toContain('auth.oauth_token_url');

@@ -128,7 +128,8 @@ describe('register-services OAuth callback URL regression', () => {
     );
     expect(testOauth).toMatch(/effectiveMcpUrl\s*=\s*authoritativeServer\?\.url/);
     expect(testOauth).toMatch(/compatibilityPolicy\?\.mode\s*\?\?/);
-    expect(testOauth).toMatch(/effectiveClientId\s*=\s*authoritativeServer/);
+    expect(testOauth).toMatch(/effectiveAuth: MCPAuth\s*=\s*authoritativeServer\?\.auth\s*\?\?/);
+    expect(testOauth).toMatch(/effectiveClientId\s*=\s*effectiveAuth\?\.oauth_client_id/);
   });
 
   it('enumerates an authority owner for every public MCP capability-issuing socket service', () => {

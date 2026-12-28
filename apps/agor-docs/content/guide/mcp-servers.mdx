@@ -343,7 +343,10 @@ grant), and sharing an app does not share users' tokens. On PostgreSQL, these ap
 secrets are encrypted with `AGOR_MASTER_SECRET`; other servers' client secrets are
 stored as before. All are redacted on reads. Never paste a client
 secret into agent chat; MCP configuration tools accept only a
-`{{ user.env.NAME }}` reference for it. Rotating app credentials invalidates
+`{{ user.env.NAME }}` reference for it. Variables used in OAuth client fields
+must have **Global** scope in **Settings → Environment Variables** for the user
+starting Connect or Test Connection. **Session**-scoped variables are unavailable
+because these operations run outside a session. Rotating app credentials invalidates
 pending attempts and stored grants, so affected users must reconnect. To change an
 installed app's Client ID or secret in place, open the server from **My Servers** or
 **Credentials** and choose **Edit OAuth app** (same edit permissions as Settings);

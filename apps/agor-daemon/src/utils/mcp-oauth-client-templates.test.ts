@@ -40,6 +40,22 @@ describe('resolveMCPOAuthClientTemplates', () => {
     expect(templatedAuth.oauth_client_id).toBe('{{ user.env.GOOGLE_EXAMPLE_CLIENT_ID }}');
   });
 
+  it('preserves punctuation in OAuth credentials without HTML escaping', () => {
+    const value = `a&b+/9=="'<>`;
+    expect(
+      resolveMCPOAuthClientTemplates(templatedAuth, {
+        GOOGLE_EXAMPLE_CLIENT_ID: 'client',
+        GOOGLE_EXAMPLE_CLIENT_SECRET: value,
+      }).oauth_client_secret
+    ).toBe(value);
+  });
+
+  it('explains that connect requires Global rather than Session variables', () => {
+    const error = captureError(() => resolveMCPOAuthClientTemplates(templatedAuth, {}));
+    expect(error.message).toContain('Global');
+    expect(error.message).toContain('Session');
+  });
+
   it('returns the same object when no OAuth client field is templated', () => {
     const plain: MCPAuth = { type: 'oauth', oauth_client_id: 'literal-client' };
     expect(hasMCPOAuthClientTemplates(plain)).toBe(false);

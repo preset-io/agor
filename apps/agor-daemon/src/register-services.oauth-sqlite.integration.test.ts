@@ -6670,6 +6670,115 @@ describe('templated OAuth client fields ({{ user.env.X }})', () => {
     expect(provider.requests).toEqual([]);
   });
 
+  it('directs Session-only variable owners to Global scope before provider contact', async () => {
+    const { provider, harness } = await templatedHarness({});
+    await update(harness.rawDb, users)
+      .set({
+        data: {
+          env_vars: {
+            [CLIENT_ID_VAR]: { value_encrypted: encryptApiKey('session-client'), scope: 'session' },
+            [CLIENT_SECRET_VAR]: {
+              value_encrypted: encryptApiKey('session-secret'),
+              scope: 'session',
+            },
+          },
+        },
+      })
+      .where(eq(users.user_id, harness.user.user_id))
+      .run();
+    const result = await harness.app.service('mcp-servers/test-oauth').create(
+      {
+        mcp_url: provider.savedMcpUrl,
+        mcp_server_id: harness.server.mcp_server_id,
+      },
+      paramsFor(harness)
+    );
+    expect(result).toMatchObject({ success: false, error: expect.stringContaining('Global') });
+    expect(result.error).toContain('Session');
+    expect(provider.requests).toEqual([]);
+  });
+
+  it('renders unsaved client-credentials fields before provider contact', async () => {
+    const provider = await createTestProvider({ clientCredentialsOnly: true });
+    providers.push(provider);
+    const harness = await createHarness(provider, 'per_user');
+    databases.push(harness.rawDb);
+    const env = {
+      CLIENT: 'inline-client',
+      SECRET: 'inline-secret',
+      TOKEN_URL: `${provider.baseUrl}/token`,
+      SCOPE: 'tools:read',
+    };
+    await update(harness.rawDb, users)
+      .set({
+        data: {
+          env_vars: Object.fromEntries(
+            Object.entries(env).map(([key, value]) => [
+              key,
+              { value_encrypted: encryptApiKey(value), scope: 'global' as const },
+            ])
+          ),
+        },
+      })
+      .where(eq(users.user_id, harness.user.user_id))
+      .run();
+    const result = await harness.app.service('mcp-servers/test-oauth').create(
+      {
+        mcp_url: provider.savedMcpUrl,
+        client_id: '{{ user.env.CLIENT }}',
+        client_secret: '{{ user.env.SECRET }}',
+        token_url: '{{ user.env.TOKEN_URL }}',
+        scope: '{{ user.env.SCOPE }}',
+        grant_type: 'client_credentials',
+      },
+      paramsFor(harness)
+    );
+    expect(result).toMatchObject({ success: true, oauthType: 'client_credentials' });
+    const request = provider.requests.find((entry) => entry.path === '/token');
+    expect(request?.formBody?.get('client_id')).toBe(env.CLIENT);
+    expect(request?.formBody?.get('client_secret')).toBe(env.SECRET);
+    expect(request?.formBody?.get('scope')).toBe(env.SCOPE);
+  });
+
+  it('refuses unsaved templates when only another user has the variable', async () => {
+    const { provider, harness } = await templatedHarness({ [CLIENT_ID_VAR]: 'other-user-client' });
+    const other = await new UsersRepository(harness.rawDb).create({
+      email: 'other-env-user@example.test',
+      role: 'admin',
+    });
+    harness.liveSocket.feathers.user = other;
+    const result = await harness.app.service('mcp-servers/test-oauth').create(
+      {
+        mcp_url: provider.savedMcpUrl,
+        client_id: `{{ user.env.${CLIENT_ID_VAR} }}`,
+        client_secret: 'literal-secret',
+      },
+      paramsFor(harness)
+    );
+    expect(result).toMatchObject({
+      success: false,
+      recovery: { category: 'configuration_required' },
+    });
+    expect(provider.requests).toEqual([]);
+  });
+
+  it('rejects unsaved OAuth probes with a foreign tenant identity before provider contact', async () => {
+    const { provider, harness } = await templatedHarness({ [CLIENT_ID_VAR]: 'owner-client' });
+    const result = await harness.app.service('mcp-servers/test-oauth').create(
+      {
+        mcp_url: provider.savedMcpUrl,
+        client_id: `{{ user.env.${CLIENT_ID_VAR} }}`,
+        client_secret: 'literal-secret',
+      },
+      {
+        ...paramsFor(harness),
+        tenant: { tenant_id: 'other-tenant', source: 'auth' },
+      } as AuthenticatedParams
+    );
+    expect(result).toMatchObject({ success: false });
+    expect(provider.requests).toEqual([]);
+  });
+
   it('/test-oauth reports the missing variable instead of sending the template', async () => {
     const { provider, harness } = await templatedHarness({});
 

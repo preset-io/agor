@@ -5067,7 +5067,13 @@ export async function registerMCPServices(
         }
 
         const effectiveMcpUrl = authoritativeServer?.url ?? data.mcp_url;
-        let effectiveAuth = authoritativeServer?.auth;
+        let effectiveAuth: MCPAuth = authoritativeServer?.auth ?? {
+          type: 'oauth',
+          oauth_client_id: data.client_id,
+          oauth_client_secret: data.client_secret,
+          oauth_scope: data.scope,
+          oauth_token_url: data.token_url,
+        };
         if (effectiveAuth) {
           try {
             effectiveAuth = await resolveMCPOAuthClientAuthForUser(
@@ -5095,13 +5101,9 @@ export async function registerMCPServices(
             compatibilityPolicy
           );
         }
-        const effectiveClientId = authoritativeServer
-          ? effectiveAuth?.oauth_client_id
-          : data.client_id;
-        const effectiveClientSecret = authoritativeServer
-          ? effectiveAuth?.oauth_client_secret
-          : data.client_secret;
-        const effectiveScope = authoritativeServer ? effectiveAuth?.oauth_scope : data.scope;
+        const effectiveClientId = effectiveAuth?.oauth_client_id;
+        const effectiveClientSecret = effectiveAuth?.oauth_client_secret;
+        const effectiveScope = effectiveAuth?.oauth_scope;
         const effectiveGrantType = authoritativeServer
           ? effectiveAuth?.oauth_grant_type
           : data.grant_type;
@@ -5383,7 +5385,7 @@ export async function registerMCPServices(
             const { fetchOAuthToken, inferOAuthTokenUrl } = await import(
               '@agor/core/tools/mcp/oauth-auth'
             );
-            let tokenUrl = authoritativeServer ? effectiveAuth?.oauth_token_url : data.token_url;
+            let tokenUrl = effectiveAuth?.oauth_token_url;
             let tokenUrlSource: 'provided' | 'auto-detected' = 'provided';
             if (!tokenUrl) {
               tokenUrl = inferOAuthTokenUrl(effectiveMcpUrl);
