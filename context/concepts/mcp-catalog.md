@@ -111,7 +111,12 @@ to whatever a redirect names.
   declares `oauth.token_endpoint_auth_method: client_secret_post` (Slack,
   HubSpot). The daemon resolves it from the install's catalog provenance
   (`catalogTokenEndpointAuthMethod`) for both the code exchange and every
-  refresh; nothing is stored per grant, and manual servers always use Basic.
+  refresh, ignoring whatever the grant recorded. Manual (non-catalog) servers
+  use the method oauth-start picks from the AS's advertised
+  `token_endpoint_auth_methods_supported` (Basic unless only
+  `client_secret_post` is offered), and refresh reuses the method recorded on
+  the grant (`oauth_token_endpoint_auth_method`); see
+  `tokenEndpointAuthMethodForServer`.
   The health audit flags a recipe whose effective method (declared, else Basic)
   the token endpoint doesn't advertise. The field describes the provider and
   should almost never change: changing or removing it after grants exist makes

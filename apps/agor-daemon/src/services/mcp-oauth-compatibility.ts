@@ -196,10 +196,11 @@ export async function catalogInstallDeclaresOAuth(
  * The token endpoint client authentication a saved server's catalog recipe
  * declares (`oauth.token_endpoint_auth_method`), or `undefined` (HTTP Basic).
  *
- * Read from the shared catalog by the install's provenance rather than stored
- * per grant, so the code exchange and every later refresh agree without a
- * database column. A manual server, a row whose entry is gone, or one pointed
- * somewhere the entry does not name keeps the pre-existing Basic behavior.
+ * Read from the shared catalog by the install's provenance rather than from
+ * the grant, so the code exchange and every later refresh agree, and a recipe
+ * change reaches existing grants. A row whose entry is gone, or one pointed
+ * somewhere the entry does not name, keeps the pre-existing Basic behavior.
+ * Non-catalog servers are resolved by {@link tokenEndpointAuthMethodForServer}.
  */
 export async function catalogTokenEndpointAuthMethod(
   server: Pick<MCPServer, 'source' | 'catalog_entry_name' | 'url'> | null | undefined,
@@ -215,4 +216,22 @@ export async function catalogTokenEndpointAuthMethod(
     return undefined;
   }
   return method;
+}
+
+/**
+ * The token endpoint client authentication for a saved server's code exchange
+ * or refresh. A catalog install's recipe alone decides
+ * ({@link catalogTokenEndpointAuthMethod}). Any other server, such as a
+ * manually configured HubSpot, uses `selected`: the method oauth-start picked
+ * from the authorization server's advertised methods for the exchange, and
+ * the method the grant recorded at that exchange for every refresh.
+ * `undefined` means HTTP Basic.
+ */
+export async function tokenEndpointAuthMethodForServer(
+  server: Pick<MCPServer, 'source' | 'catalog_entry_name' | 'url'> | null | undefined,
+  selected: MCPOAuthTokenEndpointAuthMethod | undefined,
+  catalogEntries?: readonly MCPCatalogEntry[]
+): Promise<MCPOAuthTokenEndpointAuthMethod | undefined> {
+  if (server?.source === 'catalog') return catalogTokenEndpointAuthMethod(server, catalogEntries);
+  return selected;
 }

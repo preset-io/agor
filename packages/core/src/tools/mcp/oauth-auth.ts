@@ -94,6 +94,26 @@ export function applyTokenEndpointClientAuth(
   }
 }
 
+/**
+ * The client authentication a confidential client should use, from the
+ * authorization server's RFC 8414 `token_endpoint_auth_methods_supported`.
+ * HTTP Basic stays the choice whenever it is advertised, and when nothing is
+ * (RFC 8414 §2 makes Basic the default); `client_secret_post` only when the
+ * server advertises it without Basic, as HubSpot does. `undefined` means Basic.
+ */
+export function selectTokenEndpointAuthMethod(
+  supported: unknown
+): MCPOAuthTokenEndpointAuthMethod | undefined {
+  if (
+    Array.isArray(supported) &&
+    supported.includes('client_secret_post') &&
+    !supported.includes('client_secret_basic')
+  ) {
+    return 'client_secret_post';
+  }
+  return undefined;
+}
+
 // Cache tokens per unique credential set to avoid cross-tenant leakage
 const oauthTokenCache = new Map<string, CachedToken>();
 

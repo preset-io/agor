@@ -256,9 +256,7 @@ describe('register-services OAuth callback URL regression', () => {
       rawSource.indexOf("app.use('/mcp-servers',")
     );
     const successBody = callbackBody.slice(
-      callbackBody.indexOf(
-        "persistOAuthTokenForPendingFlow(tokenResponse, pendingFlow, 'OAuth Callback')"
-      ),
+      callbackBody.indexOf('await persistOAuthTokenForPendingFlow('),
       callbackBody.indexOf('} catch (innerErr)')
     );
 

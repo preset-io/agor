@@ -4112,6 +4112,82 @@ describe('SQLite saved-row OAuth authority', () => {
     }
   );
 
+  it.each([
+    [['client_secret_post'], 'client_secret_post'],
+    [['client_secret_basic', 'client_secret_post'], 'client_secret_basic'],
+  ] as const)(
+    'authenticates a manually configured client with the advertised method (%j) on exchange and refresh',
+    async (advertised, expected) => {
+      // A manually configured HubSpot-style server (preset-io/agor#2725): no
+      // catalog recipe, so the authorization server's advertised methods pick
+      // the client auth, and the grant records it for every refresh.
+      const provider = await createTestProvider({ tokenAuthMethods: [...advertised] });
+      providers.push(provider);
+      const harness = await createHarness(provider, 'per_user');
+      databases.push(harness.rawDb);
+      await new MCPServerRepository(harness.rawDb).update(harness.server.mcp_server_id, {
+        auth: {
+          type: 'oauth',
+          oauth_mode: 'per_user',
+          oauth_dcr_mode: 'disabled',
+          oauth_client_id: 'manual-app',
+          oauth_client_secret: 'manual-secret',
+        },
+      });
+
+      const started = (await harness.app
+        .service('mcp-servers/oauth-start')
+        .create({ mcp_server_id: harness.server.mcp_server_id }, paramsFor(harness))) as {
+        success: boolean;
+        authorizationUrl?: string;
+      };
+      expect(started).toMatchObject({ success: true });
+      const authorizationUrl = new URL(started.authorizationUrl!);
+      expect((await harness.callback(authorizationUrl.searchParams.get('state')!)).status).toBe(
+        200
+      );
+      await expect(
+        new UserMCPOAuthTokenRepository(harness.rawDb).getToken(
+          harness.user.user_id as UserID,
+          harness.server.mcp_server_id as MCPServerID
+        )
+      ).resolves.toMatchObject({
+        oauth_token_endpoint_auth_method:
+          expected === 'client_secret_post' ? 'client_secret_post' : undefined,
+      });
+
+      await harness.app
+        .service('mcp-servers/oauth-auth-headers')
+        .create({ mcp_server_ids: [harness.server.mcp_server_id], force_refresh: true }, {
+          provider: undefined,
+          user: harness.user,
+          tenant: { tenant_id: 'default', source: 'static' },
+          authentication: { _isServiceAccount: true },
+        } as unknown as AuthenticatedParams);
+      const tokenRequests = provider.requests.filter((entry) => entry.path === '/token');
+      const exchange = tokenRequests.find(
+        (entry) => entry.formBody?.get('grant_type') === 'authorization_code'
+      );
+      const refresh = tokenRequests.find(
+        (entry) => entry.formBody?.get('grant_type') === 'refresh_token'
+      );
+      expect(exchange).toBeDefined();
+      expect(refresh).toBeDefined();
+      for (const request of [exchange, refresh]) {
+        if (expected === 'client_secret_post') {
+          expect(request?.authorization).toBeUndefined();
+          expect(request?.formBody?.get('client_id')).toBe('manual-app');
+          expect(request?.formBody?.get('client_secret')).toBe('manual-secret');
+        } else {
+          expect(request?.authorization).toBe(
+            `Basic ${Buffer.from('manual-app:manual-secret').toString('base64')}`
+          );
+          expect(request?.formBody?.get('client_secret')).toBeNull();
+        }
+      }
+    }
+  );
+
   it('reports an outage instead of starting declared-OAuth sign-in when the server answers 5xx', async () => {
     const provider = await createTestProvider({ mcpStatus: 503 });
     providers.push(provider);

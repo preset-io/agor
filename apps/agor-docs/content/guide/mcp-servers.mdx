@@ -160,6 +160,11 @@ provider's access-token lifetime, not an Agor daily sign-in limit. Agor sends th
 original redirect URI and client credentials when refreshing. A valid stored refresh grant
 can renew access without user interaction.
 
+For a manually configured server with a client secret, Agor authenticates at the token endpoint
+with HTTP Basic, or with form-body credentials (`client_secret_post`) when the provider's
+authorization server metadata advertises only that method, as HubSpot's does. Agor records the
+method on the grant and refreshes with it. Catalog installs use their recipe's method instead.
+
 If the token endpoint definitively rejects the grant/client, Agor retires that exact grant.
 If an exchange may have consumed a rotating refresh token but its result was lost or malformed,
 Agor quarantines it instead of replaying it. Use **Connect** or **Reconnect** in the server's
