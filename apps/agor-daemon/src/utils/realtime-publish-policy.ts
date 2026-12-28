@@ -499,6 +499,10 @@ export const REALTIME_PUBLISH_POLICY = {
     audience: 'none',
     why: 'Renders the environment template, which can interpolate secrets.',
   },
+  'branches/:id/set-environment-commands': {
+    audience: 'none',
+    why: `${NO_CONSUMER} Lands as branches.patched.`,
+  },
   'branches/logs': {
     audience: 'none',
     why: 'Environment logs can contain secrets echoed by a dev server.',
