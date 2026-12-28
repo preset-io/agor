@@ -57,7 +57,14 @@ import { STALE_DRAFT_TITLE, useCopyDraft } from './staleDraft';
 import { ZoneConfigModal } from './ZoneConfigModal';
 import type { LayerOp } from './zOrder';
 import { toTranslucentZoneFill, ZONE_CONTENT_OPACITY } from './zoneAppearance';
-import { effectiveLabelFontSize, statusFontSizeFor } from './zoneFontSize';
+import {
+  effectiveLabelFontSize,
+  statusFontSizeFor,
+  ZONE_BORDER_WIDTH,
+  ZONE_TITLE_LINE_HEIGHT,
+  ZONE_TITLE_STATUS_GAP,
+  zoneTitleScale,
+} from './zoneFontSize';
 
 // Preserve the existing import surface for CommentsPanel and external callers.
 export { ZONE_CONTENT_OPACITY } from './zoneAppearance';
@@ -237,8 +244,16 @@ const ZoneNodeComponent = ({ data, selected }: { data: ZoneNodeData; selected?: 
   const { authGeneration } = useConnectionState();
   const mutationDisabled = !mutationGate.canMutate || data.canEdit === false;
 
-  // Inverse scale to keep the label at constant size regardless of zoom
-  const scale = 1 / zoom;
+  // Inverse scale keeps the label at a constant screen size regardless of zoom,
+  // capped so it never outgrows the header band above the first card row.
+  const scale = zoneTitleScale({
+    zoom,
+    labelFontSize: effectiveLabelFontSize(data.fontSize, token.fontSize),
+    statusFontSize: data.status
+      ? statusFontSizeFor(data.fontSize, token.fontSize, token.fontSizeSM)
+      : undefined,
+    paddingTop: token.padding,
+  });
 
   // Sync label state when data.label changes (from WebSocket or modal
   // updates), except over a draft that is being edited or was refused.
@@ -455,7 +470,7 @@ const ZoneNodeComponent = ({ data, selected }: { data: ZoneNodeData; selected?: 
         style={{
           width: '100%',
           height: '100%',
-          border: `2px solid ${borderColor}`,
+          border: `${ZONE_BORDER_WIDTH}px solid ${borderColor}`,
           borderRadius: token.borderRadiusLG,
           // A color property, not the `background` shorthand, so stored values cannot load images.
           backgroundColor,
@@ -763,7 +778,7 @@ const ZoneNodeComponent = ({ data, selected }: { data: ZoneNodeData; selected?: 
             position: 'relative',
             width: '100%',
             // Reserve space for scaled label (font size / zoom)
-            minHeight: `${labelFontSize * scale}px`,
+            minHeight: `${labelFontSize * ZONE_TITLE_LINE_HEIGHT * scale}px`,
           }}
           onDoubleClick={() => {
             // Double-clicking inside an open editor keeps its ticket.
@@ -784,6 +799,7 @@ const ZoneNodeComponent = ({ data, selected }: { data: ZoneNodeData; selected?: 
               style={{
                 margin: 0,
                 fontSize: labelFontSize,
+                lineHeight: ZONE_TITLE_LINE_HEIGHT,
                 fontWeight: 600,
                 border: 'none',
                 outline: 'none',
@@ -801,6 +817,7 @@ const ZoneNodeComponent = ({ data, selected }: { data: ZoneNodeData; selected?: 
               style={{
                 margin: 0,
                 fontSize: labelFontSize,
+                lineHeight: ZONE_TITLE_LINE_HEIGHT,
                 fontWeight: 600,
                 color: textColor,
                 // Apply inverse scale to maintain constant visual size (Figma-style)
@@ -860,8 +877,9 @@ const ZoneNodeComponent = ({ data, selected }: { data: ZoneNodeData; selected?: 
         {data.status && (
           <div
             style={{
-              marginTop: `${8 * scale}px`,
+              marginTop: `${ZONE_TITLE_STATUS_GAP * scale}px`,
               fontSize: statusFontSize,
+              lineHeight: ZONE_TITLE_LINE_HEIGHT,
               fontWeight: 500,
               color: textColor,
               textTransform: 'uppercase',

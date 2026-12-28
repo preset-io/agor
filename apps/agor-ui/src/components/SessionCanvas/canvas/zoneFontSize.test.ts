@@ -1,11 +1,16 @@
+import { ZONE_GRID_HEADER } from '@agor/core/utils/zone-layout';
 import { describe, expect, it } from 'vitest';
 import {
   clampZoneFontSize,
   effectiveLabelFontSize,
   sanitizeZoneFontSize,
   statusFontSizeFor,
+  ZONE_BORDER_WIDTH,
   ZONE_FONT_SIZE_MAX,
   ZONE_FONT_SIZE_MIN,
+  ZONE_TITLE_LINE_HEIGHT,
+  ZONE_TITLE_STATUS_GAP,
+  zoneTitleScale,
 } from './zoneFontSize';
 
 describe('sanitizeZoneFontSize', () => {
@@ -63,5 +68,64 @@ describe('clampZoneFontSize', () => {
   });
   it('clamps at MIN', () => {
     expect(clampZoneFontSize(ZONE_FONT_SIZE_MIN, -2)).toBe(ZONE_FONT_SIZE_MIN);
+  });
+});
+
+describe('zoneTitleScale', () => {
+  const PADDING = 16;
+  const ZOOMS = [1.5, 1, 0.75, 0.5, 0.35, 0.25, 0.15, 0.1];
+  // Bottom of the title block in canvas units, measured from the zone's top edge.
+  const titleBottom = (zoom: number, labelFontSize: number, statusFontSize?: number) => {
+    const scale = zoneTitleScale({ zoom, labelFontSize, statusFontSize, paddingTop: PADDING });
+    const block =
+      labelFontSize * ZONE_TITLE_LINE_HEIGHT +
+      (statusFontSize === undefined
+        ? 0
+        : ZONE_TITLE_STATUS_GAP + statusFontSize * ZONE_TITLE_LINE_HEIGHT);
+    return ZONE_BORDER_WIDTH + PADDING + block * scale;
+  };
+
+  it('preserves inverse scaling until the header cap is reached', () => {
+    for (const zoom of [1.5, 1]) {
+      expect(zoneTitleScale({ zoom, labelFontSize: 14, paddingTop: PADDING })).toBeCloseTo(
+        1 / zoom
+      );
+    }
+    expect(zoneTitleScale({ zoom: 0.5, labelFontSize: 14, paddingTop: PADDING })).toBeCloseTo(2);
+    expect(zoneTitleScale({ zoom: 0.1, labelFontSize: 14, paddingTop: PADDING })).toBeLessThan(10);
+  });
+
+  it('never lets the title reach the first card row at any zoom (label only)', () => {
+    for (const zoom of ZOOMS) {
+      expect(titleBottom(zoom, 14)).toBeLessThanOrEqual(ZONE_GRID_HEADER);
+    }
+  });
+
+  it('never lets the title reach the first card row at any zoom (label and status)', () => {
+    for (const zoom of ZOOMS) {
+      expect(titleBottom(zoom, 14, 12)).toBeLessThanOrEqual(ZONE_GRID_HEADER);
+    }
+  });
+
+  it('covers a larger custom font size that still fits the header at its natural size', () => {
+    for (const zoom of ZOOMS) {
+      expect(titleBottom(zoom, 20, 12)).toBeLessThanOrEqual(ZONE_GRID_HEADER);
+    }
+  });
+
+  it('never grows a title that already exceeds the header past its natural size', () => {
+    const natural = titleBottom(1, 24, 21);
+    for (const zoom of ZOOMS) {
+      expect(titleBottom(zoom, 24, 21)).toBeLessThanOrEqual(natural);
+    }
+  });
+
+  it('does not shrink below the natural size even when the title is already tall', () => {
+    expect(
+      zoneTitleScale({ zoom: 1, labelFontSize: ZONE_FONT_SIZE_MAX, paddingTop: PADDING })
+    ).toBe(1);
+    expect(
+      zoneTitleScale({ zoom: 0.25, labelFontSize: ZONE_FONT_SIZE_MAX, paddingTop: PADDING })
+    ).toBe(1);
   });
 });

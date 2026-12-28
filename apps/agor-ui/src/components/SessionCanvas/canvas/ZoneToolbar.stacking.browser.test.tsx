@@ -1,3 +1,4 @@
+import { ZONE_GRID_HEADER } from '@agor/core/utils/zone-layout';
 import { cleanup, render, screen } from '@testing-library/react';
 import { App as AntApp } from 'antd';
 import type { ReactNode } from 'react';
@@ -92,3 +93,51 @@ it('paints the selected zone toolbar above a markdown object that covers it', as
   const hit = document.elementFromPoint(x, y);
   expect(hit && toolbar.contains(hit)).toBe(true);
 });
+
+for (const layout of ['row', 'column', 'grid', 'free']) {
+  for (const status of [undefined, 'In progress']) {
+    it(`keeps the ${layout} title ${status ? 'with status' : 'without status'} above the card band when zoomed out`, async () => {
+      const zoom = 0.25;
+      render(
+        <div style={{ width: 900, height: 800 }}>
+          <ReactFlow
+            nodes={[
+              {
+                id: 'zone-title',
+                type: 'zone',
+                position: { x: 0, y: 0 },
+                style: { width: 600, height: 400 },
+                data: {
+                  objectId: 'zone-title',
+                  label: 'Zone title',
+                  status,
+                  layout,
+                  width: 600,
+                  height: 400,
+                  x: 0,
+                  y: 0,
+                },
+              },
+            ]}
+            nodeTypes={nodeTypes}
+            minZoom={0.1}
+            defaultViewport={{ x: 0, y: 0, zoom }}
+          />
+        </div>,
+        { wrapper: Wrapper }
+      );
+      const label = await screen.findByRole('heading', { name: 'Zone title' });
+      const zone = label.closest('.react-flow__node');
+      expect(zone).not.toBeNull();
+      const cardTop = zone!.getBoundingClientRect().top + ZONE_GRID_HEADER * zoom;
+      const labelRect = label.getBoundingClientRect();
+      expect(labelRect.height).toBeGreaterThan(0);
+      expect(labelRect.bottom).toBeLessThan(cardTop);
+      if (status) {
+        const statusRect = screen.getByText(status).getBoundingClientRect();
+        expect(statusRect.top).toBeGreaterThan(labelRect.bottom);
+        expect(statusRect.bottom).toBeLessThan(cardTop);
+      }
+    });
+  }
+}
