@@ -707,12 +707,30 @@ export async function setupQuery(
   };
   delete queryOptions.mcpServers;
   // The CLI handles a pending set before the next user message, so only these hold the first turn.
-  const blockingMcpServers: MCPServersConfig = Object.fromEntries(
-    Object.entries(startupMcpServers).filter(
-      ([name, config]) =>
-        name === AGOR_MCP_SERVER_NAME || (config as { alwaysLoad?: boolean }).alwaysLoad === true
-    )
-  );
+  //
+  // A resumed (or forked) conversation is the exception: its transcript already
+  // announced every server's tools on an earlier turn. Each task is a fresh CLI
+  // process, and the CLI diffs its live tool set against that transcript when
+  // it takes the first message, so any server applied only after that message
+  // is announced to the model as removed, then re-added seconds later — a
+  // disconnect/reconnect on every prompt. Holding the first message on the full
+  // set keeps the tools stable when connections succeed.
+  const resumesConversation = typeof queryOptions.resume === 'string' && queryOptions.resume !== '';
+  if (resumesConversation) {
+    // The outer race only releases our iterable; it cannot cancel CLI startup.
+    // Bound connections inside the CLI too, below the control-channel wait.
+    // Copy the task-scoped executor environment; never mutate it across queries.
+    queryOptions.env = { ...process.env, MCP_TIMEOUT: '8000' };
+  }
+  const blockingMcpServers: MCPServersConfig = resumesConversation
+    ? startupMcpServers
+    : Object.fromEntries(
+        Object.entries(startupMcpServers).filter(
+          ([name, config]) =>
+            name === AGOR_MCP_SERVER_NAME ||
+            (config as { alwaysLoad?: boolean }).alwaysLoad === true
+        )
+      );
   let refreshApplyTail: Promise<unknown> = Promise.resolve();
   const MCP_SET_SERVERS_TIMEOUT_MS = 15_000;
   // The SDK starts reading the prompt inside query(), before it returns the Query.
@@ -725,19 +743,25 @@ export async function setupQuery(
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const query = await queryReady;
-      const result = await Promise.race([
-        query.setMcpServers(servers as unknown as Record<string, ClaudeSdk.McpServerConfig>),
+      // Observe the provider result even if our wait expires first. A slow
+      // unrelated server must not hide a later Agor connection failure.
+      const providerApply = query
+        .setMcpServers(servers as unknown as Record<string, ClaudeSdk.McpServerConfig>)
+        .then((result) => {
+          if (result.errors[AGOR_MCP_SERVER_NAME]) {
+            console.warn(
+              '⚠️  [executor.mcp] event=agor_mcp_connect_failed - Agor MCP tools unavailable'
+            );
+          }
+        });
+      await Promise.race([
+        providerApply,
         new Promise<never>((_, reject) => {
           timer = setTimeout(() => reject(new Error('timeout')), MCP_SET_SERVERS_TIMEOUT_MS);
         }),
       ]);
-      if (result.errors[AGOR_MCP_SERVER_NAME]) {
-        console.warn(
-          '⚠️  [executor.mcp] event=agor_mcp_connect_failed - Agor MCP tools unavailable'
-        );
-      }
     } catch (error) {
-      // After a timeout the CLI may still finish connecting; the turn proceeds either way.
+      // Releasing the iterable does not cancel a pending CLI control request.
       const reason = error instanceof Error && error.message === 'timeout' ? 'timeout' : 'error';
       console.warn(`⚠️  [executor.mcp] event=mcp_startup_apply_failed reason=${reason}`);
     } finally {
