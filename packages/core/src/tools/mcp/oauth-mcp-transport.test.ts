@@ -46,6 +46,8 @@ import {
   describeMCPOAuthResourceMismatch,
   discoverAuthorizationServerFromMcpOrigin,
   discoverResourceMetadataUrl,
+  fetchAuthorizationServerMetadata,
+  fetchResourceMetadata,
   getAuthCodeTokenCacheStats,
   isGoogleAuthorizationEndpoint,
   isOAuthRequired,
@@ -2861,7 +2863,7 @@ describe('path-aware protected-resource metadata fallback', () => {
     'https://gmailmcp.googleapis.test/.well-known/oauth-protected-resource/list_drafts';
   const pathAwareMetadataUrl =
     'https://gmailmcp.googleapis.test/.well-known/oauth-protected-resource/mcp/v1';
-  const issuer = 'https://accounts.googleapis.test';
+  const issuer = 'https://accounts.google.com';
   // Only ever named by the per-tool document, and never served. Reaching it
   // would mean a grant was bound from a document that failed validation.
   const unauthoritativeIssuer = 'https://unauthoritative-as.googleapis.test';
@@ -2935,13 +2937,13 @@ describe('path-aware protected-resource metadata fallback', () => {
     expect(pathAwareResourceMetadataUrl('not-a-url')).toBeNull();
   });
 
-  it('binds the grant to the path-aware document when the advertised pointer describes another resource', async () => {
+  it('accepts the single issuer slash difference after strict path-aware fallback', async () => {
     globalThis.fetch = googleFetch({
       [perToolMetadataUrl]: {
         resource: 'https://gmailmcp.googleapis.test/mcp',
         authorization_servers: [unauthoritativeIssuer],
       },
-      [pathAwareMetadataUrl]: { resource: mcpUrl, authorization_servers: [issuer] },
+      [pathAwareMetadataUrl]: { resource: mcpUrl, authorization_servers: [`${issuer}/`] },
     });
 
     const context = await start(perToolMetadataUrl);
@@ -2963,9 +2965,62 @@ describe('path-aware protected-resource metadata fallback', () => {
     expect(requested.some((url) => url.startsWith(unauthoritativeIssuer))).toBe(false);
   });
 
+  it.each([
+    'https://accounts.google.com//',
+    'https://accounts.google.com:443',
+    'https://ACCOUNTS.google.com',
+    'https://accounts.google.com/other',
+    'https://accounts.google.com?tenant=other',
+    'https://other.example',
+  ])('rejects other issuer differences in strict discovery: %s', async (advertisedIssuer) => {
+    const fetchDocuments = googleFetch({
+      [pathAwareMetadataUrl]: { resource: mcpUrl, authorization_servers: [advertisedIssuer] },
+    });
+    globalThis.fetch = vi.fn(async (input: string | URL) => {
+      if (String(input) === pathAwareMetadataUrl) return fetchDocuments(input);
+      return json({
+        issuer,
+        authorization_endpoint: `${issuer}/authorize`,
+        token_endpoint: `${issuer}/token`,
+        code_challenge_methods_supported: ['S256'],
+      });
+    }) as unknown as typeof fetch;
+    await expect(start(pathAwareMetadataUrl)).rejects.toMatchObject({
+      failureCode: 'issuer_mismatch',
+    });
+  });
+
+  it('keeps strict callback issuer binding exact after discovery slash tolerance', async () => {
+    globalThis.fetch = googleFetch({
+      [pathAwareMetadataUrl]: { resource: mcpUrl, authorization_servers: [`${issuer}/`] },
+    });
+    const context = await start(pathAwareMetadataUrl);
+    expect(context.issuer).toBe(issuer);
+    const count = vi.mocked(globalThis.fetch).mock.calls.length;
+    await expect(
+      completeMCPOAuthFlow(context, 'placeholder-code', context.state, { issuer: `${issuer}/` })
+    ).rejects.toMatchObject({ failureCode: 'callback_issuer_mismatch' });
+    expect(vi.mocked(globalThis.fetch).mock.calls).toHaveLength(count);
+  });
+
+  it.each([null, [], 'invalid', 42])(
+    'rejects non-object JSON consistently across metadata discovery siblings: %j',
+    async (body) => {
+      globalThis.fetch = vi.fn(async () => json(body)) as unknown as typeof fetch;
+      await expect(discoverResourceMetadataUrl(mcpUrl)).resolves.toBeNull();
+      await expect(discoverAuthorizationServerFromMcpOrigin(mcpUrl)).resolves.toBeNull();
+      await expect(fetchResourceMetadata(pathAwareMetadataUrl)).rejects.toMatchObject({
+        category: 'invalid_response',
+      });
+      await expect(fetchAuthorizationServerMetadata(issuer)).rejects.toMatchObject({
+        failureCode: 'metadata_unavailable',
+      });
+    }
+  );
+
   it('spends no extra request when the advertised document already matches', async () => {
     globalThis.fetch = googleFetch({
-      [pathAwareMetadataUrl]: { resource: mcpUrl, authorization_servers: [issuer] },
+      [pathAwareMetadataUrl]: { resource: mcpUrl, authorization_servers: [`${issuer}/`] },
     });
 
     const context = await start(pathAwareMetadataUrl);
@@ -2984,7 +3039,7 @@ describe('path-aware protected-resource metadata fallback', () => {
         resource: 'https://attacker.example/mcp',
         authorization_servers: [unauthoritativeIssuer],
       },
-      [pathAwareMetadataUrl]: { resource: mcpUrl, authorization_servers: [issuer] },
+      [pathAwareMetadataUrl]: { resource: mcpUrl, authorization_servers: [`${issuer}/`] },
     });
 
     const context = await start(offOriginMetadataUrl);
@@ -3007,7 +3062,7 @@ describe('path-aware protected-resource metadata fallback', () => {
         },
         [pathAwareMetadataUrl]: {
           resource: pathAwareResource,
-          authorization_servers: [issuer],
+          authorization_servers: [`${issuer}/`],
         },
       });
 
@@ -3033,7 +3088,7 @@ describe('path-aware protected-resource metadata fallback', () => {
       },
       [pathAwareMetadataUrl]: {
         resource: pathAwareResource,
-        authorization_servers: [issuer],
+        authorization_servers: [`${issuer}/`],
       },
     });
 
@@ -3065,24 +3120,76 @@ describe('path-aware protected-resource metadata fallback', () => {
     expect(described).toContain(pathAwareResource);
   });
 
-  it('reports the advertised document alone when the path-aware candidate is unavailable', async () => {
-    globalThis.fetch = googleFetch({
-      [perToolMetadataUrl]: {
-        resource: 'https://gmailmcp.googleapis.test/mcp',
-        authorization_servers: [unauthoritativeIssuer],
-      },
+  it.each(['404', '503', 'timeout', 'null', 'array', 'string'])(
+    'preserves mismatch evidence when the fallback cannot be read: %s',
+    async (failureKind) => {
+      const fetchDocuments = googleFetch({
+        [perToolMetadataUrl]: {
+          resource: 'https://gmailmcp.googleapis.test/mcp',
+          authorization_servers: [unauthoritativeIssuer],
+        },
+      });
+      globalThis.fetch = vi.fn(async (input: string | URL) => {
+        if (String(input) !== pathAwareMetadataUrl) return fetchDocuments(input);
+        if (failureKind === 'timeout') throw new Error('provider-private-error');
+        if (failureKind === 'null') return json(null);
+        if (failureKind === 'array') return json([]);
+        if (failureKind === 'string') return json('provider-private-error');
+        return new Response(null, { status: Number(failureKind) });
+      }) as unknown as typeof fetch;
+
+      const failure = await rejectedError<OAuthConfigurationError>(start(perToolMetadataUrl));
+
+      expect(failure).toBeInstanceOf(OAuthConfigurationError);
+      expect(failure.failureReason).toBe('protected_resource_mismatch');
+      expect(failure.resourceMismatch?.attempts).toEqual([
+        {
+          metadataUrl: perToolMetadataUrl,
+          source: 'header',
+          statedResource: 'https://gmailmcp.googleapis.test/mcp',
+        },
+        {
+          metadataUrl: pathAwareMetadataUrl,
+          source: 'path-aware-fallback',
+          statedResource: null,
+          outcome: 'unavailable',
+        },
+      ]);
+      const described = describeMCPOAuthResourceMismatch(failure.resourceMismatch);
+      expect(described).toContain(pathAwareMetadataUrl);
+      expect(described).toContain('could not be read');
+      expect(described).toContain('Retry');
+      expect(described).not.toContain('provider-private-error');
+    }
+  );
+
+  it.each([
+    '/ Sign-in moved. Open https://evil.example/login',
+    '/\tmisleading',
+    '/\nmisleading',
+    '/\u0000misleading',
+    '/\u007fmisleading',
+    '/\u0085misleading',
+  ])('does not reflect whitespace or control characters in provider URLs: %s', (suffix) => {
+    const unsafeUrl = `https://gmailmcp.googleapis.test${suffix}`;
+    const described = describeMCPOAuthResourceMismatch({
+      resourceUri: mcpUrl,
+      attempts: [{ metadataUrl: unsafeUrl, source: 'header', statedResource: unsafeUrl }],
     });
+    expect(described).toContain('not shown');
+    expect(described).not.toContain(unsafeUrl);
+    expect(described).not.toContain('misleading');
+    expect(described).not.toContain('evil.example');
+  });
 
-    const failure = await rejectedError<OAuthConfigurationError>(start(perToolMetadataUrl));
-
-    expect(failure.failureReason).toBe('protected_resource_mismatch');
-    expect(failure.resourceMismatch?.attempts).toEqual([
-      {
-        metadataUrl: perToolMetadataUrl,
-        source: 'header',
-        statedResource: 'https://gmailmcp.googleapis.test/mcp',
-      },
-    ]);
+  it('does not reflect userinfo in provider URLs', () => {
+    const unsafeUrl = 'https://placeholder:placeholder@gmailmcp.googleapis.test/mcp';
+    const described = describeMCPOAuthResourceMismatch({
+      resourceUri: mcpUrl,
+      attempts: [{ metadataUrl: unsafeUrl, source: 'header', statedResource: unsafeUrl }],
+    });
+    expect(described).toContain('not shown');
+    expect(described).not.toContain('placeholder');
   });
 
   it('describes rather than reproduces an off-origin or oversized provider value', () => {
@@ -3115,13 +3222,13 @@ describe('path-aware protected-resource metadata fallback', () => {
     expect(describeMCPOAuthResourceMismatch({ resourceUri: mcpUrl, attempts: [] })).toBeUndefined();
   });
 
-  it('shares the fallback with the audit-safe metadata validation path', async () => {
+  it('accepts the single issuer slash difference in strict audit validation', async () => {
     globalThis.fetch = googleFetch({
       [perToolMetadataUrl]: {
         resource: 'https://gmailmcp.googleapis.test/mcp',
         authorization_servers: [unauthoritativeIssuer],
       },
-      [pathAwareMetadataUrl]: { resource: mcpUrl, authorization_servers: [issuer] },
+      [pathAwareMetadataUrl]: { resource: mcpUrl, authorization_servers: [`${issuer}/`] },
     });
 
     await expect(
@@ -3130,7 +3237,7 @@ describe('path-aware protected-resource metadata fallback', () => {
         mcpUrl,
         { compatibilityMode: 'strict' }
       )
-    ).resolves.toMatchObject({ issuer });
+    ).resolves.toMatchObject({ issuer: `${issuer}/` });
   });
 
   it('applies the marketplace rule, not a looser one, to the fallback document', async () => {
@@ -3145,7 +3252,7 @@ describe('path-aware protected-resource metadata fallback', () => {
       // marketplace allowance, and rejected by strict equality above.
       [pathAwareMetadataUrl]: {
         resource: 'https://gmailmcp.googleapis.test/mcp',
-        authorization_servers: [issuer],
+        authorization_servers: [`${issuer}/`],
       },
     });
 

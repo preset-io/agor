@@ -271,6 +271,34 @@ describe('MCP auth recovery contract', () => {
     expect(JSON.stringify(recovery)).not.toContain('SECRET');
   });
 
+  it('includes retry guidance for unreadable path-aware metadata without provider prose', () => {
+    const resourceUri = 'https://mcp.example.test/mcp/v1';
+    const metadataUrl = 'https://mcp.example.test/.well-known/oauth-protected-resource/mcp/v1';
+    const recovery = classifyMCPAuthRecovery(
+      new OAuthConfigurationError(
+        'metadata_incompatible',
+        'provider-private-error',
+        'protected_resource_mismatch',
+        {
+          resourceUri,
+          attempts: [
+            {
+              metadataUrl,
+              source: 'path-aware-fallback',
+              statedResource: null,
+              outcome: 'unavailable',
+            },
+          ],
+        }
+      )
+    );
+    expect(recovery.failure_reason).toBe('protected_resource_mismatch');
+    expect(recovery.message).toContain(metadataUrl);
+    expect(recovery.message).toContain('could not be read');
+    expect(recovery.message).toContain('Retry');
+    expect(recovery.message).not.toContain('provider-private-error');
+  });
+
   it('falls back to the unconditional guidance when no mismatch evidence travels', () => {
     for (const error of [
       new OAuthConfigurationError('metadata_incompatible', 'SECRET', 'protected_resource_mismatch'),

@@ -144,6 +144,16 @@ Save responses and realtime replacements do not include this projection. The edi
 
 When **Start OAuth Flow** fails, the existing recovery alert and `recovery` API object include the policy used by the failed operation (`oauth_policy`) and a closed `failure_reason` when known: `dcr_disabled`, `registration_endpoint_missing`, `protected_resource_mismatch`, `issuer_mismatch`, `pkce_required`, `profile_rejected`, or `endpoint_override_mismatch`. Guidance comes from Agor, not provider response text. Unknown failures remain generic rather than guessing from provider prose. Callback issuer failures also carry a reason; historical attempt status does not reconstruct the policy used by an earlier flow.
 
+Strict and marketplace OAuth discovery accept an authorization-server identifier
+that differs from its metadata issuer by exactly one trailing slash. Other issuer
+differences remain errors; the callback must still match the metadata issuer
+exactly. Strict protected-resource matching still requires the exact saved MCP URL.
+
+If an advertised protected-resource document describes a different resource,
+Agor tries the saved MCP URL's path-aware metadata location once. If that location
+cannot be read, the mismatch detail identifies the failed attempt and suggests
+retrying before changing settings.
+
 Opening the editor or reading saved policy does **not** discover metadata, register clients, request consent, or change grants. It is not a live provider health check. Starting OAuth and **Save & Test Connection** remain explicit operations with side effects. No diagnostic action automatically retries a weaker compatibility policy or enables DCR. These reads retain the existing tenant and server-visibility authorization.
 
 ### Expiring OAuth access and refresh

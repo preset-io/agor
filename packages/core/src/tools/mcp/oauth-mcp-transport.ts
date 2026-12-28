@@ -179,17 +179,19 @@ export class OAuthDCRFailure extends Error {
 export type MCPOAuthResourceMetadataSource = 'header' | 'well-known' | 'path-aware-fallback';
 
 /**
- * One protected-resource metadata document Agor fetched and compared.
+ * One protected-resource metadata document Agor attempted to fetch and compare.
  *
  * `statedResource` is the document's `resource` narrowed to the single
  * identifier the comparison actually used, or null when the document carried
  * no single comparable identifier at all (absent, empty-shaped, or a list of
- * alternatives — all of which every mode rejects).
+ * alternatives), or when the document could not be read.
  */
 export interface MCPOAuthResourceMetadataAttempt {
   metadataUrl: string;
   source: MCPOAuthResourceMetadataSource;
   statedResource: string | null;
+  /** Absent for a fetched document; unavailable means no comparison was possible. */
+  outcome?: 'unavailable';
 }
 
 /**
@@ -206,7 +208,7 @@ export interface MCPOAuthResourceMetadataAttempt {
 export interface MCPOAuthResourceMismatchDiagnostic {
   /** The saved MCP URL, i.e. the left side of the comparison. */
   resourceUri: string;
-  /** Every document fetched, in order, each with what it declared. */
+  /** Every fetch attempted, in order, with its declaration or unavailable outcome. */
   attempts: MCPOAuthResourceMetadataAttempt[];
 }
 
@@ -234,6 +236,7 @@ const resourceMismatchDiagnosticSchema = z.object({
         metadataUrl: z.string().min(1),
         source: z.enum(['header', 'well-known', 'path-aware-fallback']),
         statedResource: z.string().nullable(),
+        outcome: z.literal('unavailable').optional(),
       })
     )
     .min(1)
@@ -254,9 +257,10 @@ const resourceMismatchDiagnosticSchema = z.object({
  * described rather than reproduced.
  */
 function describedProviderValue(value: string, resourceUri: string): string {
-  if (value.length > MAX_DESCRIBED_URL_LENGTH) return NOT_SHOWN;
+  if (value.length > MAX_DESCRIBED_URL_LENGTH || /[\s\p{Cc}]/u.test(value)) return NOT_SHOWN;
   try {
-    if (new URL(value).origin === new URL(resourceUri).origin) return value;
+    const url = new URL(value);
+    if (!url.username && !url.password && url.origin === new URL(resourceUri).origin) return value;
   } catch {
     // Not a URL at all; fall through to the description.
   }
@@ -264,7 +268,7 @@ function describedProviderValue(value: string, resourceUri: string): string {
 }
 
 /**
- * Turn mismatch evidence into one sentence for the user who owns the server.
+ * Turn mismatch evidence into guidance for the user who owns the server.
  *
  * Returns undefined for anything that is not a well-formed diagnostic, so a
  * caller can fall back to its unconditional guidance. Accepts `unknown`
@@ -281,9 +285,11 @@ export function describeMCPOAuthResourceMismatch(diagnostic: unknown): string | 
   const { resourceUri, attempts } = parsed.data;
   const described = attempts.map((attempt) => {
     const declared =
-      attempt.statedResource === null
-        ? 'which declares no single resource identifier'
-        : `which declares ${describedProviderValue(attempt.statedResource, resourceUri)}`;
+      attempt.outcome === 'unavailable'
+        ? 'which could not be read. Retry the connection; if this persists, check provider metadata availability'
+        : attempt.statedResource === null
+          ? 'which declares no single resource identifier'
+          : `which declares ${describedProviderValue(attempt.statedResource, resourceUri)}`;
     return `${RESOURCE_METADATA_SOURCE_LABELS[attempt.source]} (${describedProviderValue(
       attempt.metadataUrl,
       resourceUri
@@ -433,7 +439,7 @@ export async function discoverResourceMetadataUrl(
     if (response.ok) {
       let data: Record<string, unknown>;
       try {
-        data = (await response.json()) as Record<string, unknown>;
+        data = (await readMetadataObject(response)) as Record<string, unknown>;
       } catch {
         options.assertCurrent?.();
         console.log('[MCP OAuth] Resource metadata discovery candidate failed');
@@ -554,7 +560,7 @@ export async function discoverAuthorizationServerFromMcpOrigin(
     if (!response.ok) continue;
     let data: Partial<AuthorizationServerMetadata>;
     try {
-      data = (await response.json()) as Partial<AuthorizationServerMetadata>;
+      data = (await readMetadataObject(response)) as Partial<AuthorizationServerMetadata>;
     } catch {
       options.assertCurrent?.();
       console.log('[MCP OAuth] Authorization-server discovery candidate failed');
@@ -650,6 +656,15 @@ export async function resolveMCPOAuthDiscovery(
   return null;
 }
 
+/** Metadata documents must be JSON objects before any field is inspected. */
+async function readMetadataObject(response: Response): Promise<object> {
+  const body: unknown = await response.json();
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+    throw new Error('OAuth metadata must be a JSON object');
+  }
+  return body;
+}
+
 /**
  * Fetch Protected Resource Metadata (RFC 9728)
  */
@@ -681,7 +696,7 @@ export async function fetchResourceMetadata(
   }
   let metadata: OAuthMetadata;
   try {
-    metadata = (await response.json()) as OAuthMetadata;
+    metadata = (await readMetadataObject(response)) as OAuthMetadata;
   } catch (error) {
     options.assertCurrent?.();
     throw asMCPExternalError(error, {
@@ -1034,16 +1049,11 @@ function buildWellKnownUrl(issuerUrl: string, wellKnownSuffix: string): string {
 }
 
 /**
- * A few reviewed providers disagree only about a trailing slash on an issuer.
- * Treat that spelling difference as equivalent in the marketplace profile,
- * while preserving strict RFC 8414 string comparison everywhere else. Host,
- * scheme, port, path, query, username and password must still agree.
- */
-/**
  * Issuer identity: exact, or differing by exactly one trailing slash. A
  * resource's `authorization_servers` entry and the AS's own `issuer` routinely
  * disagree on that slash (Box, Google). Recipe pins state the AS spelling; the
- * direct-flow runtime pin keeps this tolerance, relay flows require exactness.
+ * strict and marketplace discovery keep this tolerance. Callback and relay
+ * bindings still require the exact metadata issuer spelling.
  */
 export function oauthIssuerIdentifiersMatch(left: unknown, right: unknown): boolean {
   if (typeof left !== 'string' || typeof right !== 'string') return false;
@@ -1139,7 +1149,7 @@ export async function fetchAuthorizationServerMetadata(
     }
     let metadata: AuthorizationServerMetadata;
     try {
-      metadata = (await response.json()) as AuthorizationServerMetadata;
+      metadata = (await readMetadataObject(response)) as AuthorizationServerMetadata;
     } catch {
       options.assertCurrent?.();
       errors.push(`${label}: request failed`);
@@ -1147,10 +1157,8 @@ export async function fetchAuthorizationServerMetadata(
     }
     options.assertCurrent?.();
     if (
-      compatibilityMode === 'strict'
-        ? metadata.issuer !== authServerUrl
-        : compatibilityMode === 'marketplace' &&
-          !oauthIssuerIdentifiersMatch(metadata.issuer, authServerUrl)
+      compatibilityMode !== 'legacy' &&
+      !oauthIssuerIdentifiersMatch(metadata.issuer, authServerUrl)
     ) {
       issuerMismatch = true;
       errors.push(`${label}: request failed`);
@@ -2247,6 +2255,12 @@ async function resolveProtectedResourceMetadata(
     // The authority/deadline check stays outside that reasoning: an expired
     // daemon reservation is terminal, never a resource mismatch.
     options.assertCurrent?.();
+    attempts.push({
+      metadataUrl: fallbackUrl,
+      source: 'path-aware-fallback',
+      statedResource: null,
+      outcome: 'unavailable',
+    });
     throw resourceMismatchFailure({ resourceUri, attempts });
   }
   options.assertCurrent?.();
@@ -2344,10 +2358,7 @@ function resolveOAuthAuthorizationContract(options: OAuthAuthorizationContractOp
       );
     }
     assertSafeOAuthUrl(authServerMetadata.issuer, { allowLocalhostHttp });
-    const issuerMatches =
-      compatibilityMode === 'strict'
-        ? authServerMetadata.issuer === issuer
-        : oauthIssuerIdentifiersMatch(authServerMetadata.issuer, issuer);
+    const issuerMatches = oauthIssuerIdentifiersMatch(authServerMetadata.issuer, issuer);
     if (!issuerMatches) {
       throw new OAuthConfigurationError('issuer_mismatch', 'Authorization server issuer mismatch');
     }
@@ -2661,7 +2672,7 @@ async function startMCPOAuthFlowWithAS(opts: {
   return {
     metadataUrl: cacheKey,
     resourceUri,
-    // RFC 8414 metadata is the callback issuer authority. Marketplace mode
+    // RFC 8414 metadata is the callback issuer authority. Discovery
     // admits only a trailing-slash spelling difference from the resource's
     // advertised AS identifier; persist the metadata spelling so an `iss`
     // callback is compared with the value the AS itself promised to send.
