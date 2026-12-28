@@ -972,6 +972,95 @@ describe('ClaudePromptService background task query lifetime', () => {
     }
   });
 
+  const turnStartSystemFrames = [
+    { type: 'system', subtype: 'status', status: 'requesting' },
+    { type: 'system', subtype: 'status', status: 'compacting' },
+    { type: 'system', subtype: 'api_retry', attempt: 1, max_retries: 3, retry_delay_ms: 60_000 },
+  ];
+
+  it.each(turnStartSystemFrames)('preserves slow system-first continuations', async (frame) => {
+    vi.useFakeTimers();
+    try {
+      let finishResponse = () => {};
+      const responseReady = new Promise<void>((resolve) => {
+        finishResponse = resolve;
+      });
+      const query = fakeQuery((transportClosed) =>
+        (async function* () {
+          yield taskStarted('task-1');
+          yield sdkResult('parent-result');
+          yield taskCompleted('task-1');
+          yield { ...frame, uuid: 'system-frame', session_id: 'sdk-session' } as SDKMessage;
+          await Promise.race([responseReady, transportClosed]);
+          yield assistantToolUse('follow-up');
+          yield toolResult('follow-up');
+          yield sdkResult('continuation-result');
+        })()
+      );
+      vi.mocked(setupQuery).mockResolvedValue({
+        query: query as never,
+        resolvedModel: 'claude-sonnet-4-6',
+        getStderrMetadata: () => ({ hasStderr: false, byteLength: 0 }),
+      });
+      const results: Array<string | undefined> = [];
+      const drained = (async () => {
+        for await (const event of service().promptSessionStreaming(sessionId, 'prompt')) {
+          if (event.type === 'result') results.push(event.raw_sdk_message?.uuid);
+        }
+      })();
+      await vi.advanceTimersByTimeAsync(ClaudePromptService.POST_RESULT_CONTINUATION_GRACE_MS * 3);
+      // Always drain the mock, including on the pre-fix failure path.
+      finishResponse();
+      await vi.advanceTimersByTimeAsync(0);
+      await drained;
+      expect(query.interrupt).not.toHaveBeenCalled();
+      expect(results).toEqual(['parent-result', 'continuation-result']);
+      expect(query.releaseInput).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    ...turnStartSystemFrames.map((frame) => ({ frame, active: true })),
+    { frame: { type: 'system', subtype: 'status', status: null }, active: false },
+  ])(
+    'keeps the grace for ambiguous system frame $frame.subtype with active=$active',
+    async ({ frame, active }) => {
+      vi.useFakeTimers();
+      try {
+        const query = fakeQuery((transportClosed) =>
+          (async function* () {
+            yield taskStarted('task-1');
+            yield sdkResult('parent-result');
+            if (!active) yield taskCompleted('task-1');
+            yield { ...frame, uuid: 'system-frame', session_id: 'sdk-session' } as SDKMessage;
+            if (active) yield taskCompleted('task-1');
+            await transportClosed;
+          })()
+        );
+        vi.mocked(setupQuery).mockResolvedValue({
+          query: query as never,
+          resolvedModel: 'claude-sonnet-4-6',
+          getStderrMetadata: () => ({ hasStderr: false, byteLength: 0 }),
+        });
+        const drained = (async () => {
+          for await (const _event of service().promptSessionStreaming(sessionId, 'prompt')) {
+            /* drain */
+          }
+        })();
+        await vi.advanceTimersByTimeAsync(
+          ClaudePromptService.POST_RESULT_CONTINUATION_GRACE_MS + 10
+        );
+        await drained;
+        expect(query.interrupt).toHaveBeenCalledTimes(1);
+        expect(query.releaseInput).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+  );
+
   it('keeps the grace when only subagent output arrives after the held result', async () => {
     // A background Agent streams its own frames (parent_tool_use_id set) while
     // the parent is held. Those are not a continuation turn, so once the task

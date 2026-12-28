@@ -136,9 +136,10 @@ export class ClaudePromptService {
    * so if no continuation arrives we settle promptly and cleanly, with no
    * teardown notice. This closes the "task finished but no continuation `result`
    * followed" gap in seconds instead of minutes. It bounds only the wait for a
-   * continuation to BEGIN: once top-level model output arrives, the continuation
-   * is an ordinary turn and is read without this budget (a tool call in it may
-   * be silent for far longer than the grace). */
+   * continuation to BEGIN: top-level model output, or a request/retry/compaction
+   * system frame after all background tasks settle, starts an ordinary turn
+   * read without this budget (a tool call in it may be silent for far longer
+   * than the grace). */
   static readonly POST_RESULT_CONTINUATION_GRACE_MS = 20_000;
 
   /**
@@ -567,12 +568,14 @@ If you continue to see authentication errors, please contact your Agor administr
         // request/retry, compaction) or another result arrives; housekeeping
         // like `init` keeps the hold. A stream that goes quiet or closes while
         // held settles on the held result as the zero-turn failure (see above).
+        const isTurnStartSystemFrame =
+          msg.type === 'system' &&
+          (msg.subtype === 'api_retry' || (msg.subtype === 'status' && msg.status !== null));
         if (
           msg.type === 'assistant' ||
           msg.type === 'stream_event' ||
           msg.type === 'result' ||
-          (msg.type === 'system' &&
-            (msg.subtype === 'api_retry' || (msg.subtype === 'status' && msg.status !== null)))
+          isTurnStartSystemFrame
         ) {
           heldZeroTurnResult = undefined;
         }
@@ -598,7 +601,11 @@ If you continue to see authentication errors, please contact your Agor administr
         if (
           awaitingPostResultContinuation &&
           !continuationTurnStarted &&
-          isTopLevelModelOutput(msg)
+          (isTopLevelModelOutput(msg) ||
+            // System frames have no parent_tool_use_id. Only trust them once
+            // background work has drained, otherwise they may be a subagent's
+            // request/retry/compaction rather than the parent's continuation.
+            (backgroundTasks.activeTaskCount === 0 && isTurnStartSystemFrame))
         ) {
           continuationTurnStarted = true;
           console.log(
