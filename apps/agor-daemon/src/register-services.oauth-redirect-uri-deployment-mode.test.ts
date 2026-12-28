@@ -197,7 +197,7 @@ describe('MCP browser OAuth redirect_uri policy by deployment mode', () => {
   });
 
   // The regression. Before the fix this returned
-  // `{ success: false, recovery: { category: 'redirect_configuration_required' } }`
+  // `{ success: false, recovery: { category: 'configuration_required' } }`
   // because `flow_create` raised `unsafe_outbound_url` on a callback the config
   // layer had already admitted.
   it.each([
