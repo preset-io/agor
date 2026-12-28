@@ -1312,9 +1312,7 @@ export class CodexPromptService {
         `⚠️  [Codex MCP] MCP servers were added after the last SDK sync - current thread won't see them!`
       );
       console.warn(`   🔧 SOLUTION: Clearing sdk_session_id to force fresh thread start`);
-      console.warn(
-        `   Previous SDK thread: ${shortId(session.sdk_session_id)} (will be discarded)`
-      );
+      console.warn(`   Previous SDK thread: ${session.sdk_session_id} (will be discarded)`);
 
       // Clear SDK session ID to force fresh start with new MCP config
       await this.sessionsRepo.update(sessionId, { sdk_session_id: null });
