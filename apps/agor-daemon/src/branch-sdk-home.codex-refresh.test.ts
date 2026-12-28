@@ -222,13 +222,13 @@ describe.runIf(process.platform === 'linux')('branch Codex credential links', ()
     );
   });
 
-  it('fails closed on a branch auth.json that holds credential bytes', async () => {
+  it('fails closed with offline recovery instructions for branch credential bytes', async () => {
     const { sandboxHomeDir, branch } = await fixture();
     const codexHome = join(await branch('corrupt'), 'codex');
     await writeFile(join(codexHome, 'auth.json'), 'DUMMY-MUST-SURVIVE', { mode: 0o600 });
     await expect(
       prepareBranchCodexCredentialLinks({ branchCodexHome: codexHome, sandboxHomeDir })
-    ).rejects.toThrow();
+    ).rejects.toThrow(/Stop.*executors.*remove.*sign in/s);
     expect(await readFile(join(codexHome, 'auth.json'), 'utf8')).toBe('DUMMY-MUST-SURVIVE');
   });
 

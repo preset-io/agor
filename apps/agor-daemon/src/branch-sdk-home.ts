@@ -292,8 +292,10 @@ export const BRANCH_CODEX_CREDENTIAL_LINK_NAMES = ['auth.json', 'auth.lock'] as 
  * directory. Codex follows these links: its refresh writes a temp file beside
  * the actor's `auth.json`, renames it over that file, and locks the actor's
  * `auth.lock`. A refresh from any branch is therefore written back to the one
- * file every later session reads, and refreshes from different branches are
- * serialized on one lock. The former layout bind-mounted the credential FILE
+ * file every later session reads. The lock serializes file writes, not the
+ * preceding network exchange: token requests can race across branches and a
+ * losing turn can still fail with "already used". The next launch reads the
+ * successfully saved grant. The former layout bind-mounted the credential FILE
  * over an empty branch-owned `auth.json`; Codex's rename onto that mountpoint
  * fails with EBUSY after the single-use refresh token is already consumed.
  *

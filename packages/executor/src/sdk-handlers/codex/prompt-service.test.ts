@@ -186,6 +186,58 @@ describe('CodexPromptService - SDK Instance Caching (issue #133)', () => {
     appServerMocks.forkCodexThreadViaAppServer.mockReset();
   });
 
+  it('routes branch shell login to the caller home while retaining parent CODEX_HOME', async () => {
+    const service = new CodexPromptService(
+      mockMessagesRepo,
+      mockSessionsRepo,
+      mockSessionMCPServerRepo,
+      mockBranchesRepo,
+      undefined,
+      'test-api-key',
+      mockDb
+    );
+    configMocks.getDaemonUrl.mockResolvedValue('http://localhost:3030');
+    mcpScopingMocks.getMcpServersForSession.mockResolvedValue([]);
+    mockSessionsRepo.findById.mockResolvedValue({
+      session_id: 'shell-session',
+      branch_id: 'branch-1',
+      created_at: new Date().toISOString(),
+      sdk_session_id: null,
+      sdk_home_scope: 'branch',
+      permission_config: { codex: {} },
+      model_config: {},
+      mcp_token: 'dummy-mcp-token',
+    });
+    mockBranchesRepo.findById.mockResolvedValue({ branch_id: 'branch-1', path: process.cwd() });
+    mockStreamEvents = [
+      {
+        type: 'turn.completed',
+        usage: { input_tokens: 1, cached_input_tokens: 0, output_tokens: 1 },
+      },
+    ];
+    const previous = process.env.CODEX_HOME;
+    process.env.CODEX_HOME = '/fixture/branch/codex';
+    try {
+      const events = [];
+      for await (const event of service.promptSessionStreaming(
+        'shell-session' as SessionID,
+        'test'
+      ))
+        events.push(event);
+      expect(events.some((event) => event.type === 'complete')).toBe(true);
+      expect(mockInstanceConfigs.at(-1)).toMatchObject({
+        shell_environment_policy: {
+          set: { CODEX_HOME: path.join(os.userInfo().homedir, '.codex') },
+        },
+      });
+      expect(mockInstanceEnvs.at(-1)).toMatchObject({ CODEX_HOME: '/fixture/branch/codex' });
+    } finally {
+      if (previous === undefined) delete process.env.CODEX_HOME;
+      else process.env.CODEX_HOME = previous;
+      await service.closeSession('shell-session' as SessionID);
+    }
+  });
+
   it('does not create a Codex instance on initialization before session MCP config is known', () => {
     const initialCount = mockInstanceCount;
 

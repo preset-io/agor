@@ -438,7 +438,10 @@ export async function ensureCredentialRedirectLink(
       if ((await readLinkTarget(path)) === linkTarget) return;
     } else if (metadata && (!metadata.isFile() || metadata.nlink !== 1 || metadata.size !== 0)) {
       throw new Error(
-        'Credential redirect link path must be a symlink or an empty singly-linked regular file'
+        'Credential redirect link path must be a symlink or an empty singly-linked regular file. ' +
+          'Stop all executors on this branch before offline repair; remove the unsafe branch entry ' +
+          '(not the caller credential), then sign in again using the caller home and relaunch. ' +
+          'Non-empty branch files may contain exposed credentials; do not copy them to another caller.'
       );
     }
     const temporary = join(directory.path, `.${name}.${randomBytes(6).toString('hex')}`);

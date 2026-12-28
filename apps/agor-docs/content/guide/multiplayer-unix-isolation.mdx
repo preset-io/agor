@@ -87,7 +87,9 @@ the branch Codex home holds only symlinks from `auth.json` and `auth.lock` to
 `$HOME/.codex/auth.json` and `$HOME/.codex/auth.lock`. Inside each sandbox those
 links resolve to that caller's own files, so a Codex token refresh from any
 branch replaces the caller's one credential file and every later session reads
-the refreshed grant; refreshes from different branches share one lock. No
+the refreshed grant. The shared lock serializes file writes only: token requests can race
+across branches before the lock is taken, so a losing turn can still fail with
+"already used". The next launch reads the successfully saved grant. No
 credential bytes are copied into branch-owned storage. Before spawn the daemon
 opens the caller's `.codex/auth.json` without following symlinks and fails
 closed when it is missing or unsafe. This requires `home_mode: per_user` and
@@ -96,6 +98,17 @@ replacement credentials or logging out durably requests termination of that
 actor's live branch-scoped Codex Tasks, because a running Codex process keeps
 the tokens it already loaded. A reviewed delegated launcher may provide an
 equivalent caller-scoped overlay.
+
+Shells launched by branch-scoped Codex use `CODEX_HOME=$HOME/.codex`, while
+Codex itself retains the branch home for conversation state. This keeps
+`codex login` and `codex logout` in the caller's private directory: login
+unlinks `auth.json` before saving and must not replace the shared branch link.
+Explicitly overriding `CODEX_HOME` back to the branch path bypasses this shell
+policy; it is not a filesystem write barrier. If a branch credential entry is
+non-empty, launches fail closed. Stop all executors on that branch, remove the
+unsafe branch entry offline (not the caller's credential), and sign in again
+using the caller home before relaunching. Treat credential bytes left in shared
+branch state as exposed; do not copy them into another caller's home.
 
 ### Web terminals
 
