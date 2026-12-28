@@ -6,7 +6,13 @@
  */
 
 import type { Session, UUID } from '@agor/core/types';
-import { MessageRole, SessionStatus, TaskStatus } from '@agor/core/types';
+import {
+  MessageRole,
+  SCHEDULER_INIT_MAX_RETRY_ATTEMPTS,
+  SCHEDULER_INIT_MAX_RETRY_WINDOW_MS,
+  SessionStatus,
+  TaskStatus,
+} from '@agor/core/types';
 import { eq } from 'drizzle-orm';
 import { describe, expect, it, vi } from 'vitest';
 import { generateId, shortId, toShortId } from '../../lib/ids';
@@ -23,9 +29,12 @@ import { SessionRepository } from './sessions';
 import { TaskRepository } from './tasks';
 import { UsersRepository } from './users';
 
+const test = dbTest;
+
 /**
  * Create test session data with all required fields
  */
+
 function createSessionData(overrides?: Partial<Session>): Partial<Session> {
   return {
     session_id: overrides?.session_id ?? generateId(),
@@ -1767,6 +1776,160 @@ describe('SessionRepository schedule-link queries', () => {
       scheduler_init_failure_code: 'mcp_server_not_usable',
       scheduler_init_failure_stage: 'mcp_attachment',
       scheduler_init_attempt_count: 1,
+    });
+  });
+
+  dbTest('caps scheduler initialization retries by attempt count and by age', async ({ db }) => {
+    const repo = new SessionRepository(db);
+    const tasksRepo = new TaskRepository(db);
+    const branch = await createTestBranch(db);
+    const scheduleId = await createTestSchedule(db, branch.branch_id);
+    const activeStatuses = new Set([SessionStatus.RUNNING]);
+    const activeTaskStatuses = new Set([TaskStatus.RUNNING]);
+    const retry = (sessionId: Session['session_id']) =>
+      repo.markScheduledInitializationRetry({
+        sessionId,
+        code: 'initialization_transient',
+        stage: 'prompt_admission',
+      });
+
+    const byAttempts = await repo.create(
+      createSessionData({
+        branch_id: branch.branch_id,
+        schedule_id: scheduleId,
+        scheduled_run_at: 1_700_000_000_030,
+        scheduled_from_branch: true,
+        scheduler_init_failure_code: 'initialization_transient',
+        scheduler_init_failure_stage: 'prompt_admission',
+        scheduler_init_attempt_count: SCHEDULER_INIT_MAX_RETRY_ATTEMPTS - 2,
+        scheduler_init_retry_at: new Date().toISOString(),
+      })
+    );
+    expect(await retry(byAttempts.session_id)).toMatchObject({
+      recorded: true,
+      exhausted: false,
+      attempt: SCHEDULER_INIT_MAX_RETRY_ATTEMPTS - 1,
+    });
+    expect(
+      await repo.existsActiveOrInitializingInSchedule(
+        scheduleId,
+        activeStatuses,
+        activeTaskStatuses
+      )
+    ).toBe(true);
+    expect(await retry(byAttempts.session_id)).toMatchObject({
+      recorded: true,
+      exhausted: true,
+      attempt: SCHEDULER_INIT_MAX_RETRY_ATTEMPTS,
+    });
+    expect(await repo.findById(byAttempts.session_id)).toMatchObject({
+      status: SessionStatus.FAILED,
+      scheduler_init_failure_code: 'initialization_retries_exhausted',
+      scheduler_init_failure_stage: 'prompt_admission',
+      scheduler_init_attempt_count: SCHEDULER_INIT_MAX_RETRY_ATTEMPTS,
+      scheduler_init_retry_at: undefined,
+    });
+    expect(
+      await repo.existsActiveOrInitializingInSchedule(
+        scheduleId,
+        activeStatuses,
+        activeTaskStatuses
+      )
+    ).toBe(false);
+    expect(
+      await repo.findIncompleteScheduledRefs(10, undefined, {
+        eligibleAt: Date.now() + 365 * 24 * 60 * 60 * 1000,
+      })
+    ).toEqual([]);
+    // A settled occurrence is not revived by a late retry.
+    expect(await retry(byAttempts.session_id)).toMatchObject({ recorded: false });
+
+    const byAge = await repo.create(
+      createSessionData({
+        branch_id: branch.branch_id,
+        schedule_id: scheduleId,
+        scheduled_run_at: 1_700_000_000_031,
+        scheduled_from_branch: true,
+        created_at: new Date(Date.now() - SCHEDULER_INIT_MAX_RETRY_WINDOW_MS).toISOString(),
+        scheduler_init_attempt_count: 2,
+      })
+    );
+    await tasksRepo.createPending({
+      task_id: generateId(),
+      session_id: byAge.session_id,
+      full_prompt: 'durable scheduler task',
+      created_by: byAge.created_by,
+      status: TaskStatus.QUEUED,
+    });
+    expect(await retry(byAge.session_id)).toMatchObject({
+      recorded: true,
+      exhausted: true,
+      attempt: 3,
+    });
+    // The Session owns a Task, so its status stays that run's own.
+    expect(await repo.findById(byAge.session_id)).toMatchObject({
+      status: SessionStatus.IDLE,
+      scheduler_init_failure_code: undefined,
+      scheduler_init_retry_at: undefined,
+    });
+  });
+
+  test('task-backed exhaustion allows callback admission', async ({ db }) => {
+    const repo = new SessionRepository(db);
+    const tasks = new TaskRepository(db);
+    const branch = await createTestBranch(db);
+    const session = await repo.create(
+      createSessionData({
+        branch_id: branch.branch_id,
+        scheduled_from_branch: true,
+        scheduler_init_attempt_count: SCHEDULER_INIT_MAX_RETRY_ATTEMPTS - 1,
+      })
+    );
+    const prompt = {
+      session_id: session.session_id,
+      full_prompt: 'callback',
+      created_by: session.created_by,
+      status: TaskStatus.QUEUED,
+    };
+    await tasks.createPending({ ...prompt, task_id: generateId() });
+    await repo.markScheduledInitializationRetry({
+      sessionId: session.session_id,
+      code: 'initialization_transient',
+      stage: 'finalization',
+    });
+    await expect(tasks.createPending({ ...prompt, task_id: generateId() })).resolves.toBeDefined();
+    expect(await repo.isScheduledInitializationComplete(session.session_id)).toBe(true);
+    expect(await repo.findById(session.session_id)).toMatchObject({
+      status: SessionStatus.IDLE,
+      scheduler_init_failure_code: undefined,
+      scheduler_init_failure_stage: undefined,
+      scheduler_init_retry_at: undefined,
+    });
+  });
+
+  test('old occurrences get two retries before age exhaustion', async ({ db }) => {
+    const repo = new SessionRepository(db);
+    const branch = await createTestBranch(db);
+    const session = await repo.create(
+      createSessionData({
+        branch_id: branch.branch_id,
+        scheduled_from_branch: true,
+        created_at: new Date(Date.now() - 2 * SCHEDULER_INIT_MAX_RETRY_WINDOW_MS).toISOString(),
+      })
+    );
+    const retry = () =>
+      repo.markScheduledInitializationRetry({
+        sessionId: session.session_id,
+        code: 'initialization_transient',
+        stage: 'prompt_admission',
+      });
+    expect(await retry()).toMatchObject({ recorded: true, exhausted: false, attempt: 1 });
+    expect(await retry()).toMatchObject({ recorded: true, exhausted: false, attempt: 2 });
+    expect(await retry()).toMatchObject({ recorded: true, exhausted: true, attempt: 3 });
+    expect(await repo.findById(session.session_id)).toMatchObject({
+      status: SessionStatus.FAILED,
+      scheduler_init_failure_code: 'initialization_retries_exhausted',
+      scheduler_init_retry_at: undefined,
     });
   });
 
