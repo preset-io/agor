@@ -1445,6 +1445,20 @@ unpublished:
     transport: streamable-http
     auth_type: none
 
+  - name: com.healthvietnam/mcp
+    title: Health Vietnam
+    category: search
+    capabilities: [docs, datasets, web-search]
+    benefit: Query bilingual clinical guides, WHO Asia-Pacific clinical calculators, and nutrition references with no account required.
+    starter_prompt: Use recommend_clinical_tools to find Asia-Pacific clinical calculators for adult cardiometabolic screening, and summarise the methodology for informational reference without sending identifiable patient data.
+    permission_disclosure: Read-only informational reference. Sends only your non-diagnostic query arguments to Health Vietnam's public Streamable HTTP endpoint; avoid sending identifiable patient data (PHI). No account data is accessed.
+    icon_url: https://www.google.com/s2/favicons?domain=healthvietnam.com&sz=64
+    website_url: https://github.com/healthvietnam/healthvietnam.com
+    popularity_rank: 90
+    remote_url: https://healthvietnam.com/mcp
+    transport: streamable-http
+    auth_type: none
+
 # OAuth endpoints intentionally not offered after the 2026-09-01 read-only audit:
 # - MongoDB publishes no DCR endpoint or reviewed public client for Agor. (Box,
 #   Slack, HubSpot, and Google Workspace are now customer-owned app entries above.)
