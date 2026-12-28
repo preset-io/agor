@@ -1,4 +1,4 @@
-import { lstat } from 'node:fs/promises';
+import { lstat, realpath } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import type {
   BranchDeletionAction,
@@ -305,6 +305,12 @@ export async function handleBranchDelete(
         // tenant root must still exist; symlinked descendants remain forbidden.
         await resolveManagedBranchDeletionPath(p.branchHome, p.tenantDataRoot);
       });
+      // A worktree needs its shared repository to remove the Git registration.
+      // Refuse before starting filesystem work if it is unavailable; the removal
+      // owner still revalidates it, and any later failure must stay fenced.
+      if (p.storageMode === 'worktree') {
+        await storageStep('validate_repository', () => realpath(p.repoPath));
+      }
       // Still pre-removal, so a refusal here settles and stays retryable. A
       // directory the executor cannot unlink from (typically container-written
       // root files) would otherwise make recursive removal fail part-way.

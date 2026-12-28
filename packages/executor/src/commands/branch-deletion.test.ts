@@ -113,6 +113,8 @@ describe('concrete deletion command with disposable storage', () => {
     { unknownUpload: false, slow: false, malformedData: false, archive: true, worktree: true },
     { unknownUpload: false, slow: false, malformedData: false, missingHome: true },
     { unknownUpload: false, slow: false, malformedData: false, missingHome: true, worktree: true },
+    { unknownUpload: false, slow: false, malformedData: false, missingBase: true, worktree: true },
+    { unknownUpload: false, slow: false, malformedData: false, missingBase: true },
     { unknownUpload: false, slow: false, malformedData: false, unsafeHome: 'foreign' },
     { unknownUpload: false, slow: false, malformedData: false, unsafeHome: 'symlink' },
     { unknownUpload: false, slow: false, malformedData: false, unsafeHome: 'missing_root' },
@@ -122,8 +124,19 @@ describe('concrete deletion command with disposable storage', () => {
     { unknownUpload: false, slow: false, malformedData: true },
   ])(
     'deletes only verified storage: %j',
-    async ({ unknownUpload, slow, malformedData, missingHome, unsafeHome, worktree, archive }) => {
-      const { mkdtemp, mkdir, writeFile, stat, rm, symlink } = await import('node:fs/promises');
+    async ({
+      unknownUpload,
+      slow,
+      malformedData,
+      missingHome,
+      missingBase,
+      unsafeHome,
+      worktree,
+      archive,
+    }) => {
+      const { mkdtemp, mkdir, writeFile, stat, rm, symlink, rename } = await import(
+        'node:fs/promises'
+      );
       const { tmpdir } = await import('node:os');
       const { join } = await import('node:path');
       const { handleBranchDelete } = await import('./branch-deletion');
@@ -155,6 +168,7 @@ describe('concrete deletion command with disposable storage', () => {
           await rm(workspace, { recursive: true });
           await git.raw(['worktree', 'add', '-b', 'victim', workspace]);
         }
+        if (missingBase) await rename(join(root, 'base'), join(root, 'base-offline'));
         if (unsafeHome === 'symlink') {
           await rm(join(root, 'branch-homes'), { recursive: true });
           await symlink(join(root, 'branches'), join(root, 'branch-homes'));
@@ -207,32 +221,28 @@ describe('concrete deletion command with disposable storage', () => {
           expect(actions).toEqual([]);
           return;
         }
-        const pending = handleBranchDelete(
-          {
-            command: 'branch.delete',
-            daemonUrl: 'https://daemon.invalid',
-            sessionToken: 'fixture-not-a-credential',
-            params: {
-              branchId: id,
-              operationId: id,
-              generation: 1,
-              executionId: id,
-              branchPath: workspace,
-              branchesRoot: join(root, 'branches'),
-              repoPath: join(root, 'base'),
-              branchHome:
-                unsafeHome === 'missing_root'
-                  ? join(root, 'other-tenant', 'branch-homes', id)
-                  : home,
-              tenantDataRoot:
-                unsafeHome === 'foreign' || unsafeHome === 'missing_root'
-                  ? join(root, 'other-tenant')
-                  : root,
-              storageMode: worktree ? 'worktree' : 'clone',
-            },
+        const payload = {
+          command: 'branch.delete',
+          daemonUrl: 'https://daemon.invalid',
+          sessionToken: 'fixture-not-a-credential',
+          params: {
+            branchId: id,
+            operationId: id,
+            generation: 1,
+            executionId: id,
+            branchPath: workspace,
+            branchesRoot: join(root, 'branches'),
+            repoPath: join(root, 'base'),
+            branchHome:
+              unsafeHome === 'missing_root' ? join(root, 'other-tenant', 'branch-homes', id) : home,
+            tenantDataRoot:
+              unsafeHome === 'foreign' || unsafeHome === 'missing_root'
+                ? join(root, 'other-tenant')
+                : root,
+            storageMode: worktree ? 'worktree' : 'clone',
           },
-          {}
-        );
+        } as const;
+        const pending = handleBranchDelete(payload, {});
         if (slow) {
           // Keep one daemon step in flight longer than the initial 15-minute
           // credential while the existing worker heartbeat renews authority.
@@ -240,7 +250,26 @@ describe('concrete deletion command with disposable storage', () => {
           await vi.advanceTimersByTimeAsync(20 * 60_000);
           releaseQuiesce();
         }
-        const result = await pending;
+        let result = await pending;
+        if (missingBase && worktree) {
+          expect(result.success).toBe(false);
+          expect(actions).toEqual(['claim', 'quiesce', 'settled']);
+          expect((await stat(workspace)).isDirectory()).toBe(true);
+          expect((await stat(join(workspace, 'tracked'))).isFile()).toBe(true);
+          expect((await stat(home)).isDirectory()).toBe(true);
+          expect((await stat(neighbor)).isDirectory()).toBe(true);
+          expect(log).toHaveBeenCalledWith(
+            expect.stringContaining('step=validate_repository code=ENOENT')
+          );
+          expect(JSON.stringify(log.mock.calls)).not.toContain(root);
+          // The repository is available again. The next admitted attempt can finish.
+          await rename(join(root, 'base-offline'), join(root, 'base'));
+          actions.length = 0;
+          result = await handleBranchDelete(
+            { ...payload, params: { ...payload.params, generation: 2 } },
+            {}
+          );
+        }
         if (unsafeHome) {
           expect(result.success).toBe(false);
           expect((await stat(workspace)).isDirectory()).toBe(true);

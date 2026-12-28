@@ -115,6 +115,22 @@ describe('exact branch settlement delivery', () => {
     );
   });
 
+  it('keeps ownership fenced if ENOENT occurs after entering workspace removal', async () => {
+    storage.removeBranchWorkspace.mockRejectedValueOnce(
+      Object.assign(new Error('fixture path is unavailable'), { code: 'ENOENT' })
+    );
+    const actions = fixture(async () => Response.json({ ok: true }));
+    const result = handleBranchDelete(payload, {});
+    await vi.runAllTimersAsync();
+    expect((await result).success).toBe(false);
+    expect(actions).toEqual(['claim', 'quiesce']);
+    expect(storage.removeBranchWorkspace).toHaveBeenCalledTimes(1);
+    expect(storage.deleteBranchDirectory).not.toHaveBeenCalled();
+    expect(console.error).toHaveBeenCalledWith(
+      expect.stringContaining('category=filesystem_removal_unsettled step=workspace')
+    );
+  });
+
   it('sends no failure reason for an ordinary settled failure', async () => {
     const settled: Record<string, unknown>[] = [];
     fixture(async (request) => {
