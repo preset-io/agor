@@ -661,14 +661,17 @@ export type SchedulerInitializationFailureCode =
  * Transient scheduler initialization failures are retried with backoff, but
  * not forever: an occurrence that is still unfinished stays counted as busy by
  * its schedule, so a non-concurrent schedule would skip every later run. After
- * this many failed attempts the occurrence is recorded as the permanent
- * failure `initialization_retries_exhausted`.
+ * this many failed attempts, task-backed occurrences are completed; otherwise
+ * the occurrence records the permanent failure `initialization_retries_exhausted`.
  */
 export const SCHEDULER_INIT_MAX_RETRY_ATTEMPTS = 20;
 
+/** Allow two retries after downtime before applying the occurrence age cap. */
+export const SCHEDULER_INIT_MIN_ATTEMPTS_BEFORE_AGE_CAP = 3;
+
 /**
  * Same cap measured in time since the occurrence was admitted (its Session
- * `created_at`), whichever of the two limits is reached first.
+ * `created_at`), applied only after SCHEDULER_INIT_MIN_ATTEMPTS_BEFORE_AGE_CAP.
  */
 export const SCHEDULER_INIT_MAX_RETRY_WINDOW_MS = 24 * 60 * 60 * 1000;
 

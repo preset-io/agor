@@ -37,6 +37,7 @@ import {
 import { getBaseUrl } from '../../config/config-manager';
 import { PAGINATION } from '../../config/constants';
 import { generateId, shortId } from '../../lib/ids';
+import { SCHEDULER_INIT_MIN_ATTEMPTS_BEFORE_AGE_CAP } from '../../types/session';
 import { getSessionUrl } from '../../utils/url';
 import { lockBranchForAdmission } from '../branch-admission';
 import type { Database } from '../client';
@@ -1375,7 +1376,8 @@ export class SessionRepository implements BaseRepository<Session, Partial<Sessio
    *
    * Retries are capped by SCHEDULER_INIT_MAX_RETRY_ATTEMPTS and
    * SCHEDULER_INIT_MAX_RETRY_WINDOW_MS (since the occurrence was admitted).
-   * Past either cap the occurrence is settled as the permanent failure
+   * After the minimum attempt allowance, the age cap also applies. Task-backed
+   * occurrences are completed; otherwise the occurrence is settled as the permanent failure
    * `initialization_retries_exhausted` (`exhausted: true`), so it stops counting
    * as an initializing run of its schedule.
    */
@@ -1415,7 +1417,8 @@ export class SessionRepository implements BaseRepository<Session, Partial<Sessio
       const admittedAt = new Date(current.created_at).getTime();
       const exhausted =
         attempt >= SCHEDULER_INIT_MAX_RETRY_ATTEMPTS ||
-        Date.now() - admittedAt >= SCHEDULER_INIT_MAX_RETRY_WINDOW_MS;
+        (attempt >= SCHEDULER_INIT_MIN_ATTEMPTS_BEFORE_AGE_CAP &&
+          Date.now() - admittedAt >= SCHEDULER_INIT_MAX_RETRY_WINDOW_MS);
       if (exhausted) {
         // A Session that already owns a Task keeps that run's own status; only
         // an occurrence that never started is shown as failed.
@@ -1426,9 +1429,11 @@ export class SessionRepository implements BaseRepository<Session, Partial<Sessio
           .one();
         const result = await update(txDb, sessions)
           .set({
-            ...(durableTask ? {} : { status: SessionStatus.FAILED }),
-            scheduler_init_failure_code: 'initialization_retries_exhausted',
-            scheduler_init_failure_stage: input.stage,
+            ...(durableTask
+              ? { scheduler_init_completed_at: new Date() }
+              : { status: SessionStatus.FAILED }),
+            scheduler_init_failure_code: durableTask ? null : 'initialization_retries_exhausted',
+            scheduler_init_failure_stage: durableTask ? null : input.stage,
             scheduler_init_attempt_count: attempt,
             scheduler_init_retry_at: null,
           })

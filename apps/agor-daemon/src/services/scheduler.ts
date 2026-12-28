@@ -1661,7 +1661,8 @@ export class SchedulerService {
       );
       const active =
         isSessionExecuting(session) ||
-        !initializationComplete ||
+        (!initializationComplete &&
+          !(session.scheduler_init_failure_code && !session.scheduler_init_retry_at)) ||
         sessionTasks.some((task) => !isTerminalTaskStatus(task.status));
       if (active) {
         activeSkipped += 1;

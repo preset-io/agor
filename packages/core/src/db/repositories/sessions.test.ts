@@ -29,9 +29,12 @@ import { SessionRepository } from './sessions';
 import { TaskRepository } from './tasks';
 import { UsersRepository } from './users';
 
+const test = dbTest;
+
 /**
  * Create test session data with all required fields
  */
+
 function createSessionData(overrides?: Partial<Session>): Partial<Session> {
   return {
     session_id: overrides?.session_id ?? generateId(),
@@ -1848,6 +1851,7 @@ describe('SessionRepository schedule-link queries', () => {
         scheduled_run_at: 1_700_000_000_031,
         scheduled_from_branch: true,
         created_at: new Date(Date.now() - SCHEDULER_INIT_MAX_RETRY_WINDOW_MS).toISOString(),
+        scheduler_init_attempt_count: 2,
       })
     );
     await tasksRepo.createPending({
@@ -1860,11 +1864,70 @@ describe('SessionRepository schedule-link queries', () => {
     expect(await retry(byAge.session_id)).toMatchObject({
       recorded: true,
       exhausted: true,
-      attempt: 1,
+      attempt: 3,
     });
     // The Session owns a Task, so its status stays that run's own.
     expect(await repo.findById(byAge.session_id)).toMatchObject({
       status: SessionStatus.IDLE,
+      scheduler_init_failure_code: undefined,
+      scheduler_init_retry_at: undefined,
+    });
+  });
+
+  test('task-backed exhaustion allows callback admission', async ({ db }) => {
+    const repo = new SessionRepository(db);
+    const tasks = new TaskRepository(db);
+    const branch = await createTestBranch(db);
+    const session = await repo.create(
+      createSessionData({
+        branch_id: branch.branch_id,
+        scheduled_from_branch: true,
+        scheduler_init_attempt_count: SCHEDULER_INIT_MAX_RETRY_ATTEMPTS - 1,
+      })
+    );
+    const prompt = {
+      session_id: session.session_id,
+      full_prompt: 'callback',
+      created_by: session.created_by,
+      status: TaskStatus.QUEUED,
+    };
+    await tasks.createPending({ ...prompt, task_id: generateId() });
+    await repo.markScheduledInitializationRetry({
+      sessionId: session.session_id,
+      code: 'initialization_transient',
+      stage: 'finalization',
+    });
+    await expect(tasks.createPending({ ...prompt, task_id: generateId() })).resolves.toBeDefined();
+    expect(await repo.isScheduledInitializationComplete(session.session_id)).toBe(true);
+    expect(await repo.findById(session.session_id)).toMatchObject({
+      status: SessionStatus.IDLE,
+      scheduler_init_failure_code: undefined,
+      scheduler_init_failure_stage: undefined,
+      scheduler_init_retry_at: undefined,
+    });
+  });
+
+  test('old occurrences get two retries before age exhaustion', async ({ db }) => {
+    const repo = new SessionRepository(db);
+    const branch = await createTestBranch(db);
+    const session = await repo.create(
+      createSessionData({
+        branch_id: branch.branch_id,
+        scheduled_from_branch: true,
+        created_at: new Date(Date.now() - 2 * SCHEDULER_INIT_MAX_RETRY_WINDOW_MS).toISOString(),
+      })
+    );
+    const retry = () =>
+      repo.markScheduledInitializationRetry({
+        sessionId: session.session_id,
+        code: 'initialization_transient',
+        stage: 'prompt_admission',
+      });
+    expect(await retry()).toMatchObject({ recorded: true, exhausted: false, attempt: 1 });
+    expect(await retry()).toMatchObject({ recorded: true, exhausted: false, attempt: 2 });
+    expect(await retry()).toMatchObject({ recorded: true, exhausted: true, attempt: 3 });
+    expect(await repo.findById(session.session_id)).toMatchObject({
+      status: SessionStatus.FAILED,
       scheduler_init_failure_code: 'initialization_retries_exhausted',
       scheduler_init_retry_at: undefined,
     });

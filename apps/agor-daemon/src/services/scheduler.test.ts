@@ -38,6 +38,8 @@ import {
   SchedulerService,
 } from './scheduler';
 
+const test = dbTest;
+
 function makeBranch(overrides: Partial<Branch> = {}): Branch {
   return {
     branch_id: 'b' as Branch['branch_id'],
@@ -1248,6 +1250,90 @@ describe('scheduler HA occurrence recovery', () => {
     } finally {
       nowSpy.mockRestore();
     }
+  });
+
+  dbTest('retention and retry settlement reject a foreign tenant scope', async ({ db }) => {
+    const guardedDb = createTenantScopedDatabaseProxy(db);
+    const { app, removeSession } = createSchedulerApp(db);
+    await runWithTenantDatabaseScope(guardedDb, 'tenant-a', async (tenantDb) => {
+      const scheduler = new SchedulerService(tenantDb, app);
+      await expect(
+        runWithTenantContext('tenant-b', () =>
+          (
+            scheduler as unknown as { enforceRetentionPolicy(schedule: Schedule): Promise<void> }
+          ).enforceRetentionPolicy(makeSchedule())
+        )
+      ).rejects.toThrow(/tenant.*scope|scope.*tenant/i);
+      await expect(
+        runWithTenantContext('tenant-b', () =>
+          runWithTenantDatabaseScope(tenantDb, undefined, (scopedDb) =>
+            new SessionRepository(scopedDb).markScheduledInitializationRetry({
+              sessionId: generateId(),
+              code: 'initialization_transient',
+              stage: 'finalization',
+            })
+          )
+        )
+      ).rejects.toThrow(/tenant.*scope|scope.*tenant/i);
+    });
+    expect(removeSession).not.toHaveBeenCalled();
+  });
+
+  test('retention collects permanent failures safely', async ({ db }) => {
+    const { creator, schedule: createdSchedule } = await seedRunnableSchedule(
+      db,
+      { email: `retention-${generateId()}@example.com`, name: 'Schedule creator' },
+      { agentic_tool: 'claude-code' }
+    );
+    const schedule = await new ScheduleRepository(db).update(createdSchedule.schedule_id, {
+      retention: 1,
+    });
+    const sessions = new SessionRepository(db);
+    let slot = NOW - 60_000;
+    const create = (overrides: Partial<Session>) =>
+      sessions.create({
+        session_id: generateId(),
+        branch_id: schedule.branch_id,
+        created_by: creator.user_id,
+        agentic_tool: 'claude-code',
+        status: SessionStatus.FAILED,
+        scheduled_from_branch: true,
+        scheduled_run_at: slot++,
+        schedule_id: schedule.schedule_id,
+        ...overrides,
+      });
+    const exhausted = await create({
+      scheduler_init_failure_code: 'initialization_retries_exhausted',
+    });
+    const permanent = await create({ scheduler_init_failure_code: 'creator_unavailable' });
+    const retrying = await create({
+      scheduler_init_failure_code: 'initialization_transient',
+      scheduler_init_retry_at: new Date().toISOString(),
+    });
+    const running = await create({
+      status: SessionStatus.RUNNING,
+      scheduler_init_failure_code: 'initialization_retries_exhausted',
+    });
+    const queued = await create({
+      scheduler_init_failure_code: 'initialization_retries_exhausted',
+    });
+    await new TaskRepository(db).createPending({
+      session_id: queued.session_id,
+      full_prompt: 'pending task',
+      created_by: creator.user_id,
+      status: TaskStatus.QUEUED,
+    });
+    await create({ scheduled_run_at: NOW });
+    const { app, removeSession } = createSchedulerApp(db);
+    const scheduler = new SchedulerService(db, app);
+    await (
+      scheduler as unknown as { enforceRetentionPolicy(schedule: Schedule): Promise<void> }
+    ).enforceRetentionPolicy(schedule);
+    expect(removeSession).toHaveBeenCalledTimes(2);
+    for (const session of [exhausted, permanent])
+      expect(await sessions.findById(session.session_id)).toBeNull();
+    for (const session of [retrying, running, queued])
+      expect(await sessions.findById(session.session_id)).not.toBeNull();
   });
 
   dbTest('retention defers active overflow occurrences until they are terminal', async ({ db }) => {
