@@ -85,16 +85,14 @@ describe('zoneTitleScale', () => {
     return ZONE_BORDER_WIDTH + PADDING + block * scale;
   };
 
-  it('keeps the constant on-screen size (1 / zoom) at and above the natural size', () => {
+  it('preserves inverse scaling until the header cap is reached', () => {
     for (const zoom of [1.5, 1]) {
       expect(zoneTitleScale({ zoom, labelFontSize: 14, paddingTop: PADDING })).toBeCloseTo(
         1 / zoom
       );
     }
-  });
-
-  it('keeps the constant on-screen size while the title still fits the header', () => {
     expect(zoneTitleScale({ zoom: 0.5, labelFontSize: 14, paddingTop: PADDING })).toBeCloseTo(2);
+    expect(zoneTitleScale({ zoom: 0.1, labelFontSize: 14, paddingTop: PADDING })).toBeLessThan(10);
   });
 
   it('never lets the title reach the first card row at any zoom (label only)', () => {

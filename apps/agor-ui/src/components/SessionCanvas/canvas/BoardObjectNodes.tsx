@@ -60,7 +60,9 @@ import { toTranslucentZoneFill, ZONE_CONTENT_OPACITY } from './zoneAppearance';
 import {
   effectiveLabelFontSize,
   statusFontSizeFor,
+  ZONE_BORDER_WIDTH,
   ZONE_TITLE_LINE_HEIGHT,
+  ZONE_TITLE_STATUS_GAP,
   zoneTitleScale,
 } from './zoneFontSize';
 
@@ -468,7 +470,7 @@ const ZoneNodeComponent = ({ data, selected }: { data: ZoneNodeData; selected?: 
         style={{
           width: '100%',
           height: '100%',
-          border: `2px solid ${borderColor}`,
+          border: `${ZONE_BORDER_WIDTH}px solid ${borderColor}`,
           borderRadius: token.borderRadiusLG,
           // A color property, not the `background` shorthand, so stored values cannot load images.
           backgroundColor,
@@ -875,7 +877,7 @@ const ZoneNodeComponent = ({ data, selected }: { data: ZoneNodeData; selected?: 
         {data.status && (
           <div
             style={{
-              marginTop: `${8 * scale}px`,
+              marginTop: `${ZONE_TITLE_STATUS_GAP * scale}px`,
               fontSize: statusFontSize,
               lineHeight: ZONE_TITLE_LINE_HEIGHT,
               fontWeight: 500,
