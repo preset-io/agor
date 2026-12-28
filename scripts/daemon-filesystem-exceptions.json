@@ -1988,6 +1988,34 @@
     "reviewDate": null
   },
   {
+    "id": "DAEMON-FS-CAP-253",
+    "class": "A",
+    "file": "packages/core/src/codex/credential-file.ts",
+    "import": "node:fs/promises",
+    "owner": "Codex credential authority",
+    "boundary": "canonical tenant/branch credential-link capability",
+    "rationale": "Branch-scoped Codex launches replace only empty or symlink entries in the server-resolved branch Codex home with symlinks to the caller's in-sandbox $HOME/.codex credential files, through the same opened no-follow directory capability, so no credential bytes enter branch state and a concurrent path swap cannot redirect the write across branches or tenants.",
+    "reviewTarget": null,
+    "reviewDate": null,
+    "symbol": "readlink",
+    "local": "readlink",
+    "operation": "call:readlink@readLinkTarget#1"
+  },
+  {
+    "id": "DAEMON-FS-CAP-254",
+    "class": "A",
+    "file": "packages/core/src/codex/credential-file.ts",
+    "import": "node:fs/promises",
+    "owner": "Codex credential authority",
+    "boundary": "canonical tenant/branch credential-link capability",
+    "rationale": "Branch-scoped Codex launches replace only empty or symlink entries in the server-resolved branch Codex home with symlinks to the caller's in-sandbox $HOME/.codex credential files, through the same opened no-follow directory capability, so no credential bytes enter branch state and a concurrent path swap cannot redirect the write across branches or tenants.",
+    "reviewTarget": null,
+    "reviewDate": null,
+    "symbol": "symlink",
+    "local": "symlink",
+    "operation": "call:symlink@createLink#1"
+  },
+  {
     "id": "DAEMON-FS-CAP-249",
     "class": "A",
     "file": "apps/agor-daemon/src/utils/sandbox-context.ts",

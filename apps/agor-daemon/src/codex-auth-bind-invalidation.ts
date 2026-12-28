@@ -23,19 +23,21 @@ interface InvalidationDeps {
 }
 
 /**
- * Retire every live branch-scoped Codex executor that pinned a credential inode
- * for this prompt actor before import/logout atomically replaced that pathname.
+ * Retire every live branch-scoped Codex executor for this prompt actor after
+ * import/logout replaced or removed the actor's credential. A running Codex
+ * process keeps the tokens it already loaded, so it must not keep working on
+ * a credential the actor just revoked or replaced.
  *
  * Selection is actor-scoped by immutable `Task.created_by`, not Session owner:
- * collaborators mount their own auth file into the shared branch SDK home. A
+ * collaborators' branch links resolve to their own auth file. A
  * termination request is persisted for every executing state. On another HA
  * replica the owning executor observes that durable STOPPING request and
  * cooperatively quiesces; the normal termination coordinator retains local
  * process-group containment when this daemon owns the executor.
  *
- * This runs after the credential mutation commits. A task that pinned the old
- * inode is therefore already present in an executing state and is selected;
- * a later task opens the new pathname. Failures are logged without exposing
+ * This runs after the credential mutation commits. A task that loaded the old
+ * credential is therefore already present in an executing state and is
+ * selected; a later task reads the new file. Failures are logged without exposing
  * credential material or rolling back an already-committed auth mutation.
  */
 export async function invalidateLiveBranchCodexCredentialBinds(input: {
@@ -85,8 +87,8 @@ export async function invalidateLiveBranchCodexCredentialBinds(input: {
 
   const message =
     reason === 'credentials_removed'
-      ? 'Codex credentials were removed; stopping this task because its sandbox pinned the prior auth.json inode.'
-      : 'Codex credentials were replaced; stopping this task so the next prompt binds the new auth.json inode.';
+      ? 'Codex credentials were removed; stopping this task because its Codex process still holds the prior tokens.'
+      : 'Codex credentials were replaced; stopping this task so the next prompt loads the new auth.json.';
   const outcomes = await Promise.all(
     targets.map(async (taskId) => {
       try {

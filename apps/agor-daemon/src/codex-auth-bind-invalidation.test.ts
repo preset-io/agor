@@ -4,8 +4,8 @@ import { invalidateLiveBranchCodexCredentialBinds } from './codex-auth-bind-inva
 
 describe('branch Codex credential-bind invalidation', () => {
   it.each([
-    ['credentials_imported' as const, /binds the new auth\.json inode/],
-    ['credentials_removed' as const, /pinned the prior auth\.json inode/],
+    ['credentials_imported' as const, /loads the new auth\.json/],
+    ['credentials_removed' as const, /still holds the prior tokens/],
   ])('durably requests every actor-scoped live task after %s', async (reason, message) => {
     const terminate = vi.fn(async () => undefined);
     await invalidateLiveBranchCodexCredentialBinds({

@@ -12,9 +12,9 @@
  *
  * Per-session config (Agor session-context as `model_instructions_file`,
  * MCP server registry) is passed via `CodexOptions.config`. We do NOT
- * override `$CODEX_HOME` — Codex CLI's default `~/.codex` is preserved
- * across all unix_user_modes (the daemon spawns the executor as the right
- * user already).
+ * override the parent `$CODEX_HOME`, which may hold branch-scoped state.
+ * For branch Sessions, shell children use the caller's private `~/.codex`
+ * so CLI login/logout cannot replace a shared branch credential link.
  *
  * IMPORTANT: this service caches the Codex SDK instance and only recreates
  * it when the relevant config (apiKey, baseUrl, useNativeAuth, MCP servers,
@@ -81,7 +81,7 @@ import type { PermissionMode, SessionID, TaskID, UserID } from '../../types.js';
 import { resolveContextUserId } from '../base/context-user.js';
 import type { TasksService } from '../base/index.js';
 import { forkCodexThreadViaAppServer } from './app-server-client.js';
-import { applyAgorCodexLaunchPolicy } from './launch-policy.js';
+import { applyAgorCodexLaunchPolicy, branchCodexShellPolicy } from './launch-policy.js';
 import { findLatestRolloutRecord } from './rollout-tail.js';
 import {
   CODEX_MCP_UNKNOWN_FAILURE,
@@ -1220,6 +1220,7 @@ export class CodexPromptService {
     });
 
     const codexConfigPayload: CodexConfigObject = {
+      ...branchCodexShellPolicy(session.sdk_home_scope),
       // Agor owns durable task continuation. Codex goals can automatically
       // continue after an internal answer without completing the SDK turn.
       features: { goals: false },

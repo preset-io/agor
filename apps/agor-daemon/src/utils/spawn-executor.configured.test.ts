@@ -1111,6 +1111,52 @@ describe('configured executor spawning', () => {
     expect(proc.written).not.toContain('localSandboxFileBinds');
   });
 
+  it('refuses an unsandboxed fallback for a launch that requires the local sandbox', async () => {
+    buildSandboxWrapMock.mockReturnValue(null);
+    const onExit = vi.fn();
+    const { configureExecutor, spawnExecutor } = await import('./spawn-executor');
+    configureExecutor(
+      { sandbox: { enabled: true, fail_if_unavailable: false } },
+      {
+        ...LOCAL_RESPONSE_OPTIONS,
+        sandboxRuntimePaths: {
+          homeDir: '/home/agor',
+          dataHome: '/home/agor/.agor',
+          protectedDataRoots: ['/home/agor/.agor'],
+          worktreesRoot: '/home/agor/.agor/worktrees',
+          agenticToolsPath: '/opt/agor/agentic-tools',
+          agorConfigPath: '/home/agor/.agor/config.yaml',
+        },
+      }
+    );
+
+    spawnExecutor(
+      {
+        command: 'prompt',
+        params: {
+          cwd: '/home/agor/.agor/worktrees/repo/feature',
+          sandboxBranchSdkHome: '/branch-home',
+        },
+      },
+      { requireLocalSandbox: true, onExit }
+    );
+
+    expect(buildSandboxWrapMock).toHaveBeenCalled();
+    expect(spawnMock).not.toHaveBeenCalled();
+    expect(onExit).toHaveBeenCalledWith(126, { mode: 'local' });
+  });
+
+  it('refuses to forward a sandbox-required launch to a delegated launcher', async () => {
+    const { spawnExecutor } = await import('./spawn-executor');
+    expect(() =>
+      spawnExecutor(
+        { command: 'prompt' },
+        { requireLocalSandbox: true, executorCommandTemplate: 'launch {command}' }
+      )
+    ).toThrow(/requires the local sandbox/);
+    expect(spawnMock).not.toHaveBeenCalled();
+  });
+
   it('waits for asynchronous spawn readiness before sending the executor payload', async () => {
     const proc = createMockProcess();
     spawnMock.mockReturnValue(proc);

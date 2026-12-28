@@ -219,6 +219,14 @@ export interface SpawnExecutorOptions {
    * executor payload.
    */
   localSandboxFileBinds?: Array<{ sourceFd: number; destination: string }>;
+  /**
+   * Refuse to launch unless the local bubblewrap sandbox wraps this executor.
+   * Set when the launch layout is safe only inside the per-user sandbox: branch
+   * Codex credential links resolve to the caller's `$HOME/.codex` only there,
+   * and to the daemon account's own home without it. Never satisfied by a
+   * delegated launcher or an unsandboxed fallback.
+   */
+  requireLocalSandbox?: boolean;
 }
 
 export type { ExecutorCommandResult } from '@agor/core/executor-protocol';
@@ -247,7 +255,10 @@ function observeExitCallback(
 }
 
 export interface RunExecutorCommandOptions
-  extends Omit<SpawnExecutorOptions, 'localSandboxFileBinds' | 'onExit' | 'onSpawn'> {
+  extends Omit<
+    SpawnExecutorOptions,
+    'localSandboxFileBinds' | 'requireLocalSandbox' | 'onExit' | 'onSpawn'
+  > {
   /** Built-in call-specific timeout; config `timeout_ms.by_command` may override it. */
   timeoutMs?: number;
   /** Suppress child stdout/stderr logs for credential-sensitive operations. */
@@ -456,6 +467,9 @@ export function spawnExecutor(
     if (options.localSandboxFileBinds?.length) {
       throw new Error('Local sandbox file binds cannot be forwarded to a delegated launcher');
     }
+    if (options.requireLocalSandbox) {
+      throw new Error('This launch requires the local sandbox and cannot use a delegated launcher');
+    }
     spawnExecutorWithTemplate(payloadWithConfig, {
       ...options,
       executorCommandTemplate,
@@ -508,7 +522,8 @@ function sandboxLocalExecutorCommand(
   payload: Record<string, unknown>,
   command: { cmd: string; args: string[]; env: Record<string, string | undefined> },
   logPrefix: string,
-  localSandboxFileBinds: SpawnExecutorOptions['localSandboxFileBinds']
+  localSandboxFileBinds: SpawnExecutorOptions['localSandboxFileBinds'],
+  requireLocalSandbox = false
 ): {
   cmd: string;
   args: string[];
@@ -539,6 +554,9 @@ function sandboxLocalExecutorCommand(
   if (!workdir) {
     if (localSandboxFileBinds?.length) {
       throw new Error('Sandbox file binds require an authoritative branch working directory');
+    }
+    if (requireLocalSandbox) {
+      throw new Error('The required sandbox needs an authoritative branch working directory');
     }
     return command;
   }
@@ -587,6 +605,9 @@ function sandboxLocalExecutorCommand(
     for (const source of ownedBindSources) source.close();
     if (localSandboxFileBinds?.length) {
       throw new Error('Credential file binds require the fail-closed filesystem sandbox');
+    }
+    if (requireLocalSandbox) {
+      throw new Error('This launch requires the fail-closed filesystem sandbox');
     }
     return command;
   }
@@ -674,7 +695,8 @@ function spawnExecutorLocalPrepared(
       payload,
       { cmd, args, env: envWithDaemonUrl },
       logPrefix,
-      options.localSandboxFileBinds
+      options.localSandboxFileBinds,
+      options.requireLocalSandbox
     );
   } catch (err) {
     console.error(

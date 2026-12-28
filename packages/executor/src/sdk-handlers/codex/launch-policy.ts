@@ -1,4 +1,7 @@
+import { join } from 'node:path';
 import type { CodexOptions } from '@agor/core/sdk';
+import type { SessionSdkHomeScope } from '@agor/core/types';
+import { resolveEffectiveUserInfo } from '../../user-runtime-paths.js';
 
 type CodexConfigObject = NonNullable<CodexOptions['config']>;
 
@@ -102,4 +105,20 @@ export function applyAgorCodexLaunchPolicy(
       },
     },
   };
+}
+
+/**
+ * Keep login/logout launched by Codex shells out of shared branch state.
+ * Login unlinks auth.json before saving, which would replace the branch link
+ * with credential bytes. The outer sandbox maps the caller's private store
+ * over the effective passwd home. This changes only shell children, not the
+ * parent Codex process's branch-scoped config and conversation state.
+ */
+export function branchCodexShellPolicy(
+  scope: SessionSdkHomeScope | undefined,
+  home = resolveEffectiveUserInfo().homedir
+): CodexConfigObject {
+  return scope === 'branch'
+    ? { shell_environment_policy: { set: { CODEX_HOME: join(home, '.codex') } } }
+    : {};
 }

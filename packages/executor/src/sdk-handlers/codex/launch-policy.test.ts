@@ -1,6 +1,9 @@
+import { lstat, mkdir, mkdtemp, readFile, rm, symlink, unlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { CodexOptions } from '@agor/core/sdk';
 import { describe, expect, it } from 'vitest';
-import { applyAgorCodexLaunchPolicy } from './launch-policy.js';
+import { applyAgorCodexLaunchPolicy, branchCodexShellPolicy } from './launch-policy.js';
 
 type CodexConfigObject = NonNullable<CodexOptions['config']>;
 
@@ -154,5 +157,49 @@ describe('MCP credential env vars', () => {
     expect(
       applyAgorCodexLaunchPolicy({ mcp_servers: { local: { command: 'tool' } } }, false)
     ).not.toHaveProperty('shell_environment_policy');
+  });
+});
+
+describe('branch Codex shell credentials', () => {
+  it('keeps shell login delete-save-relaunch in the caller home, not shared branch state', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'codex-shell-login-'));
+    try {
+      const branchHome = join(root, 'branch', 'codex');
+      const caller = join(root, 'tenant-a');
+      const other = join(root, 'tenant-b', '.codex');
+      await mkdir(branchHome, { recursive: true });
+      await mkdir(join(caller, '.codex'), { recursive: true });
+      await mkdir(other, { recursive: true });
+      await writeFile(join(caller, '.codex', 'auth.json'), 'DUMMY-OLD');
+      await writeFile(join(other, 'auth.json'), 'DUMMY-OTHER');
+      await symlink(join(caller, '.codex', 'auth.json'), join(branchHome, 'auth.json'));
+      const policy = applyAgorCodexLaunchPolicy({
+        ...branchCodexShellPolicy('branch', caller),
+        mcp_servers: { agor: { bearer_token_env_var: 'DUMMY_MCP_BEARER' } },
+      });
+      expect(policy.shell_environment_policy).toMatchObject({
+        set: { CODEX_HOME: join(caller, '.codex'), DUMMY_MCP_BEARER: '' },
+      });
+      const shellHome = (policy.shell_environment_policy as { set: { CODEX_HOME: string } }).set
+        .CODEX_HOME;
+      // Model login's unlink then save, and logout's unlink. No provider calls.
+      await unlink(join(shellHome, 'auth.json'));
+      await writeFile(join(shellHome, 'auth.json'), 'DUMMY-NEW');
+      expect((await lstat(join(branchHome, 'auth.json'))).isSymbolicLink()).toBe(true);
+      expect(await readFile(join(branchHome, 'auth.json'), 'utf8')).toBe('DUMMY-NEW');
+      expect(await readFile(join(other, 'auth.json'), 'utf8')).toBe('DUMMY-OTHER');
+      await unlink(join(shellHome, 'auth.json'));
+      expect((await lstat(join(branchHome, 'auth.json'))).isSymbolicLink()).toBe(true);
+      await expect(readFile(join(branchHome, 'auth.json'))).rejects.toMatchObject({
+        code: 'ENOENT',
+      });
+      expect(await readFile(join(other, 'auth.json'), 'utf8')).toBe('DUMMY-OTHER');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('preserves execution-home shell policy', () => {
+    expect(branchCodexShellPolicy('execution_home', '/fixture/home')).toEqual({});
   });
 });
