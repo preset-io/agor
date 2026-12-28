@@ -548,8 +548,13 @@ agent's own shell commands can read it:
   On a new conversation, Agor's server and any always-loaded server connect
   before the first prompt and the others connect right after it, so a slow
   server does not hold the turn. When a prompt continues an existing
-  conversation, every server connects before the prompt (up to 15 seconds),
-  so tools the agent already had stay available between prompts.
+  conversation (including a fork), Agor attempts every server before releasing
+  the prompt, so successfully connected tools stay available between prompts.
+  For these queries, Agor sets the CLI connection timeout to 8 seconds
+  (`MCP_TIMEOUT=8000`). The separate 15-second control-channel wait only releases
+  Agor's prompt; it does not cancel a pending CLI operation. This is
+  not a wall-clock deadline for the first model request. A server that fails to
+  connect can still leave its tools unavailable.
 - **Codex:** read by Codex from an environment variable that Agor blanks in
   every command Codex runs (`shell_environment_policy.set`), along with the
   variables carrying other MCP servers' credentials. Your own

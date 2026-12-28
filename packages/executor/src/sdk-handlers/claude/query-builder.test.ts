@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import type {
   BranchID,
   MCPRuntimeRefreshRequest,
@@ -835,6 +836,7 @@ describe('setupQuery - Local Settings Support', () => {
     // while masking only credential authority leaves. It must not redirect
     // CLAUDE_CONFIG_DIR, which would strand path-keyed transcripts/settings.
     expect(callArgs.options).not.toHaveProperty('env.CLAUDE_CONFIG_DIR');
+    expect(callArgs.options?.env?.MCP_TIMEOUT).toBe('8000');
   });
 
   it('reports the transcript it resumes or forks, so a missing one can be traced', async () => {
@@ -1080,6 +1082,89 @@ describe('setupQuery - Local Settings Support', () => {
       expect(setMcpServers).toHaveBeenCalledTimes(2);
       expect(setMcpServers.mock.calls[1][0]).toHaveProperty('slow');
     } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('documents the CLI connection timeout without promising a first-turn deadline', async () => {
+    const guide = await readFile(
+      new URL('../../../../../apps/agor-docs/content/guide/internal-mcp.mdx', import.meta.url),
+      'utf8'
+    );
+    expect(guide).toContain('`MCP_TIMEOUT=8000`');
+    expect(guide).toContain('not a wall-clock deadline for the first model request');
+    expect(guide).not.toContain('every server connects before the prompt (up to 15 seconds)');
+  });
+
+  it('sets a CLI startup timeout only for resumed queries without leaking it to another session', async () => {
+    vi.stubEnv('MCP_TIMEOUT', '30000');
+    vi.stubEnv('AGOR_TEST_ENV', 'preserved');
+    try {
+      const deps = createMockDeps();
+      vi.mocked(deps.sessionsRepo.findById).mockResolvedValue({
+        session_id: 'test-session' as SessionID,
+        branch_id: 'test-branch' as BranchID,
+        sdk_session_id: 'sdk-session-resumed',
+        created_at: new Date().toISOString(),
+        last_updated: new Date().toISOString(),
+      } as any);
+      await setupQuery('test-session' as SessionID, 'continue', deps);
+      const resumedEnv = claudeQuery.mock.calls[0][0].options.env;
+      expect(resumedEnv?.MCP_TIMEOUT).toBe('8000');
+      expect(resumedEnv?.AGOR_TEST_ENV).toBe('preserved');
+      expect(process.env.MCP_TIMEOUT).toBe('30000');
+
+      await setupQuery('other-session' as SessionID, 'new', createMockDeps());
+      expect(claudeQuery.mock.calls[1][0].options.env).toBeUndefined();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('reports Agor connection failure even after the startup wait times out', async () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const deps = createMockDeps();
+      vi.mocked(deps.sessionsRepo.findById).mockResolvedValue({
+        session_id: 'test-session' as SessionID,
+        branch_id: 'test-branch' as BranchID,
+        mcp_token: 'test-token',
+        sdk_session_id: 'sdk-session-resumed',
+        created_at: new Date().toISOString(),
+        last_updated: new Date().toISOString(),
+      } as any);
+      deps.sessionMCPRepo = {} as any;
+      deps.mcpServerRepo = {} as any;
+      vi.mocked(getMcpServersForSession).mockResolvedValue([
+        { server: { name: 'slow', transport: 'http', url: 'https://example.com/mcp' } } as any,
+      ]);
+      let finish!: (value: unknown) => void;
+      const setMcpServers = vi.fn(
+        (_servers: Record<string, unknown>) =>
+          new Promise((resolve) => {
+            finish = resolve;
+          })
+      );
+      claudeQuery.mockReturnValue({ setMcpServers } as any);
+      const { query } = await setupQuery('test-session' as SessionID, 'continue', deps);
+      const input = claudeQuery.mock.calls[0][0].prompt[Symbol.asyncIterator]();
+      const first = input.next();
+      await vi.advanceTimersByTimeAsync(15_000);
+      await first;
+      expect(Object.keys(setMcpServers.mock.calls[0][0]).sort()).toEqual(['agor', 'slow']);
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('mcp_startup_apply_failed reason=timeout')
+      );
+      finish({ added: [], removed: [], errors: { agor: 'private provider detail' } });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('event=agor_mcp_connect_failed'));
+      expect(JSON.stringify(warn.mock.calls)).not.toContain('private provider detail');
+      expect(setMcpServers).toHaveBeenCalledOnce();
+      query.releaseInput?.();
+      await input.next();
+    } finally {
+      warn.mockRestore();
       vi.useRealTimers();
     }
   });
