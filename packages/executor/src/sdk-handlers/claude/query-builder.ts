@@ -706,13 +706,17 @@ export async function setupQuery(
     ...(agorMcpServer ? { [AGOR_MCP_SERVER_NAME]: agorMcpServer } : {}),
   };
   delete queryOptions.mcpServers;
-  // The CLI handles a pending set before the next user message, so only these hold the first turn.
-  const blockingMcpServers: MCPServersConfig = Object.fromEntries(
-    Object.entries(startupMcpServers).filter(
-      ([name, config]) =>
-        name === AGOR_MCP_SERVER_NAME || (config as { alwaysLoad?: boolean }).alwaysLoad === true
-    )
-  );
+  // The CLI compares tools with the transcript on the first message of a resume or fork.
+  // Deferring a server until then makes its tools appear removed and immediately re-added.
+  const blockingMcpServers: MCPServersConfig = queryOptions.resume
+    ? startupMcpServers
+    : Object.fromEntries(
+        Object.entries(startupMcpServers).filter(
+          ([name, config]) =>
+            name === AGOR_MCP_SERVER_NAME ||
+            (config as { alwaysLoad?: boolean }).alwaysLoad === true
+        )
+      );
   let refreshApplyTail: Promise<unknown> = Promise.resolve();
   const MCP_SET_SERVERS_TIMEOUT_MS = 15_000;
   // The SDK starts reading the prompt inside query(), before it returns the Query.
@@ -746,12 +750,9 @@ export async function setupQuery(
   };
 
   async function* asUserMessageIterable(text: string) {
-    // Connect Agor and alwaysLoad servers before the first message so the first turn
-    // sees their tools. The SDK reads the prompt inside query(), so this is queued
-    // before any refresh can be.
+    // The SDK reads the prompt inside query(), so startup is queued before any refresh.
     const blockingApply = applyStartupMcpServers(blockingMcpServers);
-    // The full set joins the refresh queue now, ahead of any refresh, and runs once the
-    // CLI has taken the first message, so it no longer holds that message.
+    // Only fresh conversations can defer servers until the CLI has taken the first message.
     let markFirstMessageSent: () => void = () => {};
     const firstMessageSent = new Promise<void>((resolve) => {
       markFirstMessageSent = resolve;
