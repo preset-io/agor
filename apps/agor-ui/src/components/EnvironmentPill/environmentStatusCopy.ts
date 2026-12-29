@@ -15,6 +15,7 @@ export const DIDNT_FINISH: Record<CommandAction, string> = {
   stop: "The environment didn't stop.",
   restart: "The environment didn't restart.",
   nuke: "The nuke didn't finish.",
+  sync: "The source didn't sync.",
 };
 
 const FAILED_LABEL: Record<CommandAction, string> = {
@@ -22,12 +23,14 @@ const FAILED_LABEL: Record<CommandAction, string> = {
   stop: "Didn't stop",
   restart: "Didn't restart",
   nuke: "Nuke didn't finish",
+  sync: 'Sync failed',
 };
 
 const PAST_TENSE: Partial<Record<CommandAction, string>> = {
   start: 'started',
   stop: 'stopped',
   restart: 'restarted',
+  sync: 'synced',
 };
 
 const lastUnconfirmed = (action: CommandAction) =>

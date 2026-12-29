@@ -277,11 +277,21 @@ export class EnvironmentHealthRepository {
           .where(eq(branches.branch_id, input.branchId))
           .one();
         if (!row) return { outcome: 'unavailable' };
-        const status = (
+        const environment = (
           row.data as { environment_instance?: BranchEnvironmentInstance } | undefined
-        )?.environment_instance?.status;
+        )?.environment_instance;
+        const status = environment?.status;
         const now = await this.mutationNow(txDb, input.branchId);
         const lockedRefusal = claimGateRefusal(row, status, now, !!input.ignoreCooldown);
+        if (lockedRefusal?.outcome === 'unavailable') return lockedRefusal;
+        const syncAttempt = environment?.source_sync?.active_attempt;
+        if (
+          syncAttempt &&
+          syncAttempt.environment_generation === row.environment_generation &&
+          Date.parse(syncAttempt.lease_expires_at) > now.getTime()
+        ) {
+          return { outcome: 'not_due', next_observation_at: syncAttempt.lease_expires_at };
+        }
         if (lockedRefusal) return lockedRefusal;
 
         const claimGeneration = row.environment_health_claim_generation + 1;
@@ -445,6 +455,22 @@ export class EnvironmentHealthRepository {
           return { outcome: 'stale' };
         }
         const activeEnvironment = environment as BranchEnvironmentInstance;
+        const syncAttempt = activeEnvironment.source_sync?.active_attempt;
+        if (
+          input.observation.status === 'unhealthy' &&
+          syncAttempt &&
+          syncAttempt.environment_generation === row.environment_generation &&
+          Date.parse(syncAttempt.lease_expires_at) > now.getTime()
+        ) {
+          // Sync can restart the app. Do not turn expected downtime into a
+          // persistent red health observation while its lease remains valid.
+          return {
+            outcome: 'committed',
+            environmentStatus: status,
+            stateChanged: false,
+            mutated: false,
+          };
+        }
 
         const shouldRecord =
           status === 'running' ||
