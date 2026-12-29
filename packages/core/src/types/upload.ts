@@ -71,6 +71,9 @@ export interface UploadPromptAttachment {
 
 export const UPLOAD_VIRTUAL_URL_PREFIX = 'https://agor.live/_uploads/';
 
+export const UPLOAD_ATTACHMENT_PROMPT_HEADER =
+  'Attachments — use `agor_upload_materialize` to access:';
+
 /**
  * Raster image types the browser may preview (thumbnails, inline display).
  * SVG is excluded because it can carry script.
@@ -131,7 +134,7 @@ export function buildUploadAttachmentPrompt(
   const trimmedText = text.trim();
   if (attachments.length === 0) return trimmedText;
   const attachmentBlock = [
-    'Attachments — use `agor_upload_materialize` to access:',
+    UPLOAD_ATTACHMENT_PROMPT_HEADER,
     ...attachments.map(
       ({ ref, filename, mimeType, size }) =>
         `- [${filename}](${UPLOAD_VIRTUAL_URL_PREFIX}${ref}) (${mimeType}, ${formatUploadBytes(size)})`
