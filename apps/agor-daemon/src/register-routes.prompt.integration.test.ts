@@ -225,6 +225,18 @@ describe('registered prompt route launch handoff', () => {
     expect(await f.scoped(() => f.sessionsRepository.countMessages(f.session.session_id))).toBe(1);
   });
 
+  it('advances the branch last_used when a prompt is admitted to an existing session', async () => {
+    const { db, scoped, session, prompt } = await fixture();
+    const branchRepository = new BranchRepository(db);
+    const stale = new Date('2020-01-01T00:00:00.000Z');
+    await scoped(() => branchRepository.touchLastUsed(session.branch_id, stale));
+
+    await prompt({ prompt: 'follow-up in an existing session' });
+
+    const branch = await scoped(() => branchRepository.findById(session.branch_id));
+    expect(new Date(branch!.last_used).getTime()).toBeGreaterThan(stale.getTime());
+  });
+
   it('does not overwrite Stop when deferred launch publication runs after dispatch', async () => {
     const f = await fixture();
     const task = await f.prompt({ prompt: 'Stop before deferred launch' });
