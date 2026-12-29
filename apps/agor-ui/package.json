@@ -62,7 +62,7 @@
     "streamdown": "^2.5.0",
     "use-stick-to-bottom": "^1.1.6",
     "vega": "^6.4.0",
-    "vega-embed": "^7.4.0",
+    "vega-embed": "^7.5.0",
     "vega-lite": "^6.5.0",
     "zustand": "^5.1.0"
   },
