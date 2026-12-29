@@ -1,0 +1,17 @@
+# Snyk (https://snyk.io) policy file, patches or ignores known vulnerabilities.
+# Snyk's Git import reads the .snyk next to each manifest, so the same entry is
+# repeated in every workspace package that Snyk flags.
+version: v1.25.0
+# ignores vulnerabilities until expiry date; change duration by modifying expiry date
+ignore:
+  # diff CVE-2026-147505 (GHSA-4hrq-3948-m6r5, high) [sc-147557]: uncontrolled
+  # recursion in applyPatches() on multi-file patches. No fixed release (jsdiff
+  # through 9.0.0 is affected). Agor calls only createPatch, createTwoFilesPatch,
+  # structuredPatch, diffLines and diffWords; the 8.0.3 copy comes from
+  # @google/gemini-cli-core, which uses applyPatch/parsePatch but never
+  # applyPatches. Time-boxed (high: 60 days). Remove when jsdiff ships a fix.
+  SNYK-JS-DIFF-24169313:
+    - '*':
+        reason: No fixed jsdiff release (all versions through 9.0.0 affected). Not reachable - the vulnerable applyPatches() is never called by Agor or by @google/gemini-cli-core (the source of diff 8.0.3). sc-147557.
+        expires: 2027-02-15T00:00:00.000Z
+        created: 2026-12-17T00:00:00.000Z
