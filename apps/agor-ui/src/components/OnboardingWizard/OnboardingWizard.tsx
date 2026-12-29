@@ -541,9 +541,10 @@ export function OnboardingWizard({
   // which the teammate is later seeded onto (see App.handleOnboardingComplete).
   const [teammateName, setTeammateName] = useState('');
   const [teammateEmoji, setTeammateEmoji] = useState('🤖');
+  const hasCustomTeammateEmoji = useRef(false);
   // Chosen gallery card id; null until the user picks one. "Start from scratch" is its own
   // card id (BLANK_TEMPLATE_ID), which completes on the no-template path like Skip.
-  // Sets the avatar and source branch, never the name.
+  // Sets the default avatar and source branch, never the name.
   const [selectedTemplateId, setSelectedTemplateId] = useState<TeammateGalleryCardId | null>(null);
   const [invalidSavedTemplateId, setInvalidSavedTemplateId] = useState<string | null>(null);
   // Tools picked on the tools step; the teammate's first session helps connect them.
@@ -578,6 +579,7 @@ export function OnboardingWizard({
     setLlmAuthVerified({});
     setTeammateName('');
     setTeammateEmoji('🤖');
+    hasCustomTeammateEmoji.current = false;
     setSelectedTemplateId(null);
     setInvalidSavedTemplateId(null);
     setBoardError(null);
@@ -628,9 +630,11 @@ export function OnboardingWizard({
     }
     // Dismissal saves selections even before the final step allocates a board.
     setTeammateName(savedOnboarding?.teammateDisplayName ?? '');
-    setTeammateEmoji(savedOnboarding?.teammateEmoji ?? savedBoard?.icon ?? '🤖');
     const savedTemplateId = savedOnboarding?.teammateTemplateId;
     const savedTemplate = getTeammateTemplate(savedTemplateId);
+    const restoredEmoji = savedOnboarding?.teammateEmoji ?? savedBoard?.icon ?? '🤖';
+    setTeammateEmoji(restoredEmoji);
+    hasCustomTeammateEmoji.current = restoredEmoji !== (savedTemplate?.emoji ?? '🤖');
     setSelectedTemplateId(savedTemplate?.id ?? null);
     setInvalidSavedTemplateId(savedTemplateId && !savedTemplate ? savedTemplateId : null);
     if (savedBoardId) {
@@ -1033,6 +1037,7 @@ export function OnboardingWizard({
     if (currentStep === 'workspace') {
       setTeammateName('');
       setTeammateEmoji('🤖');
+      hasCustomTeammateEmoji.current = false;
       setSelectedTemplateId(null);
       setInvalidSavedTemplateId(null);
     }
@@ -1800,12 +1805,13 @@ export function OnboardingWizard({
     );
   };
 
-  // Selecting a template sets the default avatar (and later the source branch),
-  // but never the name — the name stays personal and user-chosen.
+  // Selecting a template updates defaults, not a name or emoji the user picked.
   const applyTemplate = (templateId: TeammateGalleryCardId) => {
     setSelectedTemplateId(templateId);
     setInvalidSavedTemplateId(null);
-    setTeammateEmoji(getTeammateTemplate(templateId)?.emoji || '🤖');
+    if (!hasCustomTeammateEmoji.current) {
+      setTeammateEmoji(getTeammateTemplate(templateId)?.emoji || '🤖');
+    }
   };
 
   const renderWorkspace = () => (
@@ -1817,7 +1823,10 @@ export function OnboardingWizard({
       teammateName={teammateName}
       onTeammateNameChange={setTeammateName}
       teammateEmoji={teammateEmoji}
-      onTeammateEmojiChange={setTeammateEmoji}
+      onTeammateEmojiChange={(emoji) => {
+        hasCustomTeammateEmoji.current = true;
+        setTeammateEmoji(emoji);
+      }}
       headingRef={stepHeadingRef}
     />
   );
