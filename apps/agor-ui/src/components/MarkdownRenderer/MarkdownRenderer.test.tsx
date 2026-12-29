@@ -134,6 +134,42 @@ describe('MarkdownRenderer', () => {
     }
   });
 
+  it.each([
+    [
+      'a placeholder',
+      'Send Bearer <BEARER VALUE HIDDEN> here',
+      'Send Bearer <BEARER VALUE HIDDEN> here',
+    ],
+    ['a type parameter', 'It returns Promise<void> now', 'It returns Promise<void> now'],
+    ['a tag pair', 'Set <TOKEN>abc</TOKEN> first', 'Set <TOKEN>abc</TOKEN> first'],
+    ['a tag on its own line', 'Before\n\n<TOKEN>\n\nAfter', '<TOKEN>'],
+    ['a tag inside an HTML block', '<div>\n<TOKEN>\n</div>', '<TOKEN>'],
+    ['a table cell', '| Key |\n| --- |\n| <TOKEN> |', '<TOKEN>'],
+    [
+      'an HTML tag the sanitizer drops',
+      'Open <title> and <path> now',
+      'Open <title> and <path> now',
+    ],
+    [
+      'a fence opened after text',
+      'Run ```\ncurl -H "Bearer <TOKEN>"\n```',
+      'curl -H "Bearer <TOKEN>"',
+    ],
+    ['a fenced code block', '```\ncurl -H "Bearer <TOKEN>"\n```', 'curl -H "Bearer <TOKEN>"'],
+  ])('shows %s as typed', async (_name, content, expected) => {
+    const { container } = render(<MarkdownRenderer content={content} />);
+    await waitFor(() => expect(container).toHaveTextContent(expected));
+  });
+
+  it('keeps supported tags as HTML and comments hidden', async () => {
+    const { container } = render(
+      <MarkdownRenderer content={'Press <kbd>Enter</kbd> <!-- note --> to <B>send</B>'} />
+    );
+    await waitFor(() => expect(container).toHaveTextContent('Press Enter to send'));
+    expect(container.querySelector('kbd')).toHaveTextContent('Enter');
+    expect(container.textContent).not.toContain('<');
+  });
+
   it('renders internal upload links as authenticated preview and download actions', async () => {
     const fetchMock = vi
       .fn()

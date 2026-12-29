@@ -25,6 +25,7 @@ import { useThemedMessage } from '../../utils/message';
 import { isDarkTheme } from '../../utils/theme';
 import { openUploadBlob, uploadHttpError } from '../../utils/uploadBlob';
 import {
+  streamdownAllowedTags,
   streamdownRemarkPlugins,
   streamdownRichContentPlugins,
   streamdownRichContentPluginsWithVegaLite,
@@ -191,7 +192,7 @@ const MarkdownRendererInner: React.FC<MarkdownRendererProps> = ({
           mermaid={{ config: mermaidConfig }} // Set Mermaid theme based on current theme mode
           plugins={plugins}
           components={components}
-          allowedTags={{ 'agor-upload': ['upload_ref', 'filename'] }}
+          allowedTags={streamdownAllowedTags}
           linkSafety={LINK_SAFETY}
           rehypePlugins={rehypePlugins}
           remarkPlugins={streamdownRemarkPlugins}
