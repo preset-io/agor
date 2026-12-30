@@ -146,7 +146,7 @@ function replaceMcpPermissionIndex(
   }
 }
 
-function projectedClaudeMcpConfig(servers: MCPServer[], alwaysLoad: boolean): MCPServersConfig {
+function projectedClaudeMcpConfig(servers: MCPServer[]): MCPServersConfig {
   const config: MCPServersConfig = {};
   for (const server of servers) {
     if (server.name === AGOR_MCP_SERVER_NAME || server.transport !== 'http' || !server.url)
@@ -155,7 +155,6 @@ function projectedClaudeMcpConfig(servers: MCPServer[], alwaysLoad: boolean): MC
       type: 'http',
       url: server.url,
       headers: server.headers,
-      ...(alwaysLoad ? { alwaysLoad: true } : {}),
     };
   }
   return config;
@@ -199,6 +198,9 @@ export async function setupQuery(
     throw new AgorSetupError(`Session not found: ${sessionId}`);
   }
   const shouldBlockOnMcpStartup = isGatewaySession(session);
+  // Servers that must be connected before the first message. Kept apart from
+  // `alwaysLoad`, which also puts every tool definition in every request.
+  const firstTurnMcpServers = new Set<string>([AGOR_MCP_SERVER_NAME]);
 
   // Determine which user's context to use for environment variables and API
   // keys: the task creator (prompter) when known, else the session owner.
@@ -556,7 +558,7 @@ export async function setupQuery(
             type: transport,
             env: server.env,
           };
-          let canAlwaysLoad =
+          let holdsFirstTurn =
             shouldBlockOnMcpStartup || (transport !== 'stdio' && server.auth?.type === 'oauth');
 
           // Add transport-specific fields
@@ -582,7 +584,7 @@ export async function setupQuery(
             if (missingRequiredAuth) {
               // Auth-backed remote server but no usable token. Track one concise summary below.
               authDiagnostics.recordUnavailable();
-              canAlwaysLoad = false;
+              holdsFirstTurn = false;
               // Without a grant, Claude Code would run its own OAuth discovery
               // and fail on Dynamic Client Registration a pre-registered client
               // never uses. Withhold it and point the agent at Agor's Connect
@@ -591,13 +593,16 @@ export async function setupQuery(
             }
           } catch {
             authDiagnostics.recordResolutionFailure();
-            canAlwaysLoad = false;
+            holdsFirstTurn = false;
             // Same withholding when the credential lookup itself failed.
             if (transport !== 'stdio' && signIn.recordResolutionFailure(scoped)) continue;
           }
 
-          if (canAlwaysLoad) {
-            serverConfig.alwaysLoad = true;
+          if (holdsFirstTurn) {
+            firstTurnMcpServers.add(server.name);
+            // Gateway sessions wait for the connection but leave the tools to
+            // tool search, so a large MCP set does not fill the context.
+            if (!shouldBlockOnMcpStartup) serverConfig.alwaysLoad = true;
           }
 
           mcpConfig[server.name] = serverConfig;
@@ -708,10 +713,7 @@ export async function setupQuery(
   delete queryOptions.mcpServers;
   // The CLI handles a pending set before the next user message, so only these hold the first turn.
   const blockingMcpServers: MCPServersConfig = Object.fromEntries(
-    Object.entries(startupMcpServers).filter(
-      ([name, config]) =>
-        name === AGOR_MCP_SERVER_NAME || (config as { alwaysLoad?: boolean }).alwaysLoad === true
-    )
+    Object.entries(startupMcpServers).filter(([name]) => firstTurnMcpServers.has(name))
   );
   let refreshApplyTail: Promise<unknown> = Promise.resolve();
   const MCP_SET_SERVERS_TIMEOUT_MS = 15_000;
@@ -746,7 +748,7 @@ export async function setupQuery(
   };
 
   async function* asUserMessageIterable(text: string) {
-    // Connect Agor and alwaysLoad servers before the first message so the first turn
+    // Connect Agor and the other first-turn servers before the first message so the first turn
     // sees their tools. The SDK reads the prompt inside query(), so this is queued
     // before any refresh can be.
     const blockingApply = applyStartupMcpServers(blockingMcpServers);
@@ -874,7 +876,7 @@ export async function setupQuery(
                 });
               return appliedRefreshAwaitingSettlement.projection;
             }
-            const dynamic = projectedClaudeMcpConfig(projected.servers, shouldBlockOnMcpStartup);
+            const dynamic = projectedClaudeMcpConfig(projected.servers);
             if (deps.mcpEnabled !== false && session.mcp_token) {
               const daemonUrl = await getDaemonUrl();
               dynamic[AGOR_MCP_SERVER_NAME] = {

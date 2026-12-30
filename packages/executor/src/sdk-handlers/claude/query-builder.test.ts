@@ -326,7 +326,7 @@ describe('setupQuery - live MCP reprojection', () => {
     expect(reportRefresh).toHaveBeenCalledTimes(1);
   });
 
-  it('preserves blocking alwaysLoad semantics for gateway-session reprojection', async () => {
+  it('keeps user MCP tools deferred when a gateway session is reprojected', async () => {
     const setMcpServers = vi.fn().mockResolvedValue({ added: ['fresh'], removed: [], errors: {} });
     claudeQuery.mockReturnValue({
       [Symbol.asyncIterator]: () => ({ next: () => Promise.resolve({ done: true }) }),
@@ -356,7 +356,7 @@ describe('setupQuery - live MCP reprojection', () => {
           'x-agor-mcp-client': 'claude',
         },
       }),
-      fresh: expect.objectContaining({ alwaysLoad: true }),
+      fresh: expect.not.objectContaining({ alwaysLoad: true }),
     });
     expect(setMcpServers.mock.calls[0][0].fresh.headers).not.toHaveProperty('x-agor-mcp-client');
   });
@@ -998,7 +998,63 @@ describe('setupQuery - Local Settings Support', () => {
 
     const startup = await startupMcpServers();
     expect(startup.agor).toMatchObject({ alwaysLoad: true });
-    expect(startup.remote).toMatchObject({ alwaysLoad: true });
+    expect(startup.remote).toBeDefined();
+  });
+
+  it('holds a gateway first message on every usable server without loading its tools upfront', async () => {
+    const deps = createMockDeps();
+    vi.mocked(deps.sessionsRepo.findById).mockResolvedValue({
+      session_id: 'test-session' as SessionID,
+      branch_id: 'test-branch' as BranchID,
+      mcp_token: 'test-token',
+      custom_context: { gateway_source: { channel_id: 'channel-1' } },
+    } as any);
+    deps.sessionMCPRepo = {} as any;
+    deps.mcpServerRepo = {} as any;
+    vi.mocked(resolveMCPAuthHeaders).mockImplementation(async (auth) =>
+      auth?.type === 'oauth' ? { Authorization: 'Bearer oauth-token' } : undefined
+    );
+    vi.mocked(getMcpServersForSession).mockResolvedValue([
+      { server: { name: 'remote', transport: 'http', url: 'https://example.com/mcp' } } as any,
+      { server: { name: 'local-tool', transport: 'stdio', command: 'local-tool' } } as any,
+      {
+        server: {
+          name: 'oauthRemote',
+          transport: 'http',
+          url: 'https://oauth.example.com/mcp',
+          auth: { type: 'oauth', oauth_access_token: 'oauth-token' },
+        },
+      } as any,
+    ]);
+    let connect!: (value: unknown) => void;
+    const setMcpServers = vi.fn(
+      (_servers: Record<string, Record<string, unknown>>) =>
+        new Promise((resolve) => {
+          connect = resolve;
+        })
+    );
+    claudeQuery.mockReturnValue({ setMcpServers } as any);
+
+    const { query } = await setupQuery('test-session' as SessionID, 'test prompt', deps);
+    const input = claudeQuery.mock.calls[0][0].prompt[Symbol.asyncIterator]();
+    let released = false;
+    const first = input.next().then(() => {
+      released = true;
+    });
+    await vi.waitFor(() => expect(setMcpServers).toHaveBeenCalledTimes(1));
+    const servers = setMcpServers.mock.calls[0][0];
+    expect(Object.keys(servers).sort()).toEqual(['agor', 'local-tool', 'oauthRemote', 'remote']);
+    expect(released).toBe(false);
+    for (const name of ['local-tool', 'oauthRemote', 'remote']) {
+      expect(servers[name].alwaysLoad).toBeUndefined();
+    }
+
+    connect({ added: Object.keys(servers), removed: [], errors: {} });
+    await first;
+    expect(released).toBe(true);
+    query.releaseInput?.();
+    await input.next();
+    expect(setMcpServers).toHaveBeenCalledTimes(1);
   });
 
   it('connects Agor MCP over the control channel before releasing the first message', async () => {
@@ -1562,11 +1618,9 @@ describe('setupQuery - Local Settings Support', () => {
       const mcpServers = await startupMcpServers();
       expect(mcpServers.pagerduty).toMatchObject({
         headers: { Authorization: 'Token token=pd-key' },
-        alwaysLoad: true,
       });
       expect(mcpServers.similarweb).toMatchObject({
         headers: { 'api-key': 'sw-key' },
-        alwaysLoad: true,
       });
       expect(JSON.stringify(warn.mock.calls)).not.toContain('credential_unavailable');
     } finally {

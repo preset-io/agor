@@ -547,6 +547,9 @@ agent's own shell commands can read it:
   command line, together with the other MCP servers and their credentials.
   Agor's server and any always-loaded server connect before the first prompt;
   the others connect right after it, so a slow server does not hold the turn.
+  In a [gateway](/guide/message-gateway) session every usable server connects
+  before the first prompt, and tools other than Agor's stay behind Claude Code's
+  tool search instead of being sent with every request.
 - **Codex:** read by Codex from an environment variable that Agor blanks in
   every command Codex runs (`shell_environment_policy.set`), along with the
   variables carrying other MCP servers' credentials. Your own
