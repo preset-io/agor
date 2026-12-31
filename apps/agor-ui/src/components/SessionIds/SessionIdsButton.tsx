@@ -1,6 +1,7 @@
 import { IdcardOutlined } from '@ant-design/icons';
 import { Button, Popover, Tooltip } from 'antd';
 import type React from 'react';
+import { uiText } from '../../i18n';
 import { type SessionForIds, SessionIdsList } from './SessionIdsList';
 
 interface SessionIdsButtonProps {
@@ -17,7 +18,7 @@ export const SessionIdsButton: React.FC<SessionIdsButtonProps> = ({ session }) =
     title={
       <span>
         <IdcardOutlined style={{ marginRight: 8 }} />
-        Session IDs
+        {uiText('Session IDs')}
       </span>
     }
     content={
@@ -28,8 +29,13 @@ export const SessionIdsButton: React.FC<SessionIdsButtonProps> = ({ session }) =
     trigger="click"
     placement="topLeft"
   >
-    <Tooltip title="Session IDs">
-      <Button type="text" size="small" icon={<IdcardOutlined />} aria-label="Session IDs" />
+    <Tooltip title={uiText('Session IDs')}>
+      <Button
+        type="text"
+        size="small"
+        icon={<IdcardOutlined />}
+        aria-label={uiText('Session IDs')}
+      />
     </Tooltip>
   </Popover>
 );

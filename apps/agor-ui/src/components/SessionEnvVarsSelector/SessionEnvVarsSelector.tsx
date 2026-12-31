@@ -15,6 +15,7 @@
 import type { AgorClient, EnvVarMetadata, User, UserID } from '@agor-live/client';
 import { Alert, Select, Space, Typography } from 'antd';
 import { useEffect, useMemo, useState } from 'react';
+import { uiText } from '../../i18n';
 
 const { Text } = Typography;
 
@@ -64,7 +65,7 @@ export const SessionEnvVarsSelector: React.FC<SessionEnvVarsSelectorProps> = ({
         }
       } catch (err) {
         if (!cancelled) {
-          const msg = err instanceof Error ? err.message : 'Failed to load env vars';
+          const msg = err instanceof Error ? err.message : uiText('Failed to load env vars');
           setError(msg);
         }
       } finally {
@@ -93,8 +94,10 @@ export const SessionEnvVarsSelector: React.FC<SessionEnvVarsSelectorProps> = ({
     if (hideEmptyMessage) return null;
     return (
       <Text type="secondary">
-        No session-scope environment variables. Add some under <b>User Settings → Env vars</b> with
-        scope = <b>Session</b>, then select them here to expose to this session's executor.
+        {uiText('No session-scope environment variables. Add some under')}{' '}
+        <b>{uiText('User Settings → Env vars')}</b> {uiText('with scope =')}{' '}
+        <b>{uiText('Session')}</b>
+        {uiText(", then select them here to expose to this session's executor.")}
       </Text>
     );
   }
@@ -107,13 +110,14 @@ export const SessionEnvVarsSelector: React.FC<SessionEnvVarsSelectorProps> = ({
         onChange={onChange}
         loading={loading}
         disabled={disabled}
-        placeholder="Select session-scope env vars to export to this session"
+        placeholder={uiText('Select session-scope env vars to export to this session')}
         options={sessionScopedNames.map((name) => ({ value: name, label: name }))}
         style={{ width: '100%' }}
       />
       <Text type="secondary" style={{ fontSize: 12 }}>
-        Global-scope vars are exported automatically. Only vars listed here (scope = session, set by
-        the session's creator) are added to this session's executor process.
+        {uiText(
+          "Global-scope vars are exported automatically. Only vars listed here (scope = session, set by the session's creator) are added to this session's executor process."
+        )}
       </Text>
     </Space>
   );

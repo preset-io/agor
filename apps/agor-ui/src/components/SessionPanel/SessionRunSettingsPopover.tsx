@@ -10,6 +10,7 @@ import type {
 import { RobotOutlined, SettingOutlined } from '@ant-design/icons';
 import { Popover, Space, Typography, theme } from 'antd';
 import type React from 'react';
+import { uiText } from '../../i18n';
 import { EffortSelector } from '../EffortSelector';
 import { type ModelConfig, ModelSelector } from '../ModelSelector';
 import { PermissionModeSelector } from '../PermissionModeSelector';
@@ -51,12 +52,12 @@ export const SessionRunSettingsPopover: React.FC<SessionRunSettingsPopoverProps>
     <div style={{ width: 320, maxWidth: 'min(320px, 80vw)' }}>
       <Space direction="vertical" size={12} style={{ width: '100%' }}>
         <div>
-          <Typography.Text strong>Quick session settings</Typography.Text>
+          <Typography.Text strong>{uiText('Quick session settings')}</Typography.Text>
         </div>
 
         <div>
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            Model
+            {uiText('Model')}
           </Typography.Text>
           <div style={{ marginTop: token.sizeUnit }}>
             <ModelSelector
@@ -72,7 +73,7 @@ export const SessionRunSettingsPopover: React.FC<SessionRunSettingsPopoverProps>
         {session.agentic_tool === 'claude-code' && (
           <div>
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              Reasoning effort
+              {uiText('Reasoning effort')}
             </Typography.Text>
             <div style={{ marginTop: token.sizeUnit }}>
               <EffortSelector
@@ -89,7 +90,7 @@ export const SessionRunSettingsPopover: React.FC<SessionRunSettingsPopoverProps>
 
         <div>
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            Permissions
+            {uiText('Permissions')}
           </Typography.Text>
           <div style={{ marginTop: token.sizeUnit }}>
             <PermissionModeSelector
@@ -115,7 +116,7 @@ export const SessionRunSettingsPopover: React.FC<SessionRunSettingsPopoverProps>
     <Tag
       icon={<RobotOutlined />}
       color="default"
-      title="Model and run settings"
+      title={uiText('Model and run settings')}
       style={{ cursor: 'pointer', height: 22, display: 'inline-flex', alignItems: 'center' }}
     >
       <span>{getModelDisplayName(modelLabel)}</span>
@@ -127,7 +128,7 @@ export const SessionRunSettingsPopover: React.FC<SessionRunSettingsPopoverProps>
       color="default"
       style={{ cursor: 'pointer', height: 22, display: 'inline-flex', alignItems: 'center' }}
     >
-      Run
+      {uiText('Run')}
     </Tag>
   );
 

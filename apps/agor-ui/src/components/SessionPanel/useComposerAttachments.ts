@@ -2,6 +2,7 @@ import type { UploadIngressPolicy } from '@agor/core/types';
 import type { SessionID } from '@agor-live/client';
 import React from 'react';
 import { getDaemonUrl } from '../../config/daemon';
+import { uiText } from '../../i18n';
 import type { UploadedFile } from '../FileUpload';
 import { uploadFilesToSession } from '../FileUpload/upload';
 import {
@@ -136,7 +137,7 @@ export function useComposerAttachments({
       uploadSessionId: SessionID | null = sessionId
     ): Promise<UploadedFile[]> => {
       if (!uploadSessionId) {
-        throw new Error('Cannot upload attachments without an active session.');
+        throw new Error(uiText('Cannot upload attachments without an active session.'));
       }
 
       const current = attachmentsAtUploadStart;
@@ -178,7 +179,7 @@ export function useComposerAttachments({
         });
 
         if (result.files.length !== uploadable.length) {
-          throw new Error('Upload response did not include every selected file');
+          throw new Error(uiText('Upload response did not include every selected file'));
         }
 
         uploadable.forEach((attachment, index) => {
@@ -210,7 +211,7 @@ export function useComposerAttachments({
           return uploaded ? [uploaded] : [];
         });
       } catch (error) {
-        const message = error instanceof Error ? error.message : 'Failed to upload files';
+        const message = error instanceof Error ? error.message : uiText('Failed to upload files');
         if (scopeKeyRef.current === uploadScopeKey) {
           setStoredAttachments((prev) =>
             prev.map((attachment) =>

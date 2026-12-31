@@ -15,6 +15,7 @@
 import { type Message, TaskStatus, type TranscriptTruncation } from '@agor-live/client';
 import { theme } from 'antd';
 import { useMemo } from 'react';
+import { uiText } from '../../i18n';
 import {
   parseTodosInput,
   type RenderableTodoItem,
@@ -293,8 +294,9 @@ export function StickyTodoRenderer({ messages, taskStatus }: StickyTodoRendererP
   if (latestTodo && 'unavailable' in latestTodo) {
     return (
       <TranscriptTruncationNotice truncations={[latestTodo.unavailable]}>
-        Current task list unavailable because required task data was omitted. Waiting for a complete
-        snapshot.{' '}
+        {uiText(
+          'Current task list unavailable because required task data was omitted. Waiting for a complete snapshot.'
+        )}{' '}
       </TranscriptTruncationNotice>
     );
   }

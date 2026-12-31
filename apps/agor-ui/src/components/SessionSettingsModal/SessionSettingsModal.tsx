@@ -44,6 +44,7 @@ import {
   useFullSessionDetails,
 } from '../../hooks/useFullSessionDetails';
 import { useSessionMcpServerIds } from '../../hooks/useSessionMcpServerIds';
+import { uiText } from '../../i18n';
 import { useAgorStore } from '../../store/agorStore';
 import { selectMcpServerById } from '../../store/selectors';
 import { useThemedMessage } from '../../utils/message';
@@ -447,7 +448,7 @@ export const SessionSettingsModal: React.FC<SessionSettingsModalProps> = ({
           codexIncludePlugins: values.codexIncludePlugins,
         };
         void persistUserDefaultFromForm(client, currentUser, activeAgenticTool, formValues).catch(
-          () => showError('Failed to save your default configuration')
+          () => showError(uiText('Failed to save your default configuration'))
         );
       }
 
@@ -491,7 +492,7 @@ export const SessionSettingsModal: React.FC<SessionSettingsModalProps> = ({
       label: (
         <Typography.Text strong>
           <SettingOutlined style={{ marginRight: 8 }} />
-          Codex Sandbox & Policies
+          {uiText('Codex Sandbox & Policies')}
         </Typography.Text>
       ),
       children: <CodexSettingsForm showHelpText />,
@@ -504,7 +505,7 @@ export const SessionSettingsModal: React.FC<SessionSettingsModalProps> = ({
       label: (
         <Typography.Text strong>
           <KeyOutlined style={{ marginRight: 8 }} />
-          Environment Variables
+          {uiText('Environment Variables')}
         </Typography.Text>
       ),
       children: (
@@ -523,7 +524,7 @@ export const SessionSettingsModal: React.FC<SessionSettingsModalProps> = ({
     label: (
       <Typography.Text strong>
         <ThunderboltOutlined style={{ marginRight: 8 }} />
-        Callbacks
+        {uiText('Callbacks')}
       </Typography.Text>
     ),
     children: (
@@ -540,24 +541,24 @@ export const SessionSettingsModal: React.FC<SessionSettingsModalProps> = ({
       <>
         <Typography.Text strong>
           <SettingOutlined style={{ marginRight: 8 }} />
-          Advanced
+          {uiText('Advanced')}
         </Typography.Text>
         {fullDetails.status === 'error' && (
           <Typography.Text type="danger" style={{ marginLeft: token.marginXS }}>
-            (details unavailable)
+            {uiText('(details unavailable)')}
           </Typography.Text>
         )}
         {fullDetails.status === 'loading' && (
           <Typography.Text type="secondary" style={{ marginLeft: token.marginXS }}>
             <LoadingOutlined style={{ marginRight: token.marginXXS }} />
-            (loading…)
+            {uiText('(loading…)')}
           </Typography.Text>
         )}
       </>
     ),
     children: (
       <ErrorBoundary
-        fallbackTitle="Failed to load Advanced settings."
+        fallbackTitle={uiText('Failed to load Advanced settings.')}
         resetKey={session.session_id}
       >
         {fullDetails.status === 'error' && (
@@ -566,10 +567,12 @@ export const SessionSettingsModal: React.FC<SessionSettingsModalProps> = ({
             showIcon
             style={{ marginBottom: token.marginSM }}
             title={fullSessionDetailsErrorMessage(fullDetails.error)}
-            description="Custom context stays read-only: this view omits scheduled-run and SDK command/skill fields until the full record loads."
+            description={uiText(
+              'Custom context stays read-only: this view omits scheduled-run and SDK command/skill fields until the full record loads.'
+            )}
             action={
               <Button size="small" onClick={fullDetails.retry}>
-                Try again
+                {uiText('Try again')}
               </Button>
             }
           />
@@ -582,8 +585,10 @@ export const SessionSettingsModal: React.FC<SessionSettingsModalProps> = ({
             showIcon
             icon={<LoadingOutlined />}
             style={{ marginBottom: token.marginSM }}
-            title="Loading full session context…"
-            description="Custom context is read-only until it loads. Scheduled-run and SDK command/skill fields are not shown yet."
+            title={uiText('Loading full session context…')}
+            description={uiText(
+              'Custom context is read-only until it loads. Scheduled-run and SDK command/skill fields are not shown yet.'
+            )}
           />
         )}
         <AdvancedSettingsForm showHelpText disabled={!customContextReady} />
@@ -593,11 +598,17 @@ export const SessionSettingsModal: React.FC<SessionSettingsModalProps> = ({
 
   if (!activeAgenticTool) {
     return (
-      <Modal title="Historical Session" open={open} onCancel={onClose} footer={null} width={600}>
+      <Modal
+        title={uiText('Historical Session')}
+        open={open}
+        onCancel={onClose}
+        footer={null}
+        width={600}
+      >
         <Typography.Paragraph>
-          This session used the removed experimental Claude Code CLI integration. Its stored
-          metadata and conversation remain readable, but its runtime settings cannot be changed and
-          the session cannot be resumed.
+          {uiText(
+            'This session used the removed experimental Claude Code CLI integration. Its stored metadata and conversation remain readable, but its runtime settings cannot be changed and the session cannot be resumed.'
+          )}
         </Typography.Paragraph>
         <SessionIdsList session={session} />
       </Modal>
@@ -606,12 +617,12 @@ export const SessionSettingsModal: React.FC<SessionSettingsModalProps> = ({
 
   return (
     <Modal
-      title="Session Settings"
+      title={uiText('Session Settings')}
       open={open}
       onOk={handleOk}
       onCancel={handleCancel}
-      okText="Save"
-      cancelText="Cancel"
+      okText={uiText('Save')}
+      cancelText={uiText('Cancel')}
       width={600}
     >
       <Form
@@ -629,8 +640,12 @@ export const SessionSettingsModal: React.FC<SessionSettingsModalProps> = ({
         )}
       >
         {/* PRIMARY ZONE — essential settings, always visible */}
-        <SessionMetadataForm showHelpText={false} titleRequired={false} titleLabel="Title" />
-        <Form.Item label="Session IDs">
+        <SessionMetadataForm
+          showHelpText={false}
+          titleRequired={false}
+          titleLabel={uiText('Title')}
+        />
+        <Form.Item label={uiText('Session IDs')}>
           <SessionIdsList session={session} />
         </Form.Item>
         {/* Configuration source Select + resolved chips — parity with NewSessionModal */}

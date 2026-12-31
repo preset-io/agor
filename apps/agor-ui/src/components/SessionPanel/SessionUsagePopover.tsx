@@ -3,6 +3,7 @@ import { DollarOutlined } from '@ant-design/icons';
 import { Alert, Button, Descriptions, Popover, Space, Spin, Typography } from 'antd';
 import { useState } from 'react';
 import { useSessionUsage } from '../../hooks/useSessionUsage';
+import { formatSessionCost, uiLocale, uiText } from '../../i18n';
 import { Tag } from '../Tag';
 
 export function SessionUsagePopover({
@@ -21,39 +22,59 @@ export function SessionUsagePopover({
       trigger="click"
       open={open}
       onOpenChange={setOpen}
-      title="Session usage"
+      title={uiText('Session usage')}
       content={
         !client ? (
-          <Alert type="info" title="Connect to load session usage." />
+          <Alert type="info" title={uiText('Connect to load session usage.')} />
         ) : loading ? (
-          <Spin aria-label="Loading usage" />
+          <Spin aria-label={uiText('Loading usage')} />
         ) : error ? (
-          <Space direction="vertical">
+          <Space orientation="vertical">
             <Alert type="error" title={error} />
             <Button size="small" onClick={retry}>
-              Retry
+              {uiText('Retry')}
             </Button>
           </Space>
         ) : usage ? (
-          <Space direction="vertical">
+          <Space orientation="vertical">
             <Descriptions
               size="small"
               column={1}
               items={[
-                { key: 'cost', label: 'Estimated cost', children: `$${usage.cost.toFixed(4)}` },
-                { key: 'total', label: 'Total tokens', children: usage.total.toLocaleString() },
-                { key: 'input', label: 'Input', children: usage.input.toLocaleString() },
-                { key: 'output', label: 'Output', children: usage.output.toLocaleString() },
-                { key: 'read', label: 'Cache read', children: usage.cacheRead.toLocaleString() },
+                {
+                  key: 'cost',
+                  label: uiText('Estimated cost'),
+                  children: formatSessionCost(usage.cost),
+                },
+                {
+                  key: 'total',
+                  label: uiText('Total tokens'),
+                  children: usage.total.toLocaleString(uiLocale),
+                },
+                {
+                  key: 'input',
+                  label: uiText('Input'),
+                  children: usage.input.toLocaleString(uiLocale),
+                },
+                {
+                  key: 'output',
+                  label: uiText('Output'),
+                  children: usage.output.toLocaleString(uiLocale),
+                },
+                {
+                  key: 'read',
+                  label: uiText('Cache read'),
+                  children: usage.cacheRead.toLocaleString(uiLocale),
+                },
                 {
                   key: 'creation',
-                  label: 'Cache creation',
-                  children: usage.cacheCreation.toLocaleString(),
+                  label: uiText('Cache creation'),
+                  children: usage.cacheCreation.toLocaleString(uiLocale),
                 },
               ]}
             />
             <Typography.Text type="secondary">
-              Snapshot at opening. Reopen to refresh.
+              {uiText('Snapshot at opening. Reopen to refresh.')}
             </Typography.Text>
           </Space>
         ) : null
@@ -63,9 +84,9 @@ export function SessionUsagePopover({
         color="default"
         role="button"
         tabIndex={0}
-        aria-label="Show session usage"
+        aria-label={uiText('Show session usage')}
         aria-expanded={open}
-        title="Session usage"
+        title={uiText('Session usage')}
         style={{ cursor: 'pointer', height: 22, display: 'inline-flex', alignItems: 'center' }}
         onKeyDown={(event) => {
           if (event.key === 'Enter' || event.key === ' ') {

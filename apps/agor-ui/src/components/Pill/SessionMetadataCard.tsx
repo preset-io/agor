@@ -9,6 +9,7 @@ import type { Branch, DirectoryUser, Repo, Session } from '@agor-live/client';
 import { FolderOutlined } from '@ant-design/icons';
 import { Space, Typography, theme } from 'antd';
 import type React from 'react';
+import { uiLocale, uiText } from '../../i18n';
 import { getSessionDisplayTitle } from '../../utils/sessionTitle';
 import { CreatedByTag } from '../metadata';
 import { SessionIdsList } from '../SessionIds';
@@ -62,7 +63,7 @@ export const SessionMetadataCard: React.FC<SessionMetadataCardProps> = ({
         <div style={{ marginBottom: 8 }}>
           <Space size={4}>
             <Text type="secondary" style={{ fontSize: '0.85em' }}>
-              Status:
+              {uiText('Status:')}
             </Text>
             <StatusPill session={session} />
           </Space>
@@ -78,7 +79,9 @@ export const SessionMetadataCard: React.FC<SessionMetadataCardProps> = ({
       {/* Genealogy (if applicable) */}
       {(session.genealogy.forked_from_session_id || session.genealogy.parent_session_id) && (
         <div style={{ marginBottom: 12 }}>
-          <div style={{ fontWeight: 600, fontSize: '0.85em', marginBottom: 8 }}>Genealogy</div>
+          <div style={{ fontWeight: 600, fontSize: '0.85em', marginBottom: 8 }}>
+            {uiText('Genealogy')}
+          </div>
           <Space size={4}>
             {session.genealogy.forked_from_session_id && (
               <ForkPill fromSessionId={session.genealogy.forked_from_session_id} />
@@ -93,7 +96,9 @@ export const SessionMetadataCard: React.FC<SessionMetadataCardProps> = ({
       {/* Branch context (if available) */}
       {branch && repo && (
         <div style={{ marginBottom: 12 }}>
-          <div style={{ fontWeight: 600, fontSize: '0.85em', marginBottom: 8 }}>Branch</div>
+          <div style={{ fontWeight: 600, fontSize: '0.85em', marginBottom: 8 }}>
+            {uiText('Branch')}
+          </div>
           <Space size={4} wrap>
             <RepoPill repoName={repo.slug} />
             <Tag icon={<FolderOutlined />} color={PILL_COLORS.branch}>
@@ -118,21 +123,21 @@ export const SessionMetadataCard: React.FC<SessionMetadataCardProps> = ({
               createdBy={session.created_by}
               currentUserId={currentUserId}
               userById={userById}
-              prefix="Created by"
+              prefix={uiText('Created by')}
             />
           </div>
         )}
         <div style={{ marginBottom: 4 }}>
-          <Text type="secondary">Created: </Text>
-          {new Date(session.created_at).toLocaleString()}
+          <Text type="secondary">{uiText('Created:')} </Text>
+          {new Date(session.created_at).toLocaleString(uiLocale)}
         </div>
         <div style={{ marginBottom: 4 }}>
-          <Text type="secondary">Agent: </Text>
+          <Text type="secondary">{uiText('Agent:')} </Text>
           {session.agentic_tool}
         </div>
         {session.permission_config?.mode && (
           <div>
-            <Text type="secondary">Permission mode: </Text>
+            <Text type="secondary">{uiText('Permission mode:')} </Text>
             {session.permission_config.mode}
           </div>
         )}

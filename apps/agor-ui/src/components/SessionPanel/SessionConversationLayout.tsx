@@ -7,6 +7,7 @@ import {
   PanelGroup,
   PanelResizeHandle,
 } from 'react-resizable-panels';
+import { uiText } from '../../i18n';
 
 /** A local split: the composer stays outside, and only queued rows scroll. */
 export function SessionConversationLayout({
@@ -123,7 +124,7 @@ export function SessionConversationLayout({
               onBlur={() => {
                 keyboardResizeRef.current = false;
               }}
-              aria-label="Resize conversation and queued tasks"
+              aria-label={uiText('Resize conversation and queued tasks')}
               aria-orientation="horizontal"
               style={{
                 height: handleSize,
@@ -140,7 +141,7 @@ export function SessionConversationLayout({
               maxSize={queueMaximum}
             >
               <section
-                aria-label="Queued tasks"
+                aria-label={uiText('Queued tasks')}
                 style={{
                   height: '100%',
                   boxSizing: 'border-box',
@@ -154,7 +155,7 @@ export function SessionConversationLayout({
                   {queueHeader}
                 </div>
                 <section
-                  aria-label="Queued task list"
+                  aria-label={uiText('Queued task list')}
                   // biome-ignore lint/a11y/noNoninteractiveTabindex: the bounded scroll region must be keyboard-scrollable
                   tabIndex={0}
                   // At the end, allow wheel/touch scrolling to reach the outer composer.

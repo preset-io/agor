@@ -7,6 +7,7 @@ import {
   type CustomRendererProps,
   StreamdownContext,
 } from 'streamdown';
+import { uiText } from '../../i18n';
 import { isDarkTheme } from '../../utils/theme';
 import { isCodeCopyEnabled } from './streamdownControls';
 import { type ParsedVegaLiteSpec, parseVegaLiteSpec } from './vegaLiteSpec';
@@ -33,7 +34,7 @@ export function VegaLiteRenderer({ code, language }: CustomRendererProps) {
     } catch (error) {
       return {
         ok: false,
-        error: error instanceof Error ? error.message : 'The Vega-Lite spec is invalid.',
+        error: error instanceof Error ? error.message : uiText('The Vega-Lite spec is invalid.'),
       };
     }
   }, [code]);
@@ -60,7 +61,8 @@ export function VegaLiteRenderer({ code, language }: CustomRendererProps) {
         // the runtime is present so it measures chart work, not network/tooling.
         timeout = window.setTimeout(() => {
           timedOut = true;
-          if (!disposed) setRenderState({ status: 'error', message: 'Chart rendering timed out.' });
+          if (!disposed)
+            setRenderState({ status: 'error', message: uiText('Chart rendering timed out.') });
         }, RENDER_TIMEOUT_MS);
 
         const noNetworkLoader = loader();
@@ -106,7 +108,9 @@ export function VegaLiteRenderer({ code, language }: CustomRendererProps) {
           setRenderState({
             status: 'error',
             message:
-              error instanceof Error ? error.message : 'Vega-Lite could not render this chart.',
+              error instanceof Error
+                ? error.message
+                : uiText('Vega-Lite could not render this chart.'),
           });
         }
       }
@@ -143,7 +147,9 @@ export function VegaLiteRenderer({ code, language }: CustomRendererProps) {
         }}
       >
         <Typography.Text code>{language}</Typography.Text>
-        {showCopy ? <CodeBlockCopyButton aria-label="Copy Vega-Lite spec" code={code} /> : null}
+        {showCopy ? (
+          <CodeBlockCopyButton aria-label={uiText('Copy Vega-Lite spec')} code={code} />
+        ) : null}
       </Flex>
       <figure
         aria-busy={renderState.status === 'loading'}
@@ -152,7 +158,7 @@ export function VegaLiteRenderer({ code, language }: CustomRendererProps) {
       >
         {renderState.status === 'loading' ? (
           <div aria-live="polite">
-            <Typography.Text type="secondary">Loading Vega-Lite chart…</Typography.Text>
+            <Typography.Text type="secondary">{uiText('Loading Vega-Lite chart…')}</Typography.Text>
             <Skeleton active paragraph={{ rows: 4 }} title={false} />
           </div>
         ) : null}
@@ -168,7 +174,7 @@ export function VegaLiteRenderer({ code, language }: CustomRendererProps) {
         <details
           style={{ borderTop: `1px solid ${token.colorBorderSecondary}`, padding: token.paddingSM }}
         >
-          <summary style={{ cursor: 'pointer' }}>View Vega-Lite source</summary>
+          <summary style={{ cursor: 'pointer' }}>{uiText('View Vega-Lite source')}</summary>
           <CodeBlock code={code} language="json" lineNumbers={false}>
             <CodeBlockCopyButton code={code} />
           </CodeBlock>
@@ -192,8 +198,8 @@ function VegaLiteError({
   return (
     <Flex gap="small" vertical>
       <Alert
-        description="The original fenced block is shown below and remains copyable."
-        message={`Vega-Lite chart unavailable: ${message}`}
+        description={uiText('The original fenced block is shown below and remains copyable.')}
+        message={uiText('Vega-Lite chart unavailable: {0}', message)}
         role="alert"
         showIcon
         type="warning"

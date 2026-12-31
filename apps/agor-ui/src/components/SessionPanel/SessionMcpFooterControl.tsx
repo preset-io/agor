@@ -8,6 +8,7 @@ import { useMCPCatalogModal } from '@/contexts/MCPCatalogModalContext';
 import { useAuthorityOperationGuard } from '@/hooks/useAuthorityOperationGuard';
 import { useIsMobileViewport } from '@/hooks/useIsMobileViewport';
 import { usePermissions } from '@/hooks/usePermissions';
+import { uiText } from '../../i18n';
 import { useAgorStore } from '../../store/agorStore';
 import { formatActionError } from '../../utils/connectionErrors';
 import { mcpServerNeedsAuth } from '../../utils/mcpAuth';
@@ -240,11 +241,14 @@ const SessionMcpFooterControlForIdentity: React.FC<SessionMcpFooterControlProps>
   );
   const badgeTitle =
     unauthedServers.length === 1
-      ? `${unauthedServers[0].display_name || unauthedServers[0].name} isn’t connected. Open to connect.`
+      ? uiText(
+          '{0} isn’t connected. Open to connect.',
+          unauthedServers[0].display_name || unauthedServers[0].name
+        )
       : unauthedServers.length > 1
-        ? `${unauthedServers.length} MCP servers aren’t connected. Open to connect.`
-        : `${summary.tooltip}. Open to add or change MCP servers.`;
-  const badgeAccessibleName = `MCP servers. ${badgeTitle}`;
+        ? uiText('{0} MCP servers aren’t connected. Open to connect.', unauthedServers.length)
+        : uiText('{0}. Open to add or change MCP servers.', summary.tooltip);
+  const badgeAccessibleName = uiText('MCP servers. {0}', badgeTitle);
 
   const handleChange = async (nextIds: string[]) => {
     const operation = operationGuard.begin();
@@ -271,10 +275,10 @@ const SessionMcpFooterControlForIdentity: React.FC<SessionMcpFooterControlProps>
     try {
       await updateSessionMcpServers(client, sessionId, sessionMcpServerIds, nextIds);
       if (!operation.isCurrent()) return;
-      showSuccess('Session MCP servers updated.');
+      showSuccess(uiText('Session MCP servers updated.'));
     } catch (err) {
       if (!operation.isCurrent()) return;
-      showError(formatActionError('update MCP servers', err, { idempotent: true }));
+      showError(formatActionError(uiText('update MCP servers'), err, { idempotent: true }));
     } finally {
       if (operation.isCurrent()) setSaving(false);
     }
@@ -286,7 +290,7 @@ const SessionMcpFooterControlForIdentity: React.FC<SessionMcpFooterControlProps>
         <div>
           <Flex align="center" justify="space-between">
             <Typography.Text id={headingId} strong>
-              Session MCP servers
+              {uiText('Session MCP servers')}
             </Typography.Text>
             {catalog && (
               <Button
@@ -295,12 +299,12 @@ const SessionMcpFooterControlForIdentity: React.FC<SessionMcpFooterControlProps>
                 icon={<ShopOutlined aria-hidden />}
                 onClick={handleBrowseCatalog}
               >
-                Browse catalog
+                {uiText('Browse catalog')}
               </Button>
             )}
           </Flex>
           <Typography.Paragraph type="secondary" style={{ margin: `${token.sizeUnit}px 0 0` }}>
-            Attach tools/connectors that the agent can use in this conversation.
+            {uiText('Attach tools/connectors that the agent can use in this conversation.')}
           </Typography.Paragraph>
         </div>
 
@@ -316,14 +320,14 @@ const SessionMcpFooterControlForIdentity: React.FC<SessionMcpFooterControlProps>
                 actionAllowed={oauthActionAllowed}
                 actionBlockedReason={
                   !connectionReady
-                    ? 'Reconnect to Agor before changing OAuth credentials.'
-                    : 'Your account can no longer change OAuth credentials.'
+                    ? uiText('Reconnect to Agor before changing OAuth credentials.')
+                    : uiText('Your account can no longer change OAuth credentials.')
                 }
                 configureAllowed={editMutationAllowed}
                 configureBlockedReason={
                   !connectionReady
-                    ? 'Reconnect to Agor before changing saved credentials.'
-                    : 'Only an administrator can change saved credentials.'
+                    ? uiText('Reconnect to Agor before changing saved credentials.')
+                    : uiText('Only an administrator can change saved credentials.')
                 }
                 onEdit={editMutationAllowed ? handleEditServer : undefined}
               />
@@ -335,7 +339,7 @@ const SessionMcpFooterControlForIdentity: React.FC<SessionMcpFooterControlProps>
           onBrowseCatalog={catalog ? handleBrowseCatalog : undefined}
           mcpServers={availableServers}
           selectedServers={attachedServers}
-          placeholder="Attach MCP servers…"
+          placeholder={uiText('Attach MCP servers…')}
           value={sessionMcpServerIds}
           onChange={handleChange}
           loading={saving || loadingServers || (!linksLoaded && !sessionMcpLoadFailed)}
@@ -347,22 +351,26 @@ const SessionMcpFooterControlForIdentity: React.FC<SessionMcpFooterControlProps>
         />
         {!linksLoaded && sessionMcpLoadFailed && (
           <Space>
-            <Typography.Text type="danger">MCP servers unavailable</Typography.Text>
+            <Typography.Text type="danger">{uiText('MCP servers unavailable')}</Typography.Text>
             <Button size="small" onClick={onSessionMcpRetry} disabled={!callerAuthorityReady}>
-              Retry
+              {uiText('Retry')}
             </Button>
           </Space>
         )}
         {serversError && (
           <Typography.Text type="danger">
             {serversError === 'forbidden'
-              ? 'Only the session owner or an administrator can change attached MCP servers.'
-              : 'Could not load available servers. Close and reopen to retry.'}
+              ? uiText(
+                  'Only the session owner or an administrator can change attached MCP servers.'
+                )
+              : uiText('Could not load available servers. Close and reopen to retry.')}
           </Typography.Text>
         )}
         {catalog && (
           <Typography.Text type="secondary">
-            Catalog Connect adds a server to My Servers. Select it above to attach it here.
+            {uiText(
+              'Catalog Connect adds a server to My Servers. Select it above to attach it here.'
+            )}
           </Typography.Text>
         )}
       </Space>
@@ -483,8 +491,8 @@ const SessionMcpFooterControlForIdentity: React.FC<SessionMcpFooterControlProps>
           mutationAllowed={editMutationAllowed}
           mutationBlockedReason={
             !connected || connecting
-              ? 'Reconnect to Agor before changing this MCP server.'
-              : 'Your account can no longer change this MCP server.'
+              ? uiText('Reconnect to Agor before changing this MCP server.')
+              : uiText('Your account can no longer change this MCP server.')
           }
           onClose={() => setEditModalOpen(false)}
           afterClose={finishEditModalClose}

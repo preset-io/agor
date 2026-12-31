@@ -2,6 +2,7 @@ import { GithubOutlined, GlobalOutlined, LinkOutlined } from '@ant-design/icons'
 import type { MenuProps } from 'antd';
 import { Badge, Button, Dropdown, Tooltip, theme } from 'antd';
 import type React from 'react';
+import { uiText } from '../../i18n';
 
 export interface SessionAttachmentItem {
   key: string;
@@ -51,7 +52,7 @@ export const SessionAttachmentsDropdown: React.FC<Props> = ({ items }) => {
 
   return (
     <Dropdown menu={{ items: menuItems }} trigger={['click']} placement="bottomRight">
-      <Tooltip title="Links">
+      <Tooltip title={uiText('Links')}>
         <Badge count={items.length} color={token.colorPrimary} size="small" offset={[-4, 4]}>
           <Button type="text" icon={<LinkOutlined style={{ color: token.colorPrimary }} />} />
         </Badge>

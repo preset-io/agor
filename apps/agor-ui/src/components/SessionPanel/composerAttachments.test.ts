@@ -43,6 +43,19 @@ describe('composerAttachments', () => {
     expect(rejections[0]?.reason).toContain('4 B');
   });
 
+  it.each([
+    [1, 'Composer supports up to 1 pending file'],
+    [2, 'Composer supports up to 2 pending files'],
+  ] as const)('uses the correct English file count for a limit of %i', (maxFiles, reason) => {
+    const files = Array.from({ length: maxFiles + 1 }, (_, i) => new File(['x'], `${i}.txt`));
+    const { rejections } = validateComposerFileIntake(files, [], {
+      maxFileBytes: 4,
+      maxTotalBytes: 8,
+      maxFiles,
+    });
+    expect(rejections[0]).toMatchObject({ code: 'file-count', reason });
+  });
+
   const chart = {
     ref: 'upl_00000000-0000-4000-8000-000000000001',
     filename: 'chart.png',

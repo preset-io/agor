@@ -12,6 +12,7 @@ import {
   SAFE_ZERO_TURN_PROVIDER_RESULT_MESSAGE,
 } from '@agor/core/types';
 import { type Task, TaskStatus } from '@agor-live/client';
+import { uiCount, uiLocale, uiText } from '../../i18n';
 import type { CompactNoticeType } from '../CompactNotice';
 
 export type TurnOutcomeCause =
@@ -65,9 +66,9 @@ export interface TurnOutcomeContext {
   now?: Date;
 }
 
-export const EDITS_KEPT = 'Any edits are kept.';
-export const NO_FILES_CHANGED = 'No files changed.';
-export const APPROVAL_TIMEOUT_MESSAGE = 'The agent stopped waiting for approval.';
+export const EDITS_KEPT = uiText('Any edits are kept.');
+export const NO_FILES_CHANGED = uiText('No files changed.');
+export const APPROVAL_TIMEOUT_MESSAGE = uiText('The agent stopped waiting for approval.');
 
 const LOST_CONNECTION = new Set([
   SAFE_MISSING_PROVIDER_RESULT_MESSAGE,
@@ -83,13 +84,13 @@ const STOPPED_EARLY = new Set([
 /** "10 minutes", "2 hours", "45 seconds": the largest unit that divides evenly. */
 export function formatDuration(ms: number): string {
   const seconds = Math.round(ms / 1000);
-  const [value, unit] =
+  const [value, unit]: [number, 'hour' | 'minute' | 'second'] =
     seconds >= 3600 && seconds % 3600 === 0
       ? [seconds / 3600, 'hour']
       : seconds >= 60 && seconds % 60 === 0
         ? [seconds / 60, 'minute']
         : [seconds, 'second'];
-  return `${value} ${unit}${value === 1 ? '' : 's'}`;
+  return uiCount(unit, value);
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -98,12 +99,12 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 function formatReset(resetsAt: number, now: Date): string | undefined {
   const at = new Date(resetsAt * 1000);
   if (at.getTime() <= now.getTime()) return undefined;
-  const time = at.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  const time = at.toLocaleTimeString(uiLocale, { hour: 'numeric', minute: '2-digit' });
   if (at.toDateString() === now.toDateString()) return time;
   if (at.getTime() - now.getTime() < 6 * DAY_MS) {
-    return `${at.toLocaleDateString(undefined, { weekday: 'short' })} ${time}`;
+    return `${at.toLocaleDateString(uiLocale, { weekday: 'short' })} ${time}`;
   }
-  return `${at.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}, ${time}`;
+  return `${at.toLocaleDateString(uiLocale, { month: 'short', day: 'numeric' })}, ${time}`;
 }
 
 /** A prompt the viewer typed themselves, so replaying it as them sends nothing new. */
@@ -159,47 +160,58 @@ export function describeTurnOutcome(
       ? {
           cause: 'restart_unconfirmed',
           type: 'warning',
-          message: 'Agor restarted. The agent may still be editing files.',
+          message: uiText('Agor restarted. The agent may still be editing files.'),
         }
       : {
           type: 'warning',
           cause: status === TaskStatus.FAILED ? 'reopened_unconfirmed' : 'stop_unconfirmed',
           message:
             status === TaskStatus.FAILED
-              ? 'Session reopened without confirmed cleanup. The previous work may still change files.'
-              : 'Cleanup needs attention. The previous work may still change files.',
+              ? uiText(
+                  'Session reopened without confirmed cleanup. The previous work may still change files.'
+                )
+              : uiText('Cleanup needs attention. The previous work may still change files.'),
           detailsLead:
             status === TaskStatus.FAILED
-              ? 'Reopening did not stop the previous work. Messages already received are saved.'
-              : 'Try again before continuing. A branch owner or administrator can choose Reopen anyway, but that does not stop the previous work. Messages already received are saved.',
+              ? uiText(
+                  'Reopening did not stop the previous work. Messages already received are saved.'
+                )
+              : uiText(
+                  'Try again before continuing. A branch owner or administrator can choose Reopen anyway, but that does not stop the previous work. Messages already received are saved.'
+                ),
         };
   }
   if (status === TaskStatus.STOPPING) {
     const message =
       cause === 'heartbeat_lost'
-        ? 'Connection interrupted — recovering…'
+        ? uiText('Connection interrupted — recovering…')
         : cause === 'executor_interrupted'
-          ? 'Work interrupted — recovering…'
+          ? uiText('Work interrupted — recovering…')
           : cause === 'sdk_health_failure'
-            ? 'Agent stopped responding — recovering…'
+            ? uiText('Agent stopped responding — recovering…')
             : cause === 'authorization_revoked'
-              ? 'Access changed — stopping work…'
-              : 'Stopping the agent…';
+              ? uiText('Access changed — stopping work…')
+              : uiText('Stopping the agent…');
     return {
       cause: 'stopping',
       type: 'info',
       message,
-      detailsLead:
-        'Agor is checking that the previous work has stopped. You do not need to stop it again. Queued prompts will wait until recovery finishes.',
+      detailsLead: uiText(
+        'Agor is checking that the previous work has stopped. You do not need to stop it again. Queued prompts will wait until recovery finishes.'
+      ),
     };
   }
   if (!isTerminalTaskStatus(status)) {
     return status === TaskStatus.DISPATCHING && !task.executor_connected_at
-      ? { cause: 'waiting_to_start', type: 'info', message: 'Waiting for the agent to start…' }
+      ? {
+          cause: 'waiting_to_start',
+          type: 'info',
+          message: uiText('Waiting for the agent to start…'),
+        }
       : {
           cause: 'working_with_problem',
           type: 'info',
-          message: 'The agent hit a problem but is still working.',
+          message: uiText('The agent hit a problem but is still working.'),
         };
   }
   if (status === TaskStatus.COMPLETED) return null;
@@ -209,7 +221,10 @@ export function describeTurnOutcome(
     return {
       cause: 'launch_refused',
       type: 'warning',
-      message: `Your team has reached its limit of work running at once, so the agent didn't start. ${NO_FILES_CHANGED}`,
+      message: uiText(
+        "Your team has reached its limit of work running at once, so the agent didn't start. {0}",
+        NO_FILES_CHANGED
+      ),
     };
   }
   const provenNothing = !sawTools && task.recorded_tool_count === 0;
@@ -227,24 +242,24 @@ export function describeTurnOutcome(
     return {
       cause: 'restart',
       type: 'warning',
-      message: `Agor restarted during this run. ${work}`,
+      message: uiText('Agor restarted during this run. {0}', work),
       action: 'resume',
     };
   }
   if (cause === 'user_stop' || status === TaskStatus.STOPPED) {
     const who =
       stoppedBy === 'you'
-        ? 'You stopped the agent.'
+        ? uiText('You stopped the agent.')
         : stoppedBy
-          ? `${stoppedBy.name} stopped the agent.`
-          : 'The agent was stopped.';
+          ? uiText('{0} stopped the agent.', stoppedBy.name)
+          : uiText('The agent was stopped.');
     return { cause: 'stopped', type: 'neutral', message: `${who} ${EDITS_KEPT}` };
   }
   if (cause === 'authorization_revoked') {
     return {
       cause: 'access_changed',
       type: 'warning',
-      message: 'Agor stopped the agent after an access change.',
+      message: uiText('Agor stopped the agent after an access change.'),
     };
   }
   if (status === TaskStatus.TIMED_OUT) {
@@ -253,7 +268,10 @@ export function describeTurnOutcome(
       cause: 'approval_timeout',
       type: 'warning',
       message: APPROVAL_TIMEOUT_MESSAGE,
-      detailsLead: `Approval requests expire after ${timeoutMs ? formatDuration(timeoutMs) : 'a while'}.`,
+      detailsLead: uiText(
+        'Approval requests expire after {0}.',
+        timeoutMs ? formatDuration(timeoutMs) : uiText('a while')
+      ),
       action: 'resume',
     };
   }
@@ -262,7 +280,7 @@ export function describeTurnOutcome(
     return {
       cause: 'interrupted',
       type: 'warning',
-      message: `The agent was interrupted before it could finish. ${EDITS_KEPT}`,
+      message: uiText('The agent was interrupted before it could finish. {0}', EDITS_KEPT),
       action: 'resume',
     };
   }
@@ -271,7 +289,7 @@ export function describeTurnOutcome(
     return {
       cause: 'not_connected',
       type: 'warning',
-      message: `${agentName ?? 'Your agent'} isn't connected, so nothing ran.`,
+      message: uiText("{0} isn't connected, so nothing ran.", agentName ?? uiText('Your agent')),
       action: 'settings',
     };
   }
@@ -289,7 +307,7 @@ export function describeTurnOutcome(
     return {
       cause: 'never_started',
       type: 'error',
-      message: `The agent couldn't start. ${NO_FILES_CHANGED}`,
+      message: uiText("The agent couldn't start. {0}", NO_FILES_CHANGED),
       action: isViewersOwnPrompt(task, currentUserId) ? 'retry' : 'resume',
     };
   }
@@ -297,7 +315,7 @@ export function describeTurnOutcome(
     return {
       cause: 'lost_connection',
       type: 'error',
-      message: `Lost connection to the agent. ${work}`,
+      message: uiText('Lost connection to the agent. {0}', work),
       action: 'resume',
     };
   }
@@ -305,31 +323,33 @@ export function describeTurnOutcome(
     return {
       cause: 'stalled',
       type: 'error',
-      message: `The agent stopped responding. ${work}`,
+      message: uiText('The agent stopped responding. {0}', work),
       action: 'resume',
     };
   }
   if (rateLimit) {
-    const limit = agentName ? `${agentName} usage limit reached.` : 'Usage limit reached.';
+    const limit = agentName
+      ? uiText('{0} usage limit reached.', agentName)
+      : uiText('Usage limit reached.');
     const reset = rateLimit.resetsAt ? formatReset(rateLimit.resetsAt, now) : undefined;
     if (reset) {
       return {
         cause: 'usage_limit',
         type: 'warning',
-        message: `${limit} Try again after ${reset}.`,
+        message: uiText('{0} Try again after {1}.', limit, reset),
         showsResetTime: true,
       };
     }
     // A reset time already behind us means the limit has lifted, so the run can continue.
     return rateLimit.resetsAt
       ? { cause: 'usage_limit', type: 'warning', message: limit, action: 'resume' }
-      : { cause: 'usage_limit', type: 'warning', message: `${limit} Try again later.` };
+      : { cause: 'usage_limit', type: 'warning', message: uiText('{0} Try again later.', limit) };
   }
   if (error === CODEX_LIFECYCLE_MESSAGES.turn_failed) {
     return {
       cause: 'provider_rejected',
       type: 'error',
-      message: `${agentName ?? 'The agent'} couldn't finish this run. ${work}`,
+      message: uiText("{0} couldn't finish this run. {1}", agentName ?? uiText('The agent'), work),
       action: 'resume',
     };
   }
@@ -337,14 +357,14 @@ export function describeTurnOutcome(
     return {
       cause: 'stopped_early',
       type: 'error',
-      message: `The agent stopped early. ${work}`,
+      message: uiText('The agent stopped early. {0}', work),
       action: 'resume',
     };
   }
   return {
     cause: 'unknown',
     type: 'error',
-    message: `The agent hit a problem. ${work}`,
+    message: uiText('The agent hit a problem. {0}', work),
     action: 'resume',
   };
 }

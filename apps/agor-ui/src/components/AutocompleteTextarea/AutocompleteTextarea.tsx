@@ -14,6 +14,7 @@ import { Input, Popover, Spin, Typography, theme } from 'antd';
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { useEmojiAutocomplete } from '@/hooks/useEmojiAutocomplete';
 import { mapToArray } from '@/utils/mapHelpers';
+import { uiText } from '../../i18n';
 import {
   buildKbDocLink,
   buildKbMarkdownLink,
@@ -366,7 +367,9 @@ export const AutocompleteTextarea = React.forwardRef<
       value,
       onChange,
       onKeyPress,
-      placeholder = 'Send a prompt, fork, or create a subsession... (type @ for files/users, : for emojis)',
+      placeholder = uiText(
+        'Send a prompt, fork, or create a subsession... (type @ for files/users, : for emojis)'
+      ),
       client,
       sessionId,
       userById,
@@ -605,7 +608,7 @@ export const AutocompleteTextarea = React.forwardRef<
           if (kbSearchSeqRef.current !== requestId) return;
           console.error('Knowledge mention search error:', error);
           setFetchedKbDocs([]);
-          setKbError(error instanceof Error ? error.message : 'Unable to search Knowledge');
+          setKbError(error instanceof Error ? error.message : uiText('Unable to search Knowledge'));
         } finally {
           if (kbSearchSeqRef.current === requestId) setIsKbLoading(false);
         }
@@ -657,7 +660,7 @@ export const AutocompleteTextarea = React.forwardRef<
         // @ trigger: keep files first to preserve the existing prompt-composer
         // muscle memory, then append clearly labeled Knowledge and user groups.
         if (fileResults.length > 0) {
-          options.push({ heading: 'FILES & FOLDERS' });
+          options.push({ heading: uiText('FILES & FOLDERS') });
           options.push(...fileResults);
         }
 
@@ -673,7 +676,7 @@ export const AutocompleteTextarea = React.forwardRef<
             type: 'kb_doc' as const,
           }));
           if (kbResults.length > 0) {
-            options.push({ heading: 'KNOWLEDGE BASE' });
+            options.push({ heading: uiText('KNOWLEDGE BASE') });
             options.push(...kbResults);
           }
         }
@@ -1206,7 +1209,7 @@ export const AutocompleteTextarea = React.forwardRef<
               fontSize: token.fontSizeSM,
             }}
           >
-            Unable to search Knowledge
+            {uiText('Unable to search Knowledge')}
           </div>
         )}
 
@@ -1218,7 +1221,7 @@ export const AutocompleteTextarea = React.forwardRef<
               fontSize: token.fontSizeSM,
             }}
           >
-            No results
+            {uiText('No results')}
           </div>
         )}
 
@@ -1426,7 +1429,7 @@ export const AutocompleteTextarea = React.forwardRef<
             }}
           >
             <Text strong style={{ color: token.colorPrimary }}>
-              Drop files here to upload
+              {uiText('Drop files here to upload')}
             </Text>
           </div>
         )}

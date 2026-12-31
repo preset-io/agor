@@ -1,5 +1,6 @@
 import { type Task, TaskStatus } from '@agor/core/types';
 import { Alert, Button, Flex, Typography } from 'antd';
+import { uiText } from '../../i18n';
 
 /** Retry and override are deliberately separate: reopening cannot promise to stop work. */
 export function RecoveryActions({
@@ -23,18 +24,20 @@ export function RecoveryActions({
     return null;
   return (
     <Flex vertical gap="small">
-      <Typography.Text>Cleanup needs attention. Try again before continuing.</Typography.Text>
+      <Typography.Text>
+        {uiText('Cleanup needs attention. Try again before continuing.')}
+      </Typography.Text>
       <Flex gap="small" wrap>
         <Button type="primary" onClick={onRetry} loading={busy} disabled={disconnected || busy}>
-          Try again
+          {uiText('Try again')}
         </Button>
         {canReopen ? (
           <Button danger onClick={onReopen} disabled={disconnected || busy}>
-            Reopen anyway…
+            {uiText('Reopen anyway…')}
           </Button>
         ) : (
           <Typography.Text type="secondary">
-            Ask the branch owner or an administrator for help if cleanup keeps failing.
+            {uiText('Ask the branch owner or an administrator for help if cleanup keeps failing.')}
           </Typography.Text>
         )}
       </Flex>

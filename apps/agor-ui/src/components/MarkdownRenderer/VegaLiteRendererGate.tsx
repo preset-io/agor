@@ -6,6 +6,7 @@ import {
   StreamdownContext,
 } from 'streamdown';
 import { VISUALLY_HIDDEN_STYLE } from '@/utils/accessibility';
+import { uiText } from '../../i18n';
 import { isCodeCopyEnabled } from './streamdownControls';
 import { VegaLiteActivationBudgetContext } from './vegaLiteActivationBudget';
 import { loadVegaRenderer } from './vegaRendererLoader';
@@ -104,7 +105,9 @@ export function VegaLiteRendererGate(props: CustomRendererProps) {
         <VegaLiteCodeFallback
           {...props}
           status={
-            loadFailed ? 'Chart renderer unavailable; showing source.' : 'Loading chart renderer…'
+            loadFailed
+              ? uiText('Chart renderer unavailable; showing source.')
+              : uiText('Loading chart renderer…')
           }
         />
       </div>

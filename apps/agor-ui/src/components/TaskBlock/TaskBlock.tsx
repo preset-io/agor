@@ -31,6 +31,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { IDENTITY_AVATAR_SIZE } from '../../constants/ui';
 import { useMCPCatalogModal } from '../../contexts/MCPCatalogModalContext';
 import { TaskDetailRetention, useRetainTurnOverlays } from '../../hooks/useTaskDetailRetention';
+import { uiText } from '../../i18n';
 import { AgentChain } from '../AgentChain';
 import { AgorAvatar } from '../AgorAvatar';
 import { CompactionBlock } from '../CompactionBlock';
@@ -288,7 +289,7 @@ export function MCPRecoveryNotice({
       });
     } catch {
       console.error('[TaskBlock] MCP reconnect request failed');
-      setError('MCP recovery changed or could not be requested. Reload and try again.');
+      setError(uiText('MCP recovery changed or could not be requested. Reload and try again.'));
     } finally {
       setSubmitting(false);
     }
@@ -299,22 +300,24 @@ export function MCPRecoveryNotice({
   const title =
     recovery.status === 'refresh_requested'
       ? refreshExpired
-        ? 'MCP reconnect needs confirmation'
-        : 'Reconnecting MCP…'
+        ? uiText('MCP reconnect needs confirmation')
+        : uiText('Reconnecting MCP…')
       : recovery.action === 'reauthenticate'
-        ? 'MCP sign-in required'
+        ? uiText('MCP sign-in required')
         : recovery.action === 'retry_next_turn'
-          ? 'MCP updates apply next turn'
+          ? uiText('MCP updates apply next turn')
           : recovery.status === 'failed'
-            ? 'MCP reconnect failed'
-            : 'MCP configuration requires attention';
+            ? uiText('MCP reconnect failed')
+            : uiText('MCP configuration requires attention');
   const descriptionText =
     error ??
     (refreshExpired
-      ? 'The automatic refresh hint expired or may have been missed. Reconnect MCP to retry transport setup without restarting the conversation.'
+      ? uiText(
+          'The automatic refresh hint expired or may have been missed. Reconnect MCP to retry transport setup without restarting the conversation.'
+        )
       : `${recovery.message}${
           reconnectForbidden
-            ? ' Only the task creator or an administrator can request MCP reconnection.'
+            ? uiText(' Only the task creator or an administrator can request MCP reconnection.')
             : ''
         }`);
   const description = recovery.server_states?.length ? (
@@ -347,9 +350,12 @@ export function MCPRecoveryNotice({
             size="small"
             type="primary"
             onClick={(event) => catalog.openCatalog(event.currentTarget)}
-            aria-label={`Sign in to ${recovery.mcp_server_name ?? 'the affected MCP server'}`}
+            aria-label={uiText(
+              'Sign in to {0}',
+              recovery.mcp_server_name ?? uiText('the affected MCP server')
+            )}
           >
-            Sign in to {recovery.mcp_server_name ?? 'MCP server'}
+            {uiText('Sign in to')} {recovery.mcp_server_name ?? uiText('MCP server')}
           </Button>
         ) : canReconnect || reconnectForbidden ? (
           <Button
@@ -360,12 +366,12 @@ export function MCPRecoveryNotice({
             disabled={reconnectForbidden}
             title={
               reconnectForbidden
-                ? 'Only the task creator or an administrator can reconnect MCP.'
+                ? uiText('Only the task creator or an administrator can reconnect MCP.')
                 : undefined
             }
-            aria-label="Reconnect MCP for this active task"
+            aria-label={uiText('Reconnect MCP for this active task')}
           >
-            Reconnect MCP
+            {uiText('Reconnect MCP')}
           </Button>
         ) : undefined
       }
@@ -951,7 +957,7 @@ export const TaskBlock = React.memo<TaskBlockProps>(
             createdBy={task.created_by}
             currentUserId={currentUserId}
             userById={userById}
-            prefix="By"
+            prefix={uiText('By')}
           />
         )}
         {normalized && (
@@ -995,7 +1001,7 @@ export const TaskBlock = React.memo<TaskBlockProps>(
         )}
         {task.report && (
           <Tag icon={<FileTextOutlined />} color="green" style={{ fontSize: 11 }}>
-            Report
+            {uiText('Report')}
           </Tag>
         )}
       </MetadataList>
@@ -1022,7 +1028,7 @@ export const TaskBlock = React.memo<TaskBlockProps>(
       try {
         await onLoadTaskMessages(task.task_id);
       } catch {
-        setDetailsError('Could not load tool activity. Try again.');
+        setDetailsError(uiText('Could not load tool activity. Try again.'));
       } finally {
         setDetailsLoading(false);
       }
@@ -1084,16 +1090,16 @@ export const TaskBlock = React.memo<TaskBlockProps>(
             count={task.recorded_tool_count}
             label={
               detailsLoading
-                ? 'Loading tool activity…'
+                ? uiText('Loading tool activity…')
                 : detailsError
-                  ? 'Couldn’t load tool activity · Retry'
+                  ? uiText('Couldn’t load tool activity · Retry')
                   : task.recorded_tool_count != null && task.recorded_tool_count > 0
-                    ? 'Tool calls'
+                    ? uiText('Tool calls')
                     : hasDeferredReasoning
                       ? task.recorded_tool_count === 0
-                        ? 'Reasoning'
-                        : 'Tool calls and reasoning'
-                      : 'Tool calls'
+                        ? uiText('Reasoning')
+                        : uiText('Tool calls and reasoning')
+                      : uiText('Tool calls')
             }
             expanded={false}
             loading={detailsLoading}
@@ -1102,7 +1108,7 @@ export const TaskBlock = React.memo<TaskBlockProps>(
         ) : taskMessagesLoaded && !hasTools && !hasReasoning && !isTaskExecuting(task) ? (
           <>
             <ToolDisclosureHeader
-              label="Tool calls"
+              label={uiText('Tool calls')}
               count={latestActivity ? undefined : 0}
               expanded={emptyActivityExpanded}
               onClick={() => setEmptyActivityExpanded(!emptyActivityExpanded)}
@@ -1116,8 +1122,8 @@ export const TaskBlock = React.memo<TaskBlockProps>(
                 }}
               >
                 {latestActivity
-                  ? 'Tool activity was observed, but no details are recorded for this turn'
-                  : 'No tool calls'}
+                  ? uiText('Tool activity was observed, but no details are recorded for this turn')
+                  : uiText('No tool calls')}
               </div>
             )}
           </>
@@ -1288,7 +1294,7 @@ export const TaskBlock = React.memo<TaskBlockProps>(
           pendingActivityChainIndex === -1 && (
             <ToolDisclosureHeader
               count={1}
-              label={`${latestActivity.status === 'executing' ? 'Running' : 'Latest'}: ${latestActivity.toolName}`}
+              label={`${latestActivity.status === 'executing' ? uiText('Running') : uiText('Latest')}: ${latestActivity.toolName}`}
               expanded={false}
               loading={detailsLoading}
               executing={task.status === TaskStatus.RUNNING && !hasPendingApproval}
@@ -1340,7 +1346,7 @@ export const TaskBlock = React.memo<TaskBlockProps>(
             }}
           >
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              <GithubOutlined /> Commit:{' '}
+              <GithubOutlined /> {uiText('Commit:')}{' '}
             </Typography.Text>
             <Typography.Text code style={{ fontSize: 11 }}>
               {typeof task.git_state.commit_message === 'string'
@@ -1354,7 +1360,7 @@ export const TaskBlock = React.memo<TaskBlockProps>(
         {task.report && (
           <div style={{ marginTop: token.sizeUnit * 1.5 }}>
             <Tag icon={<FileTextOutlined />} color="green">
-              Task Report
+              {uiText('Task Report')}
             </Tag>
             <Paragraph
               style={{

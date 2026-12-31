@@ -12,6 +12,7 @@ import {
 } from '@ant-design/icons';
 import { App, Button, Card, Collapse, Space, Typography } from 'antd';
 import { useConnectionDisabled } from '../../contexts/ConnectionContext';
+import { uiCount, uiText } from '../../i18n';
 import { parseGitStateSha } from '../../utils/gitState';
 import {
   REACT_FLOW_DRAG_HANDLE_CLASS,
@@ -62,11 +63,13 @@ const SessionCard = ({
 
   const handleDelete = () => {
     modal.confirm({
-      title: 'Delete Session',
-      content: 'Are you sure you want to delete this session? This action cannot be undone.',
-      okText: 'Delete',
+      title: uiText('Delete Session'),
+      content: uiText(
+        'Are you sure you want to delete this session? This action cannot be undone.'
+      ),
+      okText: uiText('Delete'),
       okType: 'danger',
-      cancelText: 'Cancel',
+      cancelText: uiText('Cancel'),
       onOk: () => {
         onDelete?.(session.session_id);
       },
@@ -100,10 +103,10 @@ const SessionCard = ({
         width: '100%',
       }}
     >
-      <Typography.Text strong>Tasks</Typography.Text>
+      <Typography.Text strong>{uiText('Tasks')}</Typography.Text>
       {tasks.length > 5 && (
         <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-          (showing latest 5 of {tasks.length})
+          {uiText('(showing latest 5 of')} {tasks.length})
         </Typography.Text>
       )}
     </div>
@@ -123,7 +126,7 @@ const SessionCard = ({
               onSessionClick?.();
             }}
           >
-            See {hiddenTaskCount} more {hiddenTaskCount === 1 ? 'task' : 'tasks'}
+            {uiText('See')} {uiCount('more task', hiddenTaskCount)}
           </Button>
         </div>
       )}
@@ -173,12 +176,12 @@ const SessionCard = ({
               </Tag>
             ) : isForked ? (
               <Tag icon={<ForkOutlined />} color="cyan">
-                FORK
+                {uiText('FORK')}
               </Tag>
             ) : null}
             {isSpawned && (
               <Tag icon={<BranchesOutlined />} color="purple">
-                SPAWN
+                {uiText('SPAWN')}
               </Tag>
             )}
             {isPinned && zoneName && (
@@ -190,7 +193,7 @@ const SessionCard = ({
                   onUnpin?.(session.session_id);
                 }}
                 style={{ cursor: 'pointer' }}
-                title={`Pinned to ${zoneName} (click to unpin)`}
+                title={uiText('Pinned to {0} (click to unpin)', zoneName)}
               >
                 {zoneName}
               </Tag>
@@ -200,7 +203,7 @@ const SessionCard = ({
             type="text"
             icon={<DragOutlined style={{ fontSize: 16 }} />}
             className={REACT_FLOW_DRAG_HANDLE_CLASS}
-            title="Drag to reposition"
+            title={uiText('Drag to reposition')}
             style={{ cursor: 'grab', padding: '4px 8px' }}
           />
           <div className={REACT_FLOW_NO_DRAG_CLASS}>
@@ -213,7 +216,7 @@ const SessionCard = ({
                   e.stopPropagation();
                   onSessionClick();
                 }}
-                title="Open in drawer"
+                title={uiText('Open in drawer')}
               />
             )}
             {onOpenSettings && (
@@ -225,7 +228,7 @@ const SessionCard = ({
                   e.stopPropagation();
                   onOpenSettings(session.session_id);
                 }}
-                title="Session settings"
+                title={uiText('Session settings')}
               />
             )}
             {onDelete && (
@@ -238,7 +241,7 @@ const SessionCard = ({
                   e.stopPropagation();
                   handleDelete();
                 }}
-                title="Delete session"
+                title={uiText('Delete session')}
                 danger
               />
             )}
@@ -269,7 +272,7 @@ const SessionCard = ({
               createdBy={session.created_by}
               currentUserId={currentUserId}
               userById={userById}
-              prefix="Created by"
+              prefix={uiText('Created by')}
             />
           </div>
         )}
@@ -283,7 +286,7 @@ const SessionCard = ({
               </Typography.Text>
               {isDirty && (
                 <Tag icon={<EditOutlined />} color="orange" style={{ fontSize: 11 }}>
-                  uncommitted
+                  {uiText('uncommitted')}
                 </Tag>
               )}
             </Space>

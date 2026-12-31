@@ -6,6 +6,7 @@ import {
 import { type Message, type SessionID, sessionPath } from '@agor-live/client';
 import { Button, theme } from 'antd';
 import { useMemo } from 'react';
+import { uiText } from '../../i18n';
 import { useAgorStore } from '../../store/agorStore';
 import { makeSessionSelector } from '../../store/selectors';
 import { getSessionDisplayTitle } from '../../utils/sessionTitle';
@@ -73,13 +74,16 @@ export function PromptProvenance({ provenance }: { provenance: Provenance }) {
   return (
     <ExpandableAlert
       type="info"
-      title={`Sent by ${senderTitle && provenance.sessionId ? senderTitle : 'another session'}`}
-      expandLabel="Details"
-      collapseLabel="Hide details"
+      title={uiText(
+        'Sent by {0}',
+        senderTitle && provenance.sessionId ? senderTitle : uiText('another session')
+      )}
+      expandLabel={uiText('Details')}
+      collapseLabel={uiText('Hide details')}
       action={
         senderTitle && sender ? (
           <Button size="small" href={uiRouteHref(sessionPath(sender.session_id))}>
-            Open sender session
+            {uiText('Open sender session')}
           </Button>
         ) : undefined
       }

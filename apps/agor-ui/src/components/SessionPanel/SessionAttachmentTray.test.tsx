@@ -65,6 +65,31 @@ describe('SessionAttachmentTray', () => {
     expect(screen.getByLabelText('bad.svg')).toBeInTheDocument();
   });
 
+  it.each([
+    ['pl', 1, 0, 'Nie udało się przesłać pliku. Usuń go przed wysłaniem wiadomości.'],
+    ['pl', 1, 1, 'Nie udało się przesłać pliku. Usuń go przed wysłaniem wiadomości.'],
+    ['pl', 2, 0, '2 pliki nie zostały przesłane. Usuń je przed wysłaniem wiadomości.'],
+    ['pl', 5, 1, '5 plików nie zostało przesłanych. Usuń je przed wysłaniem wiadomości.'],
+    ['en', 2, 1, '2 files failed or cannot be uploaded. Remove failed files before sending.'],
+  ] as const)(
+    'shows %s alert for %i failed and %i uploaded files',
+    async (language, failed, uploaded, expected) => {
+      vi.stubEnv('VITE_UI_DEFAULT_LANGUAGE', language);
+      vi.resetModules();
+      try {
+        const { SessionAttachmentTray } = await import('./SessionAttachmentTray');
+        const attachments = Array.from({ length: failed + uploaded }, (_, i) =>
+          attachment({ id: String(i), status: i < failed ? 'failed' : 'uploaded' })
+        );
+        render(<SessionAttachmentTray attachments={attachments} onRemove={vi.fn()} />);
+        expect(screen.getByText(expected)).toBeInTheDocument();
+      } finally {
+        vi.unstubAllEnvs();
+        vi.resetModules();
+      }
+    }
+  );
+
   it('renders non-image attachments inline with a file icon', () => {
     render(
       <SessionAttachmentTray

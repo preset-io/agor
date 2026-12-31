@@ -5,6 +5,7 @@ import { Badge, Space, Typography, theme } from 'antd';
 import type React from 'react';
 import { useMemo } from 'react';
 import { useAppActions } from '../../contexts/AppActionsContext';
+import { uiText } from '../../i18n';
 import { useAgorStore } from '../../store/agorStore';
 import { makeSessionSelector } from '../../store/selectors';
 import { getSessionDisplayTitle } from '../../utils/sessionTitle';
@@ -67,7 +68,7 @@ export const CallbackTargetDisplay: React.FC<CallbackTargetDisplayProps> = ({
 
   const targetTitle = target
     ? getSessionDisplayTitle(target, { includeAgentFallback: true, includeIdFallback: true })
-    : `${shortId(targetId)} (not loaded)`;
+    : uiText('{0} (not loaded)', shortId(targetId));
 
   const handleOpen = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -85,7 +86,7 @@ export const CallbackTargetDisplay: React.FC<CallbackTargetDisplayProps> = ({
     <strong>{targetTitle}</strong>
   );
 
-  const statusText = archived ? 'archived' : target?.status;
+  const statusText = archived ? uiText('archived') : target?.status;
   const borderColor = enabled ? token.colorPrimaryBorder : token.colorBorder;
   const bg = enabled ? token.colorPrimaryBg : token.colorFillTertiary;
   const iconColor = enabled ? token.colorPrimary : token.colorTextSecondary;
@@ -107,11 +108,11 @@ export const CallbackTargetDisplay: React.FC<CallbackTargetDisplayProps> = ({
           <DisconnectOutlined style={{ color: iconColor }} />
         )}
         <Typography.Text strong style={{ color: iconColor }}>
-          Callbacks {enabled ? 'ON' : 'OFF'}
+          {uiText('Callbacks')} {enabled ? uiText('ON') : uiText('OFF')}
         </Typography.Text>
         <Typography.Text type="secondary">
           {' — '}
-          {enabled ? 'notifying' : 'would notify'}
+          {enabled ? uiText('notifying') : uiText('would notify')}
         </Typography.Text>
         {targetLink}
         {target && (

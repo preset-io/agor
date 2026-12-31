@@ -17,6 +17,7 @@ import {
 import { Popover, Tooltip, theme } from 'antd';
 import type React from 'react';
 import { useEffect, useMemo, useState } from 'react';
+import { uiText } from '../../i18n';
 import { formatAbsoluteTime } from '../../utils/time';
 import { Tag } from '../Tag';
 import { PILL_COLORS } from './Pill';
@@ -42,10 +43,10 @@ const ACTIVE_STATUSES: TimerStatus[] = [
 ];
 
 const PULSE_LABELS: Record<ExecutorPulse['kind'], string> = {
-  sdk_started: 'Starting',
-  progress: 'Working',
-  waiting: 'Waiting',
-  unknown_activity: 'Active',
+  sdk_started: uiText('Starting'),
+  progress: uiText('Working'),
+  waiting: uiText('Waiting'),
+  unknown_activity: uiText('Active'),
 };
 
 const PulseIcon = () => (
@@ -122,7 +123,7 @@ const statusConfig: Record<
   [TaskStatus.QUEUED]: {
     icon: <ClockCircleOutlined />,
     color: PILL_COLORS.session,
-    label: 'Queued',
+    label: uiText('Queued'),
   },
   pending: {
     icon: <HourglassOutlined />,
@@ -263,26 +264,30 @@ export const TimerPill: React.FC<TimerPillProps> = ({
       <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
         {startMs && (
           <div style={rowStyle}>
-            <span style={labelStyle}>Started</span>
+            <span style={labelStyle}>{uiText('Started')}</span>
             <span style={valueStyle}>{formatAbsoluteTime(new Date(startMs))}</span>
           </div>
         )}
         <div style={rowStyle}>
-          <span style={labelStyle}>Ended</span>
+          <span style={labelStyle}>{uiText('Ended')}</span>
           <span style={valueStyle}>
-            {isActive ? 'In progress...' : endMs ? formatAbsoluteTime(new Date(endMs)) : '\u2014'}
+            {isActive
+              ? uiText('In progress...')
+              : endMs
+                ? formatAbsoluteTime(new Date(endMs))
+                : '\u2014'}
           </span>
         </div>
         <div style={rowStyle}>
-          <span style={labelStyle}>Duration</span>
+          <span style={labelStyle}>{uiText('Duration')}</span>
           <span style={valueStyle}>{formatDuration(elapsedMs)}</span>
         </div>
         {heartbeatMs && (
           <div style={rowStyle}>
-            <span style={labelStyle}>Heartbeat</span>
+            <span style={labelStyle}>{uiText('Heartbeat')}</span>
             <span style={valueStyle}>
               <HeartOutlined style={{ marginRight: 4 }} />
-              {heartbeatAgeMs !== null ? `${formatDuration(heartbeatAgeMs)} ago` : '—'}
+              {heartbeatAgeMs !== null ? uiText('{0} ago', formatDuration(heartbeatAgeMs)) : '—'}
               <span style={{ color: token.colorTextSecondary, marginLeft: 6 }}>
                 {formatAbsoluteTime(new Date(heartbeatMs))}
               </span>
@@ -291,14 +296,14 @@ export const TimerPill: React.FC<TimerPillProps> = ({
         )}
         {pulseMs && latestExecutorPulse && (
           <div style={rowStyle}>
-            <span style={labelStyle}>Pulse</span>
+            <span style={labelStyle}>{uiText('Pulse')}</span>
             <span style={valueStyle}>
               <PulseIcon />
-              {pulseAgeMs !== null ? `${formatDuration(pulseAgeMs)} ago` : '—'}
+              {pulseAgeMs !== null ? uiText('{0} ago', formatDuration(pulseAgeMs)) : '—'}
               <Tooltip
                 title={
                   latestExecutorPulse.detail
-                    ? `Latest SDK event: ${latestExecutorPulse.detail}`
+                    ? uiText('Latest SDK event: {0}', latestExecutorPulse.detail)
                     : undefined
                 }
               >

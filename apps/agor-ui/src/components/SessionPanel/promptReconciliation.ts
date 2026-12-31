@@ -1,4 +1,5 @@
 import type { AgorClient, Task } from '@agor-live/client';
+import { uiText } from '../../i18n';
 import {
   formatActionError,
   isInFlightConnectionLossError,
@@ -8,10 +9,12 @@ import { waitForConnectedClient } from './stopReconciliation';
 
 export type PromptTransportReconciliation = 'landed' | 'unknown';
 
-export const PROMPT_NOT_SENT_MESSAGE =
-  "Couldn't send. The connection to Agor dropped, but your message is still in the box.";
-export const PROMPT_OUTCOME_UNKNOWN_MESSAGE =
-  'The connection to Agor dropped as you sent this. Check the conversation before sending it again.';
+export const PROMPT_NOT_SENT_MESSAGE = uiText(
+  "Couldn't send. The connection to Agor dropped, but your message is still in the box."
+);
+export const PROMPT_OUTCOME_UNKNOWN_MESSAGE = uiText(
+  'The connection to Agor dropped as you sent this. Check the conversation before sending it again.'
+);
 
 const RECENT_TASK_LIMIT = 20;
 
@@ -109,7 +112,7 @@ export async function sendPromptWithReconciliation({
   } catch (error) {
     if (!isInFlightConnectionLossError(error)) {
       if (isCurrent()) {
-        showError(formatActionError('send your message', error, { idempotent: false }));
+        showError(formatActionError(uiText('send your message'), error, { idempotent: false }));
       }
       return false;
     }

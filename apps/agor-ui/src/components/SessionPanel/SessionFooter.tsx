@@ -49,6 +49,7 @@ import { useFooterPreferences } from '../../hooks/useFooterPreferences';
 import { useIsMobileViewport } from '../../hooks/useIsMobileViewport';
 import { useLocalStorage } from '../../hooks/useLocalStorage';
 import { reducedMotionSurface, usePrefersReducedMotion } from '../../hooks/usePrefersReducedMotion';
+import { uiText } from '../../i18n';
 import { VISUALLY_HIDDEN_STYLE } from '../../utils/accessibility';
 import { LOST_CONNECTION_TOOLTIP } from '../../utils/connectionErrors';
 import { MOBILE_TOUCH_TARGET } from '../../utils/deviceDetection';
@@ -254,11 +255,19 @@ const SessionFooterInner: React.FC<SessionFooterProps> = ({
   const showMcpControl = pinnedChips.includes('tools') || unauthedMcpServers.length > 0;
   const mcpNoticeMessage =
     unauthedMcpServers.length === 1
-      ? `${unauthedMcpServers[0].display_name || unauthedMcpServers[0].name} isn’t connected. Open the MCP badge to connect it.`
-      : `${unauthedMcpServers.length} MCP servers aren’t connected. Open the MCP badge to connect them.`;
+      ? uiText(
+          '{0} isn’t connected. Open the MCP badge to connect it.',
+          unauthedMcpServers[0].display_name || unauthedMcpServers[0].name
+        )
+      : uiText(
+          '{0} MCP servers aren’t connected. Open the MCP badge to connect them.',
+          unauthedMcpServers.length
+        );
 
-  const composerAttachmentActionTooltip = 'Attachments are only supported for normal Send for now';
-  const composerUploadTooltip = 'Uploading files...';
+  const composerAttachmentActionTooltip = uiText(
+    'Attachments are only supported for normal Send for now'
+  );
+  const composerUploadTooltip = uiText('Uploading files...');
   const uploadDisabled = connectionDisabled || composerAttachmentUploading;
   const advancedUploadDisabled = uploadDisabled;
   const forkDisabled = connectionDisabled || composerAttachmentsPresent;
@@ -356,15 +365,15 @@ const SessionFooterInner: React.FC<SessionFooterProps> = ({
   const itemPin = (id: string, name: string) =>
     pinToggle(
       pinnedItems.includes(id),
-      `${pinnedItems.includes(id) ? 'Unpin' : 'Pin'} ${name}`,
-      pinnedItems.includes(id) ? 'Unpin from bar' : 'Pin to bar',
+      `${pinnedItems.includes(id) ? uiText('Unpin') : uiText('Pin')} ${name}`,
+      pinnedItems.includes(id) ? uiText('Unpin from bar') : uiText('Pin to bar'),
       () => togglePin(id)
     );
   const chipPin = (id: string, name: string) =>
     pinToggle(
       pinnedChips.includes(id),
-      `${pinnedChips.includes(id) ? 'Hide' : 'Show'} ${name}`,
-      pinnedChips.includes(id) ? 'Hide from info bar' : 'Show in info bar',
+      `${pinnedChips.includes(id) ? uiText('Hide') : uiText('Show')} ${name}`,
+      pinnedChips.includes(id) ? uiText('Hide from info bar') : uiText('Show in info bar'),
       () => toggleChip(id)
     );
 
@@ -383,13 +392,13 @@ const SessionFooterInner: React.FC<SessionFooterProps> = ({
       />
     ) : null;
   const moreButton = (
-    <Tooltip title="More options">
+    <Tooltip title={uiText('More options')}>
       <Button
         size={actionSize}
         style={touchActionStyle}
         type="text"
         icon={<EllipsisOutlined />}
-        aria-label="More options"
+        aria-label={uiText('More options')}
         onClick={isMobile ? () => setMoreOpen(true) : undefined}
       />
     </Tooltip>
@@ -398,7 +407,7 @@ const SessionFooterInner: React.FC<SessionFooterProps> = ({
   const moreContent = (
     <fieldset
       ref={moreContentRef}
-      aria-label="More options"
+      aria-label={uiText('More options')}
       onMouseDown={(event) => event.stopPropagation()}
       style={{
         width: isMobile ? '100%' : 260,
@@ -408,19 +417,21 @@ const SessionFooterInner: React.FC<SessionFooterProps> = ({
         border: 0,
       }}
     >
-      <div style={sectionHeaderStyle}>Settings</div>
+      <div style={sectionHeaderStyle}>{uiText('Settings')}</div>
 
       <div style={settingRowStyle}>
         <span style={settingNameStyle}>
           <RobotOutlined style={iconStyle} />
           <Typography.Text style={{ ...labelStyle, color: token.colorTextSecondary }}>
-            Model
+            {uiText('Model')}
           </Typography.Text>
         </span>
         <div
           style={settingControlStyle}
           title={
-            managedByPreset ? 'Managed by preset; switch presets in Session Settings' : undefined
+            managedByPreset
+              ? uiText('Managed by preset; switch presets in Session Settings')
+              : undefined
           }
         >
           <div style={{ width: '100%', minWidth: 0 }}>
@@ -444,7 +455,7 @@ const SessionFooterInner: React.FC<SessionFooterProps> = ({
           <span style={settingNameStyle}>
             <PercentageOutlined style={iconStyle} />
             <Typography.Text style={{ ...labelStyle, color: token.colorTextSecondary }}>
-              Effort
+              {uiText('Effort')}
             </Typography.Text>
           </span>
           <div style={settingControlStyle}>{renderEffortSelector(actionSize)}</div>
@@ -455,7 +466,7 @@ const SessionFooterInner: React.FC<SessionFooterProps> = ({
         <span style={settingNameStyle}>
           <LockOutlined style={iconStyle} />
           <Typography.Text style={{ ...labelStyle, color: token.colorTextSecondary }}>
-            Permissions
+            {uiText('Permissions')}
           </Typography.Text>
         </span>
         <div style={settingControlStyle}>
@@ -476,7 +487,7 @@ const SessionFooterInner: React.FC<SessionFooterProps> = ({
 
       <Divider style={{ margin: `${token.marginXXS}px 0` }} />
 
-      <div style={sectionHeaderStyle}>Actions</div>
+      <div style={sectionHeaderStyle}>{uiText('Actions')}</div>
 
       {/* biome-ignore lint/a11y/useSemanticElements: row contains a nested pin <button>; can't use <button> as parent */}
       <div
@@ -513,16 +524,16 @@ const SessionFooterInner: React.FC<SessionFooterProps> = ({
               ? composerUploadTooltip
               : connectionDisabled
                 ? LOST_CONNECTION_TOOLTIP
-                : 'Attach files to prompt'
+                : uiText('Attach files to prompt')
           }
           placement="left"
         >
           <span style={labelGroupStyle}>
             <PaperClipOutlined style={iconStyle} />
-            <Typography.Text style={labelStyle}>Attach files</Typography.Text>
+            <Typography.Text style={labelStyle}>{uiText('Attach files')}</Typography.Text>
           </span>
         </Tooltip>
-        {itemPin('upload', 'Upload')}
+        {itemPin('upload', uiText('Upload'))}
       </div>
 
       {/* biome-ignore lint/a11y/useSemanticElements: row contains a nested pin <button>; can't use <button> as parent */}
@@ -560,16 +571,16 @@ const SessionFooterInner: React.FC<SessionFooterProps> = ({
               ? composerUploadTooltip
               : connectionDisabled
                 ? LOST_CONNECTION_TOOLTIP
-                : 'Upload files with options'
+                : uiText('Upload files with options')
           }
           placement="left"
         >
           <span style={labelGroupStyle}>
             <UploadOutlined style={iconStyle} />
-            <Typography.Text style={labelStyle}>Advanced upload</Typography.Text>
+            <Typography.Text style={labelStyle}>{uiText('Advanced upload')}</Typography.Text>
           </span>
         </Tooltip>
-        {itemPin('advanced-upload', 'Advanced upload')}
+        {itemPin('advanced-upload', uiText('Advanced upload'))}
       </div>
 
       {toolCaps?.supportsSessionFork !== false && (
@@ -577,7 +588,7 @@ const SessionFooterInner: React.FC<SessionFooterProps> = ({
         <div
           role="button"
           aria-disabled={forkDisabled}
-          aria-label="Fork session"
+          aria-label={uiText('Fork session')}
           tabIndex={forkDisabled ? -1 : 0}
           style={{
             ...overflowRowStyle,
@@ -610,16 +621,16 @@ const SessionFooterInner: React.FC<SessionFooterProps> = ({
                 ? LOST_CONNECTION_TOOLTIP
                 : composerAttachmentsPresent
                   ? composerAttachmentActionTooltip
-                  : 'Fork this session'
+                  : uiText('Fork this session')
             }
             placement="left"
           >
             <span style={labelGroupStyle}>
               <ForkOutlined style={iconStyle} />
-              <Typography.Text style={labelStyle}>Fork session</Typography.Text>
+              <Typography.Text style={labelStyle}>{uiText('Fork session')}</Typography.Text>
             </span>
           </Tooltip>
-          {itemPin('fork', 'Fork')}
+          {itemPin('fork', uiText('Fork'))}
         </div>
       )}
 
@@ -628,7 +639,7 @@ const SessionFooterInner: React.FC<SessionFooterProps> = ({
         <div
           role="button"
           aria-disabled={btwForkDisabled}
-          aria-label="Ask side question via BTW fork"
+          aria-label={uiText('Ask side question via BTW fork')}
           tabIndex={btwForkDisabled ? -1 : 0}
           style={{
             ...overflowRowStyle,
@@ -660,17 +671,17 @@ const SessionFooterInner: React.FC<SessionFooterProps> = ({
               composerAttachmentsPresent
                 ? composerAttachmentActionTooltip
                 : connectionDisabled || !hasInput
-                  ? 'Needs input and a live connection'
-                  : 'Ask a side question via an ephemeral fork'
+                  ? uiText('Needs input and a live connection')
+                  : uiText('Ask a side question via an ephemeral fork')
             }
             placement="left"
           >
             <span style={labelGroupStyle}>
               <QuestionCircleOutlined style={iconStyle} />
-              <Typography.Text style={labelStyle}>BTW fork</Typography.Text>
+              <Typography.Text style={labelStyle}>{uiText('BTW fork')}</Typography.Text>
             </span>
           </Tooltip>
-          {itemPin('btw-fork', 'BTW fork')}
+          {itemPin('btw-fork', uiText('BTW fork'))}
         </div>
       )}
 
@@ -679,7 +690,7 @@ const SessionFooterInner: React.FC<SessionFooterProps> = ({
         <div
           role="button"
           aria-disabled={spawnDisabled}
-          aria-label="Spawn subsession"
+          aria-label={uiText('Spawn subsession')}
           tabIndex={spawnDisabled ? -1 : 0}
           style={{
             ...overflowRowStyle,
@@ -709,60 +720,60 @@ const SessionFooterInner: React.FC<SessionFooterProps> = ({
           <Tooltip
             title={
               connectionDisabled
-                ? 'Disconnected'
+                ? uiText('Disconnected')
                 : composerAttachmentsPresent
                   ? composerAttachmentActionTooltip
                   : isRunning
-                    ? 'Session is running'
-                    : 'Spawn a child subsession'
+                    ? uiText('Session is running')
+                    : uiText('Spawn a child subsession')
             }
             placement="left"
           >
             <span style={labelGroupStyle}>
               <BranchesOutlined style={iconStyle} />
-              <Typography.Text style={labelStyle}>Spawn subsession</Typography.Text>
+              <Typography.Text style={labelStyle}>{uiText('Spawn subsession')}</Typography.Text>
             </span>
           </Tooltip>
-          {itemPin('spawn', 'Spawn')}
+          {itemPin('spawn', uiText('Spawn'))}
         </div>
       )}
 
       <Divider style={{ margin: `${token.marginXXS}px 0` }} />
 
-      <div style={sectionHeaderStyle}>Info bar</div>
+      <div style={sectionHeaderStyle}>{uiText('Info bar')}</div>
 
       {footerTimerTask && (
         <div style={{ ...overflowRowStyle, cursor: 'default' }}>
           <ClockCircleOutlined style={iconStyle} />
-          <Typography.Text style={labelStyle}>Timer</Typography.Text>
+          <Typography.Text style={labelStyle}>{uiText('Timer')}</Typography.Text>
           {chipPin('timer', 'timer')}
         </div>
       )}
 
       <div style={{ ...overflowRowStyle, cursor: 'default' }}>
         <ToolOutlined style={iconStyle} />
-        <Typography.Text style={labelStyle}>Tools</Typography.Text>
+        <Typography.Text style={labelStyle}>{uiText('Tools')}</Typography.Text>
         {chipPin('tools', 'tools')}
       </div>
 
       {modelName && (
         <div style={{ ...overflowRowStyle, cursor: 'default' }}>
           <RobotOutlined style={iconStyle} />
-          <Typography.Text style={labelStyle}>Model</Typography.Text>
+          <Typography.Text style={labelStyle}>{uiText('Model')}</Typography.Text>
           {chipPin('model', 'model')}
         </div>
       )}
 
       <div style={{ ...overflowRowStyle, cursor: 'default' }}>
         <NumberOutlined style={iconStyle} />
-        <Typography.Text style={labelStyle}>Usage</Typography.Text>
+        <Typography.Text style={labelStyle}>{uiText('Usage')}</Typography.Text>
         {chipPin('tokens', 'usage')}
       </div>
 
       {latestContextWindow && latestContextWindow.limit > 0 && (
         <div style={{ ...overflowRowStyle, cursor: 'default' }}>
           <PercentageOutlined style={iconStyle} />
-          <Typography.Text style={labelStyle}>Context %</Typography.Text>
+          <Typography.Text style={labelStyle}>{uiText('Context %')}</Typography.Text>
           {chipPin('context', 'context')}
         </div>
       )}
@@ -775,7 +786,7 @@ const SessionFooterInner: React.FC<SessionFooterProps> = ({
         title={
           <span>
             <IdcardOutlined style={{ marginRight: 8 }} />
-            Session IDs
+            {uiText('Session IDs')}
           </span>
         }
         content={
@@ -797,8 +808,8 @@ const SessionFooterInner: React.FC<SessionFooterProps> = ({
           }}
         >
           <IdcardOutlined style={iconStyle} />
-          <Typography.Text style={labelStyle}>Session IDs</Typography.Text>
-          {chipPin('session-ids', 'session IDs')}
+          <Typography.Text style={labelStyle}>{uiText('Session IDs')}</Typography.Text>
+          {chipPin('session-ids', uiText('session IDs'))}
         </div>
       </Popover>
 
@@ -809,7 +820,7 @@ const SessionFooterInner: React.FC<SessionFooterProps> = ({
             block
             type="text"
             icon={<SettingOutlined style={{ fontSize: token.fontSize }} />}
-            aria-label="Session settings"
+            aria-label={uiText('Session settings')}
             style={{
               height: rowHeight,
               justifyContent: 'flex-start',
@@ -821,7 +832,7 @@ const SessionFooterInner: React.FC<SessionFooterProps> = ({
               onOpenSessionSettings(session.session_id);
             }}
           >
-            Session settings
+            {uiText('Session settings')}
           </Button>
         </>
       )}
@@ -833,8 +844,8 @@ const SessionFooterInner: React.FC<SessionFooterProps> = ({
     : stopRequestInFlight
       ? 'Stopping...'
       : isStopping
-        ? 'Agor is checking that the previous work has stopped.'
-        : 'Stop';
+        ? uiText('Agor is checking that the previous work has stopped.')
+        : uiText('Stop');
 
   const recoveryFailed = recoveryTask?.sdk_failure?.termination === 'unverified';
   const showStop = !recoveryFailed && (isRunning || stopRequestInFlight);
@@ -843,14 +854,14 @@ const SessionFooterInner: React.FC<SessionFooterProps> = ({
   const showActivity =
     session.status === SessionStatus.RUNNING && !stopRequestInFlight && !connectionDisabled;
 
-  const sendLabel = isRunning && hasInput ? 'Queue' : 'Send';
+  const sendLabel = isRunning && hasInput ? uiText('Queue') : uiText('Send');
   const sendTooltip = connectionDisabled
     ? LOST_CONNECTION_TOOLTIP
     : composerAttachmentUploading
       ? composerUploadTooltip
       : isRunning
-        ? 'Queue message'
-        : 'Send';
+        ? uiText('Queue message')
+        : uiText('Send');
 
   return (
     <div
@@ -982,7 +993,7 @@ const SessionFooterInner: React.FC<SessionFooterProps> = ({
                   size="small"
                   icon={<RobotOutlined />}
                   onClick={() => setMoreOpen(true)}
-                  aria-label={`Model and session controls: ${modelName}`}
+                  aria-label={uiText('Model and session controls: {0}', modelName)}
                   title={modelName}
                   style={{
                     height: MOBILE_CHIP_HEIGHT,
@@ -1002,14 +1013,14 @@ const SessionFooterInner: React.FC<SessionFooterProps> = ({
                   <Popover
                     trigger={managedByPreset ? [] : 'click'}
                     placement="topLeft"
-                    title="Model"
+                    title={uiText('Model')}
                     overlayStyle={{ maxWidth: 'none' }}
                     overlayInnerStyle={{ padding: 8 }}
                     content={
                       <div style={{ width: 420 }}>
                         {managedByPreset ? (
                           <Typography.Text>
-                            Managed by preset. Switch presets in Session Settings.
+                            {uiText('Managed by preset. Switch presets in Session Settings.')}
                           </Typography.Text>
                         ) : (
                           <ModelSelector
@@ -1076,7 +1087,7 @@ const SessionFooterInner: React.FC<SessionFooterProps> = ({
                 title={
                   <span>
                     <IdcardOutlined style={{ marginRight: 8 }} />
-                    Session IDs
+                    {uiText('Session IDs')}
                   </span>
                 }
                 content={
@@ -1096,7 +1107,7 @@ const SessionFooterInner: React.FC<SessionFooterProps> = ({
                   }}
                   data-testid="session-ids-chip"
                 >
-                  IDs
+                  {uiText('IDs')}
                 </Tag>
               </Popover>
             )}
@@ -1109,7 +1120,7 @@ const SessionFooterInner: React.FC<SessionFooterProps> = ({
             type="warning"
             message={mcpNoticeMessage}
             onDismiss={() => setDismissedMcpSignature(unauthedSignature)}
-            dismissLabel="Dismiss MCP connection notice"
+            dismissLabel={uiText('Dismiss MCP connection notice')}
             data-testid="mcp-disconnected-notice"
             role="status"
             aria-live="polite"
@@ -1151,15 +1162,15 @@ const SessionFooterInner: React.FC<SessionFooterProps> = ({
                     ? composerUploadTooltip
                     : connectionDisabled
                       ? LOST_CONNECTION_TOOLTIP
-                      : 'Attach files'
+                      : uiText('Attach files')
                 }
               >
                 <Button
                   size={actionSize}
                   style={touchActionStyle}
                   type="text"
-                  aria-label="Attach files"
-                  title="Attach files"
+                  aria-label={uiText('Attach files')}
+                  title={uiText('Attach files')}
                   icon={<PaperClipOutlined />}
                   onClick={onAttachFiles}
                   disabled={uploadDisabled}
@@ -1174,15 +1185,15 @@ const SessionFooterInner: React.FC<SessionFooterProps> = ({
                     ? composerUploadTooltip
                     : connectionDisabled
                       ? LOST_CONNECTION_TOOLTIP
-                      : 'Advanced upload'
+                      : uiText('Advanced upload')
                 }
               >
                 <Button
                   size={actionSize}
                   style={touchActionStyle}
                   type="text"
-                  aria-label="Advanced upload"
-                  title="Advanced upload"
+                  aria-label={uiText('Advanced upload')}
+                  title={uiText('Advanced upload')}
                   icon={<UploadOutlined />}
                   onClick={onUploadOpen}
                   disabled={advancedUploadDisabled}
@@ -1190,12 +1201,14 @@ const SessionFooterInner: React.FC<SessionFooterProps> = ({
               </Tooltip>
             )}
             {barPinnedItems.includes('fork') && toolCaps?.supportsSessionFork !== false && (
-              <Tooltip title={connectionDisabled ? LOST_CONNECTION_TOOLTIP : 'Fork Session'}>
+              <Tooltip
+                title={connectionDisabled ? LOST_CONNECTION_TOOLTIP : uiText('Fork Session')}
+              >
                 <Button
                   size={actionSize}
                   style={touchActionStyle}
                   type="text"
-                  aria-label="Fork session"
+                  aria-label={uiText('Fork session')}
                   icon={<ForkOutlined />}
                   onClick={onFork}
                   disabled={forkDisabled}
@@ -1205,12 +1218,12 @@ const SessionFooterInner: React.FC<SessionFooterProps> = ({
             )}
             {/* Dynamically pinned items */}
             {barPinnedItems.includes('btw-fork') && toolCaps?.supportsSessionFork !== false && (
-              <Tooltip title="BTW fork">
+              <Tooltip title={uiText('BTW fork')}>
                 <Button
                   size={actionSize}
                   style={touchActionStyle}
                   type="text"
-                  aria-label="Ask side question via BTW fork"
+                  aria-label={uiText('Ask side question via BTW fork')}
                   icon={<QuestionCircleOutlined />}
                   onClick={onBtwSend}
                   disabled={btwForkDisabled}
@@ -1219,12 +1232,12 @@ const SessionFooterInner: React.FC<SessionFooterProps> = ({
               </Tooltip>
             )}
             {barPinnedItems.includes('spawn') && toolCaps?.supportsChildSpawn !== false && (
-              <Tooltip title="Spawn subsession">
+              <Tooltip title={uiText('Spawn subsession')}>
                 <Button
                   size={actionSize}
                   style={touchActionStyle}
                   type="text"
-                  aria-label="Spawn subsession"
+                  aria-label={uiText('Spawn subsession')}
                   icon={<BranchesOutlined />}
                   onClick={onSpawnOpen}
                   disabled={spawnDisabled}
@@ -1264,7 +1277,11 @@ const SessionFooterInner: React.FC<SessionFooterProps> = ({
               }
             >
               {showActivity && (
-                <span role="status" aria-label="Agent is working" style={{ display: 'flex' }}>
+                <span
+                  role="status"
+                  aria-label={uiText('Agent is working')}
+                  style={{ display: 'flex' }}
+                >
                   <Spin size="small" aria-hidden="true" />
                 </span>
               )}
@@ -1275,7 +1292,7 @@ const SessionFooterInner: React.FC<SessionFooterProps> = ({
                 <Tooltip title={stopTooltip}>
                   <Button
                     danger
-                    aria-label="Stop"
+                    aria-label={uiText('Stop')}
                     aria-busy={stopRequestInFlight || isStopping}
                     size={actionSize}
                     style={touchActionStyle}
@@ -1285,7 +1302,7 @@ const SessionFooterInner: React.FC<SessionFooterProps> = ({
                     disabled={connectionDisabled || !isRunning || stopRequestInFlight || isStopping}
                   >
                     {/* Desktop keeps text labels; phones are icon-only touch targets. */}
-                    {isMobile ? null : 'Stop'}
+                    {isMobile ? null : uiText('Stop')}
                   </Button>
                 </Tooltip>
               )}
@@ -1328,7 +1345,7 @@ const SessionFooterInner: React.FC<SessionFooterProps> = ({
           onClose={() => setMoreOpen(false)}
           placement="bottom"
           height="85%"
-          title="Session controls"
+          title={uiText('Session controls')}
           {...reducedMotionSurface(reducedMotion)}
           styles={{
             content: glassSurfaceStyle(token, 0.85),

@@ -26,6 +26,7 @@ import { CloseOutlined, RobotOutlined, SendOutlined, SettingOutlined } from '@an
 import { Button, Flex, Input, Spin, Typography, theme } from 'antd';
 import type React from 'react';
 import { useState } from 'react';
+import { uiText } from '../../i18n';
 import {
   type AgenticToolOption,
   AgentSelectionGrid,
@@ -91,7 +92,7 @@ export const PendingToolChoicePanel: React.FC<PendingToolChoicePanelProps> = ({
           />
           <Flex vertical style={{ minWidth: 0 }}>
             <Typography.Text strong style={{ fontSize: token.fontSizeLG }}>
-              Untitled session
+              {uiText('Untitled session')}
             </Typography.Text>
             {branch && (
               <Typography.Text
@@ -104,7 +105,12 @@ export const PendingToolChoicePanel: React.FC<PendingToolChoicePanelProps> = ({
             )}
           </Flex>
         </Flex>
-        <Button type="text" icon={<CloseOutlined />} onClick={onClose} aria-label="Close panel" />
+        <Button
+          type="text"
+          icon={<CloseOutlined />}
+          onClick={onClose}
+          aria-label={uiText('Close panel')}
+        />
       </Flex>
 
       {/* Body — tile picker, one per available agentic tool */}
@@ -121,7 +127,7 @@ export const PendingToolChoicePanel: React.FC<PendingToolChoicePanelProps> = ({
       >
         <div style={{ maxWidth: 480, width: '100%', textAlign: 'center' }}>
           <Typography.Text type="secondary">
-            Choose which AI tool this session should use.
+            {uiText('Choose which AI tool this session should use.')}
           </Typography.Text>
 
           <Flex
@@ -170,7 +176,7 @@ export const PendingToolChoicePanel: React.FC<PendingToolChoicePanelProps> = ({
                 padding: `${token.paddingXXS}px ${token.paddingSM}px`,
               }}
             >
-              Need more control? Go to advanced setup
+              {uiText('Need more control? Go to advanced setup')}
             </Button>
           )}
         </div>
@@ -188,7 +194,7 @@ export const PendingToolChoicePanel: React.FC<PendingToolChoicePanelProps> = ({
       >
         <Input.TextArea
           disabled
-          placeholder="Pick a tool above to start typing…"
+          placeholder={uiText('Pick a tool above to start typing…')}
           autoSize={{ minRows: 2, maxRows: 2 }}
         />
         <Flex
@@ -199,11 +205,11 @@ export const PendingToolChoicePanel: React.FC<PendingToolChoicePanelProps> = ({
           }}
         >
           <Button size="small" type="text" icon={<SettingOutlined />} disabled>
-            Options
+            {uiText('Options')}
           </Button>
           <div style={{ flex: 1 }} />
           <Button size="small" type="primary" icon={<SendOutlined />} disabled>
-            Send
+            {uiText('Send')}
           </Button>
         </Flex>
       </Flex>

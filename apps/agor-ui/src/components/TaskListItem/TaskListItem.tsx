@@ -7,6 +7,7 @@ import {
   ToolOutlined,
 } from '@ant-design/icons';
 import { Space, Tooltip, Typography, theme } from 'antd';
+import { uiText } from '../../i18n';
 import { parseGitStateSha } from '../../utils/gitState';
 import { Tag } from '../Tag';
 import { TaskStatusIcon } from '../TaskStatusIcon';
@@ -37,7 +38,7 @@ const TaskListItem = ({ task, onClick, compact = false }: TaskListItemProps) => 
   const { cleanSha, isDirty } = parseGitStateSha(displaySha);
 
   // Truncate prompt if too long
-  const description = task.full_prompt || 'Untitled task';
+  const description = task.full_prompt || uiText('Untitled task');
   const isTruncated = description.length > TRUNCATION_LENGTH;
   const displayDescription = isTruncated
     ? `${description.substring(0, TRUNCATION_LENGTH)}...`
@@ -78,17 +79,17 @@ const TaskListItem = ({ task, onClick, compact = false }: TaskListItemProps) => 
             )}
             {hasReport && (
               <Tag icon={<FileTextOutlined />} color="blue">
-                report
+                {uiText('report')}
               </Tag>
             )}
             {!compact && cleanSha && (
               <Tooltip
                 title={
                   hasTransition
-                    ? 'Git state changed during task'
+                    ? uiText('Git state changed during task')
                     : isDirty
-                      ? 'Uncommitted changes'
-                      : 'Clean git state'
+                      ? uiText('Uncommitted changes')
+                      : uiText('Clean git state')
                 }
               >
                 <span>

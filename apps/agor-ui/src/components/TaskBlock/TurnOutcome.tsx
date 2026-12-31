@@ -2,6 +2,7 @@ import { isTerminalTaskStatus } from '@agor/core/types';
 import type { AgorClient, SessionID, Task } from '@agor-live/client';
 import { theme } from 'antd';
 import { useState } from 'react';
+import { uiText } from '../../i18n';
 import { formatActionError, isInFlightConnectionLossError } from '../../utils/connectionErrors';
 import { useThemedMessage } from '../../utils/message';
 import { CompactNotice } from '../CompactNotice';
@@ -60,9 +61,13 @@ export function TurnOutcome({
       setResumed(true);
     } catch (error) {
       showError(
-        formatActionError(action === 'retry' ? 'run your message' : 'resume', error, {
-          idempotent: false,
-        })
+        formatActionError(
+          action === 'retry' ? uiText('run your message') : uiText('resume'),
+          error,
+          {
+            idempotent: false,
+          }
+        )
       );
       // It may have started a run: no second click until a refresh shows whether it did.
       if (isInFlightConnectionLossError(error)) setResumed(true);
@@ -83,7 +88,11 @@ export function TurnOutcome({
         action && [
           {
             label:
-              action === 'settings' ? 'Open settings' : action === 'retry' ? 'Try again' : 'Resume',
+              action === 'settings'
+                ? uiText('Open settings')
+                : action === 'retry'
+                  ? uiText('Try again')
+                  : uiText('Resume'),
             onClick: action === 'settings' ? () => onOpenSettings?.() : handleResume,
             loading: submitting,
           },

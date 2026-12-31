@@ -4,6 +4,7 @@ import { ArrowUpOutlined, LinkOutlined } from '@ant-design/icons';
 import { Badge, Button, Tooltip, Typography, theme } from 'antd';
 import type React from 'react';
 import { useAppActions } from '../../contexts/AppActionsContext';
+import { uiText } from '../../i18n';
 import { useAgorStore } from '../../store/agorStore';
 import { selectSessionById } from '../../store/selectors';
 import { getSessionDisplayTitle } from '../../utils/sessionTitle';
@@ -101,7 +102,7 @@ export const CallbackToggleButton: React.FC<CallbackToggleButtonProps> = ({ sess
 
   const tooltipContent = (
     <span>
-      Callbacks on — will notify{' '}
+      {uiText('Callbacks on — will notify')}{' '}
       {onSessionClick && target ? (
         <Typography.Link
           onClick={handleOpenParent}
@@ -112,8 +113,10 @@ export const CallbackToggleButton: React.FC<CallbackToggleButtonProps> = ({ sess
       ) : (
         <strong>{targetTitle}</strong>
       )}{' '}
-      {statusBadge} on completion. Click to unlink callbacks while keeping the relationship. Also
-      accessible in session settings.
+      {statusBadge}{' '}
+      {uiText(
+        'on completion. Click to unlink callbacks while keeping the relationship. Also accessible in session settings.'
+      )}
     </span>
   );
 
@@ -124,7 +127,7 @@ export const CallbackToggleButton: React.FC<CallbackToggleButtonProps> = ({ sess
         type="text"
         icon={<LinkOutlined style={{ color: token.colorPrimary }} />}
         onClick={handleDisable}
-        aria-label="Callbacks linked — click to unlink"
+        aria-label={uiText('Callbacks linked — click to unlink')}
       />
     </Tooltip>
   );
@@ -150,13 +153,13 @@ export const RemoteParentButton: React.FC<CallbackToggleButtonProps> = ({ sessio
   };
 
   return (
-    <Tooltip title={`Open remote parent session: ${remoteParentTitle}`}>
+    <Tooltip title={uiText('Open remote parent session: {0}', remoteParentTitle)}>
       <Button
         size="small"
         type="text"
         icon={<ArrowUpOutlined style={{ color: token.colorTextSecondary }} />}
         onClick={handleOpenRemoteParent}
-        aria-label={`Open remote parent session ${remoteParentTitle}`}
+        aria-label={uiText('Open remote parent session {0}', remoteParentTitle)}
       />
     </Tooltip>
   );

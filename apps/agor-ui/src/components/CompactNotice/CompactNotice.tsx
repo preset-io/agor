@@ -20,6 +20,7 @@ import type React from 'react';
 import { Fragment, useId, useMemo, useRef, useState } from 'react';
 import { useIsMobileViewport } from '../../hooks/useIsMobileViewport';
 import { usePrefersReducedMotion } from '../../hooks/usePrefersReducedMotion';
+import { uiText } from '../../i18n';
 import { VISUALLY_HIDDEN_STYLE } from '../../utils/accessibility';
 import { useCopyToClipboard } from '../../utils/clipboard';
 import { MOBILE_TOUCH_TARGET } from '../../utils/deviceDetection';
@@ -62,10 +63,10 @@ const ICONS = {
 } as const;
 
 const SEVERITY_LABELS = {
-  error: 'Error',
-  warning: 'Warning',
-  info: 'Info',
-  neutral: 'Note',
+  error: uiText('Error'),
+  warning: uiText('Warning'),
+  info: uiText('Info'),
+  neutral: uiText('Note'),
 } as const;
 
 /** Shortest message width, in ems, before the actions wrap below it. */
@@ -112,7 +113,7 @@ export function CompactNotice({
   details,
   detailsLead,
   onDismiss,
-  dismissLabel = 'Dismiss',
+  dismissLabel = uiText('Dismiss'),
   style,
   ...rest
 }: CompactNoticeProps) {
@@ -229,7 +230,7 @@ export function CompactNotice({
                     iconPlacement="end"
                     style={{ ...control, ...flushEnd(visibleActions.length === 0) }}
                   >
-                    Details
+                    {uiText('Details')}
                     {hitArea(rowHit)}
                   </Button>
                 )}
@@ -277,7 +278,7 @@ export function CompactNotice({
           <Flex
             id={detailsId}
             role="region"
-            aria-label="Technical details"
+            aria-label={uiText('Technical details')}
             vertical
             align="flex-start"
             onKeyDown={collapseOnEscape}
@@ -331,13 +332,17 @@ export function CompactNotice({
               onClick={copyDetails}
               style={{ ...control, marginInlineStart: -(token.sizeXXS + token.lineWidth) }}
             >
-              {copyFailed ? "Couldn't copy" : copied ? 'Copied' : 'Copy details'}
+              {copyFailed
+                ? uiText("Couldn't copy")
+                : copied
+                  ? uiText('Copied')
+                  : uiText('Copy details')}
               {hitArea('below')}
             </Button>
           </Flex>
         )}
         <span aria-live="polite" style={VISUALLY_HIDDEN_STYLE}>
-          {copyFailed ? "Couldn't copy" : copied ? 'Copied to clipboard' : ''}
+          {copyFailed ? uiText("Couldn't copy") : copied ? uiText('Copied to clipboard') : ''}
         </span>
       </Flex>
     </ConfigProvider>

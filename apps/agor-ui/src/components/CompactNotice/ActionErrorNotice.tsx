@@ -1,3 +1,4 @@
+import { uiText } from '../../i18n';
 import type { ActionErrorCopy } from '../../utils/connectionErrors';
 import { CompactNotice, type CompactNoticeAction, type CompactNoticeProps } from './CompactNotice';
 
@@ -13,7 +14,7 @@ export function ActionErrorNotice({ error, action, ...rest }: ActionErrorNoticeP
       type="error"
       role="alert"
       message={error.message}
-      details={error.raw ? [{ label: 'Error', value: error.raw, code: true }] : undefined}
+      details={error.raw ? [{ label: uiText('Error'), value: error.raw, code: true }] : undefined}
       actions={action ? [action] : undefined}
       {...rest}
     />

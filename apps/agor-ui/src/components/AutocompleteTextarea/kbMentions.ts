@@ -12,6 +12,7 @@ import {
   type KnowledgeDocumentID,
 } from '@agor/core/types';
 import { buildKnowledgeRoutePath, namespaceSlugFromUri } from '@/utils/knowledgeRoutes';
+import { uiText } from '../../i18n';
 
 export interface KbDocMention {
   /** Display title, used as the dropdown label and the markdown link text. */
@@ -104,7 +105,7 @@ export function filterKbDocs(
  * brackets so the title can't break out of link syntax.
  */
 export function buildKbMarkdownLink(title: string, href: string): string {
-  const label = title.replace(/[[\]]/g, '\\$&').trim() || 'Untitled';
+  const label = title.replace(/[[\]]/g, '\\$&').trim() || uiText('Untitled');
   return `[${label}](${href})`;
 }
 
