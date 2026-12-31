@@ -11,6 +11,7 @@ import {
 import { Button, Space, Tooltip, theme } from 'antd';
 import { useAuthConfigSnapshot } from '../../hooks/useAuthConfig';
 import { useConfirmNukeEnvironment } from '../../hooks/useConfirmNukeEnvironment';
+import { uiText } from '../../i18n';
 import { getEnvironmentAccessUrls } from '../../utils/environmentAccessUrls';
 import { hasEnvironmentLogs } from '../../utils/environmentCommand';
 import { getEffectiveEnv } from '../../utils/environmentConfig';
@@ -80,7 +81,7 @@ export function EnvironmentPill({
   // the StorageModePill "quiet default" philosophy.
   const variantCount = repo.environment ? Object.keys(repo.environment.variants ?? {}).length : 0;
   const activeVariant = branch.environment_variant;
-  const envLabel = activeVariant && variantCount > 1 ? activeVariant : 'env';
+  const envLabel = activeVariant && variantCount > 1 ? activeVariant : uiText('env');
   // When a specific variant is surfaced, prefix tooltips with its name so the
   // hover text still explains what the (now variant-named) label represents.
   const variantPrefix = envLabel !== 'env' ? `${envLabel} · ` : '';
@@ -91,7 +92,7 @@ export function EnvironmentPill({
       <Tooltip title={ENVIRONMENT_NOT_CONFIGURED}>
         <Button
           size="small"
-          aria-label="Configure environment"
+          aria-label={uiText('Configure environment')}
           icon={<GlobalOutlined style={{ fontSize: 12 }} />}
           disabled={!onEdit}
           onClick={(event) => {
@@ -106,7 +107,7 @@ export function EnvironmentPill({
           }}
         >
           <Space size={4}>
-            <span style={{ fontFamily: token.fontFamilyCode }}>env</span>
+            <span style={{ fontFamily: token.fontFamilyCode }}>{uiText('env')}</span>
             <EditOutlined style={{ fontSize: 12 }} />
           </Space>
         </Button>
@@ -155,21 +156,21 @@ export function EnvironmentPill({
     switch (inferredState) {
       case 'healthy':
         return environmentUrl
-          ? `Healthy - ${environmentUrl}${healthMessage}`
-          : `Healthy${healthMessage}`;
+          ? uiText('Healthy - {0}{1}', environmentUrl, healthMessage)
+          : uiText('Healthy{0}', healthMessage);
       case 'running':
         return environmentUrl
-          ? `Started - ${environmentUrl} (health unavailable${healthMessage})`
-          : `Started (health unavailable${healthMessage})`;
+          ? uiText('Started - {0} (health unavailable{1})', environmentUrl, healthMessage)
+          : uiText('Started (health unavailable{0})', healthMessage);
       case 'starting':
-        return environmentUrl ? `Starting… - ${environmentUrl}` : 'Starting…';
+        return environmentUrl ? uiText('Starting… - {0}', environmentUrl) : uiText('Starting…');
       case 'stopping':
-        return 'Stopping…';
+        return uiText('Stopping…');
       case 'unhealthy':
       case 'error':
         return getEnvironmentProblemLine(env) ?? '';
       default:
-        return 'Stopped';
+        return uiText('Stopped');
     }
   };
 
@@ -211,7 +212,7 @@ export function EnvironmentPill({
       >
         {/* The static fallback remains useful while Start discovers a runtime URL. */}
         {canOpenEnvironment && environmentUrl ? (
-          <Tooltip title={`${variantPrefix}Open environment - ${environmentUrl}`}>
+          <Tooltip title={uiText('{0}Open environment - {1}', variantPrefix, environmentUrl)}>
             <a
               href={environmentUrl}
               target="_blank"
@@ -268,13 +269,15 @@ export function EnvironmentPill({
               <Tooltip
                 title={
                   controlDisabledTooltip ??
-                  (status === 'running' ? 'Environment running' : 'Start environment')
+                  (status === 'running'
+                    ? uiText('Environment running')
+                    : uiText('Start environment'))
                 }
               >
                 <Button
                   type="text"
                   size="small"
-                  aria-label="Start environment"
+                  aria-label={uiText('Start environment')}
                   icon={<PlayCircleOutlined />}
                   onClick={(event) => {
                     event.stopPropagation();
@@ -297,7 +300,7 @@ export function EnvironmentPill({
                 <Button
                   type="text"
                   size="small"
-                  aria-label="Stop environment"
+                  aria-label={uiText('Stop environment')}
                   icon={<StopOutlined />}
                   onClick={(event) => {
                     event.stopPropagation();
@@ -318,13 +321,14 @@ export function EnvironmentPill({
             {onViewLogs && (
               <Tooltip
                 title={
-                  controlDisabledTooltip ?? (canViewLogs ? 'View environment logs' : 'No logs yet.')
+                  controlDisabledTooltip ??
+                  (canViewLogs ? uiText('View environment logs') : uiText('No logs yet.'))
                 }
               >
                 <Button
                   type="text"
                   size="small"
-                  aria-label="View environment logs"
+                  aria-label={uiText('View environment logs')}
                   icon={<FileTextOutlined />}
                   onClick={(event) => {
                     event.stopPropagation();
@@ -346,14 +350,14 @@ export function EnvironmentPill({
               <Tooltip
                 title={
                   controlDisabledTooltip ??
-                  'Nuke environment. This removes all its data and volumes.'
+                  uiText('Nuke environment. This removes all its data and volumes.')
                 }
               >
                 <Button
                   type="text"
                   size="small"
                   danger
-                  aria-label="Nuke environment"
+                  aria-label={uiText('Nuke environment')}
                   icon={<FireOutlined />}
                   onClick={(event) => {
                     event.stopPropagation();
@@ -375,11 +379,11 @@ export function EnvironmentPill({
         )}
 
         {/* Edit button - always visible */}
-        <Tooltip title="Configure environment">
+        <Tooltip title={uiText('Configure environment')}>
           <Button
             type="text"
             size="small"
-            aria-label="Configure environment"
+            aria-label={uiText('Configure environment')}
             icon={<EditOutlined />}
             onClick={handleEdit}
             disabled={!onEdit}

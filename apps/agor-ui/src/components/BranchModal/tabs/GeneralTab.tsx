@@ -25,6 +25,7 @@ import {
 } from 'antd';
 import { useState } from 'react';
 import { useServerRead } from '../../../hooks/useServerRead';
+import { uiLocale, uiText } from '../../../i18n';
 import { useAgorStore } from '../../../store/agorStore';
 import { selectBranchById } from '../../../store/selectors';
 import { ArchiveActionButton } from '../../ArchiveButton';
@@ -130,25 +131,27 @@ export const GeneralTab: React.FC<GeneralTabProps> = ({
 
         {/* Basic Information */}
         <Descriptions column={1} bordered size="small">
-          <Descriptions.Item label="Name">
+          <Descriptions.Item label={uiText('Name')}>
             <Typography.Text strong>{branch.name}</Typography.Text>
             {branch.new_branch && (
               <Tag color="green" style={{ marginLeft: 8, fontSize: 11 }}>
-                New Branch
+                {uiText('New Branch')}
               </Tag>
             )}
           </Descriptions.Item>
-          <Descriptions.Item label="Repository">
+          <Descriptions.Item label={uiText('Repository')}>
             <Space>
               <FolderOutlined />
               <Typography.Text>{repo.name}</Typography.Text>
             </Space>
           </Descriptions.Item>
-          <Descriptions.Item label="Branch">
+          <Descriptions.Item label={uiText('Branch')}>
             <Typography.Text code>{branch.ref}</Typography.Text>
           </Descriptions.Item>
           {branch.base_ref && (
-            <Descriptions.Item label={branch.ref_type === 'tag' ? 'Base Tag' : 'Base Branch'}>
+            <Descriptions.Item
+              label={branch.ref_type === 'tag' ? uiText('Base Tag') : uiText('Base Branch')}
+            >
               <Typography.Text code>
                 {branch.base_ref}
                 {branch.base_sha && ` (${branch.base_sha.substring(0, 7)})`}
@@ -156,22 +159,22 @@ export const GeneralTab: React.FC<GeneralTabProps> = ({
             </Descriptions.Item>
           )}
           {branch.tracking_branch && (
-            <Descriptions.Item label="Tracking">
+            <Descriptions.Item label={uiText('Tracking')}>
               <Typography.Text code>{branch.tracking_branch}</Typography.Text>
             </Descriptions.Item>
           )}
           {branch.last_commit_sha && (
-            <Descriptions.Item label="Current SHA">
+            <Descriptions.Item label={uiText('Current SHA')}>
               <Typography.Text code>{branch.last_commit_sha.substring(0, 7)}</Typography.Text>
             </Descriptions.Item>
           )}
-          <Descriptions.Item label="Path">
+          <Descriptions.Item label={uiText('Path')}>
             <Typography.Text
               code
               style={{ fontSize: 11 }}
               copyable={{
                 text: branch.path,
-                tooltips: ['Copy path', 'Copied!'],
+                tooltips: [uiText('Copy path'), 'Copied!'],
               }}
             >
               {branch.path}
@@ -186,42 +189,48 @@ export const GeneralTab: React.FC<GeneralTabProps> = ({
           items={[
             {
               key: 'cleanup',
-              label: <Typography.Text strong>Branch cleanup</Typography.Text>,
+              label: <Typography.Text strong>{uiText('Branch cleanup')}</Typography.Text>,
               forceRender: true,
               children: (
                 <Space orientation="vertical" style={{ width: '100%' }}>
                   <Alert
                     type="warning"
                     showIcon
-                    description="Cleanup can delete valuable files with no undo. Protection does not prevent permanent deletion."
+                    description={uiText(
+                      'Cleanup can delete valuable files with no undo. Protection does not prevent permanent deletion.'
+                    )}
                   />
                   {!policy.allow_branch_protection && (
                     <Alert
                       type="warning"
                       showIcon
-                      description="Repository policy overrides saved protection. Your preference is retained and takes effect again if protection is allowed."
+                      description={uiText(
+                        'Repository policy overrides saved protection. Your preference is retained and takes effect again if protection is allowed.'
+                      )}
                     />
                   )}
                   <Typography.Text>
                     {policy.enabled
-                      ? 'Enabled for this repository'
-                      : 'Disabled for this repository'}
+                      ? uiText('Enabled for this repository')
+                      : uiText('Disabled for this repository')}
                   </Typography.Text>
                   <Typography.Text code>
-                    {policy.command || 'No cleanup command configured'}
+                    {policy.command || uiText('No cleanup command configured')}
                   </Typography.Text>
                   <Checkbox
                     checked={state.cleanupProtected}
                     disabled={!canEdit || !policy.allow_branch_protection}
                     onChange={(event) => setField('cleanupProtected', event.target.checked)}
                   >
-                    Protect this branch from cleanup
+                    {uiText('Protect this branch from cleanup')}
                   </Checkbox>
                   <Typography.Text type="secondary">
-                    Save branch changes to apply this preference.
+                    {uiText('Save branch changes to apply this preference.')}
                   </Typography.Text>
                   {client && currentUser && hasMinimumRole(currentUser.role, ROLES.ADMIN) && (
-                    <Button onClick={() => setSettingsOpen(true)}>Open repository settings</Button>
+                    <Button onClick={() => setSettingsOpen(true)}>
+                      {uiText('Open repository settings')}
+                    </Button>
                   )}
                   {client && currentUser && settingsOpen && (
                     <RepoCleanupSettingsModal
@@ -242,22 +251,22 @@ export const GeneralTab: React.FC<GeneralTabProps> = ({
         {/* Work Context */}
         <div>
           <Typography.Text strong style={{ fontSize: 14, display: 'block', marginBottom: 16 }}>
-            Work Context
+            {uiText('Work Context')}
           </Typography.Text>
           <Form layout="vertical" colon={false}>
             <Form.Item
-              label="Board"
+              label={uiText('Board')}
               style={FIELD_WIDTHS.short}
               validateStatus={boardAttachError ? 'error' : undefined}
               help={
                 boardAttachError ||
-                (boardAttachChecking ? 'Checking access to that board…' : undefined)
+                (boardAttachChecking ? uiText('Checking access to that board…') : undefined)
               }
             >
               <Select
                 value={state.boardId}
                 onChange={(value) => setField('boardId', value)}
-                placeholder="Select board (optional)..."
+                placeholder={uiText('Select board (optional)...')}
                 allowClear
                 disabled={!canEdit || !!branch.deletion_status}
                 loading={boardAttachChecking}
@@ -265,7 +274,7 @@ export const GeneralTab: React.FC<GeneralTabProps> = ({
               />
             </Form.Item>
 
-            <Form.Item label="Issue" style={FIELD_WIDTHS.medium}>
+            <Form.Item label={uiText('Issue')} style={FIELD_WIDTHS.medium}>
               <Input
                 value={state.issueUrl}
                 onChange={(e) => setField('issueUrl', e.target.value)}
@@ -275,7 +284,7 @@ export const GeneralTab: React.FC<GeneralTabProps> = ({
               />
             </Form.Item>
 
-            <Form.Item label="Pull Request" style={FIELD_WIDTHS.medium}>
+            <Form.Item label={uiText('Pull Request')} style={FIELD_WIDTHS.medium}>
               <Input
                 value={state.prUrl}
                 onChange={(e) => setField('prUrl', e.target.value)}
@@ -290,8 +299,12 @@ export const GeneralTab: React.FC<GeneralTabProps> = ({
               <Form.Item
                 label={
                   <Space size={4}>
-                    <span>Notes</span>
-                    <Tooltip title="Markdown formatting supported (headings, bold, italic, lists, code blocks, etc.)">
+                    <span>{uiText('Notes')}</span>
+                    <Tooltip
+                      title={uiText(
+                        'Markdown formatting supported (headings, bold, italic, lists, code blocks, etc.)'
+                      )}
+                    >
                       <span
                         style={{
                           fontSize: '10px',
@@ -310,7 +323,7 @@ export const GeneralTab: React.FC<GeneralTabProps> = ({
                 <TextArea
                   value={state.notes}
                   onChange={(e) => setField('notes', e.target.value)}
-                  placeholder="Freeform notes about this branch..."
+                  placeholder={uiText('Freeform notes about this branch...')}
                   rows={4}
                   disabled={!canEdit || !!branch.deletion_status}
                 />
@@ -318,15 +331,15 @@ export const GeneralTab: React.FC<GeneralTabProps> = ({
             )}
 
             <Form.Item
-              label="MCP Servers"
-              tooltip="Default MCP servers for new sessions in this branch"
+              label={uiText('MCP Servers')}
+              tooltip={uiText('Default MCP servers for new sessions in this branch')}
               style={FIELD_WIDTHS.medium}
             >
               <MCPServerSelect
                 mcpServers={mcpServers}
                 value={state.mcpServerIds}
                 onChange={(value) => setField('mcpServerIds', value)}
-                placeholder="Select default MCP servers..."
+                placeholder={uiText('Select default MCP servers...')}
                 disabled={!canEdit || !!branch.deletion_status}
               />
             </Form.Item>
@@ -335,11 +348,13 @@ export const GeneralTab: React.FC<GeneralTabProps> = ({
 
         {/* Timestamps */}
         <Descriptions column={2} bordered size="small">
-          <Descriptions.Item label="Created">
-            {new Date(branch.created_at).toLocaleString()}
+          <Descriptions.Item label={uiText('Created')}>
+            {new Date(branch.created_at).toLocaleString(uiLocale)}
           </Descriptions.Item>
-          <Descriptions.Item label="Last Used">
-            {branch.last_used ? new Date(branch.last_used).toLocaleString() : 'Never'}
+          <Descriptions.Item label={uiText('Last Used')}>
+            {branch.last_used
+              ? new Date(branch.last_used).toLocaleString(uiLocale)
+              : uiText('Never')}
           </Descriptions.Item>
         </Descriptions>
 
@@ -352,7 +367,7 @@ export const GeneralTab: React.FC<GeneralTabProps> = ({
             onClick={() => setArchiveDeleteModalOpen(true)}
             disabled={!canEdit}
           >
-            Archive or Delete Branch
+            {uiText('Archive or Delete Branch')}
           </ArchiveActionButton>
         </Space>
         <ArchiveDeleteBranchModal

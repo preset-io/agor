@@ -1,6 +1,7 @@
 // biome-ignore-all lint/plugin/noHardcodedColorLiteral: centralized user-selectable board background palette stores exact persisted gradients
 
 import { GOLD_SHIMMER_BOARD_BACKGROUND } from '@agor/core/design/board-backgrounds';
+import { uiText } from '../../i18n';
 
 export interface BackgroundPreset {
   /** Stable identifier used for React keys and selection. */
@@ -26,55 +27,55 @@ export interface BackgroundPreset {
 export const BACKGROUND_PRESETS: BackgroundPreset[] = [
   {
     id: 'midnight',
-    label: 'Midnight',
+    label: uiText('Midnight'),
     tone: 'dark',
     value:
       'radial-gradient(70% 50% at 50% -6%, rgba(99, 122, 179, 0.28) 0%, rgba(99, 122, 179, 0) 60%), linear-gradient(180deg, #10141f 0%, #0b0e17 60%, #080a11 100%)',
   },
   {
     id: 'graphite',
-    label: 'Graphite',
+    label: uiText('Graphite'),
     tone: 'dark',
     value: 'linear-gradient(180deg, #232830 0%, #171a20 55%, #101318 100%)',
   },
   {
     id: 'aurora',
-    label: 'Aurora',
+    label: uiText('Aurora'),
     tone: 'dark',
     value:
       'radial-gradient(65% 55% at 50% -8%, rgba(56, 189, 168, 0.24) 0%, rgba(56, 189, 168, 0) 60%), radial-gradient(50% 45% at 85% 105%, rgba(59, 130, 190, 0.18) 0%, rgba(59, 130, 190, 0) 60%), linear-gradient(180deg, #0c1418 0%, #080f12 100%)',
   },
   {
     id: 'nebula',
-    label: 'Nebula',
+    label: uiText('Nebula'),
     tone: 'dark',
     value:
       'radial-gradient(60% 50% at 22% 18%, rgba(130, 80, 220, 0.30) 0%, rgba(130, 80, 220, 0) 55%), radial-gradient(55% 50% at 82% 88%, rgba(210, 70, 160, 0.22) 0%, rgba(210, 70, 160, 0) 55%), linear-gradient(180deg, #12101c 0%, #0b0912 100%)',
   },
   {
     id: 'ember',
-    label: 'Ember',
+    label: uiText('Ember'),
     tone: 'dark',
     value:
       'radial-gradient(70% 55% at 50% -6%, rgba(214, 140, 74, 0.22) 0%, rgba(214, 140, 74, 0) 60%), linear-gradient(180deg, #17120e 0%, #0f0b08 100%)',
   },
   {
     id: 'fog',
-    label: 'Fog',
+    label: uiText('Fog'),
     tone: 'light',
     value:
       'radial-gradient(80% 60% at 50% -10%, rgba(255, 255, 255, 0.95) 0%, rgba(255, 255, 255, 0) 60%), linear-gradient(180deg, #eef2f7 0%, #dfe6ef 100%)',
   },
   {
     id: 'dawn',
-    label: 'Dawn',
+    label: uiText('Dawn'),
     tone: 'light',
     value:
       'radial-gradient(80% 60% at 50% -10%, rgba(255, 240, 224, 0.95) 0%, rgba(255, 240, 224, 0) 60%), linear-gradient(180deg, #fbf3ec 0%, #f2e7dd 100%)',
   },
   {
     id: 'gold-shimmer',
-    label: 'Gold Shimmer',
+    label: uiText('Gold Shimmer'),
     tone: 'dark',
     value: GOLD_SHIMMER_BOARD_BACKGROUND,
   },
@@ -99,7 +100,7 @@ export interface AnimationPreset {
  */
 export const ANIMATION_PRESETS: AnimationPreset[] = [
   {
-    label: 'Slow gradient shift (12s)',
+    label: uiText('Slow gradient shift (12s)'),
     value: `background-size: 400% 400%;
 animation: agorGradientShift 12s ease infinite;
 
@@ -109,7 +110,7 @@ animation: agorGradientShift 12s ease infinite;
 }`,
   },
   {
-    label: 'Fast gradient shift (4s)',
+    label: uiText('Fast gradient shift (4s)'),
     value: `background-size: 400% 400%;
 animation: agorGradientFast 4s ease infinite;
 
@@ -119,7 +120,7 @@ animation: agorGradientFast 4s ease infinite;
 }`,
   },
   {
-    label: 'Diagonal sweep (8s)',
+    label: uiText('Diagonal sweep (8s)'),
     value: `background-size: 400% 400%;
 animation: agorDiagonalSweep 8s linear infinite;
 
@@ -130,7 +131,7 @@ animation: agorDiagonalSweep 8s linear infinite;
 }`,
   },
   {
-    label: 'Pulse zoom (6s)',
+    label: uiText('Pulse zoom (6s)'),
     value: `background-size: 200% 200%;
 animation: agorPulse 6s ease-in-out infinite;
 
@@ -140,7 +141,7 @@ animation: agorPulse 6s ease-in-out infinite;
 }`,
   },
   {
-    label: 'Horizontal scroll (20s)',
+    label: uiText('Horizontal scroll (20s)'),
     value: `background-size: 200% 100%;
 animation: agorHScroll 20s linear infinite;
 
@@ -150,7 +151,7 @@ animation: agorHScroll 20s linear infinite;
 }`,
   },
   {
-    label: 'Hue rotate (10s)',
+    label: uiText('Hue rotate (10s)'),
     value: `animation: agorRotate 10s linear infinite;
 
 @keyframes agorRotate {

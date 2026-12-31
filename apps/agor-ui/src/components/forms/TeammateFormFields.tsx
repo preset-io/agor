@@ -7,6 +7,7 @@ import { DownOutlined, InfoCircleOutlined, LoadingOutlined } from '@ant-design/i
 import type { FormInstance } from 'antd';
 import { Alert, Collapse, Form, Input, Select, Space, Tooltip, Typography, theme } from 'antd';
 import type { TeammateGalleryCardId } from '@/utils/teammateTemplates';
+import { uiText } from '../../i18n';
 import { FormEmojiPickerInput } from '../EmojiPickerInput/EmojiPickerInput';
 import { TeammateGallery } from '../TeammateGallery';
 
@@ -48,23 +49,27 @@ export const TeammateFormFields: React.FC<TeammateFormFieldsProps> = ({
   const repoId = Form.useWatch('repoId', form);
   const selectedRepo = repos.find((repo) => repo.repo_id === repoId) ?? frameworkRepo;
   const repoPlaceholder = frameworkRepo
-    ? `${frameworkRepo.name || frameworkRepo.slug} (default)`
+    ? uiText('{0} (default)', frameworkRepo.name || frameworkRepo.slug)
     : isCloning
-      ? 'Setting up framework repository...'
-      : 'No framework repository found';
+      ? uiText('Setting up framework repository...')
+      : uiText('No framework repository found');
 
   return (
     <>
-      <Form.Item label="Name" required tooltip="Human-friendly name and icon for this AI teammate">
+      <Form.Item
+        label={uiText('Name')}
+        required
+        tooltip={uiText('Human-friendly name and icon for this AI teammate')}
+      >
         <Space.Compact style={{ display: 'flex' }}>
           <FormEmojiPickerInput fieldName="emoji" defaultEmoji="🤖" />
           <Form.Item
             name="displayName"
             noStyle
-            rules={[{ required: true, message: 'Please enter a name' }]}
+            rules={[{ required: true, message: uiText('Please enter a name') }]}
           >
             <Input
-              placeholder="e.g. PR Reviewer, Command Center"
+              placeholder={uiText('e.g. PR Reviewer, Command Center')}
               autoFocus
               onChange={onDisplayNameChange}
               style={{ flex: 1 }}
@@ -73,7 +78,7 @@ export const TeammateFormFields: React.FC<TeammateFormFieldsProps> = ({
         </Space.Compact>
       </Form.Item>
 
-      <Form.Item name="templateId" label="Starter persona">
+      <Form.Item name="templateId" label={uiText('Starter persona')}>
         <TeammateGallery onChange={onTemplateChange} value={null} />
       </Form.Item>
       <Form.Item name="sourceRemoteUrl" hidden>
@@ -81,17 +86,19 @@ export const TeammateFormFields: React.FC<TeammateFormFieldsProps> = ({
       </Form.Item>
       {selectedRepo && isCanonicalTeammateFrameworkRepo(selectedRepo) && (
         <Typography.Paragraph type="secondary">
-          Home files stay on this installation, without private backup. Memory lives in Knowledge.
+          {uiText(
+            'Home files stay on this installation, without private backup. Memory lives in Knowledge.'
+          )}
         </Typography.Paragraph>
       )}
 
       <Form.Item
         name="description"
-        label="Description"
-        tooltip="What does this AI teammate do? Visible to other agents via MCP."
+        label={uiText('Description')}
+        tooltip={uiText('What does this AI teammate do? Visible to other agents via MCP.')}
       >
         <Input.TextArea
-          placeholder="e.g. Reviews PRs and provides feedback, Monitors CI/CD pipelines"
+          placeholder={uiText('e.g. Reviews PRs and provides feedback, Monitors CI/CD pipelines')}
           rows={2}
         />
       </Form.Item>
@@ -103,8 +110,13 @@ export const TeammateFormFields: React.FC<TeammateFormFieldsProps> = ({
         title={
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
             {targetBoardName !== undefined
-              ? `This AI teammate becomes the primary teammate of ${targetBoardName || 'this board'}.`
-              : "Each AI teammate gets a fresh board and becomes that board's primary teammate."}
+              ? uiText(
+                  'This AI teammate becomes the primary teammate of {0}.',
+                  targetBoardName || uiText('this board')
+                )
+              : uiText(
+                  "Each AI teammate gets a fresh board and becomes that board's primary teammate."
+                )}
           </Typography.Text>
         }
       />
@@ -117,10 +129,10 @@ export const TeammateFormFields: React.FC<TeammateFormFieldsProps> = ({
           showIcon
           icon={<LoadingOutlined />}
           style={{ marginBottom: 16 }}
-          title="Setting up framework repository"
+          title={uiText('Setting up framework repository')}
           description={
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              Cloning preset-io/agor-teammate. This usually takes 10-30 seconds.
+              {uiText('Cloning preset-io/agor-teammate. This usually takes 10-30 seconds.')}
             </Typography.Text>
           }
         />
@@ -137,15 +149,21 @@ export const TeammateFormFields: React.FC<TeammateFormFieldsProps> = ({
             forceRender: true,
             label: (
               <Space size={6}>
-                <Typography.Text type="secondary">Advanced Teammate Settings</Typography.Text>
-                <Tooltip title="Teammates live in an Agor branch. These settings control the framework repository, branch name, and source branch used to create that teammate branch.">
+                <Typography.Text type="secondary">
+                  {uiText('Advanced Teammate Settings')}
+                </Typography.Text>
+                <Tooltip
+                  title={uiText(
+                    'Teammates live in an Agor branch. These settings control the framework repository, branch name, and source branch used to create that teammate branch.'
+                  )}
+                >
                   <InfoCircleOutlined style={{ color: token.colorTextTertiary }} />
                 </Tooltip>
               </Space>
             ),
             children: (
               <>
-                <Form.Item name="repoId" label="Framework Repository">
+                <Form.Item name="repoId" label={uiText('Framework Repository')}>
                   <Select
                     placeholder={repoPlaceholder}
                     allowClear
@@ -175,12 +193,12 @@ export const TeammateFormFields: React.FC<TeammateFormFieldsProps> = ({
                     showIcon
                     icon={<InfoCircleOutlined />}
                     style={{ marginBottom: 16 }}
-                    title="Custom repository selected"
+                    title={uiText('Custom repository selected')}
                     description={
                       <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                        The repository should be preset-io/agor-teammate or a fork/derivative. It
-                        contains an OpenClaw-inspired agent framework adapted for Agor that your
-                        teammate needs to operate. Legacy agor-assistant forks are still detected.
+                        {uiText(
+                          'The repository should be preset-io/agor-teammate or a fork/derivative. It contains an OpenClaw-inspired agent framework adapted for Agor that your teammate needs to operate. Legacy agor-assistant forks are still detected.'
+                        )}
                       </Typography.Text>
                     }
                   />
@@ -188,24 +206,24 @@ export const TeammateFormFields: React.FC<TeammateFormFieldsProps> = ({
 
                 <Form.Item
                   name="name"
-                  label="Branch Name"
+                  label={uiText('Branch Name')}
                   rules={[
                     {
                       pattern: /^[a-z0-9-]+$/,
-                      message: 'Only lowercase letters, numbers, and hyphens allowed',
+                      message: uiText('Only lowercase letters, numbers, and hyphens allowed'),
                     },
                   ]}
-                  tooltip="Auto-generated from display name. Override if needed."
+                  tooltip={uiText('Auto-generated from display name. Override if needed.')}
                 >
                   <Input placeholder="private-my-teammate" />
                 </Form.Item>
 
-                <Form.Item name="sourceBranch" label="Source Branch">
+                <Form.Item name="sourceBranch" label={uiText('Source Branch')}>
                   <Input
                     placeholder={
                       selectedRepo && defaultsToPublicTeammateTemplate(selectedRepo)
-                        ? 'Public template default'
-                        : selectedRepo?.default_branch || 'Repository default'
+                        ? uiText('Public template default')
+                        : selectedRepo?.default_branch || uiText('Repository default')
                     }
                     onChange={() => {
                       form.setFieldsValue({ templateId: null, sourceRemoteUrl: undefined });

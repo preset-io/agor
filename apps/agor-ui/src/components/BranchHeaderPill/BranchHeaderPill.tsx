@@ -17,6 +17,7 @@ import { Button, Tooltip, theme } from 'antd';
 import { Link } from 'react-router-dom';
 import { useIsTouchInput } from '../../hooks/useCanHover';
 import { useConfirmNukeEnvironment } from '../../hooks/useConfirmNukeEnvironment';
+import { uiText } from '../../i18n';
 import { getEnvironmentAccessUrls } from '../../utils/environmentAccessUrls';
 import { getEffectiveEnv } from '../../utils/environmentConfig';
 import { getEnvironmentState } from '../../utils/environmentState';
@@ -114,7 +115,7 @@ export function BranchHeaderPill({
   // EnvironmentPill on the board card.
   const variantCount = repo.environment ? Object.keys(repo.environment.variants ?? {}).length : 0;
   const envLabel =
-    branch.environment_variant && variantCount > 1 ? branch.environment_variant : 'env';
+    branch.environment_variant && variantCount > 1 ? branch.environment_variant : uiText('env');
   const variantPrefix = envLabel !== 'env' ? `${envLabel} · ` : '';
   // If a parent has loaded effective branch access (e.g. BranchModal), honor
   // that explicit decision. Otherwise do not infer from direct ownership or
@@ -209,25 +210,25 @@ export function BranchHeaderPill({
     switch (inferredState) {
       case 'healthy':
         return environmentUrl
-          ? `Healthy - ${environmentUrl}${healthMessage}`
-          : `Healthy${healthMessage}`;
+          ? uiText('Healthy - {0}{1}', environmentUrl, healthMessage)
+          : uiText('Healthy{0}', healthMessage);
       case 'running':
         return environmentUrl
-          ? `Started - ${environmentUrl} (health unavailable${healthMessage})`
-          : `Started (health unavailable${healthMessage})`;
+          ? uiText('Started - {0} (health unavailable{1})', environmentUrl, healthMessage)
+          : uiText('Started (health unavailable{0})', healthMessage);
       case 'starting':
-        return 'Starting…';
+        return uiText('Starting…');
       case 'stopping':
-        return 'Stopping…';
+        return uiText('Stopping…');
       case 'unhealthy':
       case 'error':
         return getEnvironmentProblemLine(env) ?? '';
       default:
-        return 'Stopped';
+        return uiText('Stopped');
     }
   };
 
-  const identityTooltip = `${repo.slug} / ${branch.name} · ${identityLink ? 'Open session' : 'Open branch settings'}`;
+  const identityTooltip = `${repo.slug} / ${branch.name} · ${identityLink ? uiText('Open session') : uiText('Open branch settings')}`;
   const identityLinkStyle: React.CSSProperties = {
     display: 'inline-flex',
     alignItems: 'center',
@@ -320,7 +321,7 @@ export function BranchHeaderPill({
             <>
               {/* Keep a static provider fallback clickable while Start discovers the runtime URL. */}
               {canOpenEnvironment && environmentUrl ? (
-                <Tooltip title={`${variantPrefix}Open ${environmentUrl}`}>
+                <Tooltip title={uiText('{0}Open {1}', variantPrefix, environmentUrl)}>
                   <a
                     href={environmentUrl}
                     target="_blank"
@@ -379,13 +380,13 @@ export function BranchHeaderPill({
                 <Tooltip
                   title={
                     controlDisabledTooltip ??
-                    (isRunning ? 'Environment running' : 'Start environment')
+                    (isRunning ? uiText('Environment running') : uiText('Start environment'))
                   }
                 >
                   <Button
                     type="text"
                     size="small"
-                    aria-label="Start environment"
+                    aria-label={uiText('Start environment')}
                     icon={<PlayCircleOutlined />}
                     onClick={(e) => {
                       e.stopPropagation();
@@ -403,7 +404,7 @@ export function BranchHeaderPill({
                   <Button
                     type="text"
                     size="small"
-                    aria-label="Stop environment"
+                    aria-label={uiText('Stop environment')}
                     icon={<StopOutlined />}
                     onClick={(e) => {
                       e.stopPropagation();
@@ -417,11 +418,11 @@ export function BranchHeaderPill({
 
               {/* Logs button */}
               {onViewLogs && effectiveEnv.logs && (
-                <Tooltip title={controlDisabledTooltip ?? 'View logs'}>
+                <Tooltip title={controlDisabledTooltip ?? uiText('View logs')}>
                   <Button
                     type="text"
                     size="small"
-                    aria-label="View environment logs"
+                    aria-label={uiText('View environment logs')}
                     icon={<FileTextOutlined />}
                     onClick={(e) => {
                       e.stopPropagation();
@@ -438,14 +439,14 @@ export function BranchHeaderPill({
                 <Tooltip
                   title={
                     controlDisabledTooltip ??
-                    'Nuke environment. This removes all its data and volumes.'
+                    uiText('Nuke environment. This removes all its data and volumes.')
                   }
                 >
                   <Button
                     type="text"
                     size="small"
                     danger
-                    aria-label="Nuke environment"
+                    aria-label={uiText('Nuke environment')}
                     icon={<FireOutlined />}
                     onClick={(e) => {
                       e.stopPropagation();
@@ -461,7 +462,7 @@ export function BranchHeaderPill({
             </>
           ) : (
             /* No env config — show dim env label with edit icon */
-            <Tooltip title="Configure environment">
+            <Tooltip title={uiText('Configure environment')}>
               <button
                 type="button"
                 onClick={openTab('environment')}
@@ -479,7 +480,9 @@ export function BranchHeaderPill({
                 }}
               >
                 <GlobalOutlined style={{ fontSize: 11 }} />
-                <span style={{ fontFamily: token.fontFamilyCode, fontSize: 11 }}>env</span>
+                <span style={{ fontFamily: token.fontFamilyCode, fontSize: 11 }}>
+                  {uiText('env')}
+                </span>
               </button>
             </Tooltip>
           )}
@@ -498,41 +501,41 @@ export function BranchHeaderPill({
           flexShrink: 0,
         }}
       >
-        <Tooltip title={`Sessions${sessionCount != null ? ` (${sessionCount})` : ''}`}>
+        <Tooltip title={uiText('Sessions{0}', sessionCount != null ? ` (${sessionCount})` : '')}>
           <Button
             type="text"
             size="small"
-            aria-label="Sessions"
+            aria-label={uiText('Sessions')}
             icon={<TeamOutlined />}
             onClick={openTab('sessions')}
             style={actionButtonStyle}
           />
         </Tooltip>
-        <Tooltip title="Files">
+        <Tooltip title={uiText('Files')}>
           <Button
             type="text"
             size="small"
-            aria-label="Files"
+            aria-label={uiText('Files')}
             icon={<FolderOutlined />}
             onClick={openTab('files')}
             style={actionButtonStyle}
           />
         </Tooltip>
-        <Tooltip title="Schedule">
+        <Tooltip title={uiText('Schedule')}>
           <Button
             type="text"
             size="small"
-            aria-label="Schedule"
+            aria-label={uiText('Schedule')}
             icon={<CalendarOutlined />}
             onClick={openTab('schedule')}
             style={actionButtonStyle}
           />
         </Tooltip>
-        <Tooltip title="Edit branch">
+        <Tooltip title={uiText('Edit branch')}>
           <Button
             type="text"
             size="small"
-            aria-label="Edit branch"
+            aria-label={uiText('Edit branch')}
             icon={<EditOutlined />}
             onClick={(e) => {
               e.stopPropagation();

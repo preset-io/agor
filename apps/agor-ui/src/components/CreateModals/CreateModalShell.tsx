@@ -1,5 +1,6 @@
 import type { GlobalToken, ModalProps } from 'antd';
 import { Alert, Button, Modal, theme } from 'antd';
+import { uiText } from '../../i18n';
 
 // Screen-height surface: header and footer stay pinned while only the body
 // scrolls. Desktop keeps the standard margin above and below; full-screen
@@ -80,7 +81,7 @@ export const CreateModalShell: React.FC<CreateModalShellProps> = ({
       keyboard={!isSubmitting}
       footer={[
         <Button key="cancel" onClick={onCancel} disabled={isSubmitting}>
-          Cancel
+          {uiText('Cancel')}
         </Button>,
         <Button
           key="submit"
@@ -106,7 +107,7 @@ export const CreateModalShell: React.FC<CreateModalShellProps> = ({
         <Alert
           type="error"
           showIcon
-          message="Couldn't finish creating this item"
+          message={uiText("Couldn't finish creating this item")}
           description={submitError}
           style={{ marginTop: token.margin }}
         />

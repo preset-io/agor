@@ -4,6 +4,7 @@ import type React from 'react';
 import { useState } from 'react';
 import { useConnectionDisabled } from '../../contexts/ConnectionContext';
 import { useBranchAccess } from '../../hooks/useBranchAccess';
+import { uiText } from '../../i18n';
 import { type BranchAccessLookup, provisioningAccess } from '../../utils/branchAccess';
 import { formatActionError } from '../../utils/connectionErrors';
 import { useThemedMessage } from '../../utils/message';
@@ -81,13 +82,17 @@ export function BranchFilesystemRecovery({
     try {
       await client.service(`branches/${branch.branch_id}/retry-provisioning`).create({});
       message.showSuccess(
-        restoring ? "Restoring the branch's files…" : 'Setting up the branch again…'
+        restoring ? uiText("Restoring the branch's files…") : uiText('Setting up the branch again…')
       );
     } catch (error) {
       message.showError(
-        formatActionError(restoring ? 'restore the files' : 'set up the branch again', error, {
-          idempotent: true,
-        })
+        formatActionError(
+          restoring ? uiText('restore the files') : uiText('set up the branch again'),
+          error,
+          {
+            idempotent: true,
+          }
+        )
       );
     } finally {
       setPending(false);
@@ -96,9 +101,9 @@ export function BranchFilesystemRecovery({
 
   const action =
     notice.action === 'delete'
-      ? onRetryDelete && { label: 'Try again', onClick: onRetryDelete }
+      ? onRetryDelete && { label: uiText('Try again'), onClick: onRetryDelete }
       : notice.action && {
-          label: notice.action === 'restore' ? 'Restore files' : 'Try again',
+          label: notice.action === 'restore' ? uiText('Restore files') : uiText('Try again'),
           onClick: () => void retry(),
           loading: pending || access === 'loading',
         };

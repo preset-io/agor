@@ -2,6 +2,7 @@ import type { CapabilityPolicyPrincipalDescriptor } from '@agor/core/types';
 import { capabilityPolicyPrincipalKey } from '@agor/core/types';
 import { PlusOutlined } from '@ant-design/icons';
 import { Empty, Select } from 'antd';
+import { uiText } from '../../../i18n';
 import { PrincipalIdentity } from './PrincipalIdentity';
 
 interface PrincipalEntryPickerProps {
@@ -23,8 +24,8 @@ export const PrincipalEntryPicker: React.FC<PrincipalEntryPickerProps> = ({
   principals,
   onAdd,
   ariaLabel,
-  placeholder = 'Add one person or group',
-  emptyDescription = 'No active people or groups available',
+  placeholder = uiText('Add one person or group'),
+  emptyDescription = uiText('No active people or groups available'),
   autoFocus = false,
   showPrefix = true,
 }) => {

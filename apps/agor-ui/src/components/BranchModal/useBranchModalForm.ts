@@ -31,6 +31,7 @@ import type {
 } from '@agor-live/client';
 import { getTeammateConfig, hasMinimumRole, isTeammate, ROLES } from '@agor-live/client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { uiText } from '../../i18n';
 import { CLIENT_NOT_CONNECTED_ERROR } from '../../utils/connectionErrors';
 
 /** Patchable subset of `Branch` writable from the modal form. */
@@ -313,13 +314,15 @@ export function useBranchModalForm({
         if (cancelled) return;
         const capabilities = (access as EffectiveCapabilityPolicyAccess).capabilities;
         if (!capabilities.includes('board.attach_branch')) {
-          setBoardAttachError('You need Board Editor or Manager access to move a branch here.');
+          setBoardAttachError(
+            uiText('You need Board Editor or Manager access to move a branch here.')
+          );
         }
       })
       .catch((error) => {
         if (cancelled) return;
         setBoardAttachError(
-          error instanceof Error ? error.message : 'Could not verify access to that board.'
+          error instanceof Error ? error.message : uiText('Could not verify access to that board.')
         );
       })
       .finally(() => {

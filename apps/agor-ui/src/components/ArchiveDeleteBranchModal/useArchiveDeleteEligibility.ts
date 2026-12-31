@@ -18,6 +18,7 @@ import {
   useAuthenticatedAuthorityScope,
   useAuthorityOperationGuard,
 } from '@/hooks/useAuthorityOperationGuard';
+import { uiText } from '../../i18n';
 
 /** Fresh authenticated eligibility for archive/delete actions; stale or failed reads fail closed. */
 export function useArchiveDeleteEligibility(
@@ -112,15 +113,15 @@ export function useArchiveDeleteEligibility(
   const policy = current ? resolveRepoCleanupPolicy(current.repo.cleanup_policy) : null;
   const managementReason = !current
     ? loadError
-      ? 'Branch permissions could not be loaded.'
-      : 'Loading branch permissions…'
+      ? uiText('Branch permissions could not be loaded.')
+      : uiText('Loading branch permissions…')
     : !(current.access.is_owner || current.access.can === 'all')
-      ? 'Branch Manager authority is required to archive or delete.'
+      ? uiText('Branch Manager authority is required to archive or delete.')
       : undefined;
   const writableReason =
     managementReason ??
     (current?.access.fs_access !== 'write'
-      ? 'Writable workspace access is required to clean or delete files.'
+      ? uiText('Writable workspace access is required to clean or delete files.')
       : undefined);
   const workspaceReason =
     writableReason ??
@@ -130,8 +131,8 @@ export function useArchiveDeleteEligibility(
     getBranchMaintenanceBlockReason(current?.branch.maintenance_capabilities, 'permanent_delete');
   const cleanupReason = !current
     ? loadError
-      ? 'Cleanup policy or permissions could not be loaded.'
-      : 'Loading cleanup policy and permissions…'
+      ? uiText('Cleanup policy or permissions could not be loaded.')
+      : uiText('Loading cleanup policy and permissions…')
     : (writableReason ??
       getBranchMaintenanceBlockReason(current.branch.maintenance_capabilities, 'archive_clean') ??
       getBranchCleanupBlockReason(policy, current.branch.cleanup_protected ?? false));

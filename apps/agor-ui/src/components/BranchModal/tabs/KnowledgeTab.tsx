@@ -29,6 +29,7 @@ import {
 } from '@/utils/connectionErrors';
 import { useThemedMessage } from '@/utils/message';
 import { uiRouteHref } from '@/utils/uiRoutes';
+import { uiText } from '../../../i18n';
 import { ActionErrorNotice } from '../../CompactNotice';
 
 interface KnowledgeTabProps {
@@ -40,9 +41,9 @@ interface KnowledgeTabProps {
 type EditableGrant = TeammateKnowledgeGrant & { key: string };
 
 const ACCESS_OPTIONS: Array<{ label: string; value: TeammateKnowledgeGrantAccess }> = [
-  { label: 'No access', value: 'none' },
-  { label: 'Read', value: 'read' },
-  { label: 'Write', value: 'write' },
+  { label: uiText('No access'), value: 'none' },
+  { label: uiText('Read'), value: 'read' },
+  { label: uiText('Write'), value: 'write' },
 ];
 
 const HOME_NAMESPACE_PERMISSIONS = new Set(['write', 'own']);
@@ -159,13 +160,13 @@ export const KnowledgeTab: React.FC<KnowledgeTabProps> = ({ branch, client, canE
       const nextKb = getTeammateConfig(result.branch)?.kb ?? kb;
       setKb(nextKb);
       setError(null);
-      showSuccess("This teammate's knowledge is ready.");
+      showSuccess(uiText("This teammate's knowledge is ready."));
     } catch (err) {
       setRepairError(
         describeActionError(
           kb.primary_namespace_id
-            ? "repair this teammate's knowledge"
-            : "set up this teammate's knowledge",
+            ? uiText("repair this teammate's knowledge")
+            : uiText("set up this teammate's knowledge"),
           err,
           { idempotent: true }
         )
@@ -184,9 +185,11 @@ export const KnowledgeTab: React.FC<KnowledgeTabProps> = ({ branch, client, canE
         .patch(branch.branch_id, buildTeammateKnowledgePatch(branch, nextKb))) as Branch;
       const savedKb = getTeammateConfig(updated)?.kb ?? nextKb;
       setKb(savedKb);
-      showSuccess('Knowledge settings saved.');
+      showSuccess(uiText('Knowledge settings saved.'));
     } catch (err) {
-      showError(formatActionError('save the knowledge settings', err, { idempotent: true }));
+      showError(
+        formatActionError(uiText('save the knowledge settings'), err, { idempotent: true })
+      );
     } finally {
       setSavingPolicy(false);
     }
@@ -242,7 +245,9 @@ export const KnowledgeTab: React.FC<KnowledgeTabProps> = ({ branch, client, canE
   };
 
   if (!teammate) {
-    return <Empty description="Knowledge memory is only available for teammate branches." />;
+    return (
+      <Empty description={uiText('Knowledge memory is only available for teammate branches.')} />
+    );
   }
 
   const missing = !namespace && (!kb.primary_namespace_id || error);
@@ -255,22 +260,26 @@ export const KnowledgeTab: React.FC<KnowledgeTabProps> = ({ branch, client, canE
         <Alert
           type="info"
           showIcon
-          message="Teammate Knowledge"
-          description="Teammate tools always use the home namespace for memory. Beyond that, this policy controls which Knowledge namespaces teammate-specific MCP tools may search. Effective access is still limited by the current user's namespace permissions."
+          message={uiText('Teammate Knowledge')}
+          description={uiText(
+            "Teammate tools always use the home namespace for memory. Beyond that, this policy controls which Knowledge namespaces teammate-specific MCP tools may search. Effective access is still limited by the current user's namespace permissions."
+          )}
         />
 
         <Card
-          title="Home namespace"
+          title={uiText('Home namespace')}
           extra={
             <Space>
               {namespace?.slug && (
                 <Button href={uiRouteHref(knowledgePath(namespace.slug))} target="_blank">
-                  Open in Knowledge
+                  {uiText('Open in Knowledge')}
                 </Button>
               )}
               {canEdit && (
                 <Button onClick={handleRepair} loading={repairing} disabled={!client}>
-                  {kb.primary_namespace_id ? 'Repair namespace' : 'Create namespace'}
+                  {kb.primary_namespace_id
+                    ? uiText('Repair namespace')
+                    : uiText('Create namespace')}
                 </Button>
               )}
             </Space>
@@ -278,17 +287,17 @@ export const KnowledgeTab: React.FC<KnowledgeTabProps> = ({ branch, client, canE
         >
           <Space direction="vertical" size="middle" style={{ width: '100%' }}>
             <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
-              The home namespace is where this teammate stores its memory and where
-              teammate-specific Knowledge tools start by default. Choose a namespace you can write
-              to.
+              {uiText(
+                'The home namespace is where this teammate stores its memory and where teammate-specific Knowledge tools start by default. Choose a namespace you can write to.'
+              )}
             </Typography.Paragraph>
 
             {canEdit && (
               <Space.Compact style={{ width: '100%' }}>
                 <Select
                   showSearch
-                  aria-label="Home Knowledge namespace"
-                  placeholder="Select home Knowledge namespace"
+                  aria-label={uiText('Home Knowledge namespace')}
+                  placeholder={uiText('Select home Knowledge namespace')}
                   value={kb.primary_namespace_id}
                   loading={loading}
                   disabled={!client || repairing}
@@ -314,7 +323,7 @@ export const KnowledgeTab: React.FC<KnowledgeTabProps> = ({ branch, client, canE
                   loading={savingPolicy}
                   disabled={!client || !kb.primary_namespace_id}
                 >
-                  Save home
+                  {uiText('Save home')}
                 </Button>
               </Space.Compact>
             )}
@@ -323,7 +332,7 @@ export const KnowledgeTab: React.FC<KnowledgeTabProps> = ({ branch, client, canE
               <ActionErrorNotice
                 error={repairError}
                 action={{
-                  label: 'Try again',
+                  label: uiText('Try again'),
                   onClick: () => void handleRepair(),
                   loading: repairing,
                 }}
@@ -336,27 +345,29 @@ export const KnowledgeTab: React.FC<KnowledgeTabProps> = ({ branch, client, canE
               <Alert
                 type="warning"
                 showIcon
-                message="Home namespace is missing or unavailable"
-                description={error || 'namespace for this agent is not set up'}
+                message={uiText('Home namespace is missing or unavailable')}
+                description={error || uiText('namespace for this agent is not set up')}
               />
             ) : (
               <Descriptions column={1} size="small">
-                <Descriptions.Item label="Name">{namespace?.display_name}</Descriptions.Item>
-                <Descriptions.Item label="Slug">
+                <Descriptions.Item label={uiText('Name')}>
+                  {namespace?.display_name}
+                </Descriptions.Item>
+                <Descriptions.Item label={uiText('Slug')}>
                   <Typography.Text code>
                     {namespace?.slug ?? kb.primary_namespace_slug}
                   </Typography.Text>
                 </Descriptions.Item>
-                <Descriptions.Item label="Your permission">
-                  <Tag>{namespace?.effective_permission ?? 'unknown'}</Tag>
+                <Descriptions.Item label={uiText('Your permission')}>
+                  <Tag>{namespace?.effective_permission ?? uiText('unknown')}</Tag>
                 </Descriptions.Item>
-                <Descriptions.Item label="Default document visibility">
+                <Descriptions.Item label={uiText('Default document visibility')}>
                   <Tag>{namespace?.visibility_default ?? kb.default_visibility}</Tag>
                 </Descriptions.Item>
-                <Descriptions.Item label="Others can">
-                  <Tag>{namespace?.others_can ?? 'unknown'}</Tag>
+                <Descriptions.Item label={uiText('Others can')}>
+                  <Tag>{namespace?.others_can ?? uiText('unknown')}</Tag>
                 </Descriptions.Item>
-                <Descriptions.Item label="Memory path">
+                <Descriptions.Item label={uiText('Memory path')}>
                   <Typography.Text code>
                     {kb.memory_path_template ?? 'memory/{{YYYY-MM-DD}}.md'}
                   </Typography.Text>
@@ -367,7 +378,7 @@ export const KnowledgeTab: React.FC<KnowledgeTabProps> = ({ branch, client, canE
         </Card>
 
         <Card
-          title="Teammate Knowledge access"
+          title={uiText('Teammate Knowledge access')}
           extra={
             canEdit ? (
               <Button
@@ -376,18 +387,18 @@ export const KnowledgeTab: React.FC<KnowledgeTabProps> = ({ branch, client, canE
                 loading={savingPolicy}
                 disabled={!client || !kb.primary_namespace_id}
               >
-                Save policy
+                {uiText('Save policy')}
               </Button>
             ) : null
           }
         >
           <Space direction="vertical" size="middle" style={{ width: '100%' }}>
             <div>
-              <Typography.Text strong>Entire Knowledge Base fallback</Typography.Text>
+              <Typography.Text strong>{uiText('Entire Knowledge Base fallback')}</Typography.Text>
               <Typography.Paragraph type="secondary" style={{ marginBottom: 8 }}>
-                Applies to any namespace that is not listed below. Choose none for a locked-down
-                teammate, read for broad context, or write for teammate tools that may update any
-                namespace the current user can write.
+                {uiText(
+                  'Applies to any namespace that is not listed below. Choose none for a locked-down teammate, read for broad context, or write for teammate tools that may update any namespace the current user can write.'
+                )}
               </Typography.Paragraph>
               <Select
                 value={kb.global_access ?? 'write'}
@@ -399,15 +410,16 @@ export const KnowledgeTab: React.FC<KnowledgeTabProps> = ({ branch, client, canE
             </div>
 
             <div>
-              <Typography.Text strong>Per-namespace overrides</Typography.Text>
+              <Typography.Text strong>{uiText('Per-namespace overrides')}</Typography.Text>
               <Typography.Paragraph type="secondary" style={{ marginBottom: 8 }}>
-                Add namespaces to narrow or expand the fallback policy for specific spaces. The home
-                namespace is always available to teammate memory tools.
+                {uiText(
+                  'Add namespaces to narrow or expand the fallback policy for specific spaces. The home namespace is always available to teammate memory tools.'
+                )}
               </Typography.Paragraph>
               {canEdit && (
                 <Select
                   showSearch
-                  placeholder="Add namespace override"
+                  placeholder={uiText('Add namespace override')}
                   style={{ minWidth: 320, marginBottom: 12 }}
                   disabled={!client}
                   value={undefined}
@@ -426,10 +438,10 @@ export const KnowledgeTab: React.FC<KnowledgeTabProps> = ({ branch, client, canE
                 pagination={false}
                 rowKey="key"
                 dataSource={editableGrants}
-                locale={{ emptyText: 'No per-namespace overrides' }}
+                locale={{ emptyText: uiText('No per-namespace overrides') }}
                 columns={[
                   {
-                    title: 'Namespace',
+                    title: uiText('Namespace'),
                     dataIndex: 'namespace_slug',
                     render: (_value, grant) => {
                       const row = namespaceById.get(grant.namespace_id);
@@ -446,7 +458,7 @@ export const KnowledgeTab: React.FC<KnowledgeTabProps> = ({ branch, client, canE
                     },
                   },
                   {
-                    title: 'Access',
+                    title: uiText('Access'),
                     dataIndex: 'access',
                     width: 150,
                     render: (_value, grant) => (
@@ -460,11 +472,11 @@ export const KnowledgeTab: React.FC<KnowledgeTabProps> = ({ branch, client, canE
                     ),
                   },
                   {
-                    title: 'Effective now',
+                    title: uiText('Effective now'),
                     width: 150,
                     render: (_value, grant) => {
                       const row = namespaceById.get(grant.namespace_id);
-                      return <Tag>{row?.effective_permission ?? 'unknown'}</Tag>;
+                      return <Tag>{row?.effective_permission ?? uiText('unknown')}</Tag>;
                     },
                   },
                   {
@@ -473,7 +485,7 @@ export const KnowledgeTab: React.FC<KnowledgeTabProps> = ({ branch, client, canE
                     render: (_value, grant) =>
                       canEdit ? (
                         <Button type="link" danger onClick={() => removeGrant(grant.key)}>
-                          Remove
+                          {uiText('Remove')}
                         </Button>
                       ) : null,
                   },

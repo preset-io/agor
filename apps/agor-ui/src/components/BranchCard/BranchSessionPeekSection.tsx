@@ -2,6 +2,7 @@ import type { AgorClient, DirectoryUser, Session } from '@agor-live/client';
 import { CloseOutlined } from '@ant-design/icons';
 import { Button, Space, Typography, theme } from 'antd';
 import React from 'react';
+import { uiCount, uiText } from '../../i18n';
 import { getSessionDisplayTitle } from '../../utils/sessionTitle';
 import { ToolIcon } from '../ToolIcon';
 import { SessionLatestTaskPeek } from './SessionLatestTaskPeek';
@@ -24,9 +25,9 @@ export const BranchSessionPeekSection = React.memo<BranchSessionPeekSectionProps
     return (
       <div className="nodrag" style={{ marginTop: token.sizeSM }}>
         <Space size={6} align="baseline" style={{ marginBottom: token.sizeXS }}>
-          <Typography.Text strong>Peek</Typography.Text>
+          <Typography.Text strong>{uiText('Peek')}</Typography.Text>
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            {sessions.length} session{sessions.length === 1 ? '' : 's'}
+            {uiCount('session', sessions.length)}
           </Typography.Text>
         </Space>
 
@@ -60,7 +61,7 @@ export const BranchSessionPeekSection = React.memo<BranchSessionPeekSectionProps
                   size="small"
                   icon={<CloseOutlined />}
                   onClick={() => onCloseSession(session.session_id)}
-                  title="Stop peeking this session"
+                  title={uiText('Stop peeking this session')}
                 />
               </div>
 

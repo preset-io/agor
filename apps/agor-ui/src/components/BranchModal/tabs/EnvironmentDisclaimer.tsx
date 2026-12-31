@@ -1,6 +1,7 @@
 import { ENVIRONMENT } from '@agor/core/config/browser';
 import { Alert } from 'antd';
 import { type Components, Streamdown } from 'streamdown';
+import { uiText } from '../../../i18n';
 
 const ELEMENTS = ['p', 'em', 'strong', 'ul', 'ol', 'li', 'a'];
 
@@ -45,8 +46,8 @@ export function EnvironmentDisclaimer({ markdown }: { markdown?: string }) {
       type="info"
       showIcon
       role="note"
-      aria-label="Environment guidance"
-      title="Environment guidance"
+      aria-label={uiText('Environment guidance')}
+      title={uiText('Environment guidance')}
       style={{ minWidth: 0, overflowWrap: 'anywhere' }}
       description={
         <Streamdown

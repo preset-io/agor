@@ -8,6 +8,7 @@ import type {
 import { ReloadOutlined } from '@ant-design/icons';
 import { Alert, Button, Space, Tabs } from 'antd';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { uiLocale, uiText } from '../../../i18n';
 import { formatActionError } from '../../../utils/connectionErrors';
 import { useThemedMessage } from '../../../utils/message';
 import { CodePreviewModal } from '../../CodePreviewModal/CodePreviewModal';
@@ -110,12 +111,12 @@ const FilesTabInner: React.FC<FilesTabProps> = ({ branch, client }) => {
       if (!currentClient) return;
 
       if (file.gitStatus === 'deleted') {
-        showInfo("This file was deleted, so there's nothing to open.");
+        showInfo(uiText("This file was deleted, so there's nothing to open."));
         return;
       }
 
       try {
-        showLoading('Downloading file…', { key: 'download' });
+        showLoading(uiText('Downloading file…'), { key: 'download' });
 
         const detail = (await currentClient.service('file').get(file.path, {
           query: { branch_id: branchIdRef.current },
@@ -151,9 +152,9 @@ const FilesTabInner: React.FC<FilesTabProps> = ({ branch, client }) => {
         document.body.removeChild(a);
         URL.revokeObjectURL(url);
 
-        showSuccess('File downloaded.', { key: 'download' });
+        showSuccess(uiText('File downloaded.'), { key: 'download' });
       } catch (err) {
-        showError(formatActionError('download the file', err, { idempotent: true }), {
+        showError(formatActionError(uiText('download the file'), err, { idempotent: true }), {
           key: 'download',
         });
       }
@@ -186,7 +187,7 @@ const FilesTabInner: React.FC<FilesTabProps> = ({ branch, client }) => {
           if (detailRequestIdRef.current === requestId) setSelectedFile(detail as FileDetail);
         } catch (err) {
           if (detailRequestIdRef.current === requestId) {
-            showError(formatActionError('open the file', err, { idempotent: true }));
+            showError(formatActionError(uiText('open the file'), err, { idempotent: true }));
             setModalOpen(false);
           }
         } finally {
@@ -239,8 +240,11 @@ const FilesTabInner: React.FC<FilesTabProps> = ({ branch, client }) => {
         {isTruncated && (
           <Alert
             type="warning"
-            title="Woah! Big repo alert!"
-            description={`Only ${MAX_FILES.toLocaleString()} files were loaded to prevent your browser from crashing. Use git/IDE for full repo browsing.`}
+            title={uiText('Woah! Big repo alert!')}
+            description={uiText(
+              'Only {0} files were loaded to prevent your browser from crashing. Use git/IDE for full repo browsing.',
+              MAX_FILES.toLocaleString(uiLocale)
+            )}
             showIcon
           />
         )}
@@ -248,13 +252,16 @@ const FilesTabInner: React.FC<FilesTabProps> = ({ branch, client }) => {
         {!isTruncated && files.length > 10000 && (
           <Alert
             type="info"
-            title={`Large repository: ${files.length.toLocaleString()} files loaded.`}
-            description="Use search to find files quickly."
+            title={uiText(
+              'Large repository: {0} files loaded.',
+              files.length.toLocaleString(uiLocale)
+            )}
+            description={uiText('Use search to find files quickly.')}
             showIcon
           />
         )}
 
-        {error && <Alert title="Error" description={error} type="error" showIcon />}
+        {error && <Alert title={uiText('Error')} description={error} type="error" showIcon />}
 
         <Tabs
           destroyOnHidden
@@ -262,50 +269,50 @@ const FilesTabInner: React.FC<FilesTabProps> = ({ branch, client }) => {
           tabBarExtraContent={
             <Button
               icon={<ReloadOutlined />}
-              aria-label="Refresh files"
+              aria-label={uiText('Refresh files')}
               loading={refreshing}
               disabled={!client || loading}
               onClick={handleRefresh}
             >
-              Refresh
+              {uiText('Refresh')}
             </Button>
           }
           items={[
             {
               key: 'all-files',
-              label: 'All files',
+              label: uiText('All files'),
               children: (
                 <FileCollection
                   files={visibleFiles}
                   loading={loading}
                   onFileClick={handleFileClick}
                   onDownload={downloadFile}
-                  emptyMessage="No files found in branch"
+                  emptyMessage={uiText('No files found in branch')}
                 />
               ),
             },
             {
               key: 'changes',
-              label: `Changes (${workingTreeChanges.length})`,
+              label: uiText('Changes ({0})', workingTreeChanges.length),
               children: (
                 <FileCollection
                   files={workingTreeChanges}
                   loading={loading}
                   onFileClick={handleWorkingTreeFileClick}
-                  emptyMessage="No unstaged changes"
+                  emptyMessage={uiText('No unstaged changes')}
                   gitStatusSource="workingTree"
                 />
               ),
             },
             {
               key: 'staged-changes',
-              label: `Staged changes (${stagedChanges.length})`,
+              label: uiText('Staged changes ({0})', stagedChanges.length),
               children: (
                 <FileCollection
                   files={stagedChanges}
                   loading={loading}
                   onFileClick={handleStagedFileClick}
-                  emptyMessage="No staged changes"
+                  emptyMessage={uiText('No staged changes')}
                   gitStatusSource="staged"
                 />
               ),

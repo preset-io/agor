@@ -6,6 +6,7 @@ import type {
 } from '@agor/core/types';
 import { InfoCircleOutlined } from '@ant-design/icons';
 import { Button, Flex, Select, Tooltip, Typography, theme } from 'antd';
+import { uiText } from '../../../i18n';
 import type { CapabilityPolicyEditorContext } from './policyEditorModel';
 import {
   applyCapabilityPreset,
@@ -59,10 +60,10 @@ export function AccessGrantControls<T extends GrantValue>({
               minWidth: 0,
             }}
           >
-            {showLabels && <Typography.Text strong>Role</Typography.Text>}
+            {showLabels && <Typography.Text strong>{uiText('Role')}</Typography.Text>}
             <Flex align="center" gap={token.paddingXXS}>
               <Select<CapabilityPolicyPresetId>
-                aria-label={`${label} role`}
+                aria-label={uiText('{0} role', label)}
                 value={value.preset}
                 disabled={disabled}
                 style={{ flex: 1, minWidth: 0 }}
@@ -82,12 +83,12 @@ export function AccessGrantControls<T extends GrantValue>({
                   </Flex>
                 )}
               />
-              <Tooltip title={role?.summary ?? 'Choose a supported role.'}>
+              <Tooltip title={role?.summary ?? uiText('Choose a supported role.')}>
                 <Button
                   type="text"
                   size="small"
                   icon={<InfoCircleOutlined />}
-                  aria-label={`${label} role details`}
+                  aria-label={uiText('{0} role details', label)}
                 />
               </Tooltip>
             </Flex>
@@ -98,14 +99,14 @@ export function AccessGrantControls<T extends GrantValue>({
           <Flex vertical gap={token.paddingXXS} style={{ flex: '1 1 240px', minWidth: 0 }}>
             {showLabels && (
               <Flex align="center" gap={token.paddingXXS}>
-                <Typography.Text strong>File access</Typography.Text>
-                <Tooltip title="Controls branch file mounts.">
-                  <InfoCircleOutlined aria-label="File access details" />
+                <Typography.Text strong>{uiText('File access')}</Typography.Text>
+                <Tooltip title={uiText('Controls branch file mounts.')}>
+                  <InfoCircleOutlined aria-label={uiText('File access details')} />
                 </Tooltip>
               </Flex>
             )}
             <Select<CapabilityPolicyFsAccess>
-              aria-label={`${label} file access`}
+              aria-label={uiText('{0} file access', label)}
               value={value.fs_access}
               disabled={disabled || value.preset === 'none'}
               options={fsOptions}

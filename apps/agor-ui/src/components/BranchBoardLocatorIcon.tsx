@@ -3,6 +3,7 @@ import { AimOutlined } from '@ant-design/icons';
 import { Tooltip } from 'antd';
 import type React from 'react';
 import { useRecenterMap } from '../contexts/CanvasNavigationContext';
+import { uiText } from '../i18n';
 
 interface BranchBoardLocatorIconProps {
   branch: Branch | undefined;
@@ -19,7 +20,7 @@ export const BranchBoardLocatorIcon: React.FC<BranchBoardLocatorIconProps> = ({
   if (!branch || !boardId) return null;
 
   return (
-    <Tooltip title="Go to card on board">
+    <Tooltip title={uiText('Go to card on board')}>
       <AimOutlined
         style={{ fontSize: size, cursor: 'pointer', flexShrink: 0, opacity: 0.5 }}
         onClick={(e) => {

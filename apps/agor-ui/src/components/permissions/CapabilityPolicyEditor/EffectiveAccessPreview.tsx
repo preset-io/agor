@@ -7,6 +7,7 @@ import { CheckCircleOutlined, StopOutlined } from '@ant-design/icons';
 import { Alert, Divider, Empty, Flex, Select, Typography, theme } from 'antd';
 import { useMemo, useState } from 'react';
 import { Tag } from '@/components/Tag';
+import { uiText } from '../../../i18n';
 import type { EffectiveAccessSubject } from './effectiveAccessPreviewModel';
 import { resolveEffectiveAccessPreview } from './effectiveAccessPreviewModel';
 import { PrincipalIdentity } from './PrincipalIdentity';
@@ -63,13 +64,13 @@ export const EffectiveAccessPreview: React.FC<EffectiveAccessPreviewProps> = ({
     <Flex
       vertical
       gap={token.paddingSM}
-      aria-label="Effective-access preview for sample principals"
+      aria-label={uiText('Effective-access preview for sample principals')}
     >
       {subject ? (
         <>
           <Select<UserID>
             showSearch
-            aria-label="Preview effective access for"
+            aria-label={uiText('Preview effective access for')}
             value={subject.user.principal.user_id}
             onChange={setSubjectId}
             optionFilterProp="searchText"
@@ -83,7 +84,9 @@ export const EffectiveAccessPreview: React.FC<EffectiveAccessPreviewProps> = ({
             optionRender={(option) => (
               <PrincipalIdentity descriptor={option.data.descriptor} compact />
             )}
-            notFoundContent={<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No people" />}
+            notFoundContent={
+              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={uiText('No people')} />
+            }
           />
 
           <div aria-live="polite">
@@ -99,7 +102,7 @@ export const EffectiveAccessPreview: React.FC<EffectiveAccessPreviewProps> = ({
             ) : (
               <Flex vertical gap={token.paddingSM}>
                 <Flex vertical gap={token.paddingXXS}>
-                  <Typography.Text strong>Matched source</Typography.Text>
+                  <Typography.Text strong>{uiText('Matched source')}</Typography.Text>
                   <Flex gap={token.paddingXXS} wrap>
                     {effective?.sources.map((source) => (
                       <Tag key={source.key} color={source.kind === 'others' ? 'gold' : 'blue'}>
@@ -109,17 +112,17 @@ export const EffectiveAccessPreview: React.FC<EffectiveAccessPreviewProps> = ({
                   </Flex>
                   <Typography.Text type="secondary">
                     {effective?.usedOthers
-                      ? 'No person or group entry matched.'
+                      ? uiText('No person or group entry matched.')
                       : effective?.sources[0]?.kind === 'user'
-                        ? 'Direct entry overrides groups and Others.'
+                        ? uiText('Direct entry overrides groups and Others.')
                         : effective?.sources.length === 1
-                          ? 'One group matched.'
-                          : 'Matching groups combine; strongest file access applies.'}
+                          ? uiText('One group matched.')
+                          : uiText('Matching groups combine; strongest file access applies.')}
                   </Typography.Text>
                 </Flex>
 
                 <Flex vertical gap={token.paddingXXS}>
-                  <Typography.Text strong>Effective access</Typography.Text>
+                  <Typography.Text strong>{uiText('Effective access')}</Typography.Text>
                   <Flex gap={token.paddingXXS} wrap>
                     {effectiveGroupLabels.length ? (
                       effectiveGroupLabels.map((label) => (
@@ -128,14 +131,14 @@ export const EffectiveAccessPreview: React.FC<EffectiveAccessPreviewProps> = ({
                         </Tag>
                       ))
                     ) : (
-                      <Tag>No capabilities</Tag>
+                      <Tag>{uiText('No capabilities')}</Tag>
                     )}
                     {context.supportsFilesystem && (
                       <Tag color={effective?.fsAccess === 'write' ? 'volcano' : 'cyan'}>
                         {fsAccessLabel[effective?.fsAccess ?? 'none']}
                       </Tag>
                     )}
-                    {terminalAvailable && <Tag color="purple">Terminal available</Tag>}
+                    {terminalAvailable && <Tag color="purple">{uiText('Terminal available')}</Tag>}
                   </Flex>
                 </Flex>
 
@@ -143,7 +146,9 @@ export const EffectiveAccessPreview: React.FC<EffectiveAccessPreviewProps> = ({
                   <Alert
                     type="info"
                     showIcon
-                    description="Management and file access do not grant prompting, terminal access, or another person’s home."
+                    description={uiText(
+                      'Management and file access do not grant prompting, terminal access, or another person’s home.'
+                    )}
                   />
                 )}
               </Flex>
@@ -151,7 +156,7 @@ export const EffectiveAccessPreview: React.FC<EffectiveAccessPreviewProps> = ({
           </div>
         </>
       ) : (
-        <Empty description="No sample principals are available" />
+        <Empty description={uiText('No sample principals are available')} />
       )}
     </Flex>
   );

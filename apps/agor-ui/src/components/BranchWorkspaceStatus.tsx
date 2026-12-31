@@ -11,6 +11,7 @@ import {
   useAuthorityOperationGuard,
 } from '../hooks/useAuthorityOperationGuard';
 import { useBranchAccess } from '../hooks/useBranchAccess';
+import { uiText } from '../i18n';
 import { type BranchAccessLookup, canManageBranch } from '../utils/branchAccess';
 import { formatActionError } from '../utils/connectionErrors';
 import { useThemedMessage } from '../utils/message';
@@ -21,26 +22,26 @@ type WorkspaceOperation = NonNullable<ReturnType<typeof projectBranchWorkspaceOp
 
 const WORKSPACE_COPY = {
   clean: {
-    accepted: "Agor is cleaning up this branch's files…",
-    overdue: "Agor hasn't heard back about this cleanup yet.",
-    failed: "Agor couldn't clean up this branch's files.",
-    unknown: 'Agor lost track of this cleanup, so some files may already be gone.',
-    succeeded: 'Cleanup finished.',
+    accepted: uiText("Agor is cleaning up this branch's files…"),
+    overdue: uiText("Agor hasn't heard back about this cleanup yet."),
+    failed: uiText("Agor couldn't clean up this branch's files."),
+    unknown: uiText('Agor lost track of this cleanup, so some files may already be gone.'),
+    succeeded: uiText('Cleanup finished.'),
   },
   archive: {
-    accepted: 'Agor is archiving this branch…',
-    overdue: "Agor hasn't heard back about this archive yet.",
-    failed: "Agor couldn't archive this branch's files.",
-    unknown: 'Agor lost track of this archive, so some files may already be gone.',
-    succeeded: 'Branch archived.',
+    accepted: uiText('Agor is archiving this branch…'),
+    overdue: uiText("Agor hasn't heard back about this archive yet."),
+    failed: uiText("Agor couldn't archive this branch's files."),
+    unknown: uiText('Agor lost track of this archive, so some files may already be gone.'),
+    succeeded: uiText('Branch archived.'),
   },
   /** Archives that keep the files, such as retiring a teammate. */
   archivePreserved: {
-    accepted: 'Agor is archiving this branch…',
-    overdue: "Agor hasn't heard back about this archive yet.",
-    failed: "Agor couldn't archive this branch.",
-    unknown: 'Agor lost track of this archive.',
-    succeeded: 'Branch archived.',
+    accepted: uiText('Agor is archiving this branch…'),
+    overdue: uiText("Agor hasn't heard back about this archive yet."),
+    failed: uiText("Agor couldn't archive this branch."),
+    unknown: uiText('Agor lost track of this archive.'),
+    succeeded: uiText('Branch archived.'),
   },
 } as const;
 
@@ -136,7 +137,9 @@ export function BranchWorkspaceStatus({
       if (request.isCurrent()) setDismissedScope(guard);
     } catch (error) {
       if (request.isCurrent())
-        showError(formatActionError('dismiss the notification', error, { idempotent: true }));
+        showError(
+          formatActionError(uiText('dismiss the notification'), error, { idempotent: true })
+        );
     } finally {
       if (request.isCurrent()) setPendingScope(null);
     }
@@ -154,13 +157,13 @@ export function BranchWorkspaceStatus({
       details={
         current.error && !overdue
           ? [
-              { label: 'Error', value: current.error, code: true },
-              { label: 'Branch', value: branch.name, code: true },
+              { label: uiText('Error'), value: current.error, code: true },
+              { label: uiText('Branch'), value: branch.name, code: true },
             ]
           : undefined
       }
       onDismiss={canDismiss ? () => void dismiss() : undefined}
-      dismissLabel="Dismiss for everyone"
+      dismissLabel={uiText('Dismiss for everyone')}
       role="status"
       onClick={(event) => event.stopPropagation()}
       // Offline cards block pointer events; Details and Copy stay usable (Dismiss is hidden offline).

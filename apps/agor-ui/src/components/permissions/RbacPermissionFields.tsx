@@ -8,6 +8,7 @@ import {
   toGroupSelectOption,
   toUserSelectOption,
 } from '@/utils/selectSearch';
+import { uiText } from '../../i18n';
 import { CompactNotice } from '../CompactNotice';
 import { Tag } from '../Tag';
 
@@ -52,15 +53,15 @@ interface RbacPermissionFieldsProps {
 }
 
 const permissionLevelDescriptions: Record<BranchPermissionLevel, string> = {
-  none: 'No access',
-  view: 'View only',
-  session: 'Create and prompt own sessions',
-  prompt: 'Prompt any session',
-  all: 'Full control',
+  none: uiText('No access'),
+  view: uiText('View only'),
+  session: uiText('Create and prompt own sessions'),
+  prompt: uiText('Prompt any session'),
+  all: uiText('Full control'),
 };
 
 const fsAccessDescriptions: Record<FsAccessLevel, string> = {
-  none: 'No filesystem access',
+  none: uiText('No filesystem access'),
   read: 'Read-only',
   write: 'Read/write',
 };
@@ -79,11 +80,11 @@ export const RbacPermissionFields: React.FC<RbacPermissionFieldsProps> = ({
   groupGrantsUnavailable = false,
   groupGrantsError,
   ownersLoadError,
-  ownerHelp = 'Full access',
-  groupsHelp = 'Group access',
-  visibilityLabel = 'Visibility',
-  othersCanLabel = 'Others Can',
-  othersFsAccessLabel = 'Filesystem Access',
+  ownerHelp = uiText('Full access'),
+  groupsHelp = uiText('Group access'),
+  visibilityLabel = uiText('Visibility'),
+  othersCanLabel = uiText('Others Can'),
+  othersFsAccessLabel = uiText('Filesystem Access'),
   showVisibility = true,
 }) => {
   const [selectKey, setSelectKey] = useState(0);
@@ -93,14 +94,16 @@ export const RbacPermissionFields: React.FC<RbacPermissionFieldsProps> = ({
   const ownerLabel = (ownerId: string) => {
     const user = allUsers.find((candidate) => candidate.user_id === ownerId);
     const name = user?.name || user?.email || ownerId;
-    return ownerId === currentUserId ? `${name} (You)` : name;
+    return ownerId === currentUserId ? uiText('{0} (You)', name) : name;
   };
   const privateOwnerLabel =
-    value.ownerIds.length === 1 ? `Private (${ownerLabel(value.ownerIds[0])})` : 'Private';
+    value.ownerIds.length === 1
+      ? uiText('Private ({0})', ownerLabel(value.ownerIds[0]))
+      : uiText('Private');
 
   const handleOwnersChange = (newOwnerIds: string[]) => {
     if (newOwnerIds.length === 0) {
-      setOwnersHint('Keep at least one owner.');
+      setOwnersHint(uiText('Keep at least one owner.'));
       setSelectKey((prev) => prev + 1);
       return;
     }
@@ -131,8 +134,8 @@ export const RbacPermissionFields: React.FC<RbacPermissionFieldsProps> = ({
         <CompactNotice
           type="error"
           role="alert"
-          message="Couldn't load owners. Close and reopen this window to try again."
-          details={[{ label: 'Error', value: ownersLoadError.message, code: true }]}
+          message={uiText("Couldn't load owners. Close and reopen this window to try again.")}
+          details={[{ label: uiText('Error'), value: ownersLoadError.message, code: true }]}
           style={{ marginBottom: 16 }}
         />
       )}
@@ -144,8 +147,8 @@ export const RbacPermissionFields: React.FC<RbacPermissionFieldsProps> = ({
           wrapperCol={{ span: 16 }}
           help={
             isShared
-              ? 'Members can view this board. Set branch access below.'
-              : 'Owner-only access.'
+              ? uiText('Members can view this board. Set branch access below.')
+              : uiText('Owner-only access.')
           }
         >
           <Radio.Group
@@ -154,7 +157,7 @@ export const RbacPermissionFields: React.FC<RbacPermissionFieldsProps> = ({
             onChange={(e) => handleVisibilityChange(e.target.value)}
             options={[
               { value: 'private', label: privateOwnerLabel },
-              { value: 'shared', label: 'Shared' },
+              { value: 'shared', label: uiText('Shared') },
             ]}
           />
         </Form.Item>
@@ -162,7 +165,7 @@ export const RbacPermissionFields: React.FC<RbacPermissionFieldsProps> = ({
 
       {isShared && (
         <Form.Item
-          label="Owners"
+          label={uiText('Owners')}
           labelCol={{ span: 8 }}
           wrapperCol={{ span: 16 }}
           validateStatus={ownersHint ? 'error' : undefined}
@@ -172,7 +175,7 @@ export const RbacPermissionFields: React.FC<RbacPermissionFieldsProps> = ({
             key={selectKey}
             mode="multiple"
             style={{ width: '100%' }}
-            placeholder="Select owners..."
+            placeholder={uiText('Select owners...')}
             value={value.ownerIds}
             onChange={handleOwnersChange}
             loading={loadingOwners}
@@ -182,7 +185,7 @@ export const RbacPermissionFields: React.FC<RbacPermissionFieldsProps> = ({
               .map((user) => {
                 const isCurrentUser = user.user_id === currentUserId;
                 const option = toUserSelectOption(user);
-                const label = isCurrentUser ? `${option.label} (You)` : option.label;
+                const label = isCurrentUser ? uiText('{0} (You)', option.label) : option.label;
                 return { ...option, label, searchText: selectSearchTextFromLabel(label) };
               })
               .sort((a, b) => a.label.localeCompare(b.label))}
@@ -211,7 +214,7 @@ export const RbacPermissionFields: React.FC<RbacPermissionFieldsProps> = ({
       {isShared && (
         <>
           <Form.Item
-            label="Groups"
+            label={uiText('Groups')}
             labelCol={{ span: 8 }}
             wrapperCol={{ span: 16 }}
             help={groupsHelp}
@@ -221,10 +224,10 @@ export const RbacPermissionFields: React.FC<RbacPermissionFieldsProps> = ({
                 <CompactNotice
                   type="error"
                   role="alert"
-                  message="Couldn't load group permissions."
+                  message={uiText("Couldn't load group permissions.")}
                   details={
                     groupGrantsError?.message
-                      ? [{ label: 'Error', value: groupGrantsError.message, code: true }]
+                      ? [{ label: uiText('Error'), value: groupGrantsError.message, code: true }]
                       : undefined
                   }
                 />
@@ -232,7 +235,7 @@ export const RbacPermissionFields: React.FC<RbacPermissionFieldsProps> = ({
               <Select
                 mode="multiple"
                 style={{ width: '100%' }}
-                placeholder="Select groups..."
+                placeholder={uiText('Select groups...')}
                 value={value.groupGrants.map((grant) => grant.group_id)}
                 loading={groupGrantsLoading}
                 disabled={!canEditGroups}
@@ -267,10 +270,10 @@ export const RbacPermissionFields: React.FC<RbacPermissionFieldsProps> = ({
                         value={grant.can}
                         disabled={!canEditGroups}
                         options={[
-                          { value: 'view', label: 'View' },
-                          { value: 'session', label: 'Own Sessions' },
-                          { value: 'prompt', label: 'Prompt' },
-                          { value: 'all', label: 'All' },
+                          { value: 'view', label: uiText('View') },
+                          { value: 'session', label: uiText('Own Sessions') },
+                          { value: 'prompt', label: uiText('Prompt') },
+                          { value: 'all', label: uiText('All') },
                         ]}
                         onChange={(can) =>
                           onChange(
@@ -287,9 +290,9 @@ export const RbacPermissionFields: React.FC<RbacPermissionFieldsProps> = ({
                         value={grant.fs_access || 'read'}
                         disabled={!canEditGroups}
                         options={[
-                          { value: 'none', label: 'No FS' },
-                          { value: 'read', label: 'Read FS' },
-                          { value: 'write', label: 'Write FS' },
+                          { value: 'none', label: uiText('No FS') },
+                          { value: 'read', label: uiText('Read FS') },
+                          { value: 'write', label: uiText('Write FS') },
                         ]}
                         onChange={(fsAccess) =>
                           onChange(
@@ -318,9 +321,9 @@ export const RbacPermissionFields: React.FC<RbacPermissionFieldsProps> = ({
               onChange={(othersFsAccess) => onChange('othersFsAccess', othersFsAccess)}
               disabled={!canEdit}
               options={[
-                { value: 'none', label: 'None' },
-                { value: 'read', label: 'Read' },
-                { value: 'write', label: 'Write' },
+                { value: 'none', label: uiText('None') },
+                { value: 'read', label: uiText('Read') },
+                { value: 'write', label: uiText('Write') },
               ]}
             />
           </Form.Item>
@@ -340,11 +343,11 @@ export const RbacPermissionFields: React.FC<RbacPermissionFieldsProps> = ({
           onChange={(othersCan) => onChange('othersCan', othersCan)}
           disabled={!canEdit || !isShared}
           options={[
-            { value: 'none', label: 'None' },
-            { value: 'view', label: 'View' },
-            { value: 'session', label: 'Own Sessions' },
-            { value: 'prompt', label: 'Prompt' },
-            { value: 'all', label: 'All' },
+            { value: 'none', label: uiText('None') },
+            { value: 'view', label: uiText('View') },
+            { value: 'session', label: uiText('Own Sessions') },
+            { value: 'prompt', label: uiText('Prompt') },
+            { value: 'all', label: uiText('All') },
           ]}
         />
       </Form.Item>

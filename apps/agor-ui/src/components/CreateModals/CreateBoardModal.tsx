@@ -1,10 +1,12 @@
 import type { Board } from '@agor-live/client';
 import { useEffect, useRef, useState } from 'react';
+import { uiText } from '../../i18n';
 import { BoardTab } from '../CreateDialog/tabs/BoardTab';
 import { CreateModalShell } from './CreateModalShell';
 
-const PURPOSE =
-  'Boards are spatial canvases for organizing work. They contain branches, zones, cards, and other visual elements. Use boards to create workspaces for teams, projects, or teammates.';
+const PURPOSE = uiText(
+  'Boards are spatial canvases for organizing work. They contain branches, zones, cards, and other visual elements. Use boards to create workspaces for teams, projects, or teammates.'
+);
 
 export interface CreateBoardModalProps {
   open: boolean;
@@ -53,9 +55,9 @@ export const CreateBoardModal: React.FC<CreateBoardModalProps> = ({
   return (
     <CreateModalShell
       open={open}
-      title="New board"
+      title={uiText('New board')}
       description={PURPOSE}
-      submitLabel="Create board"
+      submitLabel={uiText('Create board')}
       onCancel={onClose}
       onSubmit={handleSubmit}
       submitDisabled={!isValid}

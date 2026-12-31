@@ -27,6 +27,7 @@ import type { TableColumnsType } from 'antd';
 import { Button, Empty, Input, Popconfirm, Space, Spin, Switch, Tooltip, Typography } from 'antd';
 import type { ReactNode } from 'react';
 import { useCallback, useEffect, useState } from 'react';
+import { uiLocale, uiText } from '../../../i18n';
 import {
   type ActionErrorCopy,
   describeActionError,
@@ -53,7 +54,7 @@ interface ScheduleTabProps {
 }
 
 const formatTimestamp = (ms: number | null | undefined) =>
-  ms ? new Date(ms).toLocaleString() : '—';
+  ms ? new Date(ms).toLocaleString(uiLocale) : '—';
 
 const formatHumanizedCron = (cron: string): string => {
   try {
@@ -99,7 +100,7 @@ const userLabel = (
   if (!userId) return '—';
   const user = userById.get(userId);
   const label = user?.email ?? user?.name ?? shortId(userId);
-  return currentUser?.user_id === userId ? `${label} (you)` : label;
+  return currentUser?.user_id === userId ? uiText('{0} (you)', label) : label;
 };
 
 const ScheduleDetails: React.FC<{
@@ -109,26 +110,27 @@ const ScheduleDetails: React.FC<{
   currentUser?: User | null;
 }> = ({ schedule, humanizedCron, userById, currentUser }) => (
   <Space direction="vertical" size={2} style={{ maxWidth: 360 }}>
-    <Text strong>{schedule.name || 'Untitled schedule'}</Text>
+    <Text strong>{schedule.name || uiText('Untitled schedule')}</Text>
     {schedule.description ? <Text>{schedule.description}</Text> : null}
     <Text>
-      <Text strong>Schedule:</Text> {humanizedCron}
+      <Text strong>{uiText('Schedule:')}</Text> {humanizedCron}
     </Text>
     <Text>
-      <Text strong>Cron:</Text> <Text code>{schedule.cron_expression}</Text>
+      <Text strong>{uiText('Cron:')}</Text> <Text code>{schedule.cron_expression}</Text>
     </Text>
     <Text>
-      <Text strong>Timezone:</Text>{' '}
-      {schedule.timezone_mode === 'utc' ? 'UTC' : schedule.timezone || 'local'}
+      <Text strong>{uiText('Timezone:')}</Text>{' '}
+      {schedule.timezone_mode === 'utc' ? 'UTC' : schedule.timezone || uiText('local')}
     </Text>
     <Text>
-      <Text strong>Next:</Text> {formatTimestamp(schedule.next_run_at)}
+      <Text strong>{uiText('Next:')}</Text> {formatTimestamp(schedule.next_run_at)}
     </Text>
     <Text>
-      <Text strong>Last:</Text> {formatTimestamp(schedule.last_run_at)}
+      <Text strong>{uiText('Last:')}</Text> {formatTimestamp(schedule.last_run_at)}
     </Text>
     <Text>
-      <Text strong>Runs as:</Text> {userLabel(schedule.created_by, userById, currentUser)}
+      <Text strong>{uiText('Runs as:')}</Text>{' '}
+      {userLabel(schedule.created_by, userById, currentUser)}
     </Text>
   </Space>
 );
@@ -175,7 +177,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
       setSchedules(Array.isArray(result) ? result : result.data);
       setLoadError(null);
     } catch (err) {
-      setLoadError(describeActionError('load schedules', err, { idempotent: true }));
+      setLoadError(describeActionError(uiText('load schedules'), err, { idempotent: true }));
     } finally {
       setLoading(false);
     }
@@ -226,9 +228,9 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
     if (!client) return;
     try {
       await client.service('schedules').remove(schedule.schedule_id);
-      showSuccess(`Schedule "${schedule.name}" deleted.`);
+      showSuccess(uiText('Schedule "{0}" deleted.', schedule.name));
     } catch (err) {
-      showError(formatActionError('delete the schedule', err, { idempotent: true }));
+      showError(formatActionError(uiText('delete the schedule'), err, { idempotent: true }));
     }
   };
 
@@ -237,9 +239,9 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
     setRunningId(schedule.schedule_id);
     try {
       await client.service(`schedules/${schedule.schedule_id}/run-now`).create({});
-      showSuccess(`Started a run of "${schedule.name}".`);
+      showSuccess(uiText('Started a run of "{0}".', schedule.name));
     } catch (err) {
-      showError(formatActionError('start the scheduled run', err, { idempotent: false }));
+      showError(formatActionError(uiText('start the scheduled run'), err, { idempotent: false }));
     } finally {
       setRunningId(null);
     }
@@ -251,9 +253,13 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
       await client.service('schedules').patch(schedule.schedule_id, { enabled });
     } catch (err) {
       showError(
-        formatActionError(enabled ? 'turn the schedule on' : 'turn the schedule off', err, {
-          idempotent: true,
-        })
+        formatActionError(
+          enabled ? uiText('turn the schedule on') : uiText('turn the schedule off'),
+          err,
+          {
+            idempotent: true,
+          }
+        )
       );
     }
   };
@@ -272,13 +278,17 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
 
   const columns: TableColumnsType<Schedule> = [
     {
-      title: 'On',
+      title: uiText('On'),
       key: 'enabled',
       width: 50,
       render: (_, s) => (
-        <Tooltip title={s.enabled ? 'Disable schedule' : 'Enable schedule'}>
+        <Tooltip title={s.enabled ? uiText('Disable schedule') : uiText('Enable schedule')}>
           <Switch
-            aria-label={`${s.enabled ? 'Disable' : 'Enable'} schedule ${s.name}`}
+            aria-label={uiText(
+              '{0} schedule {1}',
+              s.enabled ? uiText('Disable') : uiText('Enable'),
+              s.name
+            )}
             checked={s.enabled}
             onChange={(v) => handleToggleEnabled(s, v)}
             size="small"
@@ -287,7 +297,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
       ),
     },
     {
-      title: 'Title',
+      title: uiText('Title'),
       key: 'name',
       width: 220,
       render: (_, s) => {
@@ -295,8 +305,8 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
         const tooltip = renderScheduleDetails(s, humanizedCron);
         return (
           <Space direction="vertical" size={0} style={{ display: 'flex', minWidth: 0 }}>
-            <CompactTooltipText title={tooltip} ariaLabel={`Schedule title: ${s.name}`}>
-              {s.name || 'Untitled schedule'}
+            <CompactTooltipText title={tooltip} ariaLabel={uiText('Schedule title: {0}', s.name)}>
+              {s.name || uiText('Untitled schedule')}
             </CompactTooltipText>
             {s.description ? (
               <CompactTooltipText title={tooltip} type="secondary">
@@ -308,7 +318,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
       },
     },
     {
-      title: 'Schedule',
+      title: uiText('Schedule'),
       key: 'cron',
       width: 240,
       render: (_, s) => {
@@ -325,17 +335,17 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
       },
     },
     {
-      title: 'Next',
+      title: uiText('Next'),
       key: 'next_run_at',
       width: 130,
       render: (_, s) => (
         <CompactTooltipText
           title={
             <Space direction="vertical" size={2}>
-              <Text strong>Next run</Text>
+              <Text strong>{uiText('Next run')}</Text>
               <Text>{formatTimestamp(s.next_run_at)}</Text>
               <Text type="secondary">
-                {s.timezone_mode === 'utc' ? 'UTC' : s.timezone || 'local'}
+                {s.timezone_mode === 'utc' ? 'UTC' : s.timezone || uiText('local')}
               </Text>
             </Space>
           }
@@ -356,19 +366,19 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
               type="text"
               size="small"
               icon={<InfoCircleOutlined />}
-              aria-label={`Details for schedule ${s.name}`}
+              aria-label={uiText('Details for schedule {0}', s.name)}
             />
           </Tooltip>
         );
       },
     },
     {
-      title: 'Actions',
+      title: uiText('Actions'),
       key: 'actions',
       width: 150,
       render: (_, s) => (
         <Space size={2} wrap={false}>
-          <Tooltip title="Run now">
+          <Tooltip title={uiText('Run now')}>
             <Button
               type="text"
               size="small"
@@ -376,53 +386,53 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
               loading={runningId === s.schedule_id}
               disabled={runningId === s.schedule_id}
               onClick={() => handleRunNow(s)}
-              aria-label={`Run schedule ${s.name} now`}
+              aria-label={uiText('Run schedule {0} now', s.name)}
             />
           </Tooltip>
           {s.last_run_session_id && onOpenSession ? (
-            <Tooltip title={`View last run — ${formatTimestamp(s.last_run_at)}`}>
+            <Tooltip title={uiText('View last run — {0}', formatTimestamp(s.last_run_at))}>
               <Button
                 type="text"
                 size="small"
                 icon={<HistoryOutlined />}
                 onClick={() => onOpenSession(s.last_run_session_id!)}
-                aria-label={`View last run for schedule ${s.name}`}
+                aria-label={uiText('View last run for schedule {0}', s.name)}
               />
             </Tooltip>
           ) : null}
-          <Tooltip title="View runs">
+          <Tooltip title={uiText('View runs')}>
             <Button
               type="text"
               size="small"
               icon={<UnorderedListOutlined />}
               onClick={() => setRunsPanelSchedule(s)}
-              aria-label={`View runs for schedule ${s.name}`}
+              aria-label={uiText('View runs for schedule {0}', s.name)}
             />
           </Tooltip>
-          <Tooltip title="Edit">
+          <Tooltip title={uiText('Edit')}>
             <Button
               type="text"
               size="small"
               icon={<EditOutlined />}
               onClick={() => handleEdit(s)}
-              aria-label={`Edit schedule ${s.name}`}
+              aria-label={uiText('Edit schedule {0}', s.name)}
             />
           </Tooltip>
           <Popconfirm
-            title="Delete schedule?"
-            description={`Are you sure you want to delete "${s.name}"?`}
+            title={uiText('Delete schedule?')}
+            description={uiText('Are you sure you want to delete "{0}"?', s.name)}
             onConfirm={() => handleDelete(s)}
-            okText="Delete"
-            cancelText="Cancel"
+            okText={uiText('Delete')}
+            cancelText={uiText('Cancel')}
             okButtonProps={{ danger: true }}
           >
-            <Tooltip title="Delete">
+            <Tooltip title={uiText('Delete')}>
               <Button
                 type="text"
                 size="small"
                 icon={<DeleteOutlined />}
                 danger
-                aria-label={`Delete schedule ${s.name}`}
+                aria-label={uiText('Delete schedule {0}', s.name)}
               />
             </Tooltip>
           </Popconfirm>
@@ -462,14 +472,15 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
     <div style={{ padding: 16, minWidth: 0 }}>
       <div style={{ marginBottom: 8, minWidth: 0 }}>
         <CompactTooltipText
-          title={`Schedules for ${branch.name}`}
-          ariaLabel={`Schedules for ${branch.name}`}
+          title={uiText('Schedules for {0}', branch.name)}
+          ariaLabel={uiText('Schedules for {0}', branch.name)}
         >
-          Schedules for {branch.name}
+          {uiText('Schedules for')} {branch.name}
         </CompactTooltipText>
         <Text type="secondary" style={{ display: 'block', marginTop: 2 }}>
-          Fire a prompt on a cadence — hourly heartbeats, daily summaries, weekly retros. Each run
-          starts a new session on this branch.
+          {uiText(
+            'Fire a prompt on a cadence — hourly heartbeats, daily summaries, weekly retros. Each run starts a new session on this branch.'
+          )}
         </Text>
       </div>
       <div
@@ -484,7 +495,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
       >
         <Input
           allowClear
-          placeholder="Search schedules by name or description"
+          placeholder={uiText('Search schedules by name or description')}
           value={scheduleSearch}
           onChange={(e) => setScheduleSearch(e.target.value)}
           style={{ maxWidth: 320 }}
@@ -496,7 +507,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
           onClick={handleNew}
           style={{ flex: '0 0 auto' }}
         >
-          New
+          {uiText('New')}
         </Button>
       </div>
       {loading ? (
@@ -504,23 +515,24 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
       ) : loadError ? (
         <ActionErrorNotice
           error={loadError}
-          action={{ label: 'Try again', onClick: () => void fetchSchedules() }}
+          action={{ label: uiText('Try again'), onClick: () => void fetchSchedules() }}
         />
       ) : schedules.length === 0 ? (
         <Empty
           description={
             <span>
-              No schedules yet. Schedule a prompt to fire on a cadence — hourly heartbeats, daily
-              summaries, weekly retros.
+              {uiText(
+                'No schedules yet. Schedule a prompt to fire on a cadence — hourly heartbeats, daily summaries, weekly retros.'
+              )}
             </span>
           }
         >
           <Button type="primary" icon={<PlusOutlined />} onClick={handleNew}>
-            New schedule
+            {uiText('New schedule')}
           </Button>
         </Empty>
       ) : visibleSchedules.length === 0 ? (
-        <Empty description={`No schedules match "${scheduleSearch.trim()}"`} />
+        <Empty description={uiText('No schedules match "{0}"', scheduleSearch.trim())} />
       ) : (
         // Cards below md: the columns are wider than a phone, and Settings clips
         // horizontal overflow rather than scrolling it.

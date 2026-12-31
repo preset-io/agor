@@ -42,6 +42,7 @@ import { useIsMobileViewport } from '../../hooks/useIsMobileViewport';
 import { useLocalStorage } from '../../hooks/useLocalStorage';
 import { usePrefersReducedMotion } from '../../hooks/usePrefersReducedMotion';
 import { useStableCallback } from '../../hooks/useStableCallback';
+import { uiCount, uiText } from '../../i18n';
 import {
   type BranchSectionKey,
   COLLAPSED_BRANCH_NODES_STORAGE_KEY,
@@ -104,17 +105,17 @@ const TITLE_TOOLTIP_DELAY_S = 0.5;
 
 function getSessionRowAccessibleLabel(session: Session, hiddenChildCount = 0): string {
   const details = [
-    `Open session ${getSessionDisplayTitle(session, { includeAgentFallback: true })}`,
+    uiText('Open session {0}', getSessionDisplayTitle(session, { includeAgentFallback: true })),
   ];
 
   if (session.remote_surrogate) {
-    details.push('remote session', 'opens in its own branch');
+    details.push(uiText('remote session'), uiText('opens in its own branch'));
   }
   // Rows show these only as a status mark or count, so the name must carry them.
   const state = getSessionRowStateLabel(session);
   if (state) details.push(state);
   if (hiddenChildCount) {
-    details.push(`${hiddenChildCount} hidden child session${hiddenChildCount === 1 ? '' : 's'}`);
+    details.push(uiCount('hidden child session', hiddenChildCount));
   }
 
   return details.join('; ');
@@ -257,7 +258,7 @@ const SessionItemWithActions: React.FC<{
           }}
         >
           {onSettings && (
-            <Tooltip title="Session settings">
+            <Tooltip title={uiText('Session settings')}>
               <Button
                 type="text"
                 size="small"
@@ -268,7 +269,11 @@ const SessionItemWithActions: React.FC<{
             </Tooltip>
           )}
           {onTogglePeek && (
-            <Tooltip title={isPeeked ? 'Stop peeking at latest prompt' : 'Peek at latest prompt'}>
+            <Tooltip
+              title={
+                isPeeked ? uiText('Stop peeking at latest prompt') : uiText('Peek at latest prompt')
+              }
+            >
               <Button
                 type="text"
                 size="small"
@@ -312,7 +317,7 @@ const SessionItemWithActions: React.FC<{
             </Tooltip>
           )}
           <ArchiveActionButton
-            tooltip="Archive session"
+            tooltip={uiText('Archive session')}
             loading={isArchiving}
             onClick={(e) => onArchive(sessionId, e)}
             style={buttonStyle}
@@ -606,8 +611,8 @@ export const BranchSessionSections: React.FC<BranchSessionSectionsProps> = ({
         enabled,
         disabled: connectionDisabled || !client,
         tooltip: enabled
-          ? 'Callbacks on. Click to stop notifications but keep the link.'
-          : 'Callbacks off. Click to turn notifications back on.',
+          ? uiText('Callbacks on. Click to stop notifications but keep the link.')
+          : uiText('Callbacks off. Click to turn notifications back on.'),
       };
     },
     [client, connectionDisabled, getCallbackRelationship, getCallbackTargetId]
@@ -635,12 +640,16 @@ export const BranchSessionSections: React.FC<BranchSessionSectionsProps> = ({
             enabled: nextEnabled,
           },
         });
-        showSuccess(nextEnabled ? 'Callbacks linked.' : 'Callbacks unlinked.');
+        showSuccess(nextEnabled ? uiText('Callbacks linked.') : uiText('Callbacks unlinked.'));
       } catch (error) {
         showError(
-          formatActionError(nextEnabled ? 'link callbacks' : 'unlink callbacks', error, {
-            idempotent: true,
-          })
+          formatActionError(
+            nextEnabled ? uiText('link callbacks') : uiText('unlink callbacks'),
+            error,
+            {
+              idempotent: true,
+            }
+          )
         );
       }
     },
@@ -955,9 +964,9 @@ export const BranchSessionSections: React.FC<BranchSessionSectionsProps> = ({
         : null;
     const toolMatches = query ? sessionToolMatches(session, query) : false;
     const sourceLabel = session.scheduled_from_branch
-      ? 'Scheduled'
+      ? uiText('Scheduled')
       : isGatewaySession(session)
-        ? 'Gateway'
+        ? uiText('Gateway')
         : null;
 
     return (
@@ -972,7 +981,7 @@ export const BranchSessionSections: React.FC<BranchSessionSectionsProps> = ({
         onToggleCallback={callbackToggle ? handleToggleCallback : undefined}
         remoteParentLink={
           remoteParentId
-            ? { tooltip: 'Open remote parent session that created this session' }
+            ? { tooltip: uiText('Open remote parent session that created this session') }
             : undefined
         }
         onOpenRemoteParent={remoteParentId ? handleOpenRemoteParent : undefined}
@@ -1016,7 +1025,8 @@ export const BranchSessionSections: React.FC<BranchSessionSectionsProps> = ({
                   {sourceLabel && toolMatches ? ' · ' : ''}
                   {toolMatches && (
                     <>
-                      Agent: <HighlightMatch text={session.agentic_tool} query={query} />
+                      {uiText('Agent:')}{' '}
+                      <HighlightMatch text={session.agentic_tool} query={query} />
                     </>
                   )}
                 </Typography.Text>
@@ -1079,8 +1089,8 @@ export const BranchSessionSections: React.FC<BranchSessionSectionsProps> = ({
       const expanded = Boolean(nodeProps.expanded);
       const sessionTitle = nodeProps.session
         ? getSessionDisplayTitle(nodeProps.session, { includeAgentFallback: true })
-        : 'session';
-      const label = `${expanded ? 'Collapse' : 'Expand'} ${sessionTitle}`;
+        : uiText('session');
+      const label = `${expanded ? uiText('Collapse') : uiText('Expand')} ${sessionTitle}`;
 
       // A compact AntD button owns hover and focus, centered on the row rather than Tree's first line.
       return (
@@ -1148,7 +1158,7 @@ export const BranchSessionSections: React.FC<BranchSessionSectionsProps> = ({
         onToggleCallback={callbackToggle ? handleToggleCallback : undefined}
         remoteParentLink={
           remoteParentId
-            ? { tooltip: 'Open remote parent session that created this session' }
+            ? { tooltip: uiText('Open remote parent session that created this session') }
             : undefined
         }
         onOpenRemoteParent={remoteParentId ? handleOpenRemoteParent : undefined}
@@ -1176,7 +1186,11 @@ export const BranchSessionSections: React.FC<BranchSessionSectionsProps> = ({
           <Flex align="center" gap={token.marginXS} flex={1} style={{ minWidth: 0 }}>
             <SessionRowLogo tool={session.agentic_tool} />
             {isRemoteSurrogate ? (
-              <Tooltip title="Remote session created from this session. Click to open it in its own branch.">
+              <Tooltip
+                title={uiText(
+                  'Remote session created from this session. Click to open it in its own branch.'
+                )}
+              >
                 <ExportOutlined style={{ fontSize: 11, color: token.colorTextTertiary }} />
               </Tooltip>
             ) : node.relationshipType === 'spawn' ? null : (
@@ -1191,7 +1205,7 @@ export const BranchSessionSections: React.FC<BranchSessionSectionsProps> = ({
               })}
               {isGateway && (
                 <OverflowTooltip
-                  title={gatewaySource?.channel_name ?? 'Gateway'}
+                  title={gatewaySource?.channel_name ?? uiText('Gateway')}
                   placement="topLeft"
                   mouseEnterDelay={TITLE_TOOLTIP_DELAY_S}
                 >
@@ -1212,7 +1226,7 @@ export const BranchSessionSections: React.FC<BranchSessionSectionsProps> = ({
                         {getChannelIcon(gatewaySource.channel_type)} {gatewaySource.channel_name}
                       </>
                     ) : (
-                      'Gateway'
+                      uiText('Gateway')
                     )}
                   </Typography.Text>
                 </OverflowTooltip>
@@ -1376,7 +1390,7 @@ export const BranchSessionSections: React.FC<BranchSessionSectionsProps> = ({
   const sessionListHeader = (
     <Flex justify="space-between" align="center" style={{ width: '100%' }}>
       <Space size={token.marginXS} align="center">
-        {renderSectionLabel('Sessions')}
+        {renderSectionLabel(uiText('Sessions'))}
         {renderSectionCount(manualSessions.length)}
         {!isPanel && (
           <SessionSortButton sort={sort} onSortChange={setSort} compact stopPropagation />
@@ -1384,20 +1398,20 @@ export const BranchSessionSections: React.FC<BranchSessionSectionsProps> = ({
       </Space>
       {onCreateSession && (
         <div className="nodrag">
-          <Tooltip title={isCreating ? undefined : 'New session'}>
+          <Tooltip title={isCreating ? undefined : uiText('New session')}>
             <Button
               // The section's primary action: a solid primary + so it stands out from
               // the header's quiet text controls.
               type="primary"
               size={isMobileViewport ? 'middle' : 'small'}
               icon={<PlusOutlined />}
-              aria-label="New Session"
+              aria-label={uiText('New Session')}
               disabled={connectionDisabled || isCreating}
               onClick={(e) => {
                 e.stopPropagation();
                 onCreateSession(branch.branch_id);
               }}
-              title={isCreating ? 'Agor is setting up this branch…' : undefined}
+              title={isCreating ? uiText('Agor is setting up this branch…') : undefined}
               style={
                 isMobileViewport
                   ? { minWidth: MOBILE_TOUCH_TARGET, minHeight: MOBILE_TOUCH_TARGET }
@@ -1413,7 +1427,7 @@ export const BranchSessionSections: React.FC<BranchSessionSectionsProps> = ({
   const scheduledRunsHeader = (
     <Flex justify="space-between" align="center" style={{ width: '100%' }}>
       <Space size={token.marginXS} align="center">
-        {renderSectionLabel('Scheduled Runs')}
+        {renderSectionLabel(uiText('Scheduled Runs'))}
         {renderSectionCount(scheduledSessions.length)}
         {hasRunningScheduledSession && <Spin size="small" />}
       </Space>
@@ -1448,7 +1462,7 @@ export const BranchSessionSections: React.FC<BranchSessionSectionsProps> = ({
             onToggleCallback={callbackToggle ? handleToggleCallback : undefined}
             remoteParentLink={
               remoteParentId
-                ? { tooltip: 'Open remote parent session that created this session' }
+                ? { tooltip: uiText('Open remote parent session that created this session') }
                 : undefined
             }
             onOpenRemoteParent={remoteParentId ? handleOpenRemoteParent : undefined}
@@ -1487,7 +1501,7 @@ export const BranchSessionSections: React.FC<BranchSessionSectionsProps> = ({
   const gatewaySessionsHeader = (
     <Flex justify="space-between" align="center" style={{ width: '100%' }}>
       <Space size={token.marginXS} align="center">
-        {renderSectionLabel('Gateway Sessions')}
+        {renderSectionLabel(uiText('Gateway Sessions'))}
         {renderSectionCount(gatewayRootSessions.length)}
         {hasRunningGatewaySession && <Spin size="small" />}
       </Space>
@@ -1525,7 +1539,8 @@ export const BranchSessionSections: React.FC<BranchSessionSectionsProps> = ({
             type="secondary"
             style={{ fontSize: 11, padding: '2px 8px 4px', display: 'block' }}
           >
-            {searchResults.length} of {searchablePanelSessions.length} · <SessionRelevanceLabel />
+            {searchResults.length} {uiText('of')} {searchablePanelSessions.length} ·{' '}
+            <SessionRelevanceLabel />
           </Typography.Text>
         )}
         {searchResults.length === 0 ? (
@@ -1539,13 +1554,14 @@ export const BranchSessionSections: React.FC<BranchSessionSectionsProps> = ({
             }}
           >
             <Typography.Text strong style={{ fontSize: 13 }}>
-              No results
+              {uiText('No results')}
             </Typography.Text>
             <Typography.Text
               type="secondary"
               style={{ fontSize: 12, textAlign: 'center', lineHeight: 1.5, maxWidth: 180 }}
             >
-              Nothing matched <Typography.Text code>{trimmedSearchQuery}</Typography.Text>
+              {uiText('Nothing matched')}{' '}
+              <Typography.Text code>{trimmedSearchQuery}</Typography.Text>
             </Typography.Text>
           </div>
         ) : (
@@ -1601,7 +1617,7 @@ export const BranchSessionSections: React.FC<BranchSessionSectionsProps> = ({
               }}
               size="middle"
             >
-              Create Session
+              {uiText('Create Session')}
             </Button>
           ) : null}
         </div>

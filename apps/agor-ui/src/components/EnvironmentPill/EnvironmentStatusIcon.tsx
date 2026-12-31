@@ -7,6 +7,7 @@ import {
   WarningOutlined,
 } from '@ant-design/icons';
 import { Spin, theme } from 'antd';
+import { uiText } from '../../i18n';
 import type { EnvironmentInferredState } from '../../utils/environmentState';
 
 interface EnvironmentStatusIconProps {
@@ -46,7 +47,7 @@ export function EnvironmentStatusIcon({
     case 'running':
       return (
         <QuestionCircleOutlined
-          aria-label="Health unavailable"
+          aria-label={uiText('Health unavailable')}
           style={{ color: token.colorInfo, fontSize: size }}
         />
       );

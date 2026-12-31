@@ -29,6 +29,7 @@ import {
 } from 'antd';
 import { useMemo, useState } from 'react';
 import { Tag } from '@/components/Tag';
+import { uiText } from '../../../i18n';
 import { AccessGrantControls } from './AccessGrantControls';
 import { makeCapabilityPolicyDraftId } from './draftId';
 import { EffectiveAccessPreview } from './EffectiveAccessPreview';
@@ -158,10 +159,10 @@ export const CapabilityPolicyEditor: React.FC<CapabilityPolicyEditorProps> = ({
   const rowLabel = (row: AccessListRow) =>
     rowDescriptor(row)?.display_name ??
     (row.kind === 'entry'
-      ? 'Unavailable principal'
+      ? uiText('Unavailable principal')
       : row.kind === 'new'
-        ? 'New access entry'
-        : 'Others fallback');
+        ? uiText('New access entry')
+        : uiText('Others fallback'));
 
   const renderPrincipal = (row: AccessListRow) => {
     const descriptor = rowDescriptor(row);
@@ -171,8 +172,8 @@ export const CapabilityPolicyEditor: React.FC<CapabilityPolicyEditorProps> = ({
         <PrincipalEntryPicker
           principals={availablePrincipals}
           onAdd={addPrincipal}
-          ariaLabel={`Select one person or group for ${title}`}
-          placeholder="Select user or group"
+          ariaLabel={uiText('Select one person or group for {0}', title)}
+          placeholder={uiText('Select user or group')}
           autoFocus
           showPrefix={false}
         />
@@ -182,13 +183,17 @@ export const CapabilityPolicyEditor: React.FC<CapabilityPolicyEditorProps> = ({
       <Flex vertical gap={token.paddingXXS}>
         <Flex align="center" gap={token.paddingXS} wrap>
           <GlobalOutlined aria-hidden />
-          <Typography.Text strong>Others</Typography.Text>
-          <Tag color="gold">Fallback</Tag>
-          <Tooltip title="Used only when no person or group entry matches. Active workspace members only.">
-            <InfoCircleOutlined aria-label="Others fallback details" />
+          <Typography.Text strong>{uiText('Others')}</Typography.Text>
+          <Tag color="gold">{uiText('Fallback')}</Tag>
+          <Tooltip
+            title={uiText(
+              'Used only when no person or group entry matches. Active workspace members only.'
+            )}
+          >
+            <InfoCircleOutlined aria-label={uiText('Others fallback details')} />
           </Tooltip>
         </Flex>
-        <Typography.Text type="secondary">Unmatched active members</Typography.Text>
+        <Typography.Text type="secondary">{uiText('Unmatched active members')}</Typography.Text>
       </Flex>
     );
   };
@@ -201,7 +206,7 @@ export const CapabilityPolicyEditor: React.FC<CapabilityPolicyEditorProps> = ({
     if (row.kind === 'new') {
       if (field === 'filesystem') return <Typography.Text type="secondary">—</Typography.Text>;
       if (field === 'all') return null;
-      return <Typography.Text type="secondary">Choose a user or group</Typography.Text>;
+      return <Typography.Text type="secondary">{uiText('Choose a user or group')}</Typography.Text>;
     }
     const entry = row.kind === 'entry' ? row.entry : undefined;
     const descriptor = rowDescriptor(row);
@@ -234,7 +239,7 @@ export const CapabilityPolicyEditor: React.FC<CapabilityPolicyEditorProps> = ({
         <Button
           type="text"
           icon={<CloseOutlined />}
-          aria-label="Cancel new access entry"
+          aria-label={uiText('Cancel new access entry')}
           onClick={() => setAddingEntry(false)}
         />
       );
@@ -242,8 +247,8 @@ export const CapabilityPolicyEditor: React.FC<CapabilityPolicyEditorProps> = ({
     const label = rowLabel(row);
     return (
       <Popconfirm
-        title={`Remove ${label}?`}
-        okText="Remove entry"
+        title={uiText('Remove {0}?', label)}
+        okText={uiText('Remove entry')}
         okButtonProps={{ danger: true }}
         onConfirm={() =>
           onChange({
@@ -256,7 +261,7 @@ export const CapabilityPolicyEditor: React.FC<CapabilityPolicyEditorProps> = ({
           danger
           type="text"
           icon={<DeleteOutlined />}
-          aria-label={`Remove access entry for ${label}`}
+          aria-label={uiText('Remove access entry for {0}', label)}
         />
       </Popconfirm>
     );
@@ -264,18 +269,18 @@ export const CapabilityPolicyEditor: React.FC<CapabilityPolicyEditorProps> = ({
 
   const roleHeader = (
     <Flex align="center" gap={token.paddingXXS}>
-      <Typography.Text strong>Role</Typography.Text>
-      <Tooltip title="Roles are cumulative. Open a role menu for details.">
-        <InfoCircleOutlined aria-label="Role column details" />
+      <Typography.Text strong>{uiText('Role')}</Typography.Text>
+      <Tooltip title={uiText('Roles are cumulative. Open a role menu for details.')}>
+        <InfoCircleOutlined aria-label={uiText('Role column details')} />
       </Tooltip>
     </Flex>
   );
 
   const filesystemHeader = (
     <Flex align="center" gap={token.paddingXXS}>
-      <Typography.Text strong>File access</Typography.Text>
-      <Tooltip title="Controls branch file mounts.">
-        <InfoCircleOutlined aria-label="File access column details" />
+      <Typography.Text strong>{uiText('File access')}</Typography.Text>
+      <Tooltip title={uiText('Controls branch file mounts.')}>
+        <InfoCircleOutlined aria-label={uiText('File access column details')} />
       </Tooltip>
     </Flex>
   );
@@ -284,7 +289,7 @@ export const CapabilityPolicyEditor: React.FC<CapabilityPolicyEditorProps> = ({
     ? [
         {
           key: 'principal',
-          title: 'Person or group',
+          title: uiText('Person or group'),
           width: 230,
           render: (_, row) => (
             <Flex align="center" justify="space-between" gap={token.paddingXS}>
@@ -337,8 +342,8 @@ export const CapabilityPolicyEditor: React.FC<CapabilityPolicyEditorProps> = ({
       {showModeSelector && (
         <PolicyModeSelector
           mode="direct"
-          title="Sharing"
-          ariaLabel={`${title} sharing mode`}
+          title={uiText('Sharing')}
+          ariaLabel={uiText('{0} sharing mode', title)}
           value={value.sharing_mode}
           disabled={readOnly}
           descriptions={{
@@ -355,11 +360,11 @@ export const CapabilityPolicyEditor: React.FC<CapabilityPolicyEditorProps> = ({
         <Alert
           type="warning"
           showIcon
-          description="Make this owner-only? Named entries and Others will be removed."
+          description={uiText('Make this owner-only? Named entries and Others will be removed.')}
           action={
             <Flex gap={token.paddingXS} wrap>
               <Button size="small" onClick={() => setConfirmPrivate(false)}>
-                Keep shared
+                {uiText('Keep shared')}
               </Button>
               <Button
                 size="small"
@@ -371,7 +376,7 @@ export const CapabilityPolicyEditor: React.FC<CapabilityPolicyEditorProps> = ({
                   setAddingEntry(false);
                 }}
               >
-                Make private
+                {uiText('Make private')}
               </Button>
             </Flex>
           }
@@ -397,14 +402,14 @@ export const CapabilityPolicyEditor: React.FC<CapabilityPolicyEditorProps> = ({
       {value.sharing_mode === 'shared' ? (
         <Flex vertical gap={token.paddingSM}>
           <Flex justify="space-between" align="center" gap={token.paddingSM} wrap>
-            <Typography.Text strong>Access entries</Typography.Text>
+            <Typography.Text strong>{uiText('Access entries')}</Typography.Text>
             {!readOnly && (
               <Button
                 icon={<PlusOutlined aria-hidden />}
                 disabled={addingEntry || availablePrincipals.length === 0}
                 onClick={() => setAddingEntry(true)}
               >
-                Add user/group
+                {uiText('Add user/group')}
               </Button>
             )}
           </Flex>
@@ -431,7 +436,9 @@ export const CapabilityPolicyEditor: React.FC<CapabilityPolicyEditorProps> = ({
             aria-expanded={showEffectiveAccess}
             onClick={() => setShowEffectiveAccess((visible) => !visible)}
           >
-            {showEffectiveAccess ? 'Hide effective access' : 'Check effective access'}
+            {showEffectiveAccess
+              ? uiText('Hide effective access')
+              : uiText('Check effective access')}
           </Button>
           {showEffectiveAccess && (
             <Card size="small" style={{ width: '100%' }}>

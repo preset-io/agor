@@ -1,5 +1,6 @@
 import type { CapabilityPolicySharingMode } from '@agor/core/types';
 import { Flex, Segmented, Typography, theme } from 'antd';
+import { uiText } from '../../../i18n';
 
 export type PolicyModeSelectorValue = CapabilityPolicySharingMode | 'inherit';
 
@@ -31,9 +32,11 @@ export const PolicyModeSelector: React.FC<PolicyModeSelectorProps> = ({
 }) => {
   const { token } = theme.useToken();
   const options = [
-    ...(mode === 'inheritable' ? [{ value: 'inherit' as const, label: 'Board defaults' }] : []),
-    { value: 'private' as const, label: 'Private' },
-    { value: 'shared' as const, label: 'Shared' },
+    ...(mode === 'inheritable'
+      ? [{ value: 'inherit' as const, label: uiText('Board defaults') }]
+      : []),
+    { value: 'private' as const, label: uiText('Private') },
+    { value: 'shared' as const, label: uiText('Shared') },
   ];
 
   return (

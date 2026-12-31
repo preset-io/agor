@@ -1,5 +1,6 @@
 import { classifyBranchFilesystemReadiness, isTeammate } from '@agor/core/types';
 import type { Branch } from '@agor-live/client';
+import { uiText } from '../../i18n';
 import type { BranchControlAccess } from '../../utils/branchAccess';
 import type { CompactNoticeDetail, CompactNoticeType } from '../CompactNotice';
 
@@ -8,7 +9,7 @@ const DIRECTORY_EXISTS = 'already exists and is not empty';
 /** Covers the current "without a settlement acknowledgement" text and the legacy "outcome is unknown" one. */
 const DELETION_LOST_TRACK_PREFIX = 'Deletion executor stopped reporting';
 
-export const ASK_TO_TRY_AGAIN = 'Ask a branch owner or administrator to try again.';
+export const ASK_TO_TRY_AGAIN = uiText('Ask a branch owner or administrator to try again.');
 
 export type BranchStatusTag = { label: string; tone: 'info' | 'warning' | 'error' };
 
@@ -35,21 +36,21 @@ export type BranchStatusInput = Pick<
 
 /** The tag for a branch's filesystem or deletion state; none when it's ready or unknown. */
 export function getBranchStatusTag(branch: BranchStatusInput): BranchStatusTag | null {
-  if (branch.deletion_status === 'deleting') return { label: 'Deleting', tone: 'info' };
+  if (branch.deletion_status === 'deleting') return { label: uiText('Deleting'), tone: 'info' };
   if (branch.deletion_status === 'deletion_failed')
-    return { label: 'Deletion failed', tone: 'error' };
+    return { label: uiText('Deletion failed'), tone: 'error' };
   if (branch.archived) return null;
   switch (classifyBranchFilesystemReadiness(branch)) {
     case 'pending':
       return branch.provisioning_operation === 'restore'
-        ? { label: 'Restoring files', tone: 'info' }
-        : { label: 'Setting up', tone: 'info' };
+        ? { label: uiText('Restoring files'), tone: 'info' }
+        : { label: uiText('Setting up'), tone: 'info' };
     case 'failed':
       return branch.provisioning_operation === 'restore'
-        ? { label: 'Restore failed', tone: 'error' }
-        : { label: 'Setup failed', tone: 'error' };
+        ? { label: uiText('Restore failed'), tone: 'error' }
+        : { label: uiText('Setup failed'), tone: 'error' };
     case 'unavailable':
-      return { label: 'Files unavailable', tone: 'warning' };
+      return { label: uiText('Files unavailable'), tone: 'warning' };
     default:
       return null;
   }
@@ -69,8 +70,8 @@ export function needsBranchAccess(branch: BranchStatusInput): boolean {
 
 function errorDetails(branch: BranchStatusInput, error: string | undefined): CompactNoticeDetail[] {
   return [
-    ...(error ? [{ label: 'Error', value: error, code: true }] : []),
-    { label: 'Branch', value: branch.name, code: true },
+    ...(error ? [{ label: uiText('Error'), value: error, code: true }] : []),
+    { label: uiText('Branch'), value: branch.name, code: true },
   ];
 }
 
@@ -79,20 +80,21 @@ function describeDeletion(
   access: BranchControlAccess
 ): BranchStatusNotice {
   if (branch.deletion_status === 'deleting') {
-    return { type: 'info', message: 'Agor is deleting this branch…', details: [] };
+    return { type: 'info', message: uiText('Agor is deleting this branch…'), details: [] };
   }
   const error = branch.deletion_error;
   if (error?.startsWith(DELETION_LOST_TRACK_PREFIX)) {
     return {
       type: 'warning',
-      message:
-        'Agor lost track of this deletion, so some files may already be gone. An administrator needs to finish it.',
+      message: uiText(
+        'Agor lost track of this deletion, so some files may already be gone. An administrator needs to finish it.'
+      ),
       details: errorDetails(branch, error),
     };
   }
   return {
     type: 'error',
-    message: "Agor couldn't finish deleting this branch.",
+    message: uiText("Agor couldn't finish deleting this branch."),
     action: access === 'denied' ? undefined : 'delete',
     details: errorDetails(branch, error),
   };
@@ -100,9 +102,9 @@ function describeDeletion(
 
 function failedLead(branch: BranchStatusInput): string {
   if (branch.provisioning_operation === 'restore')
-    return "Agor couldn't restore this branch's files";
-  if (isTeammate(branch)) return "Agor couldn't set up your teammate's workspace";
-  return "Agor couldn't set up this branch";
+    return uiText("Agor couldn't restore this branch's files");
+  if (isTeammate(branch)) return uiText("Agor couldn't set up your teammate's workspace");
+  return uiText("Agor couldn't set up this branch");
 }
 
 /** One notice per branch state for the card, the teammate panel, the archive modal and mobile. */
@@ -120,19 +122,19 @@ export function describeBranchStatus(
         type: 'info',
         message:
           branch.provisioning_operation === 'restore'
-            ? "Agor is restoring this branch's files…"
-            : 'Agor is setting up this branch…',
+            ? uiText("Agor is restoring this branch's files…")
+            : uiText('Agor is setting up this branch…'),
         details: [],
       };
     case 'failed': {
       const setup = branch.provisioning_operation !== 'restore';
       const teammate = setup && isTeammate(branch);
       const inUse = branch.error_message?.includes(DIRECTORY_EXISTS);
-      const first = `${failedLead(branch)}${inUse ? ', because its folder is still in use.' : '.'}`;
+      const first = `${failedLead(branch)}${inUse ? uiText(', because its folder is still in use.') : '.'}`;
       const second = denied
         ? ASK_TO_TRY_AGAIN
         : setup && !teammate && !inUse
-          ? "Sessions can't start until it's set up."
+          ? uiText("Sessions can't start until it's set up.")
           : undefined;
       return {
         type: 'error',
@@ -140,7 +142,7 @@ export function describeBranchStatus(
         action: denied ? undefined : 'retry',
         detailsLead:
           teammate && !denied
-            ? "Try again here. You don't need to create another teammate."
+            ? uiText("Try again here. You don't need to create another teammate.")
             : undefined,
         details,
       };
@@ -149,12 +151,14 @@ export function describeBranchStatus(
       return {
         type: 'warning',
         message: denied
-          ? "This branch's files aren't available. Ask a branch owner or administrator to restore them."
-          : "This branch's files aren't available. Restore them to start a session.",
+          ? uiText(
+              "This branch's files aren't available. Ask a branch owner or administrator to restore them."
+            )
+          : uiText("This branch's files aren't available. Restore them to start a session."),
         action: denied ? undefined : 'restore',
         detailsLead:
           branch.filesystem_status === 'deleted'
-            ? "Changes that were never committed can't be brought back."
+            ? uiText("Changes that were never committed can't be brought back.")
             : undefined,
         details,
       };

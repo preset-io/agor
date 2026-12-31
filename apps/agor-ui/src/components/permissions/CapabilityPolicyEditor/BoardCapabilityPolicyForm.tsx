@@ -5,6 +5,7 @@ import type {
 } from '@agor/core/types';
 import { BranchesOutlined, LayoutOutlined } from '@ant-design/icons';
 import { Divider, Flex, Tabs, Typography, theme } from 'antd';
+import { uiText } from '../../../i18n';
 import { BranchPermissionConfigEditor } from './BranchPermissionConfigEditor';
 import { CapabilityPolicyEditor } from './CapabilityPolicyEditor';
 import type { EffectiveAccessSubject } from './effectiveAccessPreviewModel';
@@ -49,7 +50,7 @@ export const BoardCapabilityPolicyForm: React.FC<BoardCapabilityPolicyFormProps>
     <Flex vertical gap={token.paddingMD}>
       <div>
         <Typography.Title level={4} style={{ marginBottom: token.paddingXXS }}>
-          Board permissions
+          {uiText('Board permissions')}
         </Typography.Title>
       </div>
       <PrimaryOwner action={ownershipAction} owner={owner} resourceLabel="board" />
@@ -62,13 +63,13 @@ export const BoardCapabilityPolicyForm: React.FC<BoardCapabilityPolicyFormProps>
             key: 'board-access',
             label: (
               <span>
-                <LayoutOutlined /> Board access
+                <LayoutOutlined /> {uiText('Board access')}
               </span>
             ),
             children: (
               <CapabilityPolicyEditor
-                title="Who can see and manage this board"
-                description="Board access does not grant branch access."
+                title={uiText('Who can see and manage this board')}
+                description={uiText('Board access does not grant branch access.')}
                 value={value.board_access}
                 onChange={(boardAccess) => onChange({ ...value, board_access: boardAccess })}
                 context={BOARD_ACCESS_EDITOR_CONTEXT}
@@ -83,12 +84,12 @@ export const BoardCapabilityPolicyForm: React.FC<BoardCapabilityPolicyFormProps>
             key: 'branch-template',
             label: (
               <span>
-                <BranchesOutlined /> Branch defaults
+                <BranchesOutlined /> {uiText('Branch defaults')}
               </span>
             ),
             children: (
               <BranchPermissionConfigEditor
-                accessTitle="Defaults inherited by this board’s branches"
+                accessTitle={uiText('Defaults inherited by this board’s branches')}
                 value={value.branch_template}
                 onChange={(branchTemplate) =>
                   onChange({ ...value, branch_template: branchTemplate })

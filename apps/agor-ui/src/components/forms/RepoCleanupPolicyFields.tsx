@@ -6,6 +6,7 @@ import {
 import { DownOutlined } from '@ant-design/icons';
 import { Alert, Checkbox, Collapse, Form, Input, Space, Typography } from 'antd';
 import { type ComponentProps, useCallback, useEffect, useState } from 'react';
+import { uiText } from '../../i18n';
 import { BranchCleanupWarning } from '../BranchCleanupWarning';
 
 function CleanupCommandInput({
@@ -35,7 +36,7 @@ export function RepoCleanupPolicyFields() {
       items={[
         {
           key: 'cleanup',
-          label: <Typography.Text strong>Branch cleanup</Typography.Text>,
+          label: <Typography.Text strong>{uiText('Branch cleanup')}</Typography.Text>,
           // Register fields even before first expansion: validateFields must see
           // the full policy on every Save, including a never-opened section.
           forceRender: true,
@@ -47,7 +48,9 @@ export function RepoCleanupPolicyFields() {
                   <Alert
                     type="warning"
                     showIcon
-                    description="Saved protection is overridden: previously protected branches become eligible when cleanup is enabled. Reallowing protection restores their preferences."
+                    description={uiText(
+                      'Saved protection is overridden: previously protected branches become eligible when cleanup is enabled. Reallowing protection restores their preferences.'
+                    )}
                   />
                 )}
               </Space>
@@ -56,10 +59,10 @@ export function RepoCleanupPolicyFields() {
                 valuePropName="checked"
                 initialValue={DEFAULT_REPO_CLEANUP_POLICY.enabled}
               >
-                <Checkbox>Enable branch cleanup</Checkbox>
+                <Checkbox>{uiText('Enable branch cleanup')}</Checkbox>
               </Form.Item>
               <Form.Item
-                label="Cleanup command"
+                label={uiText('Cleanup command')}
                 name={['cleanup_policy', 'command']}
                 initialValue={DEFAULT_BRANCH_CLEANUP_COMMAND}
                 dependencies={[['cleanup_policy', 'enabled']]}
@@ -73,12 +76,14 @@ export function RepoCleanupPolicyFields() {
                         ? Promise.resolve()
                         : Promise.reject(
                             new Error(
-                              'Enter a command before enabling cleanup (no NUL characters).'
+                              uiText('Enter a command before enabling cleanup (no NUL characters).')
                             )
                           ),
                   }),
                 ]}
-                extra="Only git clean -fdX can currently execute. Custom commands are saved but blocked until descendant containment is supported. Do not include secrets."
+                extra={uiText(
+                  'Only git clean -fdX can currently execute. Custom commands are saved but blocked until descendant containment is supported. Do not include secrets.'
+                )}
               >
                 <CleanupCommandInput
                   onInvalid={revealError}
@@ -91,7 +96,7 @@ export function RepoCleanupPolicyFields() {
                 valuePropName="checked"
                 initialValue={DEFAULT_REPO_CLEANUP_POLICY.allow_branch_protection}
               >
-                <Checkbox>Allow branch protection</Checkbox>
+                <Checkbox>{uiText('Allow branch protection')}</Checkbox>
               </Form.Item>
             </>
           ),

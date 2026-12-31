@@ -1,37 +1,53 @@
 import { type BranchEnvironmentInstance, hasActiveEnvironmentCommand } from '@agor/core/types';
+import { uiText } from '../../i18n';
 import type { CompactNoticeDetail } from '../CompactNotice';
 
 type CommandAction = NonNullable<BranchEnvironmentInstance['last_command']>['action'];
 
-export const ENVIRONMENT_NO_CONTROL =
-  'You need full control of this branch to control its environment.';
-export const ENVIRONMENT_NOT_CONFIGURED =
-  'No environment set up yet. Use the edit button to add one.';
-export const ENVIRONMENT_HEALTH_FAILED = 'Running, but the health check failed.';
-export const ENVIRONMENT_REPORTED_ERROR = 'The environment reported an error.';
+export const ENVIRONMENT_NO_CONTROL = uiText(
+  'You need full control of this branch to control its environment.'
+);
+export const ENVIRONMENT_NOT_CONFIGURED = uiText(
+  'No environment set up yet. Use the edit button to add one.'
+);
+export const ENVIRONMENT_HEALTH_FAILED = uiText('Running, but the health check failed.');
+export const ENVIRONMENT_REPORTED_ERROR = uiText('The environment reported an error.');
 
 export const DIDNT_FINISH: Record<CommandAction, string> = {
-  start: "The environment didn't start.",
-  stop: "The environment didn't stop.",
-  restart: "The environment didn't restart.",
-  nuke: "The nuke didn't finish.",
+  start: uiText("The environment didn't start."),
+  stop: uiText("The environment didn't stop."),
+  restart: uiText("The environment didn't restart."),
+  nuke: uiText("The nuke didn't finish."),
 };
 
 const FAILED_LABEL: Record<CommandAction, string> = {
-  start: "Didn't start",
-  stop: "Didn't stop",
-  restart: "Didn't restart",
-  nuke: "Nuke didn't finish",
+  start: uiText("Didn't start"),
+  stop: uiText("Didn't stop"),
+  restart: uiText("Didn't restart"),
+  nuke: uiText("Nuke didn't finish"),
 };
 
-const PAST_TENSE: Partial<Record<CommandAction, string>> = {
-  start: 'started',
-  stop: 'stopped',
-  restart: 'restarted',
+const UNCONFIRMED_ACTION: Record<CommandAction, string> = {
+  start: uiText("Agor couldn't confirm the last start. Check the logs before you try again."),
+  stop: uiText("Agor couldn't confirm the last stop. Check the logs before you try again."),
+  restart: uiText("Agor couldn't confirm the last restart. Check the logs before you try again."),
+  nuke: uiText("Agor couldn't confirm the last nuke. Check the logs before you try again."),
 };
 
-const lastUnconfirmed = (action: CommandAction) =>
-  `Agor couldn't confirm the last ${action}. Check the logs before you try again.`;
+const UNCONFIRMED_RESULT: Record<CommandAction, string> = {
+  start: uiText(
+    "Agor couldn't confirm the environment started. Check the logs before you try again."
+  ),
+  stop: uiText(
+    "Agor couldn't confirm the environment stopped. Check the logs before you try again."
+  ),
+  restart: uiText(
+    "Agor couldn't confirm the environment restarted. Check the logs before you try again."
+  ),
+  nuke: UNCONFIRMED_ACTION.nuke,
+};
+
+export const lastUnconfirmed = (action: CommandAction) => UNCONFIRMED_ACTION[action];
 
 /**
  * The settled command behind an `error` status. Core also writes `error` for
@@ -60,29 +76,30 @@ export function getEnvironmentStopTooltip(
 ): string {
   switch (env?.status) {
     case 'running':
-      return 'Stop environment';
+      return uiText('Stop environment');
     case 'starting':
-      return compact ? 'Cancel startup' : 'Stop environment (cancel startup)';
+      return compact ? uiText('Cancel startup') : uiText('Stop environment (cancel startup)');
     case 'stopping':
-      return compact ? 'Stopping…' : 'Environment is stopping';
+      return compact ? uiText('Stopping…') : uiText('Environment is stopping');
     case 'error': {
       if (!env.command_attempt) break;
       const outcome = getEnvironmentOutcome(env);
-      if (outcome?.action !== 'stop') return 'Stop environment';
+      if (outcome?.action !== 'stop') return uiText('Stop environment');
       return outcome.status === 'unknown'
-        ? "Stop again. Agor couldn't confirm the last stop."
-        : "Stop again. The environment didn't stop.";
+        ? uiText("Stop again. Agor couldn't confirm the last stop.")
+        : uiText("Stop again. The environment didn't stop.");
     }
   }
-  return compact ? 'Not running' : 'Environment not running';
+  return compact ? uiText('Not running') : uiText('Environment not running');
 }
 
 /** Short status label for error and unhealthy states; null keeps the caller's label. */
 export function getEnvironmentProblemLabel(env?: BranchEnvironmentInstance): string | null {
   const outcome = getEnvironmentOutcome(env);
-  if (outcome) return outcome.status === 'failed' ? FAILED_LABEL[outcome.action] : 'Not confirmed';
+  if (outcome)
+    return outcome.status === 'failed' ? FAILED_LABEL[outcome.action] : uiText('Not confirmed');
   if (env?.status === 'running' && env.last_health_check?.status === 'unhealthy') {
-    return 'Health check failed';
+    return uiText('Health check failed');
   }
   return null;
 }
@@ -92,7 +109,7 @@ export function getEnvironmentProblemLine(env?: BranchEnvironmentInstance): stri
   const outcome = getEnvironmentOutcome(env);
   if (outcome) {
     return outcome.status === 'failed'
-      ? `${DIDNT_FINISH[outcome.action]} Check the logs.`
+      ? uiText('{0} Check the logs.', DIDNT_FINISH[outcome.action])
       : lastUnconfirmed(outcome.action);
   }
   if (env?.status === 'error') return ENVIRONMENT_REPORTED_ERROR;
@@ -121,31 +138,28 @@ export function getEnvironmentProblemNotice(
     return {
       type: 'error',
       message: DIDNT_FINISH[outcome.action],
-      details: detail('Result', outcome.message),
+      details: detail(uiText('Result'), outcome.message),
     };
   }
   if (outcome) {
-    const past = PAST_TENSE[outcome.action];
     return {
       type: 'warning',
-      message: past
-        ? `Agor couldn't confirm the environment ${past}. Check the logs before you try again.`
-        : lastUnconfirmed(outcome.action),
-      details: detail('Result', outcome.message),
+      message: UNCONFIRMED_RESULT[outcome.action],
+      details: detail(uiText('Result'), outcome.message),
     };
   }
   if (env?.status === 'error' && !hasActiveEnvironmentCommand(env)) {
     return {
       type: 'error',
       message: ENVIRONMENT_REPORTED_ERROR,
-      details: detail('Error', env.last_error),
+      details: detail(uiText('Error'), env.last_error),
     };
   }
   if (env?.status === 'running' && env.last_health_check?.status === 'unhealthy') {
     return {
       type: 'warning',
       message: ENVIRONMENT_HEALTH_FAILED,
-      details: detail('Health check', env.last_health_check.message),
+      details: detail(uiText('Health check'), env.last_health_check.message),
     };
   }
   return null;
