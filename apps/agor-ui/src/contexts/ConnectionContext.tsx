@@ -1,4 +1,5 @@
 import { createContext, useContext } from 'react';
+import { uiText } from '../i18n';
 
 /**
  * ConnectionContext - Global connection state for disabling UI during disconnections
@@ -66,13 +67,16 @@ export function useOptionalConnectionState(): ConnectionContextValue | null {
  */
 export type MutationBlockReason = 'disconnected' | 'reconnecting' | 'out-of-sync';
 
-export const RECONNECTING_MESSAGE = 'Reconnecting to Agor…';
-export const CONNECTION_LOST_MESSAGE = 'Lost connection to Agor.';
+export const RECONNECTING_MESSAGE = uiText('Reconnecting to Agor…');
+export const CONNECTION_LOST_MESSAGE = uiText('Lost connection to Agor.');
 
 /** Shared by the desktop status tag and the mobile banner. */
 export function formatOutOfSyncMessage(capturedSha: string | null, currentSha: string | null) {
   const versions = capturedSha && currentSha ? ` (${capturedSha} → ${currentSha})` : '';
-  return `Agor was updated since this tab opened. Reload to get the latest version, but anything you haven't saved will be lost.${versions}`;
+  return uiText(
+    "Agor was updated since this tab opened. Reload to get the latest version, but anything you haven't saved will be lost.{0}",
+    versions
+  );
 }
 
 export interface MutationGate {
@@ -96,7 +100,7 @@ export function useMutationGate(): MutationGate {
     return {
       canMutate: false,
       reason: 'out-of-sync',
-      message: 'Agor was updated. Reload the page to continue.',
+      message: uiText('Agor was updated. Reload the page to continue.'),
     };
   }
   // `connecting` is set immediately on socket drop, while `connected` stays
@@ -114,7 +118,7 @@ export function useMutationGate(): MutationGate {
     return {
       canMutate: false,
       reason: 'disconnected',
-      message: `${CONNECTION_LOST_MESSAGE} Try again once it's back.`,
+      message: uiText("{0} Try again once it's back.", CONNECTION_LOST_MESSAGE),
     };
   }
   return { canMutate: true, reason: null, message: null };

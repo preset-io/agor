@@ -14,6 +14,7 @@ import { useLocalStorage } from '../../hooks/useLocalStorage';
 import { useHomeViewAnalytics } from '../../hooks/useProductAnalytics';
 import { useStableCallback } from '../../hooks/useStableCallback';
 import { useUserLocalStorage } from '../../hooks/useUserLocalStorage';
+import { uiText } from '../../i18n';
 import {
   type AgorState,
   agorStore,
@@ -120,9 +121,13 @@ const focusAsk = () => {
   document.querySelector<HTMLTextAreaElement>('#ask textarea')?.focus();
 };
 
-function greeting(date = new Date()) {
+function greeting(name: string, date = new Date()) {
   const hour = date.getHours();
-  return hour < 12 ? 'morning' : hour < 18 ? 'afternoon' : 'evening';
+  return hour < 12
+    ? uiText('Good morning, {0}', name)
+    : hour < 18
+      ? uiText('Good afternoon, {0}', name)
+      : uiText('Good evening, {0}', name);
 }
 
 // Counts wait for the user scope: all of my sessions and every branch they or
@@ -155,15 +160,15 @@ const HomeOnboarding: React.FC<{
   const steps = [
     {
       id: 'repo',
-      label: 'Connect a repository',
-      cta: 'Connect',
+      label: uiText('Connect a repository'),
+      cta: uiText('Connect'),
       done: done.repo,
       onClick: () => onOpenSettings('repos'),
     },
     {
       id: 'board',
-      label: 'Create your first board',
-      cta: 'Create',
+      label: uiText('Create your first board'),
+      cta: uiText('Create'),
       done: done.board,
       onClick: onOpenCreateDialog && (() => onOpenCreateDialog('board')),
     },
@@ -171,8 +176,8 @@ const HomeOnboarding: React.FC<{
       ? [
           {
             id: 'session',
-            label: 'Launch an AI session',
-            cta: 'Start',
+            label: uiText('Launch an AI session'),
+            cta: uiText('Start'),
             done: false,
             onClick: onOpenCreateDialog ? () => onOpenCreateDialog('teammate') : focusAsk,
           },
@@ -192,15 +197,15 @@ const adminSteps = (
 ) => [
   {
     id: 'mcp',
-    label: 'Configure MCP tools',
-    cta: 'Set up',
+    label: uiText('Configure MCP tools'),
+    cta: uiText('Set up'),
     done: done.mcp,
     onClick: onOpenCatalog,
   },
   {
     id: 'invite',
-    label: 'Invite a teammate',
-    cta: 'Invite',
+    label: uiText('Invite a teammate'),
+    cta: uiText('Invite'),
     done: done.invite,
     onClick: () => onOpenSettings('users'),
   },
@@ -381,7 +386,7 @@ export const HomePage = memo(function HomePage({
       client
         ?.service('sessions')
         .patch(sessionId, { ready_for_prompt: false })
-        .catch(() => showError('Couldn’t mark as read'));
+        .catch(() => showError(uiText('Couldn’t mark as read')));
     },
     [client, showError]
   );
@@ -396,8 +401,9 @@ export const HomePage = memo(function HomePage({
       const failed = await runWithLimit(ids, MARK_ALL_CONCURRENCY, (id) =>
         client.service('sessions').patch(id, { ready_for_prompt: false })
       );
-      if (failed.length === ids.length && failed.length) showError('Couldn’t mark as read');
-      else if (failed.length) showError(`Couldn’t mark ${failed.length} of ${ids.length} as read`);
+      if (failed.length === ids.length && failed.length) showError(uiText('Couldn’t mark as read'));
+      else if (failed.length)
+        showError(uiText('Couldn’t mark {0} of {1} as read', failed.length, ids.length));
     } finally {
       setMarkingAll(false);
     }
@@ -419,7 +425,7 @@ export const HomePage = memo(function HomePage({
     [onSeeAllSessions]
   );
 
-  const firstName = currentUser?.name?.trim().split(/\s+/)[0] || 'there';
+  const firstName = currentUser?.name?.trim().split(/\s+/)[0] || uiText('there');
   // Waits for hydration so returning users never see it flash on a cold load.
   const onboarding = hydrated && !onboardingHidden && onOpenSettings && !buckets.hasSessions && (
     <HomeOnboarding
@@ -440,14 +446,14 @@ export const HomePage = memo(function HomePage({
           showIcon
           title={
             connecting
-              ? 'Reconnecting… showing what we had before the connection dropped.'
-              : 'You’re offline. Showing what we had before the connection dropped.'
+              ? uiText('Reconnecting… showing what we had before the connection dropped.')
+              : uiText('You’re offline. Showing what we had before the connection dropped.')
           }
         />
       )}
       <div style={{ minWidth: 0 }}>
         <Typography.Title level={HOME_PAGE_TITLE_LEVEL} style={{ margin: 0 }}>
-          Good {greeting()}, {firstName}
+          {greeting(firstName)}
         </Typography.Title>
         {!hydrated ? (
           <Skeleton.Input active size="small" style={{ width: 220 }} />
@@ -460,10 +466,10 @@ export const HomePage = memo(function HomePage({
                   {needsCount ? (
                     <span>
                       <Typography.Text strong>{formatCount(needsCount, truncated)}</Typography.Text>{' '}
-                      need you
+                      {uiText('need you')}
                     </span>
                   ) : (
-                    'All caught up'
+                    uiText('All caught up')
                   )}
                 </Button>
               )}
@@ -479,7 +485,7 @@ export const HomePage = memo(function HomePage({
                       <Typography.Text strong>
                         {formatCount(buckets.runningCount, truncated)}
                       </Typography.Text>{' '}
-                      running
+                      {uiText('running')}
                     </span>
                   </Button>
                 </>

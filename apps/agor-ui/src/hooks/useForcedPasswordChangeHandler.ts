@@ -1,5 +1,6 @@
 import type { AgorClient, User } from '@agor-live/client';
 import { useCallback } from 'react';
+import { uiText } from '../i18n';
 import { completeForcedPasswordChange } from '../utils/forcePasswordChange';
 import type { AuthorityCycleLoginResult, CapturedAuthAuthorityCycle } from './useAuth';
 import type { AuthorityOperationGuard } from './useAuthorityOperationGuard';
@@ -47,8 +48,8 @@ export function useForcedPasswordChangeHandler({
 }: UseForcedPasswordChangeHandlerOptions): ForcedPasswordChangeHandler {
   return useCallback(
     async (userId, newPassword, shouldApply, _isSameIdentity) => {
-      if (!client) throw new Error('Not connected');
-      if (!user?.email) throw new Error('Current user is unavailable');
+      if (!client) throw new Error(uiText('Not connected'));
+      if (!user?.email) throw new Error(uiText('Current user is unavailable'));
       if (user.user_id !== userId || !shouldApply()) return;
 
       const appOperation = appAuthorityGuard.begin();

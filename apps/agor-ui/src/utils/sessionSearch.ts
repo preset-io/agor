@@ -4,6 +4,7 @@ import {
   type Session,
   tokenizeSearchQuery,
 } from '@agor-live/client';
+import { uiText } from '../i18n';
 import { getTimeMs } from './entityTime';
 import { getSessionDisplayTitle } from './sessionTitle';
 
@@ -18,8 +19,8 @@ export interface SearchSessionResult {
 }
 
 export const SESSION_SORT_OPTIONS: { value: SessionSort; label: string }[] = [
-  { value: 'recent', label: 'Most recent' },
-  { value: 'oldest', label: 'Oldest first' },
+  { value: 'recent', label: uiText('Most recent') },
+  { value: 'oldest', label: uiText('Oldest first') },
   { value: 'alpha', label: 'A–Z' },
 ];
 

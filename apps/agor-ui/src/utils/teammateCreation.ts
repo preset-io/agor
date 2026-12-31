@@ -11,6 +11,7 @@ import {
 } from '@agor-live/client';
 import { slugify } from '@/utils/repoSlug';
 import { ensureTeammateWelcomeNote } from '@/utils/teammateWelcomeNote';
+import { uiText } from '../i18n';
 
 export interface TeammateCreationInput {
   displayName: string;
@@ -120,7 +121,7 @@ export async function createTeammateBranch(
       };
 
   if (!deps.client) {
-    throw new Error('Not connected');
+    throw new Error(uiText('Not connected'));
   }
 
   const displayName = input.displayName.trim() || 'My Teammate';

@@ -1,6 +1,12 @@
 import { type BranchEnvironmentInstance, hasActiveEnvironmentCommand } from '@agor/core/types';
+import { uiText } from '../i18n';
 
-const actionLabels = { start: 'Start', stop: 'Stop', restart: 'Restart', nuke: 'Nuke' };
+const actionLabels = {
+  start: uiText('Start'),
+  stop: uiText('Stop'),
+  restart: uiText('Restart'),
+  nuke: uiText('Nuke'),
+};
 
 /** Command completion is deliberately separate from application health. */
 export function getEnvironmentCommandStatus(environment?: BranchEnvironmentInstance): {
@@ -10,7 +16,10 @@ export function getEnvironmentCommandStatus(environment?: BranchEnvironmentInsta
   const attempt = environment?.command_attempt;
   if (attempt && hasActiveEnvironmentCommand(environment)) {
     return {
-      text: `${actionLabels[attempt.action]} ${attempt.claimed_at ? 'executing' : 'queued'}`,
+      text: uiText(
+        attempt.claimed_at ? '{0} executing' : '{0} queued',
+        actionLabels[attempt.action]
+      ),
       type: 'info',
     };
   }
@@ -20,14 +29,14 @@ export function getEnvironmentCommandStatus(environment?: BranchEnvironmentInsta
     const action = actionLabels[actionName];
     switch (result?.status) {
       case 'succeeded':
-        return { text: `${action} completed`, type: 'info' };
+        return { text: uiText('{0} completed', action), type: 'info' };
       case 'failed':
-        return { text: `${action} failed`, type: 'error' };
+        return { text: uiText('{0} failed', action), type: 'error' };
       default:
-        return { text: `${action} outcome unknown`, type: 'warning' };
+        return { text: uiText('{0} outcome unknown', action), type: 'warning' };
     }
   }
-  return environment?.last_error ? { text: 'Environment error', type: 'error' } : null;
+  return environment?.last_error ? { text: uiText('Environment error'), type: 'error' } : null;
 }
 
 export function hasEnvironmentCommandLogs(environment?: BranchEnvironmentInstance): boolean {

@@ -4,6 +4,7 @@ import { SearchOutlined } from '@ant-design/icons';
 import { Alert, Button, Flex, Input, Select, Skeleton, Tooltip, Typography, theme } from 'antd';
 import { useState } from 'react';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
+import { uiText } from '../../i18n';
 import type { RequestedCatalogTool } from '../../utils/teammateBootstrapPrompt';
 import { sortToolsForTemplate, type TeammateTemplate } from '../../utils/teammateTemplates';
 import { CatalogEntryAvatar } from '../Marketplace/CatalogEntryAvatar';
@@ -133,22 +134,24 @@ export function OnboardingToolsStep({
     <Flex vertical gap={token.marginSM} style={{ flex: '1 1 auto', minHeight: 0 }}>
       <Typography.Paragraph style={{ color: token.colorTextSecondary, margin: 0 }}>
         {hasTeammate
-          ? 'Pick the tools you use. Your teammate will help you connect them.'
-          : "Pick the tools you use. Name your teammate in step 1 and they'll help you connect them."}
+          ? uiText('Pick the tools you use. Your teammate will help you connect them.')
+          : uiText(
+              "Pick the tools you use. Name your teammate in step 1 and they'll help you connect them."
+            )}
       </Typography.Paragraph>
       <Flex gap={token.marginXS}>
         <Input
           allowClear
           prefix={<SearchOutlined />}
-          placeholder="Search tools"
-          aria-label="Search tools"
+          placeholder={uiText('Search tools')}
+          aria-label={uiText('Search tools')}
           value={filters.search}
           onChange={(event) => setFilters((prev) => ({ ...prev, search: event.target.value }))}
           style={{ flex: 1, minWidth: 0 }}
         />
         <Select<CategoryFilter>
-          prefix="Category"
-          aria-label="Filter by category"
+          prefix={uiText('Category')}
+          aria-label={uiText('Filter by category')}
           value={filters.category ?? ALL_CATEGORIES}
           onChange={(value) =>
             setFilters((prev) => ({
@@ -167,11 +170,11 @@ export function OnboardingToolsStep({
           <Alert
             type="error"
             showIcon
-            title="Could not load the catalog"
+            title={uiText('Could not load the catalog')}
             description={error}
             action={
               <Button size="small" onClick={retry}>
-                Retry
+                {uiText('Retry')}
               </Button>
             }
           />
@@ -180,8 +183,8 @@ export function OnboardingToolsStep({
         ) : tools.length === 0 ? (
           <Typography.Text type="secondary">
             {filters.search.trim()
-              ? `No tools match "${filters.search.trim()}".`
-              : 'No tools to show.'}
+              ? uiText('No tools match "{0}".', filters.search.trim())
+              : uiText('No tools to show.')}
           </Typography.Text>
         ) : (
           <div
@@ -205,7 +208,7 @@ export function OnboardingToolsStep({
           type="secondary"
           style={{ fontSize: token.fontSizeSM, margin: `${token.marginSM}px 0 0` }}
         >
-          You can connect more tools anytime from the Catalog.
+          {uiText('You can connect more tools anytime from the Catalog.')}
         </Typography.Paragraph>
       </div>
     </Flex>

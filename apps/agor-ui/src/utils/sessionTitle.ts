@@ -8,6 +8,7 @@
 import type { Session } from '@agor-live/client';
 import { shortId } from '@agor-live/client';
 import type { CSSProperties } from 'react';
+import { uiText } from '../i18n';
 
 export interface FormatSessionTitleOptions {
   /** Maximum number of lines for CSS line-clamp (default: 2) */
@@ -75,11 +76,11 @@ export function getSessionDisplayTitle(
 
   // 4. Final fallback to short session ID if enabled
   if (includeIdFallback) {
-    return `Session ${shortId(session.session_id)}`;
+    return uiText('Session {0}', shortId(session.session_id));
   }
 
   // Default fallback (shouldn't happen, but defensive)
-  return 'Untitled Session';
+  return uiText('Untitled Session');
 }
 
 /**

@@ -1,10 +1,12 @@
 // biome-ignore-all lint/plugin/noHardcodedColorLiteral: intentional dark-glass first-run surface — bespoke gradient/particle/glass values with no semantic-token equivalent; semantic text/primary/border already use theme tokens
+
 import {
   ONBOARDING_ANALYTICS_STEPS,
   type OnboardingAnalyticsStep,
   PRODUCT_ANALYTICS_EVENTS,
 } from '@agor-live/client';
 import { useOnboardingViewAnalytics } from '../../hooks/useProductAnalytics';
+import { uiText } from '../../i18n';
 import { trackProductEvent } from '../../utils/productAnalytics';
 import { ToolBetaBadge } from '../ToolIcon/ToolBetaBadge';
 /**
@@ -101,14 +103,14 @@ const AUTH_METHOD_OPTIONS: Partial<
   Record<AgenticToolName, { label: string; value: AuthMethod }[]>
 > = {
   'claude-code': [
-    { label: 'API key', value: 'api-key' },
-    { label: 'Sign in with Claude', value: 'claude-oauth' },
-    { label: 'Subscription token', value: 'claude-subscription-token' },
+    { label: uiText('API key'), value: 'api-key' },
+    { label: uiText('Sign in with Claude'), value: 'claude-oauth' },
+    { label: uiText('Subscription token'), value: 'claude-subscription-token' },
   ],
   codex: [
-    { label: 'API key', value: 'api-key' },
-    { label: 'Sign in with ChatGPT', value: 'codex-device-auth' },
-    { label: 'Import auth.json', value: 'codex-auth-json' },
+    { label: uiText('API key'), value: 'api-key' },
+    { label: uiText('Sign in with ChatGPT'), value: 'codex-device-auth' },
+    { label: uiText('Import auth.json'), value: 'codex-auth-json' },
   ],
 };
 
@@ -117,10 +119,10 @@ const AUTH_METHOD_OPTIONS: Partial<
 const STEPS = ONBOARDING_ANALYTICS_STEPS;
 
 const STEP_META: Record<WizardStep, { number: number; label: string; skippable: boolean }> = {
-  workspace: { number: 1, label: 'Teammate', skippable: true },
+  workspace: { number: 1, label: uiText('Teammate'), skippable: true },
   llm: { number: 2, label: 'AI', skippable: true },
-  tools: { number: 3, label: 'Tools', skippable: true },
-  done: { number: 4, label: "You're ready", skippable: false },
+  tools: { number: 3, label: uiText('Tools'), skippable: true },
+  done: { number: 4, label: uiText("You're ready"), skippable: false },
 };
 
 interface LlmOption {
@@ -141,7 +143,7 @@ const LLM_OPTIONS: LlmOption[] = [
     agent: 'claude-code',
     provider: 'Anthropic',
     title: 'Claude',
-    description: 'Best for complex coding, long context, and nuanced reasoning',
+    description: uiText('Best for complex coding, long context, and nuanced reasoning'),
     placeholder: 'sk-ant-api03-…',
     keyLink: 'https://console.anthropic.com/',
     keyLinkLabel: 'console.anthropic.com',
@@ -152,7 +154,7 @@ const LLM_OPTIONS: LlmOption[] = [
     agent: 'codex',
     provider: 'OpenAI',
     title: 'GPT',
-    description: 'Fast and strong at structured reasoning and code generation',
+    description: uiText('Fast and strong at structured reasoning and code generation'),
     placeholder: 'sk-proj-…',
     keyLink: 'https://platform.openai.com/api-keys',
     keyLinkLabel: 'platform.openai.com/api-keys',
@@ -163,8 +165,8 @@ const LLM_OPTIONS: LlmOption[] = [
     agent: 'gemini',
     provider: 'Google',
     title: 'Gemini',
-    description: 'Excellent at multimodal tasks and very long context windows',
-    placeholder: 'AIzaSy…',
+    description: uiText('Excellent at multimodal tasks and very long context windows'),
+    placeholder: uiText('AIzaSy…'),
     keyLink: 'https://aistudio.google.com/',
     keyLinkLabel: 'aistudio.google.com',
   },
@@ -185,26 +187,29 @@ function validateLlmKeyPattern(agent: AgenticToolName, key: string): string | nu
   if (!k) return null;
   switch (agent) {
     case 'claude-code':
-      if (!k.startsWith('sk-ant-')) return 'Claude keys start with sk-ant-…';
+      if (!k.startsWith('sk-ant-')) return uiText('Claude keys start with sk-ant-…');
       if (k.startsWith('sk-ant-oat'))
-        return 'That looks like a subscription token - use the Subscription token option above.';
-      if (k.length < 50) return 'Key looks incomplete - copy the full key.';
+        return uiText(
+          'That looks like a subscription token - use the Subscription token option above.'
+        );
+      if (k.length < 50) return uiText('Key looks incomplete - copy the full key.');
       return null;
     case 'codex':
-      if (k.startsWith('sk-ant-')) return 'That looks like a Claude key - pick Claude above.';
-      if (!k.startsWith('sk-')) return 'OpenAI keys start with sk-…';
-      if (k.length < 30) return 'Key looks incomplete.';
+      if (k.startsWith('sk-ant-'))
+        return uiText('That looks like a Claude key - pick Claude above.');
+      if (!k.startsWith('sk-')) return uiText('OpenAI keys start with sk-…');
+      if (k.length < 30) return uiText('Key looks incomplete.');
       return null;
     case 'gemini':
-      if (!k.startsWith('AIzaSy')) return 'Gemini keys start with AIzaSy…';
-      if (k.length < 20) return 'Key looks incomplete.';
+      if (!k.startsWith('AIzaSy')) return uiText('Gemini keys start with AIzaSy…');
+      if (k.length < 20) return uiText('Key looks incomplete.');
       return null;
     case 'opencode': {
       try {
         new URL(k);
         return null;
       } catch {
-        return 'Enter a valid URL starting with https://';
+        return uiText('Enter a valid URL starting with https://');
       }
     }
     default:
@@ -258,20 +263,20 @@ function keyNameForAgent(agent: AgenticToolName, authMethod: AuthMethod = 'api-k
 }
 
 function getKeyLabel(agent: AgenticToolName, authMethod: AuthMethod): string {
-  if (authMethod === 'claude-subscription-token') return 'Subscription token';
+  if (authMethod === 'claude-subscription-token') return uiText('Subscription token');
   // Note: the codex-auth-json method renders its own pane (CodexImportAuthJson)
   // and never reaches this label, so no case is needed for it here.
   switch (agent) {
     case 'claude-code':
-      return 'Anthropic API key';
+      return uiText('Anthropic API key');
     case 'codex':
-      return 'OpenAI API key';
+      return uiText('OpenAI API key');
     case 'gemini':
-      return 'Google API key';
+      return uiText('Google API key');
     case 'opencode':
-      return 'Endpoint URL';
+      return uiText('Endpoint URL');
     default:
-      return 'API key';
+      return uiText('API key');
   }
 }
 
@@ -657,7 +662,10 @@ export function OnboardingWizard({
   const stepIndex = STEPS.indexOf(currentStep);
   const meta = STEP_META[currentStep];
   const staleTemplateError = invalidSavedTemplateId
-    ? `Saved teammate template "${invalidSavedTemplateId}" is no longer available. Go back and choose another template.`
+    ? uiText(
+        'Saved teammate template "{0}" is no longer available. Go back and choose another template.',
+        invalidSavedTemplateId
+      )
     : null;
   const completionError = staleTemplateError ?? boardError;
 
@@ -814,32 +822,34 @@ export function OnboardingWizard({
     if (llmSaving || completing) return null;
     switch (currentStep) {
       case 'llm': {
-        if (!selectedAgent) return 'Choose an AI model first';
+        if (!selectedAgent) return uiText('Choose an AI model first');
         if (agentIsVerifiedConnected(selectedAgent)) return null;
         if (selectedAgent === 'codex' && effectiveAuthMethod === 'codex-device-auth') {
           return llmAuthVerified.codex === true
             ? null
-            : 'Approve the sign-in code in ChatGPT first';
+            : uiText('Approve the sign-in code in ChatGPT first');
         }
         if (selectedAgent === 'codex' && effectiveAuthMethod === 'codex-auth-json') {
-          return llmAuthVerified.codex === true ? null : 'Import your Codex login to continue';
+          return llmAuthVerified.codex === true
+            ? null
+            : uiText('Import your Codex login to continue');
         }
         if (selectedAgent === 'claude-code' && effectiveAuthMethod === 'claude-oauth') {
           return allowClaudeOAuthSignIn && llmAuthVerified['claude-code'] === true
             ? null
-            : 'Complete Claude sign-in to continue';
+            : uiText('Complete Claude sign-in to continue');
         }
         if (agentHasUsableStoredKey(selectedAgent) && llmAuthVerified[selectedAgent] === undefined)
           return null;
         if (!sanitizeSecretValue(apiKey)) {
-          return 'Enter your API key to continue';
+          return uiText('Enter your API key to continue');
         }
         const err = validateLlmKeyPattern(selectedAgent, sanitizeSecretValue(apiKey));
         return err ?? null;
       }
       case 'workspace':
-        if (teammateName.trim().length === 0) return 'Name your AI teammate to continue';
-        return selectedTemplateId === null ? 'Pick a starting point to continue' : null;
+        if (teammateName.trim().length === 0) return uiText('Name your AI teammate to continue');
+        return selectedTemplateId === null ? uiText('Pick a starting point to continue') : null;
       default:
         return null;
     }
@@ -866,27 +876,27 @@ export function OnboardingWizard({
           agentHasUsableStoredKey(selectedAgent) &&
           llmAuthVerified[selectedAgent] === undefined
         )
-          return 'Checking…';
-        if (selectedAgent && agentIsVerifiedConnected(selectedAgent)) return 'Continue →';
+          return uiText('Checking…');
+        if (selectedAgent && agentIsVerifiedConnected(selectedAgent)) return uiText('Continue →');
         if (
           selectedAgent === 'claude-code' &&
           effectiveAuthMethod === 'claude-oauth' &&
           llmAuthVerified['claude-code'] === true
         )
-          return 'Continue →';
-        return 'Connect →';
+          return uiText('Continue →');
+        return uiText('Connect →');
       }
       case 'workspace':
-        return 'Continue →';
+        return uiText('Continue →');
       case 'tools':
-        return 'Continue →';
+        return uiText('Continue →');
       case 'done': {
         const name = teammateName.trim();
-        if (completing) return completionSlow ? 'Still finishing…' : 'Setting up…';
-        if (completionError) return 'Try again →';
+        if (completing) return completionSlow ? uiText('Still finishing…') : uiText('Setting up…');
+        if (completionError) return uiText('Try again →');
         // Verb-first primary action into the activation moment — the teammate's
         // first session — named when we have a name, generic board-open otherwise.
-        return name ? `Meet ${name} →` : 'Open my board →';
+        return name ? uiText('Meet {0} →', name) : uiText('Open my board →');
       }
     }
   }, [
@@ -910,7 +920,8 @@ export function OnboardingWizard({
   const saveOnboardingProgress = useCallback(
     async (updates: Record<string, unknown>) => {
       if (!isCurrent()) return false;
-      if (!user || !client) throw new Error('Not connected - try again when Agor reconnects.');
+      if (!user || !client)
+        throw new Error(uiText('Not connected - try again when Agor reconnects.'));
       // Preferences are a whole JSON object. Fetch immediately before the patch
       // so an unrelated settings write made while the wizard was open is not
       // replaced by the user snapshot captured at mount time.
@@ -930,7 +941,7 @@ export function OnboardingWizard({
 
   const ensureBoard = useCallback(async () => {
     const name = teammateName.trim();
-    if (!client || !isCurrent()) throw new Error('Reconnect to continue setup.');
+    if (!client || !isCurrent()) throw new Error(uiText('Reconnect to continue setup.'));
     // This is a small resumable saga. Persist the client-generated id
     // BEFORE issuing create: a reload after a committed response was lost
     // must discover the same board instead of allocating another id.
@@ -947,7 +958,7 @@ export function OnboardingWizard({
       teammateEmoji: name ? teammateEmoji : undefined,
       teammateTemplateId: name ? (selectedTemplateId ?? undefined) : undefined,
     });
-    if (!progressSaved || !isCurrent()) throw new Error('Setup was cancelled.');
+    if (!progressSaved || !isCurrent()) throw new Error(uiText('Setup was cancelled.'));
     if (!boardCreationConfirmedRef.current) {
       let board: Board | undefined;
       try {
@@ -966,13 +977,13 @@ export function OnboardingWizard({
           throw createError;
         }
       }
-      if (!isCurrent()) throw new Error('Setup was cancelled.');
+      if (!isCurrent()) throw new Error(uiText('Setup was cancelled.'));
       if (board?.board_id !== boardId) {
-        throw new Error('Board creation returned an unexpected ID - try again.');
+        throw new Error(uiText('Board creation returned an unexpected ID - try again.'));
       }
       boardCreationConfirmedRef.current = true;
     }
-    if (!isCurrent()) throw new Error('Setup was cancelled.');
+    if (!isCurrent()) throw new Error(uiText('Setup was cancelled.'));
     return boardId;
   }, [
     client,
@@ -1138,7 +1149,7 @@ export function OnboardingWizard({
             if (authResult.status === 'unauthenticated') {
               setLlmError(
                 authResult.hint ||
-                  'API key rejected - check it is correct and has the right permissions.'
+                  uiText('API key rejected - check it is correct and has the right permissions.')
               );
               setLlmSaving(false);
               return;
@@ -1160,7 +1171,9 @@ export function OnboardingWizard({
         } catch (err) {
           if (isCurrent()) {
             // No raw error under Details: it can echo the submitted key.
-            const { message } = describeActionError('save the API key', err, { idempotent: true });
+            const { message } = describeActionError(uiText('save the API key'), err, {
+              idempotent: true,
+            });
             setLlmError({ message, raw: null });
           }
         } finally {
@@ -1204,7 +1217,7 @@ export function OnboardingWizard({
         setBoardError(null);
         try {
           if (!isCurrent()) return;
-          if (!client) throw new Error('Not connected - try again when Agor reconnects.');
+          if (!client) throw new Error(uiText('Not connected - try again when Agor reconnects.'));
 
           const boardId = await ensureBoard();
           if (!completionAttempt.isCurrent()) return;
@@ -1251,7 +1264,7 @@ export function OnboardingWizard({
               action: 'completion_failed',
             });
             setCompletionSlow(false);
-            setBoardError(err instanceof Error ? err.message : 'Failed to finish setup');
+            setBoardError(err instanceof Error ? err.message : uiText('Failed to finish setup'));
           }
         } finally {
           completionInFlightRef.current = false;
@@ -1307,7 +1320,7 @@ export function OnboardingWizard({
   const renderProgressDots = () => (
     <div style={{ textAlign: 'center', marginBottom: 4 }}>
       <ol
-        aria-label="Onboarding progress"
+        aria-label={uiText('Onboarding progress')}
         style={{
           display: 'inline-flex',
           alignItems: 'center',
@@ -1328,8 +1341,13 @@ export function OnboardingWizard({
               style={{ display: 'flex', alignItems: 'center' }}
             >
               <span style={VISUALLY_HIDDEN_STYLE}>
-                Step {index + 1} of {STEPS.length}: {STEP_META[step].label}.{' '}
-                {isCompleted ? 'Completed' : isCurrent ? 'Current step' : 'Not started'}.
+                {uiText('Step')} {index + 1} {uiText('of')} {STEPS.length}: {STEP_META[step].label}.{' '}
+                {isCompleted
+                  ? uiText('Completed')
+                  : isCurrent
+                    ? uiText('Current step')
+                    : uiText('Not started')}
+                .
               </span>
               <span
                 aria-hidden="true"
@@ -1404,10 +1422,11 @@ export function OnboardingWizard({
   const renderLlm = () => {
     return (
       <div>
-        {renderStepBadge('Connect your AI')}
+        {renderStepBadge(uiText('Connect your AI'))}
         <Paragraph style={{ color: TEXT_SECONDARY, marginBottom: 24 }}>
-          Choose a model and connect it. It powers your teammate, and you can change it anytime in
-          Settings.
+          {uiText(
+            'Choose a model and connect it. It powers your teammate, and you can change it anytime in Settings.'
+          )}
         </Paragraph>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 20 }}>
@@ -1476,7 +1495,7 @@ export function OnboardingWizard({
                       <ToolBetaBadge tool={option.agent} />
                       {option.provider && (
                         <span style={{ color: TEXT_MUTED, fontSize: 12 }}>
-                          by {option.provider}
+                          {uiText('by')} {option.provider}
                         </span>
                       )}
                       {option.recommended && (
@@ -1484,7 +1503,7 @@ export function OnboardingWizard({
                           color="processing"
                           style={{ fontSize: 10, lineHeight: '16px', padding: '0 5px' }}
                         >
-                          Recommended
+                          {uiText('Recommended')}
                         </Tag>
                       )}
                       {isChecking && (
@@ -1493,7 +1512,7 @@ export function OnboardingWizard({
                           style={{ fontSize: 10, lineHeight: '16px', padding: '0 5px' }}
                         >
                           <LoadingOutlined style={{ marginRight: 4 }} />
-                          Checking...
+                          {uiText('Checking...')}
                         </Tag>
                       )}
                       {!isChecking && effectiveHasKey && (
@@ -1501,7 +1520,7 @@ export function OnboardingWizard({
                           color="success"
                           style={{ fontSize: 10, lineHeight: '16px', padding: '0 5px' }}
                         >
-                          Connected
+                          {uiText('Connected')}
                         </Tag>
                       )}
                       {!isChecking && keyBroken && (
@@ -1509,7 +1528,9 @@ export function OnboardingWizard({
                           color="error"
                           style={{ fontSize: 10, lineHeight: '16px', padding: '0 5px' }}
                         >
-                          {subscriptionBroken ? 'Login not found' : 'Key not working'}
+                          {subscriptionBroken
+                            ? uiText('Login not found')
+                            : uiText('Key not working')}
                         </Tag>
                       )}
                     </div>
@@ -1560,7 +1581,9 @@ export function OnboardingWizard({
                     }}
                   >
                     <LoadingOutlined style={{ color: TEXT_MUTED, fontSize: 14 }} />
-                    <Text style={{ color: TEXT_MUTED, fontSize: 13 }}>Checking connection...</Text>
+                    <Text style={{ color: TEXT_MUTED, fontSize: 13 }}>
+                      {uiText('Checking connection...')}
+                    </Text>
                   </div>
                 )}
 
@@ -1576,7 +1599,7 @@ export function OnboardingWizard({
                   >
                     <CheckCircleOutlined style={{ color: SUCCESS_GREEN, fontSize: 14 }} />
                     <Text style={{ color: SUCCESS_GREEN, fontSize: 13 }}>
-                      {option.title} is connected - you&apos;re all set.
+                      {option.title} {uiText("is connected - you're all set.")}
                     </Text>
                   </div>
                 )}
@@ -1593,8 +1616,10 @@ export function OnboardingWizard({
                         type="warning"
                         title={
                           subscriptionBroken
-                            ? 'Codex login no longer found on this server. Sign in with ChatGPT or import it again.'
-                            : 'Key stored but not working - enter a new one.'
+                            ? uiText(
+                                'Codex login no longer found on this server. Sign in with ChatGPT or import it again.'
+                              )
+                            : uiText('Key stored but not working - enter a new one.')
                         }
                         showIcon
                         style={{ marginTop: 12, marginBottom: 8, fontSize: 12 }}
@@ -1605,7 +1630,7 @@ export function OnboardingWizard({
                     {methodOptions && (
                       <fieldset
                         className="onb-auth-methods"
-                        aria-label={`${option.title} authentication method`}
+                        aria-label={uiText('{0} authentication method', option.title)}
                         style={{
                           display: 'grid',
                           gridTemplateColumns: `repeat(${methodOptions.length}, minmax(0, 1fr))`,
@@ -1676,7 +1701,7 @@ export function OnboardingWizard({
                             rel="noopener noreferrer"
                             style={{ fontSize: 12, color: PRIMARY }}
                           >
-                            Get your key at {option.keyLinkLabel} →
+                            {uiText('Get your key at')} {option.keyLinkLabel} →
                           </Typography.Link>
                         )}
                       </div>
@@ -1723,23 +1748,25 @@ export function OnboardingWizard({
                             style={{ marginBottom: 10, fontSize: 12 }}
                             title={
                               <span>
-                                For claude.ai Pro or Max subscribers. In any terminal with Claude
-                                Code installed, run <code>claude setup-token</code>, then paste the
-                                printed token below. Need Claude Code?{' '}
+                                {uiText(
+                                  'For claude.ai Pro or Max subscribers. In any terminal with Claude Code installed, run'
+                                )}{' '}
+                                <code>claude setup-token</code>
+                                {uiText(', then paste the printed token below. Need Claude Code?')}{' '}
                                 <Typography.Link
                                   href="https://docs.claude.com/en/docs/claude-code/setup"
                                   target="_blank"
                                   rel="noopener noreferrer"
                                 >
-                                  Install docs
+                                  {uiText('Install docs')}
                                 </Typography.Link>
                                 .
                               </span>
                             }
                           />
                           <Input.Password
-                            aria-label="Claude subscription token"
-                            placeholder="Paste token from claude setup-token…"
+                            aria-label={uiText('Claude subscription token')}
+                            placeholder={uiText('Paste token from claude setup-token…')}
                             value={apiKey}
                             onChange={(e) => {
                               setApiKey(e.target.value);
@@ -1776,7 +1803,7 @@ export function OnboardingWizard({
                       <Text
                         style={{ fontSize: 11, color: TEXT_MUTED, marginTop: 8, display: 'block' }}
                       >
-                        Encrypted at rest and not added to prompt transcripts or logs.
+                        {uiText('Encrypted at rest and not added to prompt transcripts or logs.')}
                       </Text>
                     )}
                     {typeof llmError === 'string' && (
@@ -1824,7 +1851,7 @@ export function OnboardingWizard({
 
   const renderTools = () => (
     <>
-      {renderStepBadge('Pick your tools')}
+      {renderStepBadge(uiText('Pick your tools'))}
       <OnboardingToolsStep
         client={client}
         connected={onboardingAuthority.connectionReady && isCurrent()}
@@ -1851,20 +1878,22 @@ export function OnboardingWizard({
     let headline: string;
     let subline: string | null;
     if (completionError) {
-      headline = name ? `${name} needs one more try.` : 'Setup needs one more try.';
-      subline = 'Nothing was lost. Review the error below, then try again.';
+      headline = name
+        ? uiText('{0} needs one more try.', name)
+        : uiText('Setup needs one more try.');
+      subline = uiText('Nothing was lost. Review the error below, then try again.');
     } else if (completing) {
-      headline = name ? `Setting up ${name}…` : 'Setting up your board…';
+      headline = name ? uiText('Setting up {0}…', name) : uiText('Setting up your board…');
       subline = null;
     } else if (name && repositorySetupNotice) {
-      headline = `${name} needs workspace setup.`;
-      subline = 'Continue to retry setup, or close this wizard and finish later.';
+      headline = uiText('{0} needs workspace setup.', name);
+      subline = uiText('Continue to retry setup, or close this wizard and finish later.');
     } else if (name) {
-      headline = `${name} is almost ready.`;
-      subline = `Next, we'll set up ${name}'s board and open your first chat.`;
+      headline = uiText('{0} is almost ready.', name);
+      subline = uiText("Next, we'll set up {0}'s board and open your first chat.", name);
     } else {
-      headline = 'Your teammate is almost ready.';
-      subline = "Next, we'll set up your board.";
+      headline = uiText('Your teammate is almost ready.');
+      subline = uiText("Next, we'll set up your board.");
     }
 
     return (
@@ -1979,7 +2008,9 @@ export function OnboardingWizard({
         {completionSlow && (
           <Alert
             type="warning"
-            title="Setup is taking longer than expected. It is still finishing; you can close and finish later."
+            title={uiText(
+              'Setup is taking longer than expected. It is still finishing; you can close and finish later.'
+            )}
             showIcon
             style={{ marginTop: 18, textAlign: 'left' }}
           />
@@ -1989,7 +2020,7 @@ export function OnboardingWizard({
           <Alert
             type="warning"
             showIcon
-            title="Your teammate workspace needs setup"
+            title={uiText('Your teammate workspace needs setup')}
             description={repositorySetupNotice}
             style={{ marginTop: 18, textAlign: 'left' }}
           />
@@ -2035,7 +2066,7 @@ export function OnboardingWizard({
             disabled={completing}
             style={{ color: TEXT_SECONDARY, paddingLeft: 0 }}
           >
-            Back
+            {uiText('Back')}
           </Button>
         )}
       </div>
@@ -2051,7 +2082,7 @@ export function OnboardingWizard({
               fontSize: 13,
             }}
           >
-            Skip for now
+            {uiText('Skip for now')}
           </Button>
         )}
         <Tooltip title={!effectivePrimaryEnabled ? disabledReason : undefined}>
@@ -2117,7 +2148,7 @@ export function OnboardingWizard({
             <Button
               type="text"
               size="small"
-              aria-label="Close"
+              aria-label={uiText('Close')}
               onClick={handleDismiss}
               icon={<CloseOutlined style={{ fontSize: 12 }} />}
               style={{

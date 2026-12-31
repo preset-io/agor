@@ -1,5 +1,6 @@
 import { environmentStartConfirmation } from '@agor/core/types';
 import type { AgorClient } from '@agor-live/client';
+import { uiText } from '../i18n';
 import { useThemedModal } from '../utils/modal';
 
 export function useEnvironmentStart(client: AgorClient | null) {
@@ -11,12 +12,13 @@ export function useEnvironmentStart(client: AgorClient | null) {
     if (confirmationOf) {
       const accepted = await new Promise<boolean>((resolve) =>
         confirm({
-          title: 'Previous environment cleanup is unconfirmed',
-          content:
-            'The previous command failed, timed out, or did not report a result. Starting again may leave additional remote resources running and incurring charges. Depending on your scripts, Agor may no longer be able to stop the previous environment.',
-          okText: 'Start anyway',
+          title: uiText('Previous environment cleanup is unconfirmed'),
+          content: uiText(
+            'The previous command failed, timed out, or did not report a result. Starting again may leave additional remote resources running and incurring charges. Depending on your scripts, Agor may no longer be able to stop the previous environment.'
+          ),
+          okText: uiText('Start anyway'),
           okType: 'danger',
-          cancelText: 'Cancel',
+          cancelText: uiText('Cancel'),
           onOk: () => resolve(true),
           onCancel: () => resolve(false),
         })

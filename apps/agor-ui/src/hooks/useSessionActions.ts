@@ -19,11 +19,13 @@ import {
 } from '@agor-live/client';
 import { useState } from 'react';
 import type { NewSessionConfig } from '../domain/sessionCreation';
+import { uiText } from '../i18n';
 import { captureSessionPatchCommit } from '../store/realtimeBatch';
 import { CLIENT_NOT_CONNECTED_ERROR } from '../utils/connectionErrors';
 
-export const ARCHIVE_REFRESH_WARNING =
-  'Session and its subsessions archived. Refresh to update the list.';
+export const ARCHIVE_REFRESH_WARNING = uiText(
+  'Session and its subsessions archived. Refresh to update the list.'
+);
 
 type ArchiveSessionResult = {
   session: Session;
@@ -64,7 +66,7 @@ export function useSessionActions(client: AgorClient | null): UseSessionActionsR
 
       // Branch ID is now passed directly (resolved in NewSessionModal or from branch creation)
       if (!config.branch_id) {
-        throw new Error('Branch ID is required');
+        throw new Error(uiText('Branch ID is required'));
       }
 
       // Create session with branch_id
@@ -136,7 +138,7 @@ export function useSessionActions(client: AgorClient | null): UseSessionActionsR
 
       return forkedSession;
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to fork session';
+      const message = err instanceof Error ? err.message : uiText('Failed to fork session');
       // Re-throw so callers (and modals) can distinguish failure from success
       // and keep the user's typed prompt from being silently discarded.
       throw err instanceof Error ? err : new Error(message);
@@ -170,7 +172,7 @@ export function useSessionActions(client: AgorClient | null): UseSessionActionsR
 
       return forkedSession;
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to create btw fork';
+      const message = err instanceof Error ? err.message : uiText('Failed to create btw fork');
       throw err instanceof Error ? err : new Error(message);
     } finally {
       setCreating(false);
@@ -200,7 +202,7 @@ export function useSessionActions(client: AgorClient | null): UseSessionActionsR
 
       return spawnedSession;
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to spawn session';
+      const message = err instanceof Error ? err.message : uiText('Failed to spawn session');
       throw err instanceof Error ? err : new Error(message);
     } finally {
       setCreating(false);

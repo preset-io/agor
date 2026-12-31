@@ -1,5 +1,6 @@
 import type { AgorClient, Session } from '@agor-live/client';
 import { useEffect, useState } from 'react';
+import { uiText } from '../i18n';
 import { TOKENS_REFRESHED_EVENT } from '../utils/singleFlightRefresh';
 
 /** A fresh accounting snapshot per disclosure opening, never per task/tool event. */
@@ -41,12 +42,18 @@ export function useSessionUsage(
             userId,
             revision,
             usage: session.usage_summary,
-            error: session.usage_summary ? undefined : 'Usage is unavailable.',
+            error: session.usage_summary ? undefined : uiText('Usage is unavailable.'),
           });
       })
       .catch(() => {
         if (!disposed)
-          setResult({ client, id: sessionId, userId, revision, error: 'Could not load usage.' });
+          setResult({
+            client,
+            id: sessionId,
+            userId,
+            revision,
+            error: uiText('Could not load usage.'),
+          });
       });
     return () => {
       disposed = true;

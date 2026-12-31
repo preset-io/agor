@@ -1,5 +1,6 @@
 import { Segmented, Switch, Tag, Tooltip, theme } from 'antd';
 import type React from 'react';
+import { uiText } from '../../i18n';
 import { type ChipFilter, type SearchCounts, TYPE_CHIP_LABELS, TYPE_CHIP_ORDER } from './types';
 import { sumCounts } from './utils';
 
@@ -50,7 +51,7 @@ export const SearchChipRow: React.FC<SearchChipRowProps> = ({
           value: chip,
         }))}
         style={{ marginBottom: 4, fontSize: 12 }}
-        aria-label="Filter by entity type"
+        aria-label={uiText('Filter by entity type')}
       />
       <div
         style={{
@@ -76,12 +77,14 @@ export const SearchChipRow: React.FC<SearchChipRowProps> = ({
             size="small"
             checked={ownedByMe}
             onChange={onOwnedByMeToggle}
-            aria-label="Created by me"
+            aria-label={uiText('Created by me')}
           />
-          Created by me
+          {uiText('Created by me')}
         </label>
         <Tooltip
-          title="Global search is in beta — some click targets are still stubs (e.g. MCP opens Settings) and message-content search isn't wired up yet. Expect rough edges."
+          title={uiText(
+            "Global search is in beta — some click targets are still stubs (e.g. MCP opens Settings) and message-content search isn't wired up yet. Expect rough edges."
+          )}
           placement="bottom"
         >
           <Tag

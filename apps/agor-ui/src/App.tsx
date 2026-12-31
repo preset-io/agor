@@ -33,6 +33,7 @@ import {
   sessionPath,
 } from '@agor-live/client';
 import { ConfigProvider, theme } from 'antd';
+import plPL from 'antd/locale/pl_PL';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BrowserRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { AVAILABLE_AGENTS } from './components/AgentSelectionGrid';
@@ -40,6 +41,7 @@ import { resolveAvailableUserAgenticTool } from './components/AgentSelectionGrid
 import type { BranchUpdate } from './components/BranchModal/tabs/GeneralTab';
 import { ActionErrorNotice } from './components/CompactNotice';
 import { DaemonConfigurationAlert, DaemonConnectionAlert } from './components/DaemonErrorAlerts';
+import { lastUnconfirmed } from './components/EnvironmentPill/environmentStatusCopy';
 import { ErrorBoundary, setCrashContext } from './components/ErrorBoundary';
 import { uploadFilesToSession } from './components/FileUpload/upload';
 import { ForcePasswordChangeModal } from './components/ForcePasswordChangeModal';
@@ -91,6 +93,7 @@ import { usePinnedOpenRows } from './hooks/usePinnedRows';
 import { useSurfaceBranding } from './hooks/useSurfaceBranding';
 import { useUnarchiveBranch } from './hooks/useUnarchiveBranch';
 import { useUserSettingsDeepLink } from './hooks/useUserSettingsDeepLink';
+import { uiLanguage, uiText } from './i18n';
 import { repoPatched, sessionCreated } from './store/agorRealtimeActions';
 import { agorStore, useAgorStore } from './store/agorStore';
 import { DeviceRouter } from './surfaces/DeviceRouter';
@@ -161,10 +164,13 @@ const ONBOARDING_DARK_THEME = { algorithm: theme.darkAlgorithm };
 // identity while the wizard is closed (no framework repo resolved yet).
 const EMPTY_REPOS: Repo[] = [];
 
-const ENV_ACTION_COPY: Record<EnvironmentAction, { present: string; done: string }> = {
-  start: { present: 'start', done: 'started' },
-  stop: { present: 'stop', done: 'stopped' },
-  nuke: { present: 'nuke', done: 'nuked' },
+const ENV_ACTION_COPY: Record<EnvironmentAction, { failed: string; done: string }> = {
+  start: {
+    failed: uiText("Couldn't start the environment."),
+    done: uiText('Environment started.'),
+  },
+  stop: { failed: uiText("Couldn't stop the environment."), done: uiText('Environment stopped.') },
+  nuke: { failed: uiText("Couldn't nuke the environment."), done: uiText('Environment nuked.') },
 };
 
 const loadedRouteModuleKeys = new Set<RouteModuleKey>();
@@ -401,7 +407,11 @@ function AppContent() {
     reauthenticate: loginForAuthorityCycle,
     logout: logoutForAuthorityCycle,
     onCompleted: (signedIn) => {
-      showSuccess(signedIn ? 'Password changed.' : 'Password changed. Sign in again to continue.');
+      showSuccess(
+        signedIn
+          ? uiText('Password changed.')
+          : uiText('Password changed. Sign in again to continue.')
+      );
     },
   });
   const pendingEnvironmentToastsRef = useRef<Map<string, PendingEnvironmentToast>>(new Map());
@@ -425,19 +435,13 @@ function AppContent() {
 
       const copy = ENV_ACTION_COPY[pending.action];
       if (lastCommand.status === 'succeeded') {
-        showSuccess(`Environment ${copy.done}.`, { key: pending.key });
+        showSuccess(copy.done, { key: pending.key });
       } else if (lastCommand.status === 'failed') {
-        showError(
-          lastCommand.message
-            ? `Couldn't ${copy.present} the environment. (${lastCommand.message})`
-            : `Couldn't ${copy.present} the environment.`,
-          { key: pending.key }
-        );
+        showError(lastCommand.message ? `${copy.failed} (${lastCommand.message})` : copy.failed, {
+          key: pending.key,
+        });
       } else {
-        showWarning(
-          `Agor couldn't confirm the last ${copy.present}. Check the logs before you try again.`,
-          { key: pending.key, duration: 0 }
-        );
+        showWarning(lastUnconfirmed(pending.action), { key: pending.key, duration: 0 });
       }
       pendingEnvironmentToastsRef.current.delete(branch.branch_id);
     };
@@ -565,7 +569,7 @@ function AppContent() {
   const routeFallback = workspaceSurfaceShouldRun ? (
     workspaceLoadingFallback
   ) : (
-    <InitialLoadingScreen message="Loading surface…" />
+    <InitialLoadingScreen message={uiText('Loading surface…')} />
   );
 
   // Get current user from users Map (real-time updates via WebSocket).
@@ -713,7 +717,7 @@ function AppContent() {
     // best-effort auth refresh, so refresh failure cannot turn success into a
     // trapped final screen.
     if (!currentUser || !isOnboardingOwnerCurrent(owner)) return;
-    if (!client) throw new Error('Not connected - try again when Agor reconnects.');
+    if (!client) throw new Error(uiText('Not connected - try again when Agor reconnects.'));
     const operationUserId = owner.userId;
     const isCurrentUser = () => isAttemptCurrent() && isOnboardingOwnerCurrent(owner);
 
@@ -818,8 +822,12 @@ function AppContent() {
     ) {
       throw new Error(
         branchId
-          ? 'Your board and teammate are saved, but setup has not finished. Check the teammate workspace status; if setup failed, use Retry on that teammate, then finish onboarding again.'
-          : 'Your board is saved, but the teammate workspace could not be created. Check repository setup and your board permissions, then try again.'
+          ? uiText(
+              'Your board and teammate are saved, but setup has not finished. Check the teammate workspace status; if setup failed, use Retry on that teammate, then finish onboarding again.'
+            )
+          : uiText(
+              'Your board is saved, but the teammate workspace could not be created. Check repository setup and your board permissions, then try again.'
+            )
       );
     }
 
@@ -888,10 +896,13 @@ function AppContent() {
       !refreshedCurrentUser &&
       isAuthenticationOwnerCurrent(owner.userId, owner.authenticationGeneration)
     ) {
-      showWarning('Setup is saved. Reload if your account does not refresh automatically.', {
-        key: 'onboarding-auth-refresh',
-        duration: 8,
-      });
+      showWarning(
+        uiText('Setup is saved. Reload if your account does not refresh automatically.'),
+        {
+          key: 'onboarding-auth-refresh',
+          duration: 8,
+        }
+      );
     }
   };
 
@@ -904,7 +915,9 @@ function AppContent() {
     // this authority generation.
     if (!deferOnboardingWizard(owner)) return;
     if (!client) {
-      showError('Onboarding is closed, but “finish later” couldn’t be saved while offline.');
+      showError(
+        uiText('Onboarding is closed, but “finish later” couldn’t be saved while offline.')
+      );
       return;
     }
 
@@ -943,7 +956,10 @@ function AppContent() {
       } catch (error) {
         if (!isAuthenticationOwnerCurrent(owner.userId, owner.authenticationGeneration)) return;
         showError(
-          withRawDetail('Onboarding is closed, but “finish later” couldn’t be saved.', error),
+          withRawDetail(
+            uiText('Onboarding is closed, but “finish later” couldn’t be saved.'),
+            error
+          ),
           { key: 'onboarding-defer' }
         );
       }
@@ -962,7 +978,7 @@ function AppContent() {
           status: 'unknown',
           authenticated: false,
           method: 'none',
-          hint: 'Connection check failed.',
+          hint: uiText('Connection check failed.'),
         };
       }
     },
@@ -972,7 +988,7 @@ function AppContent() {
   // NOW handle conditional rendering based on state
   // Show loading while fetching auth config
   if (authConfigLoading) {
-    return <InitialLoadingScreen message="Loading…" />;
+    return <InitialLoadingScreen message={uiText('Loading…')} />;
   }
 
   // Show auth config error ONLY if we don't have a config yet (first load)
@@ -1027,12 +1043,12 @@ function AppContent() {
   // Show reconnecting state if we have tokens but lost connection.
   // ONLY show fullscreen on initial connection, not during reconnections.
   if (hasTokens && (!connected || !authenticated) && workspaceSurfaceShouldRun && !hasLoadedOnce) {
-    return <InitialLoadingScreen message="Reconnecting to Agor…" />;
+    return <InitialLoadingScreen message={uiText('Reconnecting to Agor…')} />;
   }
 
   // Show loading while checking authentication
   if (authLoading) {
-    return <InitialLoadingScreen message="Authenticating…" />;
+    return <InitialLoadingScreen message={uiText('Authenticating…')} />;
   }
 
   // Show connection error
@@ -1073,10 +1089,10 @@ function AppContent() {
         <ActionErrorNotice
           error={
             isInFlightConnectionLossError(dataError)
-              ? { message: notConnectedMessage('load your workspace'), raw: dataError }
-              : describeActionError('load your workspace', dataError, { idempotent: true })
+              ? { message: notConnectedMessage(uiText('load your workspace')), raw: dataError }
+              : describeActionError(uiText('load your workspace'), dataError, { idempotent: true })
           }
-          action={{ label: 'Try again', onClick: () => void refetchData() }}
+          action={{ label: uiText('Try again'), onClick: () => void refetchData() }}
         />
       </div>
     );
@@ -1093,15 +1109,15 @@ function AppContent() {
   ): Promise<SessionCreationResult | null> => {
     const branch_id = config.branch_id;
     if (!branch_id) {
-      showError("Couldn't start the session. No branch was selected.");
+      showError(uiText("Couldn't start the session. No branch was selected."));
       return null;
     }
     if (!client) {
-      showError(notConnectedMessage('start the session'));
+      showError(notConnectedMessage(uiText('start the session')));
       return null;
     }
     if (!currentUser) {
-      showError("Couldn't start the session. Sign in again to continue.");
+      showError(uiText("Couldn't start the session. Sign in again to continue."));
       return null;
     }
 
@@ -1117,7 +1133,7 @@ function AppContent() {
         sessionCreated(session);
         const warning = getSessionCreationWarning(session);
         if (warning) showWarning(warning, { duration: 10 });
-        else showSuccess('Session started.');
+        else showSuccess(uiText('Session started.'));
       },
       initialPrompt: config.initialPrompt ?? '',
       preparePrompt: attachmentFiles?.length
@@ -1146,7 +1162,9 @@ function AppContent() {
     if (outcome.status === 'cancelled') return null;
     if (outcome.status === 'create-failed') {
       if (!shouldContinue()) return null;
-      showError(formatActionError('start the session', outcome.error, { idempotent: false }));
+      showError(
+        formatActionError(uiText('start the session'), outcome.error, { idempotent: false })
+      );
       return null;
     }
 
@@ -1177,9 +1195,9 @@ function AppContent() {
   const handleForkSession = async (sessionId: string, prompt: string) => {
     try {
       await forkSession(sessionId as SessionID, prompt);
-      showSuccess('Session forked.');
+      showSuccess(uiText('Session forked.'));
     } catch (err) {
-      showError(formatActionError('fork the session', err, { idempotent: false }));
+      showError(formatActionError(uiText('fork the session'), err, { idempotent: false }));
       throw err;
     }
   };
@@ -1188,9 +1206,9 @@ function AppContent() {
   const handleBtwForkSession = async (sessionId: string, prompt: string) => {
     try {
       await btwForkSession(sessionId as SessionID, prompt);
-      showSuccess('Side question started.');
+      showSuccess(uiText('Side question started.'));
     } catch (err) {
-      showError(formatActionError('start the side question', err, { idempotent: false }));
+      showError(formatActionError(uiText('start the side question'), err, { idempotent: false }));
       throw err;
     }
   };
@@ -1201,9 +1219,9 @@ function AppContent() {
     const spawnConfig = typeof config === 'string' ? { prompt: config } : config;
     try {
       await spawnSession(sessionId as SessionID, spawnConfig);
-      showSuccess('Subsession started.');
+      showSuccess(uiText('Subsession started.'));
     } catch (err) {
-      showError(formatActionError('start the subsession', err, { idempotent: false }));
+      showError(formatActionError(uiText('start the subsession'), err, { idempotent: false }));
       throw err;
     }
   };
@@ -1245,9 +1263,9 @@ function AppContent() {
   const handleDeleteSession = async (sessionId: string) => {
     try {
       await deleteSession(sessionId as SessionID);
-      showSuccess('Session deleted.');
+      showSuccess(uiText('Session deleted.'));
     } catch (error) {
-      showError(formatActionError('delete the session', error, { idempotent: true }));
+      showError(formatActionError(uiText('delete the session'), error, { idempotent: true }));
     }
   };
 
@@ -1265,10 +1283,10 @@ function AppContent() {
     try {
       await client.service('users').create(data);
       if (shouldApply && !shouldApply()) return;
-      showSuccess('User created.');
+      showSuccess(uiText('User created.'));
     } catch (error) {
       if (shouldApply && !shouldApply()) return;
-      showError(formatActionError('create the user', error, { idempotent: false }));
+      showError(formatActionError(uiText('create the user'), error, { idempotent: false }));
       throw error;
     }
   };
@@ -1312,12 +1330,16 @@ function AppContent() {
         setCredentialVersion((v) => v + 1);
       }
       if (!options.silent) {
-        showSuccess(signedIn ? 'User updated.' : 'Password changed. Sign in again to continue.');
+        showSuccess(
+          signedIn
+            ? uiText('User updated.')
+            : uiText('Password changed. Sign in again to continue.')
+        );
       }
     } catch (error) {
       if (options.shouldApply && !options.shouldApply()) return;
       if (!options.silent && !options.errorShownInline) {
-        showError(formatActionError('update the user', error, { idempotent: true }));
+        showError(formatActionError(uiText('update the user'), error, { idempotent: true }));
       }
       throw error;
     }
@@ -1347,7 +1369,9 @@ function AppContent() {
         latestUser.onboarding_completed !== true && isOnboardingDeferred(latestUser.preferences);
       if (mode === 'resume' && !resumable) {
         showError(
-          "Couldn't reopen onboarding. Saved onboarding progress is no longer available, so reopen Settings."
+          uiText(
+            "Couldn't reopen onboarding. Saved onboarding progress is no longer available, so reopen Settings."
+          )
         );
         return;
       }
@@ -1365,7 +1389,7 @@ function AppContent() {
       );
     } catch (error) {
       if (!shouldApply()) return;
-      showError(formatActionError('reopen onboarding', error, { idempotent: true }));
+      showError(formatActionError(uiText('reopen onboarding'), error, { idempotent: true }));
       return;
     }
 
@@ -1381,10 +1405,10 @@ function AppContent() {
     try {
       await client.service('users').remove(userId);
       if (shouldApply && !shouldApply()) return;
-      showSuccess('User deleted.');
+      showSuccess(uiText('User deleted.'));
     } catch (error) {
       if (shouldApply && !shouldApply()) return;
-      showError(formatActionError('delete the user', error, { idempotent: true }));
+      showError(formatActionError(uiText('delete the user'), error, { idempotent: true }));
     }
   };
 
@@ -1398,7 +1422,7 @@ function AppContent() {
 
     const created = await createBoard(board);
     if (created) {
-      showSuccess('Board created.');
+      showSuccess(uiText('Board created.'));
     }
     return created;
   };
@@ -1406,26 +1430,26 @@ function AppContent() {
   const handleUpdateBoard = async (boardId: string, updates: Partial<Board>) => {
     const updated = await updateBoard(boardId as UUID, updates);
     if (updated) {
-      showSuccess('Board updated.');
+      showSuccess(uiText('Board updated.'));
     }
     return Boolean(updated);
   };
 
   const handleDeleteBoard = async (boardId: string) => {
     if (await deleteBoard(boardId as UUID)) {
-      showSuccess('Board deleted.');
+      showSuccess(uiText('Board deleted.'));
     }
   };
 
   const handleArchiveBoard = async (boardId: string) => {
     if (await archiveBoard(boardId as UUID)) {
-      showSuccess('Board archived.');
+      showSuccess(uiText('Board archived.'));
     }
   };
 
   const handleUnarchiveBoard = async (boardId: string) => {
     if (await unarchiveBoard(boardId as UUID)) {
-      showSuccess('Board unarchived.');
+      showSuccess(uiText('Board unarchived.'));
     }
   };
 
@@ -1435,11 +1459,11 @@ function AppContent() {
   ) => {
     if (shouldApply && !shouldApply()) return;
     if (!client) {
-      showError(notConnectedMessage('add the repository'));
+      showError(notConnectedMessage(uiText('add the repository')));
       return;
     }
     try {
-      showLoading('Adding local repository...', { key: 'add-local-repo' });
+      showLoading(uiText('Adding local repository...'), { key: 'add-local-repo' });
 
       await client.service('repos/local').create({
         path: data.path,
@@ -1448,10 +1472,10 @@ function AppContent() {
 
       if (shouldApply && !shouldApply()) return;
 
-      showSuccess('Repository added.', { key: 'add-local-repo' });
+      showSuccess(uiText('Repository added.'), { key: 'add-local-repo' });
     } catch (error) {
       if (shouldApply && !shouldApply()) return;
-      showError(formatActionError('add the repository', error, { idempotent: false }), {
+      showError(formatActionError(uiText('add the repository'), error, { idempotent: false }), {
         key: 'add-local-repo',
       });
       throw error;
@@ -1467,10 +1491,10 @@ function AppContent() {
     try {
       await client.service('repos').patch(repoId, updates);
       if (shouldApply && !shouldApply()) return;
-      showSuccess('Repository updated.');
+      showSuccess(uiText('Repository updated.'));
     } catch (error) {
       if (shouldApply && !shouldApply()) return;
-      showError(formatActionError('update the repository', error, { idempotent: true }));
+      showError(formatActionError(uiText('update the repository'), error, { idempotent: true }));
     }
   };
 
@@ -1486,9 +1510,9 @@ function AppContent() {
       });
       if (shouldApply && !shouldApply()) return;
       if (cleanup) {
-        showSuccess('Repository and its files deleted.');
+        showSuccess(uiText('Repository and its files deleted.'));
       } else {
-        showSuccess('Repository removed from Agor. Its files were kept.');
+        showSuccess(uiText('Repository removed from Agor. Its files were kept.'));
       }
     } catch (error) {
       if (shouldApply && !shouldApply()) return;
@@ -1496,14 +1520,18 @@ function AppContent() {
       if (errorMessage.includes('Partial deletion occurred:')) {
         showError(
           withRawDetail(
-            "Couldn't delete the repository. Some of its files were already removed and need manual cleanup.",
+            uiText(
+              "Couldn't delete the repository. Some of its files were already removed and need manual cleanup."
+            ),
             error
           )
         );
       } else if (errorMessage.includes('No files were deleted')) {
-        showError(withRawDetail("Couldn't delete the repository. No files were removed.", error));
+        showError(
+          withRawDetail(uiText("Couldn't delete the repository. No files were removed."), error)
+        );
       } else {
-        showError(formatActionError('delete the repository', error, { idempotent: true }));
+        showError(formatActionError(uiText('delete the repository'), error, { idempotent: true }));
       }
     }
   };
@@ -1515,16 +1543,24 @@ function AppContent() {
     let result: Branch;
     try {
       if (!client) throw new Error(CLIENT_NOT_CONNECTED_ERROR);
-      showLoading(`${options.metadataAction === 'archive' ? 'Archiving' : 'Deleting'} branch...`, {
-        key: 'archive-delete',
-      });
+      showLoading(
+        uiText(
+          '{0} branch...',
+          options.metadataAction === 'archive' ? uiText('Archiving') : uiText('Deleting')
+        ),
+        {
+          key: 'archive-delete',
+        }
+      );
       result = (await client
         .service(`branches/${branchId}/archive-or-delete`)
         .create(options)) as Branch;
     } catch (error) {
       showError(
         formatActionError(
-          options.metadataAction === 'archive' ? 'archive the branch' : 'delete the branch',
+          options.metadataAction === 'archive'
+            ? uiText('archive the branch')
+            : uiText('delete the branch'),
           error,
           { idempotent: true }
         ),
@@ -1535,15 +1571,15 @@ function AppContent() {
       throw error;
     }
     if (result.deletion_status === 'deletion_failed') {
-      showError("Couldn't finish deleting the branch. Check the branch card for details.", {
+      showError(uiText("Couldn't finish deleting the branch. Check the branch card for details."), {
         key: 'archive-delete',
       });
       throw new Error(result.deletion_error || 'Deletion requires reconciliation');
     }
     showSuccess(
       options.metadataAction === 'archive'
-        ? 'Branch archived.'
-        : 'Deleting the branch. It stays on the board until cleanup finishes.',
+        ? uiText('Branch archived.')
+        : uiText('Deleting the branch. It stays on the board until cleanup finishes.'),
       { key: 'archive-delete' }
     );
   };
@@ -1558,9 +1594,9 @@ function AppContent() {
       // Cast to Partial<Branch> to satisfy Feathers type checking
       // The backend MCP handler properly handles null values for clearing fields
       await client.service('branches').patch(branchId, updates as Partial<Branch>);
-      if (!options.silent) showSuccess('Branch updated.');
+      if (!options.silent) showSuccess(uiText('Branch updated.'));
     } catch (error) {
-      showError(formatActionError('update the branch', error, { idempotent: true }));
+      showError(formatActionError(uiText('update the branch'), error, { idempotent: true }));
     }
   };
 
@@ -1589,7 +1625,7 @@ function AppContent() {
   ): Promise<Branch | null> => {
     if (!client) return null;
     try {
-      showLoading('Creating branch...', { key: 'create-branch' });
+      showLoading(uiText('Creating branch...'), { key: 'create-branch' });
 
       const branch = (await client.service(`repos/${repoId}/branches`).create({
         name: data.name,
@@ -1614,11 +1650,11 @@ function AppContent() {
       if (options.silent) {
         destroy('create-branch');
       } else {
-        showSuccess('Branch created successfully!', { key: 'create-branch' });
+        showSuccess(uiText('Branch created successfully!'), { key: 'create-branch' });
       }
       return branch;
     } catch (error) {
-      showError(formatActionError('create the branch', error, { idempotent: false }), {
+      showError(formatActionError(uiText('create the branch'), error, { idempotent: false }), {
         key: 'create-branch',
       });
       return null;
@@ -1628,7 +1664,7 @@ function AppContent() {
   // Handle environment control
   const handleStartEnvironment = async (branchId: string) => {
     if (!client) {
-      showError(notConnectedMessage('start the environment'));
+      showError(notConnectedMessage(uiText('start the environment')));
       return;
     }
     const key = `start-env-${branchId}`;
@@ -1638,16 +1674,16 @@ function AppContent() {
         key,
         previousAttemptId: previousEnvironmentAttemptId(branchId),
       });
-      showLoading('Starting the environment…', { key });
+      showLoading(uiText('Starting the environment…'), { key });
       if (!(await startEnvironmentWithConfirmation(branchId))) {
         pendingEnvironmentToastsRef.current.delete(branchId);
         destroy(key);
         return;
       }
-      showInfo('Starting the environment…', { key });
+      showInfo(uiText('Starting the environment…'), { key });
     } catch (error) {
       pendingEnvironmentToastsRef.current.delete(branchId);
-      showError(formatActionError('start the environment', error, { idempotent: false }), {
+      showError(formatActionError(uiText('start the environment'), error, { idempotent: false }), {
         key,
       });
     }
@@ -1655,7 +1691,7 @@ function AppContent() {
 
   const handleStopEnvironment = async (branchId: string) => {
     if (!client) {
-      showError(notConnectedMessage('stop the environment'));
+      showError(notConnectedMessage(uiText('stop the environment')));
       return;
     }
     const key = `stop-env-${branchId}`;
@@ -1665,12 +1701,12 @@ function AppContent() {
         key,
         previousAttemptId: previousEnvironmentAttemptId(branchId),
       });
-      showLoading('Stopping the environment…', { key });
+      showLoading(uiText('Stopping the environment…'), { key });
       await client.service(`branches/${branchId}/stop`).create({});
-      showInfo('Stopping the environment…', { key });
+      showInfo(uiText('Stopping the environment…'), { key });
     } catch (error) {
       pendingEnvironmentToastsRef.current.delete(branchId);
-      showError(formatActionError('stop the environment', error, { idempotent: true }), {
+      showError(formatActionError(uiText('stop the environment'), error, { idempotent: true }), {
         key,
       });
     }
@@ -1678,7 +1714,7 @@ function AppContent() {
 
   const handleNukeEnvironment = async (branchId: string) => {
     if (!client) {
-      showError(notConnectedMessage('nuke the environment'));
+      showError(notConnectedMessage(uiText('nuke the environment')));
       return;
     }
     const key = `nuke-env-${branchId}`;
@@ -1688,12 +1724,12 @@ function AppContent() {
         key,
         previousAttemptId: previousEnvironmentAttemptId(branchId),
       });
-      showLoading('Nuking the environment…', { key });
+      showLoading(uiText('Nuking the environment…'), { key });
       await client.service(`branches/${branchId}/nuke`).create({});
-      showInfo('Nuking the environment…', { key });
+      showInfo(uiText('Nuking the environment…'), { key });
     } catch (error) {
       pendingEnvironmentToastsRef.current.delete(branchId);
-      showError(formatActionError('nuke the environment', error, { idempotent: true }), {
+      showError(formatActionError(uiText('nuke the environment'), error, { idempotent: true }), {
         key,
       });
     }
@@ -1705,14 +1741,14 @@ function AppContent() {
   const handleExecuteScheduleNow = async (branchId: string) => {
     if (!client) return;
     try {
-      showLoading('Starting scheduled run...', { key: 'execute-now' });
+      showLoading(uiText('Starting scheduled run...'), { key: 'execute-now' });
       await client.service(`branches/${branchId}/execute-schedule-now`).create({});
-      showSuccess('Scheduled run started!', { key: 'execute-now' });
+      showSuccess(uiText('Scheduled run started!'), { key: 'execute-now' });
     } catch (error) {
       // Surface 409 (schedule_busy) and 400 (schedule_disabled/incomplete)
       // with the server-provided message — it's already user-facing.
       const msg = error instanceof Error ? error.message : String(error);
-      showError(`Failed to start scheduled run: ${msg}`, { key: 'execute-now' });
+      showError(uiText('Failed to start scheduled run: {0}', msg), { key: 'execute-now' });
       throw error;
     }
   };
@@ -1723,10 +1759,10 @@ function AppContent() {
     try {
       await client.service('mcp-servers').remove(serverId);
       if (shouldApply && !shouldApply()) return;
-      showSuccess('MCP server deleted.');
+      showSuccess(uiText('MCP server deleted.'));
     } catch (error) {
       if (shouldApply && !shouldApply()) return;
-      showError(formatActionError('delete the MCP server', error, { idempotent: true }));
+      showError(formatActionError(uiText('delete the MCP server'), error, { idempotent: true }));
     }
   };
 
@@ -1735,9 +1771,9 @@ function AppContent() {
     if (!client) return;
     try {
       await client.service('gateway-channels').create(data);
-      showSuccess('Channel created.');
+      showSuccess(uiText('Channel created.'));
     } catch (error) {
-      showError(formatActionError('create the channel', error, { idempotent: false }));
+      showError(formatActionError(uiText('create the channel'), error, { idempotent: false }));
     }
   };
 
@@ -1752,7 +1788,7 @@ function AppContent() {
     try {
       await client.service('gateway-channels').patch(channelId, updates);
       if (shouldApply && !shouldApply()) return;
-      showSuccess('Channel saved.');
+      showSuccess(uiText('Channel saved.'));
     } catch (error) {
       if (shouldApply && !shouldApply()) return;
       // The form keeps its edits and shows why (GatewayChannelsTable).
@@ -1765,10 +1801,10 @@ function AppContent() {
     try {
       await client.service('gateway-channels').remove(channelId);
       if (shouldApply && !shouldApply()) return;
-      showSuccess('Channel deleted.');
+      showSuccess(uiText('Channel deleted.'));
     } catch (error) {
       if (shouldApply && !shouldApply()) return;
-      showError(formatActionError('delete the channel', error, { idempotent: true }));
+      showError(formatActionError(uiText('delete the channel'), error, { idempotent: true }));
     }
   };
 
@@ -1777,9 +1813,9 @@ function AppContent() {
     if (!client) return;
     try {
       await client.service('artifacts').patch(artifactId, updates);
-      showSuccess('Artifact updated.');
+      showSuccess(uiText('Artifact updated.'));
     } catch (error) {
-      showError(formatActionError('update the artifact', error, { idempotent: true }));
+      showError(formatActionError(uiText('update the artifact'), error, { idempotent: true }));
     }
   };
 
@@ -1787,9 +1823,9 @@ function AppContent() {
     if (!client) return;
     try {
       await client.service('artifacts').remove(artifactId);
-      showSuccess('Artifact deleted.');
+      showSuccess(uiText('Artifact deleted.'));
     } catch (error) {
-      showError(formatActionError('delete the artifact', error, { idempotent: true }));
+      showError(formatActionError(uiText('delete the artifact'), error, { idempotent: true }));
     }
   };
 
@@ -1803,7 +1839,7 @@ function AppContent() {
       });
     } catch (error) {
       showError(
-        formatActionError("update the session's environment variables", error, {
+        formatActionError(uiText("update the session's environment variables"), error, {
           idempotent: true,
         })
       );
@@ -1828,7 +1864,7 @@ function AppContent() {
       // Note: Don't show success message here - it's part of the session settings save
       // The main "Session updated" message will appear from handleUpdateSession
     } catch (error) {
-      showError(formatActionError('update MCP servers', error, { idempotent: true }));
+      showError(formatActionError(uiText('update MCP servers'), error, { idempotent: true }));
     }
   };
 
@@ -1841,7 +1877,7 @@ function AppContent() {
         content,
       });
     } catch (error) {
-      showError(formatActionError('post the comment', error, { idempotent: false }));
+      showError(formatActionError(uiText('post the comment'), error, { idempotent: false }));
     }
   };
 
@@ -1852,9 +1888,13 @@ function AppContent() {
       await client.service('board-comments').patch(commentId, { resolved });
     } catch (error) {
       showError(
-        formatActionError(resolved ? 'resolve the comment' : 'reopen the comment', error, {
-          idempotent: true,
-        })
+        formatActionError(
+          resolved ? uiText('resolve the comment') : uiText('reopen the comment'),
+          error,
+          {
+            idempotent: true,
+          }
+        )
       );
     }
   };
@@ -1863,9 +1903,9 @@ function AppContent() {
     if (!client) return;
     try {
       await client.service('board-comments').remove(commentId);
-      showSuccess('Comment deleted.');
+      showSuccess(uiText('Comment deleted.'));
     } catch (error) {
-      showError(formatActionError('delete the comment', error, { idempotent: true }));
+      showError(formatActionError(uiText('delete the comment'), error, { idempotent: true }));
     }
   };
 
@@ -1877,7 +1917,7 @@ function AppContent() {
         content,
       });
     } catch (error) {
-      showError(formatActionError('post the reply', error, { idempotent: false }));
+      showError(formatActionError(uiText('post the reply'), error, { idempotent: false }));
     }
   };
 
@@ -1891,7 +1931,7 @@ function AppContent() {
         emoji,
       });
     } catch (error) {
-      showError(formatActionError('update your reaction', error, { idempotent: false }));
+      showError(formatActionError(uiText('update your reaction'), error, { idempotent: false }));
     }
   };
 
@@ -2319,7 +2359,7 @@ function AppWrapper() {
     import.meta.env.DEV && location.pathname === RBAC_POLICY_PROTOTYPE_ROUTE_PATH;
 
   return (
-    <ConfigProvider theme={getCurrentThemeConfig()}>
+    <ConfigProvider locale={uiLanguage === 'pl' ? plPL : undefined} theme={getCurrentThemeConfig()}>
       <TouchTooltipConfig>
         <StreamdownPortalApp>
           <ErrorBoundary variant="global">
@@ -2329,15 +2369,21 @@ function AppWrapper() {
               wrap its own JSX in this provider; that's been removed. */}
             <CanvasNavigationProvider>
               {isMarketingScreenshotRoute ? (
-                <Suspense fallback={<InitialLoadingScreen message="Loading demo fixture…" />}>
+                <Suspense
+                  fallback={<InitialLoadingScreen message={uiText('Loading demo fixture…')} />}
+                >
                   <MarketingScreenshotPage />
                 </Suspense>
               ) : isMarketingVideoRoute ? (
-                <Suspense fallback={<InitialLoadingScreen message="Loading demo fixture…" />}>
+                <Suspense
+                  fallback={<InitialLoadingScreen message={uiText('Loading demo fixture…')} />}
+                >
                   <MarketingVideoPage />
                 </Suspense>
               ) : isRbacPolicyPrototypeRoute && RbacPolicyPrototypePage ? (
-                <Suspense fallback={<InitialLoadingScreen message="Loading RBAC prototype…" />}>
+                <Suspense
+                  fallback={<InitialLoadingScreen message={uiText('Loading RBAC prototype…')} />}
+                >
                   <RbacPolicyPrototypePage />
                 </Suspense>
               ) : (

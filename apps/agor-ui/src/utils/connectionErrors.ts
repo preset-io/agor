@@ -1,3 +1,4 @@
+import { uiText } from '../i18n';
 /** socket.io-client rejects an acknowledgement it already sent with these, so the server may have acted. */
 export const SOCKET_DISCONNECTED_ERROR = 'socket has been disconnected';
 export const SOCKET_ACK_TIMEOUT_ERROR = 'operation has timed out';
@@ -40,21 +41,27 @@ export function unconfirmedMessage(
   { idempotent }: { idempotent: boolean }
 ): string {
   return idempotent
-    ? `The connection to Agor dropped before this was confirmed. If it didn't go through, try to ${action} again once the connection is back.`
-    : `The connection to Agor dropped before this was confirmed. Refresh to see if it went through before you try to ${action} again.`;
+    ? uiText(
+        "The connection to Agor dropped before this was confirmed. If it didn't go through, try to {0} again once the connection is back.",
+        action
+      )
+    : uiText(
+        'The connection to Agor dropped before this was confirmed. Refresh to see if it went through before you try to {0} again.',
+        action
+      );
 }
 
 /** Tooltip for a control disabled while the connection is down. */
-export const LOST_CONNECTION_TOOLTIP = 'Lost connection to Agor.';
+export const LOST_CONNECTION_TOOLTIP = uiText('Lost connection to Agor.');
 
 /** Copy for a UI guard that finds no client before sending; nothing was thrown, so no brackets. */
 export function notConnectedMessage(action: string): string {
-  return `Couldn't ${action}. The connection to Agor dropped. Try again once it's back.`;
+  return uiText("Couldn't {0}. The connection to Agor dropped. Try again once it's back.", action);
 }
 
-const PERMISSION_REASON = "You don't have permission to do this.";
-const NOT_FOUND_REASON = 'It may have been deleted, or you may not have access.';
-const STALE_REASON = 'It changed since you opened it, so refresh and try again.';
+const PERMISSION_REASON = uiText("You don't have permission to do this.");
+const NOT_FOUND_REASON = uiText('It may have been deleted, or you may not have access.');
+const STALE_REASON = uiText('It changed since you opened it, so refresh and try again.');
 
 /**
  * Server texts written for agents, the CLI or the API, or full of internals,
@@ -66,19 +73,19 @@ const REJECTIONS: ReadonlyArray<{ pattern: RegExp; reason: string | null }> = [
   {
     pattern:
       /^Branch working directory is not available \(filesystem_status="[^"]*"\)\. Restore or re-provision the branch before starting a session\.$/,
-    reason: "This branch's files aren't available, so restore the branch first.",
+    reason: uiText("This branch's files aren't available, so restore the branch first."),
   },
   {
     pattern: /^You need '(?!all')[^']+' permission to .+\. You have '[^']+' permission\.$/,
-    reason: "Your access to this branch doesn't allow this.",
+    reason: uiText("Your access to this branch doesn't allow this."),
   },
   {
     pattern: /^You need 'all' (branch )?permission (or admin access )?to .+$/,
-    reason: 'You need full control of this branch to do this.',
+    reason: uiText('You need full control of this branch to do this.'),
   },
   {
     pattern: /^No (start|stop|nuke) command configured( for this branch)?$/,
-    reason: "Add the command in the branch's Environment settings first.",
+    reason: uiText("Add the command in the branch's Environment settings first."),
   },
   {
     pattern:
@@ -88,21 +95,21 @@ const REJECTIONS: ReadonlyArray<{ pattern: RegExp; reason: string | null }> = [
   { pattern: /^(Board|Branch) not found: \S+$/, reason: NOT_FOUND_REASON },
   {
     pattern: /^Repository '.+' already exists\.\nUse a different slug with: --slug custom\/name$/,
-    reason: 'A repository with that name is already added.',
+    reason: uiText('A repository with that name is already added.'),
   },
   {
     pattern:
       /^An active run from schedule ".+" is already in progress and allow_concurrent_runs is disabled\.$/,
-    reason: 'A run from this schedule is still in progress.',
+    reason: uiText('A run from this schedule is still in progress.'),
   },
   {
     pattern:
       /^Only the artifact's creator or an admin may modify it\. Use agor_artifacts_publish to create your own copy\.$/,
-    reason: "Only the artifact's creator or an administrator can change or delete it.",
+    reason: uiText("Only the artifact's creator or an administrator can change or delete it."),
   },
   {
     pattern: /^This scheduled occurrence is waiting for its durable initialization retry\.$/,
-    reason: 'This run is already queued to try again.',
+    reason: uiText('This run is already queued to try again.'),
   },
   {
     pattern: /^Knowledge document version mismatch: expected \S+, current is \S+$/,
@@ -110,11 +117,11 @@ const REJECTIONS: ReadonlyArray<{ pattern: RegExp; reason: string | null }> = [
   },
   {
     pattern: /^Widget \S+ is already (submitted|dismissed); cannot \w+ again\.$/,
-    reason: 'This request was already answered. Refresh to see the result.',
+    reason: uiText('This request was already answered. Refresh to see the result.'),
   },
   {
     pattern: /^Widget \S+ is already resolving; cannot \w+ again\.$/,
-    reason: 'This request is still being answered. Refresh in a moment to see the result.',
+    reason: uiText('This request is still being answered. Refresh in a moment to see the result.'),
   },
   { pattern: /^Widget \S+ is already \S+; cannot \w+ again\.$/, reason: null },
   { pattern: /^Invalid submit payload: /, reason: null },
@@ -163,9 +170,9 @@ export function describeActionError(
     return { message: unconfirmedMessage(action, { idempotent }), raw, plainReason: false };
   }
   const rejection = describeRejection(error);
-  if (!rejection) return { message: `Couldn't ${action}.`, raw, plainReason: false };
+  if (!rejection) return { message: uiText("Couldn't {0}.", action), raw, plainReason: false };
   return {
-    message: `Couldn't ${action}. ${rejection.reason}`,
+    message: uiText("Couldn't {0}. {1}", action, rejection.reason),
     raw,
     plainReason: !rejection.guessed,
   };
@@ -185,8 +192,12 @@ export function formatActionError(
 export function sessionStartedMessageNotSent(error: unknown): string {
   return withRawDetail(
     isInFlightConnectionLossError(error)
-      ? 'The session started, but the connection to Agor dropped before your message was confirmed. Open the session to check before you send it again.'
-      : "The session started, but your first message wasn't sent. Open the session to send it.",
+      ? uiText(
+          'The session started, but the connection to Agor dropped before your message was confirmed. Open the session to check before you send it again.'
+        )
+      : uiText(
+          "The session started, but your first message wasn't sent. Open the session to send it."
+        ),
     error
   );
 }

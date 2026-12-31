@@ -25,6 +25,7 @@ import { CheckOutlined, CloseCircleOutlined, CloseOutlined, CopyOutlined } from 
 import { App, Button, Space } from 'antd';
 import type { ArgsProps, ConfigOptions, MessageInstance } from 'antd/es/message/interface';
 import React, { useCallback, useMemo } from 'react';
+import { uiText } from '../i18n';
 import { copyToClipboard } from './clipboard';
 
 const VISUALLY_HIDDEN_STYLE: React.CSSProperties = {
@@ -112,17 +113,22 @@ const MessageContent: React.FC<MessageContentProps> = ({
   let statusText = '';
   if (copyState === 'copied') {
     copyIcon = <CheckOutlined />;
-    copyAccessibleLabel = kind === 'error' ? 'Copied error message' : 'Copied message';
+    copyAccessibleLabel =
+      kind === 'error' ? uiText('Copied error message') : uiText('Copied message');
     statusText =
-      kind === 'error' ? 'Error message copied to clipboard.' : 'Message copied to clipboard.';
+      kind === 'error'
+        ? uiText('Error message copied to clipboard.')
+        : uiText('Message copied to clipboard.');
   } else if (copyState === 'failed') {
     copyIcon = <CloseCircleOutlined />;
     copyAccessibleLabel =
-      kind === 'error' ? 'Copy failed for error message' : 'Copy failed for message';
-    statusText = `Could not copy ${kind} message.`;
+      kind === 'error'
+        ? uiText('Copy failed for error message')
+        : uiText('Copy failed for message');
+    statusText = uiText('Could not copy {0} message.', kind);
   } else {
     copyIcon = <CopyOutlined />;
-    copyAccessibleLabel = kind === 'error' ? 'Copy error message' : 'Copy message';
+    copyAccessibleLabel = kind === 'error' ? uiText('Copy error message') : uiText('Copy message');
   }
 
   return (
@@ -149,8 +155,10 @@ const MessageContent: React.FC<MessageContentProps> = ({
             type="text"
             size="small"
             icon={<CloseOutlined />}
-            aria-label={kind === 'error' ? 'Dismiss error message' : 'Dismiss message'}
-            title={kind === 'error' ? 'Dismiss error message' : 'Dismiss message'}
+            aria-label={
+              kind === 'error' ? uiText('Dismiss error message') : uiText('Dismiss message')
+            }
+            title={kind === 'error' ? uiText('Dismiss error message') : uiText('Dismiss message')}
             data-agor-error-dismiss
             onClick={handleDismiss}
           />

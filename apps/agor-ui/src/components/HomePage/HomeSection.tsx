@@ -15,6 +15,7 @@ import { createContext, useContext, useMemo, useRef } from 'react';
 import { DEFAULT_BACKGROUNDS } from '../../constants/ui';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { reducedMotionSurface, usePrefersReducedMotion } from '../../hooks/usePrefersReducedMotion';
+import { uiText } from '../../i18n';
 import { MOBILE_TOUCH_TARGET } from '../../utils/deviceDetection';
 import { isDarkTheme } from '../../utils/theme';
 import { GlassPanel } from '../GlassSurface/GlassPanel';
@@ -205,7 +206,7 @@ export const HomeSectionError: React.FC<{ message: string; onRetry: () => void }
     title={message}
     action={
       <Button size="small" onClick={onRetry}>
-        Try again
+        {uiText('Try again')}
       </Button>
     }
   />

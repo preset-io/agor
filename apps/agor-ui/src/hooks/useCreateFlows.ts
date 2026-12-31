@@ -15,6 +15,7 @@ import type { TeammateTabResult } from '../components/CreateDialog/tabs/Teammate
 import type { CreateModalKind } from '../components/CreateMenu';
 import type { CreateModalsProps, TeammateProgress } from '../components/CreateModals';
 import type { NewSessionConfig, SessionCreationResult } from '../domain/sessionCreation';
+import { uiText } from '../i18n';
 import { agorStore, useAgorStore } from '../store/agorStore';
 import { makeBoardSelector } from '../store/selectors';
 import type { AgenticToolOption } from '../types';
@@ -179,10 +180,12 @@ export function useCreateFlows(options: UseCreateFlowsOptions): UseCreateFlowsRe
   const handleCreateTeammate = async (result: TeammateTabResult, progress?: TeammateProgress) => {
     const repoId = result.repoId;
     if (!repoId || !onCreateBranch || !onUpdateBranch) {
-      throw new Error('Missing repository or branch creation handler for AI teammate creation.');
+      throw new Error(
+        uiText('Missing repository or branch creation handler for AI teammate creation.')
+      );
     }
 
-    progress?.onStatusChange?.('Creating AI teammate branch…');
+    progress?.onStatusChange?.(uiText('Creating AI teammate branch…'));
 
     const branch = await createTeammateBranch(
       {
@@ -207,7 +210,9 @@ export function useCreateFlows(options: UseCreateFlowsOptions): UseCreateFlowsRe
 
     if (!branch) {
       throw new Error(
-        'AI teammate branch could not be created. Please check the branch details and try again.'
+        uiText(
+          'AI teammate branch could not be created. Please check the branch details and try again.'
+        )
       );
     }
 
@@ -237,7 +242,7 @@ export function useCreateFlows(options: UseCreateFlowsOptions): UseCreateFlowsRe
 
     try {
       if (!onCreateSession) {
-        throw new Error('Missing session creation handler.');
+        throw new Error(uiText('Missing session creation handler.'));
       }
       const initialization = await startTeammateBootstrapSession({
         client,
@@ -252,14 +257,15 @@ export function useCreateFlows(options: UseCreateFlowsOptions): UseCreateFlowsRe
     } catch (error) {
       console.error('AI teammate session bootstrap failed:', error);
       showWarning(
-        `AI teammate branch was created, but the first session could not start: ${
+        uiText(
+          'AI teammate branch was created, but the first session could not start: {0}. Opening the branch instead.',
           error instanceof Error ? error.message : String(error)
-        }. Opening the branch instead.`,
+        ),
         { key: 'teammate-bootstrap-session', duration: 8 }
       );
     }
 
-    progress?.onStatusChange?.('Opening AI teammate branch…');
+    progress?.onStatusChange?.(uiText('Opening AI teammate branch…'));
     navigation.goToBranch(branch.branch_id);
   };
 
@@ -283,7 +289,7 @@ export function useCreateFlows(options: UseCreateFlowsOptions): UseCreateFlowsRe
       onCreateLocalRepo,
       onCreateTeammate: handleCreateTeammate,
       teammateTargetBoardName: teammateTargetBoardId
-        ? (teammateTargetBoard?.name ?? 'this board')
+        ? (teammateTargetBoard?.name ?? uiText('this board'))
         : undefined,
       branchStorageConfig,
     },

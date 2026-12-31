@@ -6,6 +6,7 @@ import type {
 } from '@agor/core/types';
 import type { AgorClient, MCPServer } from '@agor-live/client';
 import { agorStore } from '@/store/agorStore';
+import { uiText } from '../i18n';
 
 export type { MCPOAuthAttemptResult, MCPOAuthAttemptStatus, MCPOAuthRefreshResult };
 
@@ -66,9 +67,10 @@ export async function waitForMCPOAuthAttempt(
 }
 
 export function oauthAttemptFailureMessage(status: MCPOAuthAttemptStatus): string {
-  if (status === 'ambiguous') return "Agor couldn't confirm the sign-in. Start a new sign-in.";
-  if (status === 'expired') return 'Sign-in expired. Start a new sign-in.';
-  return "Sign-in didn't finish. Start a new sign-in.";
+  if (status === 'ambiguous')
+    return uiText("Agor couldn't confirm the sign-in. Start a new sign-in.");
+  if (status === 'expired') return uiText('Sign-in expired. Start a new sign-in.');
+  return uiText("Sign-in didn't finish. Start a new sign-in.");
 }
 
 /** Refetch and atomically apply both durable OAuth UI authorities. */

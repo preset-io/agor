@@ -4,6 +4,7 @@ import {
   DEFAULT_BRANCH_STORAGE_MODE,
   type ResolvedBranchStorageConfig,
 } from '@agor/core/config/browser';
+import { uiText } from '../i18n';
 
 export { BRANCH_STORAGE_MODES, type BranchStorageMode };
 export type BranchStorageConfig = Partial<ResolvedBranchStorageConfig>;
@@ -43,5 +44,5 @@ export function normalizeBranchStorageMode(
 }
 
 export function getStorageModeLabel(mode: BranchStorageMode): string {
-  return mode === 'worktree' ? 'Worktree' : 'Clone';
+  return mode === 'worktree' ? uiText('Worktree') : uiText('Clone');
 }

@@ -12,6 +12,7 @@ import { useLayoutEffect, useMemo, useState } from 'react';
 import { useConnectionState } from '@/contexts/ConnectionContext';
 import { useAuthorityOperationGuard } from '@/hooks/useAuthorityOperationGuard';
 import { useAuthConfig } from '../../hooks/useAuthConfig';
+import { uiText } from '../../i18n';
 import {
   passwordPolicyHelp,
   passwordPolicyRequirements,
@@ -106,13 +107,13 @@ export function ForcePasswordChangeModal({
       title={
         <span>
           <WarningOutlined style={{ color: token.colorWarning, marginRight: 8 }} />
-          Password Change Required
+          {uiText('Password Change Required')}
         </span>
       }
       open={open}
       onOk={handleSubmit}
-      okText="Change Password"
-      cancelText="Logout"
+      okText={uiText('Change Password')}
+      cancelText={uiText('Logout')}
       onCancel={() => {
         if (operationGuard.isCurrent()) onLogout();
       }}
@@ -124,7 +125,7 @@ export function ForcePasswordChangeModal({
     >
       <Alert
         type="warning"
-        title="Your administrator requires you to change your password before continuing."
+        title={uiText('Your administrator requires you to change your password before continuing.')}
         style={{ marginBottom: 24 }}
         showIcon
       />
@@ -143,43 +144,45 @@ export function ForcePasswordChangeModal({
       <Form key={identityKey ?? 'no-user'} form={form} layout="vertical">
         <Form.Item
           name="newPassword"
-          label="New Password"
+          label={uiText('New Password')}
           help={passwordPolicyHelp(passwordRequirements)}
           rules={passwordRules(passwordRequirements, { required: true })}
         >
           <Input.Password
             prefix={<LockOutlined style={{ color: token.colorTextQuaternary }} />}
-            placeholder="Enter new password"
+            placeholder={uiText('Enter new password')}
             autoComplete="new-password"
           />
         </Form.Item>
 
         <Form.Item
           name="confirmPassword"
-          label="Confirm Password"
+          label={uiText('Confirm Password')}
           dependencies={['newPassword']}
           rules={[
-            { required: true, message: 'Please confirm your password' },
+            { required: true, message: uiText('Please confirm your password') },
             ({ getFieldValue }) => ({
               validator(_, value) {
                 if (!value || getFieldValue('newPassword') === value) {
                   return Promise.resolve();
                 }
-                return Promise.reject(new Error('Passwords do not match'));
+                return Promise.reject(new Error(uiText('Passwords do not match')));
               },
             }),
           ]}
         >
           <Input.Password
             prefix={<LockOutlined style={{ color: token.colorTextQuaternary }} />}
-            placeholder="Confirm new password"
+            placeholder={uiText('Confirm new password')}
             autoComplete="new-password"
           />
         </Form.Item>
       </Form>
 
       <Text type="secondary" style={{ fontSize: 12 }}>
-        After changing your password, you will be able to continue using the application.
+        {uiText(
+          'After changing your password, you will be able to continue using the application.'
+        )}
       </Text>
     </Modal>
   );

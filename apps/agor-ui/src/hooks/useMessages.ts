@@ -9,6 +9,7 @@ import {
   type SessionID,
 } from '@agor-live/client';
 import { useCallback, useEffect, useState } from 'react';
+import { uiText } from '../i18n';
 
 interface UseMessagesResult {
   messages: Message[];
@@ -54,7 +55,7 @@ export function useMessages(
       });
       setMessages(messagesList);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to fetch messages');
+      setError(err instanceof Error ? err.message : uiText('Failed to fetch messages'));
     } finally {
       setLoading(false);
     }

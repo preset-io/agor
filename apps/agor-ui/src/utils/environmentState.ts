@@ -1,4 +1,5 @@
 import type { BranchEnvironmentInstance } from '@agor-live/client';
+import { uiText } from '../i18n';
 
 /**
  * Inferred environment state combining runtime status + health check
@@ -49,20 +50,20 @@ export function getEnvironmentState(env?: BranchEnvironmentInstance): Environmen
 export function getEnvironmentStateDescription(state: EnvironmentInferredState): string {
   switch (state) {
     case 'stopped':
-      return 'Stopped';
+      return uiText('Stopped');
     case 'starting':
-      return 'Starting...';
+      return uiText('Starting...');
     case 'healthy':
-      return 'Healthy';
+      return uiText('Healthy');
     case 'unhealthy':
-      return 'Unhealthy';
+      return uiText('Unhealthy');
     case 'running':
-      return 'Started; health unavailable';
+      return uiText('Started; health unavailable');
     case 'stopping':
-      return 'Stopping...';
+      return uiText('Stopping...');
     case 'error':
-      return 'Error';
+      return uiText('Error');
     default:
-      return 'Unknown';
+      return uiText('Unknown');
   }
 }

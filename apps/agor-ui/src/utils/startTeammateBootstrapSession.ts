@@ -1,4 +1,5 @@
 import type { AgorClient } from '@agor-live/client';
+import { uiText } from '../i18n';
 import { waitForBranchFilesystemReady } from './waitForBranchFilesystemReady';
 
 export interface StartTeammateBootstrapSessionInput<
@@ -34,16 +35,16 @@ export async function startTeammateBootstrapSession<
   onStatusChange,
   shouldContinue = () => true,
 }: StartTeammateBootstrapSessionInput<TSessionConfig, TInitialization>): Promise<TInitialization> {
-  if (!shouldContinue()) throw new Error('Teammate setup was cancelled.');
-  onStatusChange?.('Preparing AI teammate worktree…');
+  if (!shouldContinue()) throw new Error(uiText('Teammate setup was cancelled.'));
+  onStatusChange?.(uiText('Preparing AI teammate worktree…'));
   await waitForBranchFilesystemReady(client, branchId);
 
-  if (!shouldContinue()) throw new Error('Teammate setup was cancelled.');
-  onStatusChange?.('Starting first session…');
+  if (!shouldContinue()) throw new Error(uiText('Teammate setup was cancelled.'));
+  onStatusChange?.(uiText('Starting first session…'));
   const initialization = await onCreateSession(sessionConfig, boardId);
-  if (!shouldContinue()) throw new Error('Teammate setup was cancelled.');
+  if (!shouldContinue()) throw new Error(uiText('Teammate setup was cancelled.'));
   if (!initialization) {
-    throw new Error('First AI teammate session could not be created.');
+    throw new Error(uiText('First AI teammate session could not be created.'));
   }
 
   return initialization;

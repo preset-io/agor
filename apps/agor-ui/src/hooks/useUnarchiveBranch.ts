@@ -1,5 +1,6 @@
 import type { AgorClient } from '@agor-live/client';
 import { useCallback, useEffect, useRef } from 'react';
+import { uiText } from '../i18n';
 import { isTransientConnectionError } from '../utils/authErrors';
 import {
   ALREADY_DONE,
@@ -13,12 +14,13 @@ import {
 import { useThemedMessage } from '../utils/message';
 
 const ACKNOWLEDGEMENT_WAIT_MS = 30_000;
-const ACTION = 'unarchive the branch';
+const ACTION = uiText('unarchive the branch');
 const UNKNOWN_OUTCOME = unconfirmedMessage(ACTION, { idempotent: true });
-const UNARCHIVED = 'Branch unarchived. Agor is restoring its files.';
+const UNARCHIVED = uiText('Branch unarchived. Agor is restoring its files.');
 /** The UI wait ran out on a live connection, so no cause is claimed. */
-const NOT_CONFIRMED_YET =
-  "Agor hasn't confirmed the unarchive yet. Refresh to check the branch before you try again.";
+const NOT_CONFIRMED_YET = uiText(
+  "Agor hasn't confirmed the unarchive yet. Refresh to check the branch before you try again."
+);
 
 /** Bound this UI wait, not the mutation. A late acknowledgement is still useful. */
 export function useUnarchiveBranch(client: AgorClient | null | undefined) {
@@ -51,7 +53,7 @@ export function useUnarchiveBranch(client: AgorClient | null | undefined) {
 
       const key = `unarchive:${branchId}`;
       toastKeys.current.add(key);
-      showLoading('Unarchiving the branch…', { key });
+      showLoading(uiText('Unarchiving the branch…'), { key });
       let disposed = false;
       let resolve!: () => void;
       let reject!: (error: unknown) => void;
@@ -82,7 +84,7 @@ export function useUnarchiveBranch(client: AgorClient | null | undefined) {
         } catch (error) {
           if (disposed) return;
           if (isAlreadyDone(error, ALREADY_DONE.branchNotArchived)) {
-            showInfo('This branch is already unarchived.', { key });
+            showInfo(uiText('This branch is already unarchived.'), { key });
             resolve();
             return;
           }

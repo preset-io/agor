@@ -1,5 +1,6 @@
 import { matchPath } from 'react-router-dom';
 import { surfaceTitle } from '../branding/brand';
+import { uiText } from '../i18n';
 
 export type RouteSurfaceId =
   | 'workspace'
@@ -65,12 +66,12 @@ export const KNOWLEDGE_ROUTE_PATHS = [
 
 export const KNOWLEDGE_SURFACE = defineSurface({
   id: 'knowledge',
-  label: 'Knowledge',
+  label: uiText('Knowledge'),
   routePaths: KNOWLEDGE_ROUTE_PATHS,
   startsWorkspaceRuntime: false,
   usesDeviceRouter: false,
   usesSharedUserSettings: true,
-  branding: surfaceTitle('Knowledge'),
+  branding: surfaceTitle(uiText('Knowledge')),
 });
 
 export const ARTIFACT_FULLSCREEN_ROUTE_PATHS = ['/a/:artifactShortId/fullscreen'] as const;
@@ -79,24 +80,24 @@ export const MCP_RECOVERY_ROUTE_PATHS = ['/recover/mcp'] as const;
 
 export const MCP_RECOVERY_SURFACE = defineSurface({
   id: 'mcp-recovery',
-  label: 'MCP recovery',
+  label: uiText('MCP recovery'),
   routePaths: MCP_RECOVERY_ROUTE_PATHS,
   startsWorkspaceRuntime: false,
   usesDeviceRouter: false,
   usesSharedUserSettings: true,
-  branding: surfaceTitle('MCP recovery'),
+  branding: surfaceTitle(uiText('MCP recovery')),
 });
 
 export const MCP_CONNECT_ROUTE_PATHS = ['/connect/mcp'] as const;
 
 export const MCP_CONNECT_SURFACE = defineSurface({
   id: 'mcp-connect',
-  label: 'MCP connect',
+  label: uiText('MCP connect'),
   routePaths: MCP_CONNECT_ROUTE_PATHS,
   startsWorkspaceRuntime: false,
   usesDeviceRouter: false,
   usesSharedUserSettings: true,
-  branding: surfaceTitle('Connect MCP'),
+  branding: surfaceTitle(uiText('Connect MCP')),
 });
 
 export const MCP_OAUTH_RETURN_ROUTE_PATHS = ['/connect/mcp/return'] as const;
@@ -104,12 +105,12 @@ export const MCP_OAUTH_RETURN_ROUTE_PATHS = ['/connect/mcp/return'] as const;
 /** Where a provider sign-in returns; the signed-in initiator finishes it here. */
 export const MCP_OAUTH_RETURN_SURFACE = defineSurface({
   id: 'mcp-oauth-return',
-  label: 'MCP sign-in return',
+  label: uiText('MCP sign-in return'),
   routePaths: MCP_OAUTH_RETURN_ROUTE_PATHS,
   startsWorkspaceRuntime: false,
   usesDeviceRouter: false,
   usesSharedUserSettings: true,
-  branding: surfaceTitle('Connect MCP'),
+  branding: surfaceTitle(uiText('Connect MCP')),
 });
 
 /** Browser step of `agor login`: mints a per-machine CLI key after an explicit click. */
@@ -117,22 +118,22 @@ export const CLI_LOGIN_ROUTE_PATHS = ['/cli-login'] as const;
 
 export const CLI_LOGIN_SURFACE = defineSurface({
   id: 'cli-login',
-  label: 'CLI login',
+  label: uiText('CLI login'),
   routePaths: CLI_LOGIN_ROUTE_PATHS,
   startsWorkspaceRuntime: false,
   usesDeviceRouter: false,
   usesSharedUserSettings: true,
-  branding: surfaceTitle('CLI login'),
+  branding: surfaceTitle(uiText('CLI login')),
 });
 
 export const ARTIFACT_FULLSCREEN_SURFACE = defineSurface({
   id: 'artifact-fullscreen',
-  label: 'Artifact fullscreen',
+  label: uiText('Artifact fullscreen'),
   routePaths: ARTIFACT_FULLSCREEN_ROUTE_PATHS,
   startsWorkspaceRuntime: false,
   usesDeviceRouter: false,
   usesSharedUserSettings: true,
-  branding: surfaceTitle('Artifact'),
+  branding: surfaceTitle(uiText('Artifact')),
 });
 
 export const RBAC_POLICY_PROTOTYPE_ROUTE_PATH = '/demo/rbac-policy' as const;
@@ -153,17 +154,17 @@ export function getDemoRoutePaths(includeDevelopmentPrototypes = import.meta.env
 
 export const DEMO_SURFACE = defineSurface({
   id: 'demo',
-  label: 'Demo',
+  label: uiText('Demo'),
   routePaths: getDemoRoutePaths(),
   startsWorkspaceRuntime: false,
   usesDeviceRouter: false,
   usesSharedUserSettings: false,
-  branding: surfaceTitle('Demo'),
+  branding: surfaceTitle(uiText('Demo')),
 });
 
 export const WORKSPACE_SURFACE = defineSurface({
   id: 'workspace',
-  label: 'Workspace',
+  label: uiText('Workspace'),
   routePaths: ['/*'],
   startsWorkspaceRuntime: true,
   usesDeviceRouter: true,

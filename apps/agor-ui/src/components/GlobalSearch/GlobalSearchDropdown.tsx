@@ -10,6 +10,7 @@ import {
 import { Typography, theme } from 'antd';
 import type React from 'react';
 import { useMemo } from 'react';
+import { uiText } from '../../i18n';
 import { SearchResult } from './SearchResult';
 import {
   type ResultsByType,
@@ -96,9 +97,9 @@ export const GlobalSearchDropdown: React.FC<GlobalSearchDropdownProps> = ({
       }}
     >
       {showRecents && !hasAnyRecents ? (
-        <EmptyHint text="Recent items you've created will show up here." token={token} />
+        <EmptyHint text={uiText("Recent items you've created will show up here.")} token={token} />
       ) : !showRecents && !hasAnyResults ? (
-        <EmptyHint text={`No matches for "${query}"`} token={token} />
+        <EmptyHint text={uiText('No matches for "{0}"', query)} token={token} />
       ) : (
         SECTION_ORDER.map((type) => {
           const items = sectioned[type];

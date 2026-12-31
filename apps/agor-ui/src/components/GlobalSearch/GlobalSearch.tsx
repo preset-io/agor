@@ -5,6 +5,7 @@ import type React from 'react';
 import { useEffect, useInsertionEffect, useMemo, useRef, useState } from 'react';
 import { useMCPCatalogModal } from '../../contexts/MCPCatalogModalContext';
 import { useAppNavigation } from '../../hooks/useAppNavigation';
+import { uiText } from '../../i18n';
 import { OPEN_GLOBAL_SEARCH_EVENT, onShellPicker } from '../../utils/shellEvents';
 import { GLOBAL_SEARCH_LISTBOX_ID, GlobalSearchDropdown, rowDomId } from './GlobalSearchDropdown';
 import { SearchChipRow } from './SearchChipRow';
@@ -278,11 +279,11 @@ export const GlobalSearch: React.FC<GlobalSearchProps> = ({
 
   return (
     <div ref={containerRef} style={{ position: 'relative' }}>
-      <Tooltip title="Search  ⌘K" open={open ? false : undefined}>
+      <Tooltip title={uiText('Search  ⌘K')} open={open ? false : undefined}>
         <Button
           type="text"
           icon={<SearchOutlined style={{ fontSize: token.fontSizeLG }} />}
-          aria-label="Open search"
+          aria-label={uiText('Open search')}
           onClick={handleToggle}
           style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}
         />
@@ -308,13 +309,13 @@ export const GlobalSearch: React.FC<GlobalSearchProps> = ({
           <div style={{ display: 'flex', alignItems: 'center', padding: '8px 8px 0', gap: 4 }}>
             <Input.Search
               ref={inputRef}
-              placeholder="Search…"
+              placeholder={uiText('Search…')}
               value={query}
               onChange={handleChange}
               onKeyDown={handleKeyDown}
               onSearch={handleSubmit}
               allowClear
-              aria-label="Global search"
+              aria-label={uiText('Global search')}
               aria-autocomplete="list"
               aria-expanded={open}
               aria-controls={GLOBAL_SEARCH_LISTBOX_ID}
@@ -329,7 +330,7 @@ export const GlobalSearch: React.FC<GlobalSearchProps> = ({
               size="small"
               icon={<CloseOutlined />}
               onClick={handleClose}
-              aria-label="Close search"
+              aria-label={uiText('Close search')}
               style={{
                 width: 28,
                 height: 28,
