@@ -4,6 +4,7 @@ import { Button, Typography, theme } from 'antd';
 import { memo, useMemo, useState } from 'react';
 import { useSessionAccess } from '../../hooks/useSessionAccess';
 import { useSharedTeammates } from '../../hooks/useSharedTeammates';
+import { uiText } from '../../i18n';
 import { useAgorStore } from '../../store/agorStore';
 import { selectTeammatesLoaded, selectTeammatesTruncated } from '../../store/userScope';
 import { TeammateCard } from '../TeammateCard';
@@ -63,7 +64,7 @@ export const HomeTeammatesSection = memo(function HomeTeammatesSection({
   return (
     <HomeSection
       id="teammates"
-      title="AI teammates"
+      title={uiText('AI teammates')}
       extra={
         <>
           {teammates.length > RAIL_SIZE && (
@@ -71,14 +72,14 @@ export const HomeTeammatesSection = memo(function HomeTeammatesSection({
               type="text"
               size="small"
               icon={<SyncOutlined />}
-              aria-label="Show other teammates"
+              aria-label={uiText('Show other teammates')}
               onClick={() => setOffset((o) => o + RAIL_SIZE)}
             />
           )}
           {/* Nothing to list yet (e.g. every read failed): the failure notice says why. */}
           {onSeeAll && teammates.length > 0 && (
             <HomeLink onClick={onSeeAll}>
-              See all {formatCount(teammates.length, truncated)}
+              {uiText('See all')} {formatCount(teammates.length, truncated)}
             </HomeLink>
           )}
         </>
@@ -107,10 +108,10 @@ export const HomeTeammatesSection = memo(function HomeTeammatesSection({
           type="secondary"
           style={{ display: 'block', marginTop: token.marginXS, fontSize: token.fontSizeSM }}
         >
-          Couldn’t check access for some teammates.{' '}
+          {uiText('Couldn’t check access for some teammates.')}{' '}
           {/* Loading, not hidden, while retried reads are out, so focus stays on it. */}
           <HomeLink onClick={retry} loading={sharingRetrying || accessRetrying}>
-            Try again
+            {uiText('Try again')}
           </HomeLink>
         </Typography.Text>
       )}

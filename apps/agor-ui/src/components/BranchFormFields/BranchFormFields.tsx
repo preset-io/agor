@@ -29,6 +29,7 @@ import {
   resolveUiBranchStorageConfig,
 } from '@/utils/branchStorage';
 import { mapToArray } from '@/utils/mapHelpers';
+import { uiText } from '../../i18n';
 import { boardSelectFilter, boardSelectOptions } from '../BoardTile';
 
 /**
@@ -130,12 +131,12 @@ export const BranchFormFields: React.FC<BranchFormFieldsProps> = ({
     <>
       <Form.Item
         name={`${fieldPrefix}repoId`}
-        label="Repository"
-        rules={[{ required: true, message: 'Please select a repository' }]}
+        label={uiText('Repository')}
+        rules={[{ required: true, message: uiText('Please select a repository') }]}
         validateTrigger={['onBlur', 'onChange']}
       >
         <Select
-          placeholder="Select repository..."
+          placeholder={uiText('Select repository...')}
           showSearch
           filterOption={(input, option) =>
             String(option?.label ?? '')
@@ -155,13 +156,19 @@ export const BranchFormFields: React.FC<BranchFormFieldsProps> = ({
       {showBoardSelector && (
         <Form.Item
           name={`${fieldPrefix}boardId`}
-          label="Board"
-          tooltip="Branches are created on a board and align with that board's default permissions"
-          rules={requireBoard ? [{ required: true, message: 'Please select a board' }] : undefined}
+          label={uiText('Board')}
+          tooltip={uiText(
+            "Branches are created on a board and align with that board's default permissions"
+          )}
+          rules={
+            requireBoard
+              ? [{ required: true, message: uiText('Please select a board') }]
+              : undefined
+          }
           validateTrigger={['onBlur', 'onChange']}
         >
           <Select
-            placeholder="Select board..."
+            placeholder={uiText('Select board...')}
             allowClear={!requireBoard}
             showSearch
             filterOption={boardSelectFilter}
@@ -171,7 +178,7 @@ export const BranchFormFields: React.FC<BranchFormFieldsProps> = ({
         </Form.Item>
       )}
 
-      <Form.Item name={`${fieldPrefix}refType`} label="Source Type" initialValue="branch">
+      <Form.Item name={`${fieldPrefix}refType`} label={uiText('Source Type')} initialValue="branch">
         <Radio.Group
           onChange={(e) => {
             setRefType(e.target.value);
@@ -184,17 +191,28 @@ export const BranchFormFields: React.FC<BranchFormFieldsProps> = ({
             onFormChange?.();
           }}
         >
-          <Radio value="branch">Branch</Radio>
-          <Radio value="tag">Tag</Radio>
+          <Radio value="branch">{uiText('Branch')}</Radio>
+          <Radio value="tag">{uiText('Tag')}</Radio>
         </Radio.Group>
       </Form.Item>
 
       <Form.Item
         name={`${fieldPrefix}sourceBranch`}
-        label={refType === 'branch' ? 'Source Branch' : 'Source Tag'}
-        rules={[{ required: true, message: `Please enter source ${refType}` }]}
+        label={refType === 'branch' ? uiText('Source Branch') : uiText('Source Tag')}
+        rules={[
+          {
+            required: true,
+            message: uiText(
+              refType === 'tag' ? 'Please enter source tag' : 'Please enter source branch'
+            ),
+          },
+        ]}
         validateTrigger={['onBlur', 'onChange']}
-        tooltip={`${refType} to use as base for the new branch`}
+        tooltip={uiText(
+          refType === 'tag'
+            ? 'tag to use as base for the new branch'
+            : 'branch to use as base for the new branch'
+        )}
         initialValue={defaultBranch}
       >
         <Input placeholder={refType === 'branch' ? defaultBranch : 'v1.0.0'} />
@@ -202,16 +220,16 @@ export const BranchFormFields: React.FC<BranchFormFieldsProps> = ({
 
       <Form.Item
         name={`${fieldPrefix}name`}
-        label="Branch Name"
+        label={uiText('Branch Name')}
         rules={[
-          { required: true, message: 'Please enter a branch name' },
+          { required: true, message: uiText('Please enter a branch name') },
           {
             pattern: /^[a-z0-9-]+$/,
-            message: 'Only lowercase letters, numbers, and hyphens allowed',
+            message: uiText('Only lowercase letters, numbers, and hyphens allowed'),
           },
         ]}
         validateTrigger={['onBlur', 'onChange']}
-        tooltip="URL-friendly name (e.g., 'feat-auth', 'fix-cors')"
+        tooltip={uiText("URL-friendly name (e.g., 'feat-auth', 'fix-cors')")}
       >
         <Input placeholder="feat-auth" autoFocus />
       </Form.Item>
@@ -222,16 +240,16 @@ export const BranchFormFields: React.FC<BranchFormFieldsProps> = ({
           onChange={(e) => handleCheckboxChange(e.target.checked)}
         >
           {refType === 'tag'
-            ? 'Use the same name for the git branch (new branch from tag)'
-            : 'Use the same name for the git branch'}
+            ? uiText('Use the same name for the git branch (new branch from tag)')
+            : uiText('Use the same name for the git branch')}
         </Checkbox>
       </Form.Item>
 
       {!useSameBranchName && (
         <Form.Item
           name={`${fieldPrefix}branchName`}
-          label="Git Branch Name"
-          rules={[{ required: true, message: 'Please enter a git branch name' }]}
+          label={uiText('Git Branch Name')}
+          rules={[{ required: true, message: uiText('Please enter a git branch name') }]}
           validateTrigger={['onBlur', 'onChange']}
         >
           <Input placeholder="feature/auth" />
@@ -240,18 +258,21 @@ export const BranchFormFields: React.FC<BranchFormFieldsProps> = ({
 
       <Form.Item
         name={storageFieldName}
-        label="Storage"
+        label={uiText('Storage')}
         initialValue={defaultStorageMode}
         tooltip={
-          'How the branch is materialised on disk. ' +
-          '"Worktree" uses git\'s native shared-base model (legacy default). ' +
-          '"Clone" gives this branch its own .git/ directory via a real ' +
-          'git clone — credentials and config are isolated from sibling branches.'
+          uiText('How the branch is materialised on disk. ') +
+          uiText('"Worktree" uses git\'s native shared-base model (legacy default). ') +
+          uiText('"Clone" gives this branch its own .git/ directory via a real ') +
+          uiText('git clone — credentials and config are isolated from sibling branches.')
         }
         extra={
           allowedStorageModes.length === 1
-            ? `${getStorageModeLabel(allowedStorageModes[0])} is the only storage mode enabled on this Agor instance. Administrators configure this with execution.branch_storage.allowed_modes.`
-            : `Default on this Agor instance: ${getStorageModeLabel(defaultStorageMode)}.`
+            ? uiText(
+                '{0} is the only storage mode enabled on this Agor instance. Administrators configure this with execution.branch_storage.allowed_modes.',
+                getStorageModeLabel(allowedStorageModes[0])
+              )
+            : uiText('Default on this Agor instance: {0}.', getStorageModeLabel(defaultStorageMode))
         }
       >
         <Radio.Group onChange={() => onFormChange?.()}>
@@ -264,7 +285,10 @@ export const BranchFormFields: React.FC<BranchFormFieldsProps> = ({
                 key={mode}
                 title={
                   disabled
-                    ? `${getStorageModeLabel(mode)} storage is disabled on this Agor instance by execution.branch_storage.allowed_modes.`
+                    ? uiText(
+                        '{0} storage is disabled on this Agor instance by execution.branch_storage.allowed_modes.',
+                        getStorageModeLabel(mode)
+                      )
                     : undefined
                 }
               >
@@ -296,19 +320,21 @@ export const BranchFormFields: React.FC<BranchFormFieldsProps> = ({
           getFieldValue(`${fieldPrefix}storage_mode`) === 'clone' ? (
             <Form.Item
               name={`${fieldPrefix}clone_depth`}
-              label="Depth"
+              label={uiText('Depth')}
               initialValue={allowShallowClones ? DEFAULT_CLONE_DEPTH : undefined}
               tooltip={
                 allowShallowClones
-                  ? 'Number of commits to keep (`git clone --depth N`). ' +
-                    'Defaults to 100 — usually plenty for a feature branch. ' +
-                    'Leave empty for a full clone with complete history.'
-                  : 'Full clone history is required by execution.branch_storage.allow_shallow_clones.'
+                  ? uiText('Number of commits to keep (`git clone --depth N`). ') +
+                    uiText('Defaults to 100 — usually plenty for a feature branch. ') +
+                    uiText('Leave empty for a full clone with complete history.')
+                  : uiText(
+                      'Full clone history is required by execution.branch_storage.allow_shallow_clones.'
+                    )
               }
               extra={
                 allowShallowClones
                   ? undefined
-                  : 'Full clone history is required on this Agor instance.'
+                  : uiText('Full clone history is required on this Agor instance.')
               }
               rules={[
                 {
@@ -321,7 +347,9 @@ export const BranchFormFields: React.FC<BranchFormFieldsProps> = ({
                       return Promise.resolve();
                     }
                     return Promise.reject(
-                      new Error('Depth must be a positive integer, or empty for a full clone')
+                      new Error(
+                        uiText('Depth must be a positive integer, or empty for a full clone')
+                      )
                     );
                   },
                 },
@@ -329,7 +357,7 @@ export const BranchFormFields: React.FC<BranchFormFieldsProps> = ({
             >
               <InputNumber
                 min={1}
-                placeholder={allowShallowClones ? '100' : 'Full clone'}
+                placeholder={allowShallowClones ? '100' : uiText('Full clone')}
                 disabled={!allowShallowClones}
                 style={{ width: 160 }}
                 onChange={() => onFormChange?.()}
@@ -343,11 +371,11 @@ export const BranchFormFields: React.FC<BranchFormFieldsProps> = ({
         <Space orientation="vertical" style={{ width: '100%' }}>
           <Form.Item
             name={`${fieldPrefix}issue_url`}
-            label="Issue URL (optional)"
+            label={uiText('Issue URL (optional)')}
             rules={[
               {
                 type: 'url',
-                message: 'Please enter a valid URL',
+                message: uiText('Please enter a valid URL'),
               },
             ]}
             validateTrigger={['onBlur', 'onChange']}
@@ -357,11 +385,11 @@ export const BranchFormFields: React.FC<BranchFormFieldsProps> = ({
 
           <Form.Item
             name={`${fieldPrefix}pull_request_url`}
-            label="Pull Request URL (optional)"
+            label={uiText('Pull Request URL (optional)')}
             rules={[
               {
                 type: 'url',
-                message: 'Please enter a valid URL',
+                message: uiText('Please enter a valid URL'),
               },
             ]}
             validateTrigger={['onBlur', 'onChange']}
@@ -372,16 +400,19 @@ export const BranchFormFields: React.FC<BranchFormFieldsProps> = ({
       )}
 
       <Typography.Paragraph type="secondary" style={{ marginTop: 16 }}>
-        <strong>What will happen:</strong>
-        <br />• Fetch latest from origin
-        <br />• Create new branch{' '}
+        <strong>{uiText('What will happen:')}</strong>
+        <br />
+        {uiText('• Fetch latest from origin')}
+        <br />
+        {uiText('• Create new branch')}{' '}
         <Typography.Text code>{useSameBranchName ? '<name>' : '<git-branch-name>'}</Typography.Text>{' '}
-        based on {refType === 'tag' ? 'tag' : 'branch'}{' '}
+        {uiText(refType === 'tag' ? 'based on tag' : 'based on branch')}{' '}
         <Typography.Text code>
           {form.getFieldValue(`${fieldPrefix}sourceBranch`) ||
             (refType === 'tag' ? '<tag-name>' : defaultBranch)}
         </Typography.Text>
-        <br />• Branch location:{' '}
+        <br />
+        {uiText('• Branch location:')}{' '}
         <Typography.Text code>
           ~/.agor/worktrees/{'<repo>'}/<Typography.Text italic>{'<name>'}</Typography.Text>
         </Typography.Text>

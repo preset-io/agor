@@ -16,6 +16,7 @@ import {
 } from 'antd';
 import type { AggregationColor } from 'antd/es/color-picker/color';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { uiText } from '../../i18n';
 import { hasBoardStyling } from '../../utils/boardBackground';
 import { buildScopedBoardCss, validateBoardCss } from '../../utils/sanitizeCss';
 import { FIELD_WIDTHS, SectionDivider } from '../SettingsModal/panelPrimitives';
@@ -24,7 +25,7 @@ import { ANIMATION_PRESETS, BACKGROUND_PRESETS, findPresetByValue } from './boar
 
 export type BackgroundMode = 'default' | 'preset' | 'custom';
 
-const BOARD_CSS_DROPPED_ISSUE = 'This CSS will not be applied to the board';
+const BOARD_CSS_DROPPED_ISSUE = uiText('This CSS will not be applied to the board');
 
 /** Derive which editing mode a board's stored values correspond to. */
 export function deriveBackgroundMode(
@@ -148,13 +149,13 @@ export function BoardBackgroundEditor({ form, resetSignal }: BoardBackgroundEdit
           type="secondary"
           style={{ fontSize: 12, display: 'block', marginBottom: 8 }}
         >
-          Live preview
+          {uiText('Live preview')}
         </Typography.Text>
         <BoardBackgroundPreview
           backgroundColor={bgString}
           customCss={customCss}
           height={150}
-          ariaLabel="Live board background preview with sample cards and zone"
+          ariaLabel={uiText('Live board background preview with sample cards and zone')}
         />
       </div>
 
@@ -163,17 +164,18 @@ export function BoardBackgroundEditor({ form, resetSignal }: BoardBackgroundEdit
         value={mode}
         onChange={selectMode}
         options={[
-          { label: 'Default', value: 'default' },
-          { label: 'Preset', value: 'preset' },
-          { label: 'Custom CSS', value: 'custom' },
+          { label: uiText('Default'), value: 'default' },
+          { label: uiText('Preset'), value: 'preset' },
+          { label: uiText('Custom CSS'), value: 'custom' },
         ]}
-        aria-label="Background mode"
+        aria-label={uiText('Background mode')}
       />
 
       {mode === 'default' && (
         <Typography.Text type="secondary" style={{ fontSize: 13 }}>
-          Uses the built-in theme-aware background — a sober, restrained surface that adapts to the
-          light and dark themes. Nothing is stored on the board.
+          {uiText(
+            'Uses the built-in theme-aware background — a sober, restrained surface that adapts to the light and dark themes. Nothing is stored on the board.'
+          )}
         </Typography.Text>
       )}
 
@@ -184,10 +186,10 @@ export function BoardBackgroundEditor({ form, resetSignal }: BoardBackgroundEdit
       {mode === 'custom' && (
         <Space direction="vertical" size={12} style={{ width: '100%' }}>
           <div>
-            <SectionDivider label="Background" />
+            <SectionDivider label={uiText('Background')} />
             <Form.Item name="background_color" noStyle>
               <Input.TextArea
-                aria-label="Custom background CSS"
+                aria-label={uiText('Custom background CSS')}
                 placeholder="e.g. linear-gradient(180deg, #0f131a, #090b10)"
                 rows={3}
                 style={{ fontFamily: 'monospace', fontSize: 12 }}
@@ -198,9 +200,9 @@ export function BoardBackgroundEditor({ form, resetSignal }: BoardBackgroundEdit
           <GradientHelper onApply={(value) => form.setFieldsValue({ background_color: value })} />
 
           <div>
-            <SectionDivider label="Animation CSS (optional)" />
+            <SectionDivider label={uiText('Animation CSS (optional)')} />
             <Select
-              placeholder="Load an animation preset…"
+              placeholder={uiText('Load an animation preset…')}
               // `short` to match the gradient-helper Select/InputNumber below it,
               // instead of full-bleed for a fixed preset list.
               style={{ width: '100%', marginBottom: 8, ...FIELD_WIDTHS.short }}
@@ -215,14 +217,16 @@ export function BoardBackgroundEditor({ form, resetSignal }: BoardBackgroundEdit
             />
             <Form.Item name="custom_css" noStyle>
               <Input.TextArea
-                aria-label="Custom animation CSS"
-                placeholder="background-size, animation, @keyframes…"
+                aria-label={uiText('Custom animation CSS')}
+                placeholder={uiText('background-size, animation, @keyframes…')}
                 rows={5}
                 style={{ fontFamily: 'monospace', fontSize: 12 }}
               />
             </Form.Item>
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              Animations are disabled automatically for visitors who prefer reduced motion.
+              {uiText(
+                'Animations are disabled automatically for visitors who prefer reduced motion.'
+              )}
             </Typography.Text>
           </div>
         </Space>
@@ -232,7 +236,7 @@ export function BoardBackgroundEditor({ form, resetSignal }: BoardBackgroundEdit
         <Alert
           type="warning"
           showIcon
-          message="Some CSS will be removed for safety"
+          message={uiText('Some CSS will be removed for safety')}
           description={
             <ul style={{ margin: 0, paddingInlineStart: 18 }}>
               {allIssues.map((issue) => (
@@ -276,7 +280,7 @@ function PresetGallery({
           whiteSpace: 'nowrap',
         }}
       >
-        Background presets
+        {uiText('Background presets')}
       </legend>
       {BACKGROUND_PRESETS.map((preset) => {
         const selected = selectedValue?.trim() === preset.value;
@@ -301,7 +305,7 @@ function PresetGallery({
               backgroundColor={preset.value}
               height={72}
               variant="thumbnail"
-              ariaLabel={`${preset.label} preview`}
+              ariaLabel={uiText('{0} preview', preset.label)}
             />
             <div
               style={{
@@ -345,7 +349,9 @@ function GradientHelper({ onApply }: { onApply: (value: string) => void }) {
       items={[
         {
           key: 'gradient',
-          label: <Typography.Text style={{ fontSize: 13 }}>Gradient helper</Typography.Text>,
+          label: (
+            <Typography.Text style={{ fontSize: 13 }}>{uiText('Gradient helper')}</Typography.Text>
+          ),
           children: (
             <Space direction="vertical" size={10} style={{ width: '100%' }}>
               <Space wrap size={10} align="center">
@@ -353,16 +359,16 @@ function GradientHelper({ onApply }: { onApply: (value: string) => void }) {
                   value={type}
                   onChange={setType}
                   style={{ width: 110 }}
-                  aria-label="Gradient type"
+                  aria-label={uiText('Gradient type')}
                   options={[
-                    { label: 'Linear', value: 'linear' },
-                    { label: 'Radial', value: 'radial' },
+                    { label: uiText('Linear'), value: 'linear' },
+                    { label: uiText('Radial'), value: 'radial' },
                   ]}
                 />
                 {type === 'linear' && (
                   <Space size={4} align="center">
                     <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                      Angle
+                      {uiText('Angle')}
                     </Typography.Text>
                     <InputNumber
                       value={angle}
@@ -370,22 +376,22 @@ function GradientHelper({ onApply }: { onApply: (value: string) => void }) {
                       min={0}
                       max={360}
                       style={{ width: 72 }}
-                      aria-label="Gradient angle in degrees"
+                      aria-label={uiText('Gradient angle in degrees')}
                     />
                   </Space>
                 )}
                 <ColorPicker
                   value={color1}
                   onChange={(c) => setColor1(c.toHexString())}
-                  aria-label="Gradient color one"
+                  aria-label={uiText('Gradient color one')}
                 />
                 <ColorPicker
                   value={color2}
                   onChange={(c) => setColor2(c.toHexString())}
-                  aria-label="Gradient color two"
+                  aria-label={uiText('Gradient color two')}
                 />
                 <Button size="small" onClick={apply}>
-                  Apply to background
+                  {uiText('Apply to background')}
                 </Button>
               </Space>
             </Space>

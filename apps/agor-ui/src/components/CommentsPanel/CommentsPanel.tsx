@@ -35,6 +35,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useMutationGate } from '../../contexts/ConnectionContext';
 import { useIsTouchInput } from '../../hooks/useCanHover';
 import { useIsMobileViewport } from '../../hooks/useIsMobileViewport';
+import { uiLocale, uiText } from '../../i18n';
 import { commentMentionsUser } from '../../utils/commentMentions';
 import { isComposerSendKey } from '../../utils/composerKeys';
 import { AutocompleteTextarea } from '../AutocompleteTextarea';
@@ -100,7 +101,7 @@ const ReactionDisplay: React.FC<{
           .map((user) => user!.name || user!.email.split('@')[0]);
 
         const tooltipContent =
-          reactedUsers.length > 0 ? reactedUsers.join(', ') : 'Anonymous users';
+          reactedUsers.length > 0 ? reactedUsers.join(', ') : uiText('Anonymous users');
 
         return (
           <Tooltip key={emoji} title={tooltipContent}>
@@ -163,7 +164,7 @@ const EmojiPickerButton: React.FC<{
         type="text"
         size="small"
         icon={<SmileOutlined />}
-        title="Add reaction"
+        title={uiText('Add reaction')}
         style={{ color: token.colorTextSecondary }}
       />
     </Popover>
@@ -203,10 +204,10 @@ const ReplyItem: React.FC<{
           title={
             <Space size={4}>
               <Text strong style={{ fontSize: token.fontSizeSM }}>
-                {replyUser?.name || 'Anonymous'}
+                {replyUser?.name || uiText('Anonymous')}
               </Text>
               <Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
-                {new Date(reply.created_at).toLocaleString(undefined, {
+                {new Date(reply.created_at).toLocaleString(uiLocale, {
                   month: 'short',
                   day: 'numeric',
                   hour: 'numeric',
@@ -260,7 +261,7 @@ const ReplyItem: React.FC<{
                   size="small"
                   icon={<DeleteOutlined />}
                   onClick={() => onDelete(reply.comment_id)}
-                  title="Delete"
+                  title={uiText('Delete')}
                   danger
                   style={{ color: token.colorTextSecondary }}
                 />
@@ -339,10 +340,10 @@ const CommentThread: React.FC<{
           title={
             <Space size={4}>
               <Text strong style={{ fontSize: token.fontSizeSM }}>
-                {user?.name || 'Anonymous'}
+                {user?.name || uiText('Anonymous')}
               </Text>
               <Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
-                {new Date(comment.created_at).toLocaleString(undefined, {
+                {new Date(comment.created_at).toLocaleString(uiLocale, {
                   month: 'short',
                   day: 'numeric',
                   hour: 'numeric',
@@ -351,7 +352,7 @@ const CommentThread: React.FC<{
               </Text>
               {comment.edited && (
                 <Text type="secondary" style={{ fontSize: token.fontSizeSM, fontStyle: 'italic' }}>
-                  (edited)
+                  {uiText('(edited)')}
                 </Text>
               )}
               {comment.resolved && (
@@ -359,7 +360,7 @@ const CommentThread: React.FC<{
                   color="success"
                   style={{ fontSize: token.fontSizeSM, lineHeight: '16px', margin: 0 }}
                 >
-                  Resolved
+                  {uiText('Resolved')}
                 </Tag>
               )}
             </Space>
@@ -418,7 +419,7 @@ const CommentThread: React.FC<{
                   size="small"
                   icon={<CommentOutlined />}
                   onClick={() => setShowReplyInput(!showReplyInput)}
-                  title="Reply"
+                  title={uiText('Reply')}
                   style={{ color: token.colorTextSecondary }}
                 />
               )}
@@ -428,7 +429,7 @@ const CommentThread: React.FC<{
                   size="small"
                   icon={<CheckOutlined />}
                   onClick={() => onResolve(comment.comment_id)}
-                  title="Resolve"
+                  title={uiText('Resolve')}
                   style={{ color: token.colorTextSecondary }}
                 />
               )}
@@ -438,7 +439,7 @@ const CommentThread: React.FC<{
                   size="small"
                   icon={<UndoOutlined />}
                   onClick={() => onResolve(comment.comment_id)}
-                  title="Reopen"
+                  title={uiText('Reopen')}
                   style={{ color: token.colorTextSecondary }}
                 />
               )}
@@ -448,7 +449,7 @@ const CommentThread: React.FC<{
                   size="small"
                   icon={<DeleteOutlined />}
                   onClick={() => onDelete(comment.comment_id)}
-                  title="Delete"
+                  title={uiText('Delete')}
                   danger
                   style={{ color: token.colorTextSecondary }}
                 />
@@ -505,7 +506,7 @@ const CommentThread: React.FC<{
                     setShowReplyInput(false);
                   }
                 }}
-                placeholder="Reply... (type @ for autocomplete)"
+                placeholder={uiText('Reply... (type @ for autocomplete)')}
                 autoSize={{ minRows: 1, maxRows: 4 }}
                 client={client}
                 sessionId={null}
@@ -649,7 +650,7 @@ export const CommentsPanel: React.FC<CommentsPanelProps> = ({
 
     for (const thread of filteredThreads) {
       let groupKey = 'board';
-      let groupLabel = 'Board';
+      let groupLabel = uiText('Board');
       let groupType: 'zone' | 'branch' | 'board' = 'board';
       let groupColor: string | undefined;
 
@@ -667,14 +668,14 @@ export const CommentsPanel: React.FC<CommentsPanelProps> = ({
         } else if (parent_type === 'branch') {
           groupKey = `branch-${parent_id}`;
           const branch = branchById?.get(parent_id);
-          groupLabel = branch ? branch.name : 'Unknown Branch';
+          groupLabel = branch ? branch.name : uiText('Unknown Branch');
           groupType = 'branch';
         }
       } else if (thread.branch_id) {
         // Check for FK-based branch attachment
         groupKey = `branch-${thread.branch_id}`;
         const branch = branchById?.get(thread.branch_id);
-        groupLabel = branch ? branch.name : 'Unknown Branch';
+        groupLabel = branch ? branch.name : uiText('Unknown Branch');
         groupType = 'branch';
       }
 
@@ -752,8 +753,8 @@ export const CommentsPanel: React.FC<CommentsPanelProps> = ({
           value={filter}
           onChange={setFilter}
           options={[
-            { label: 'Active', value: 'active' },
-            { label: 'All', value: 'all' },
+            { label: uiText('Active'), value: 'active' },
+            { label: uiText('All'), value: 'all' },
           ]}
         />
       </div>
@@ -768,7 +769,7 @@ export const CommentsPanel: React.FC<CommentsPanelProps> = ({
       >
         {loading ? (
           <div style={{ textAlign: 'center', padding: 32 }}>
-            <Spin description="Loading comments..." />
+            <Spin description={uiText('Loading comments...')} />
           </div>
         ) : Object.keys(groupedThreads).length === 0 ? (
           <div
@@ -790,8 +791,10 @@ export const CommentsPanel: React.FC<CommentsPanelProps> = ({
             }}
           >
             <CommentOutlined style={{ fontSize: 48, marginBottom: 16, opacity: 0.3 }} />
-            <div>No comments yet</div>
-            <div style={{ fontSize: 12, marginTop: 8 }}>Start a conversation about this board</div>
+            <div>{uiText('No comments yet')}</div>
+            <div style={{ fontSize: 12, marginTop: 8 }}>
+              {uiText('Start a conversation about this board')}
+            </div>
           </div>
         ) : (
           <Collapse
@@ -896,8 +899,8 @@ export const CommentsPanel: React.FC<CommentsPanelProps> = ({
             }}
             placeholder={
               mutationGate.canMutate
-                ? 'Add a comment... (type @ for autocomplete)'
-                : (mutationGate.message ?? 'Add a comment...')
+                ? uiText('Add a comment... (type @ for autocomplete)')
+                : (mutationGate.message ?? uiText('Add a comment...'))
             }
             autoSize={{ minRows: 1, maxRows: 4 }}
             client={client}

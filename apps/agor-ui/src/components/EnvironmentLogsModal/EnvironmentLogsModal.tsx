@@ -4,6 +4,7 @@ import { ReloadOutlined } from '@ant-design/icons';
 import { Button, Checkbox, Modal, Space, Tabs, Typography, theme } from 'antd';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuthConfig } from '../../hooks/useAuthConfig';
+import { uiLocale, uiText } from '../../i18n';
 import {
   getEnvironmentCommandStatus,
   hasEnvironmentCommandLogs,
@@ -49,10 +50,10 @@ const EnvironmentLogsContent: React.FC<EnvironmentLogsModalProps> = ({
     !!branch.logs_command &&
     !/^https?:\/\//i.test(branch.logs_command.trim());
   const runtimeUnavailableReason = !branch.logs_command
-    ? 'No logs command set up.'
+    ? uiText('No logs command set up.')
     : shellLogsUnavailable
       ? (featuresConfig?.environmentCommands?.shellLogsReason ??
-        "Logs aren't available for this environment.")
+        uiText("Logs aren't available for this environment."))
       : undefined;
   const commandStatus = getEnvironmentCommandStatus(branch.environment_instance);
   const preferCommands =
@@ -176,7 +177,7 @@ const EnvironmentLogsContent: React.FC<EnvironmentLogsModalProps> = ({
 
   const formatTimestamp = (timestamp: string) => {
     const date = new Date(timestamp);
-    return date.toLocaleString();
+    return date.toLocaleString(uiLocale);
   };
 
   const runtimeContent = runtimeUnavailableReason ? (
@@ -187,12 +188,15 @@ const EnvironmentLogsContent: React.FC<EnvironmentLogsModalProps> = ({
       {logs && !logs.error && (
         <div>
           <Text type="secondary" style={{ fontSize: 12 }}>
-            Fetched at: {formatTimestamp(logs.timestamp)}
+            {uiText('Fetched at:')} {formatTimestamp(logs.timestamp)}
           </Text>
           {logs.truncated && (
             <CompactNotice
               type="neutral"
-              message={`The logs were too long, so only ${logs.logs.replace(/\n$/, '').split('\n').length} lines are shown.`}
+              message={uiText(
+                'The logs were too long, so only {0} lines are shown.',
+                logs.logs.replace(/\n$/, '').split('\n').length
+              )}
               style={{ marginTop: 8 }}
             />
           )}
@@ -204,9 +208,11 @@ const EnvironmentLogsContent: React.FC<EnvironmentLogsModalProps> = ({
         <CompactNotice
           type="error"
           role="alert"
-          message="Couldn't load the logs."
-          actions={[{ label: 'Try again', onClick: () => void fetchLogs(false, true), loading }]}
-          details={[{ label: 'Error', value: logs.error, code: true }]}
+          message={uiText("Couldn't load the logs.")}
+          actions={[
+            { label: uiText('Try again'), onClick: () => void fetchLogs(false, true), loading },
+          ]}
+          details={[{ label: uiText('Error'), value: logs.error, code: true }]}
         />
       )}
 
@@ -228,7 +234,7 @@ const EnvironmentLogsContent: React.FC<EnvironmentLogsModalProps> = ({
             color: '#fff',
           }}
         >
-          {logs.logs ? <Ansi>{String(logs.logs)}</Ansi> : 'No logs yet.'}
+          {logs.logs ? <Ansi>{String(logs.logs)}</Ansi> : uiText('No logs yet.')}
         </div>
       )}
 
@@ -245,7 +251,7 @@ const EnvironmentLogsContent: React.FC<EnvironmentLogsModalProps> = ({
             justifyContent: 'center',
           }}
         >
-          Loading logs…
+          {uiText('Loading logs…')}
         </div>
       )}
     </Space>
@@ -253,7 +259,7 @@ const EnvironmentLogsContent: React.FC<EnvironmentLogsModalProps> = ({
 
   return (
     <Modal
-      title={`Environment Logs - ${branch.name}`}
+      title={uiText('Environment Logs - {0}', branch.name)}
       open={open}
       onCancel={onClose}
       width={900}
@@ -265,7 +271,7 @@ const EnvironmentLogsContent: React.FC<EnvironmentLogsModalProps> = ({
             checked={autoRefresh}
             onChange={(e) => setAutoRefresh(e.target.checked)}
           >
-            Auto-refresh
+            {uiText('Auto-refresh')}
           </Checkbox>
         ),
         showRuntime && !runtimeUnavailableReason && (
@@ -275,25 +281,28 @@ const EnvironmentLogsContent: React.FC<EnvironmentLogsModalProps> = ({
             onClick={() => fetchLogs(false, true)}
             loading={loading}
           >
-            Refresh
+            {uiText('Refresh')}
           </Button>
         ),
         <Button key="close" onClick={onClose}>
-          Close
+          {uiText('Close')}
         </Button>,
       ]}
     >
-      <ErrorBoundary fallbackTitle="Couldn't render the logs viewer." resetKey={logs?.timestamp}>
+      <ErrorBoundary
+        fallbackTitle={uiText("Couldn't render the logs viewer.")}
+        resetKey={logs?.timestamp}
+      >
         <Tabs
           activeKey={activeTab}
           onChange={setSelectedTab}
           items={[
             {
               key: 'commands',
-              label: 'Commands',
+              label: uiText('Commands'),
               children: <EnvironmentCommandLogs environment={branch.environment_instance} />,
             },
-            { key: 'runtime', label: 'Runtime', children: runtimeContent },
+            { key: 'runtime', label: uiText('Runtime'), children: runtimeContent },
           ]}
         />
       </ErrorBoundary>

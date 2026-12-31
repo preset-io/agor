@@ -1,6 +1,7 @@
 import { UploadOutlined } from '@ant-design/icons';
 import { Button, Tooltip } from 'antd';
 import type React from 'react';
+import { uiText } from '../../i18n';
 import { LOST_CONNECTION_TOOLTIP } from '../../utils/connectionErrors';
 import { FileUploadButton } from '../FileUpload';
 
@@ -26,27 +27,31 @@ export const SessionUploadControls: React.FC<SessionUploadControlsProps> = ({
           connectionDisabled
             ? LOST_CONNECTION_TOOLTIP
             : composerAttachmentUploading
-              ? 'Uploading files…'
-              : 'Attach files'
+              ? uiText('Uploading files…')
+              : uiText('Attach files')
         }
       >
-        <FileUploadButton onClick={onAttachFiles} disabled={uploadDisabled} title="Attach files" />
+        <FileUploadButton
+          onClick={onAttachFiles}
+          disabled={uploadDisabled}
+          title={uiText('Attach files')}
+        />
       </Tooltip>
       <Tooltip
         title={
           connectionDisabled
             ? LOST_CONNECTION_TOOLTIP
             : composerAttachmentUploading
-              ? 'Uploading files…'
-              : 'Advanced upload'
+              ? uiText('Uploading files…')
+              : uiText('Advanced upload')
         }
       >
         <Button
-          aria-label="Advanced upload"
+          aria-label={uiText('Advanced upload')}
           icon={<UploadOutlined />}
           onClick={onOpenAdvancedUpload}
           disabled={uploadDisabled}
-          title="Advanced upload"
+          title={uiText('Advanced upload')}
         />
       </Tooltip>
     </>

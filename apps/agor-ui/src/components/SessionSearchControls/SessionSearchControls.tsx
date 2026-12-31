@@ -7,10 +7,12 @@ import {
 } from '@ant-design/icons';
 import { Button, Dropdown, Input, Tooltip, theme } from 'antd';
 import type React from 'react';
+import { uiText } from '../../i18n';
 import { SESSION_SORT_OPTIONS, type SessionSort } from '../../utils/sessionSearch';
 
-const relevanceTooltip =
-  'Matched by title, description, and agent. Active and recently updated sessions rank higher within matches.';
+const relevanceTooltip = uiText(
+  'Matched by title, description, and agent. Active and recently updated sessions rank higher within matches.'
+);
 
 interface SessionSortButtonProps {
   sort: SessionSort;
@@ -81,7 +83,7 @@ export const SessionSearchToolbar: React.FC<SessionSearchToolbarProps> = ({
   sort,
   onSortChange,
   searching = false,
-  placeholder = 'Search sessions...',
+  placeholder = uiText('Search sessions...'),
 }) => {
   const { token } = theme.useToken();
 
@@ -104,7 +106,7 @@ export const SessionSearchToolbar: React.FC<SessionSearchToolbarProps> = ({
               icon={<InfoCircleOutlined style={{ color: token.colorTextTertiary }} />}
               style={{ padding: '0 6px', color: token.colorTextTertiary }}
             >
-              Relevance
+              {uiText('Relevance')}
             </Button>
           </Tooltip>
         ) : (
@@ -121,7 +123,7 @@ export const SessionRelevanceLabel: React.FC = () => {
   return (
     <Tooltip title={relevanceTooltip}>
       <span style={{ borderBottom: `1px dashed ${token.colorTextTertiary}`, cursor: 'help' }}>
-        by relevance
+        {uiText('by relevance')}
       </span>
     </Tooltip>
   );
@@ -129,12 +131,12 @@ export const SessionRelevanceLabel: React.FC = () => {
 
 function getCompactSortLabel(sort: SessionSort): string {
   if (sort === 'alpha') return 'A–Z';
-  if (sort === 'oldest') return 'Oldest';
-  return 'Recent';
+  if (sort === 'oldest') return uiText('Oldest');
+  return uiText('Recent');
 }
 
 function getSortLabel(sort: SessionSort): string {
   if (sort === 'alpha') return 'A–Z';
-  if (sort === 'oldest') return 'Oldest first';
-  return 'Most recent';
+  if (sort === 'oldest') return uiText('Oldest first');
+  return uiText('Most recent');
 }

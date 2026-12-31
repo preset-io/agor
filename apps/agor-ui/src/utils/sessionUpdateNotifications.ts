@@ -1,5 +1,6 @@
 import type { Session, SessionID } from '@agor-live/client';
 import type { AuthorityOperation } from '../hooks/useAuthorityOperationGuard';
+import { uiText } from '../i18n';
 import { formatActionError } from './connectionErrors';
 
 export type LatestSessionUpdateRequests = Map<SessionID, symbol>;
@@ -38,12 +39,12 @@ export async function runSessionUpdateWithLatestNotification({
   try {
     await updateSession(sessionId, updates);
   } catch (error) {
-    errorMessage = formatActionError('update the session', error, { idempotent: true });
+    errorMessage = formatActionError(uiText('update the session'), error, { idempotent: true });
   }
 
   if (!authority.isCurrent() || latestRequests.get(sessionId) !== request) return;
   latestRequests.delete(sessionId);
 
   if (errorMessage) showError(errorMessage);
-  else showSuccess('Session updated.');
+  else showSuccess(uiText('Session updated.'));
 }

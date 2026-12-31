@@ -4,6 +4,7 @@ import type { MenuProps } from 'antd';
 import { Button, Dropdown, Space, Tooltip, theme } from 'antd';
 import type React from 'react';
 import { useState } from 'react';
+import { uiText } from '../i18n';
 import { resolveExternalAppLink } from '../utils/externalAppLink';
 import { UserIdentityAvatar } from './UserIdentityAvatar';
 
@@ -45,7 +46,7 @@ export const GlobalUserMenu: React.FC<GlobalUserMenuProps> = ({
         <div style={{ padding: '4px 0', display: 'flex', alignItems: 'center', gap: 8 }}>
           <UserIdentityAvatar user={user} size={32} />
           <div>
-            <div style={{ fontWeight: 500 }}>{user?.name || 'User'}</div>
+            <div style={{ fontWeight: 500 }}>{user?.name || uiText('User')}</div>
             <div style={{ fontSize: 12, color: token.colorTextDescription }}>{user?.email}</div>
           </div>
         </div>
@@ -57,9 +58,9 @@ export const GlobalUserMenu: React.FC<GlobalUserMenuProps> = ({
       key: 'user-settings',
       label: (
         <Space>
-          <span>User Settings</span>
+          <span>{uiText('User Settings')}</span>
           {audioEnabled && (
-            <Tooltip title="Audio notifications enabled">
+            <Tooltip title={uiText('Audio notifications enabled')}>
               <SoundOutlined style={{ color: token.colorSuccess, fontSize: 12 }} />
             </Tooltip>
           )}
@@ -86,7 +87,7 @@ export const GlobalUserMenu: React.FC<GlobalUserMenuProps> = ({
       : []),
     {
       key: 'logout',
-      label: 'Logout',
+      label: uiText('Logout'),
       icon: <LogoutOutlined />,
       onClick: () => {
         setOpen(false);
@@ -104,7 +105,7 @@ export const GlobalUserMenu: React.FC<GlobalUserMenuProps> = ({
       onOpenChange={setOpen}
       disabled={disabled}
     >
-      <Tooltip title={user?.name || 'User menu'} placement="bottom">
+      <Tooltip title={user?.name || uiText('User menu')} placement="bottom">
         <Button
           type="text"
           icon={<UserOutlined style={{ fontSize: token.fontSizeLG }} />}

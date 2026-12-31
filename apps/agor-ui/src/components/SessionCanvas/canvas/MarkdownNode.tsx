@@ -3,6 +3,7 @@ import { DeleteOutlined, EditOutlined } from '@ant-design/icons';
 import { App, Button, Card, Space, Typography, theme } from 'antd';
 import { useLayoutEffect, useRef } from 'react';
 import { useMutationGate } from '../../../contexts/ConnectionContext';
+import { uiText } from '../../../i18n';
 import type { BoardWriteTicket } from '../../../store/boardMutationGuard';
 import { MarkdownRenderer } from '../../MarkdownRenderer/MarkdownRenderer';
 
@@ -52,11 +53,11 @@ export const MarkdownNode = ({ data }: { data: MarkdownNodeData }) => {
     const ticket = data.beginBoardWrite?.() ?? null;
 
     const confirm = modal.confirm({
-      title: 'Delete note?',
-      content: 'This note will be removed from the board.',
-      okText: 'Delete',
+      title: uiText('Delete note?'),
+      content: uiText('This note will be removed from the board.'),
+      okText: uiText('Delete'),
       okButtonProps: { danger: true },
-      cancelText: 'Cancel',
+      cancelText: uiText('Cancel'),
       onOk: () => data.onDelete?.(data.objectId, ticket),
       afterClose: () => {
         confirmsRef.current.delete(confirm);
@@ -86,7 +87,7 @@ export const MarkdownNode = ({ data }: { data: MarkdownNodeData }) => {
           }}
         >
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            Markdown Note
+            {uiText('Markdown Note')}
           </Typography.Text>
           <Space size={2}>
             <Button
@@ -94,13 +95,13 @@ export const MarkdownNode = ({ data }: { data: MarkdownNodeData }) => {
               type="text"
               size="small"
               icon={<EditOutlined />}
-              aria-label="Edit note"
+              aria-label={uiText('Edit note')}
               onClick={(e) => {
                 e.stopPropagation();
                 handleEdit();
               }}
               disabled={mutationDisabled}
-              title="Edit note"
+              title={uiText('Edit note')}
             />
             <Button
               className="nodrag nopan"
@@ -108,13 +109,13 @@ export const MarkdownNode = ({ data }: { data: MarkdownNodeData }) => {
               size="small"
               danger
               icon={<DeleteOutlined />}
-              aria-label="Delete note"
+              aria-label={uiText('Delete note')}
               onClick={(e) => {
                 e.stopPropagation();
                 handleDelete();
               }}
               disabled={mutationDisabled}
-              title="Delete note"
+              title={uiText('Delete note')}
             />
           </Space>
         </div>

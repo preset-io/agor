@@ -6,6 +6,7 @@ import type { CSSProperties } from 'react';
 import { useEffect, useRef } from 'react';
 import { getDaemonUrl } from '@/config/daemon';
 import { getAuthHeaders, getCurrentUserIdFromJwt } from '@/utils/authHeaders';
+import { uiText } from '../../i18n';
 
 /** Max console entries to send per batch, and minimum interval between sends. */
 const CONSOLE_BATCH_MAX = 50;
@@ -150,7 +151,7 @@ export function ArtifactRuntimeBridge({ artifactId }: { artifactId: string }) {
         cleanup();
         void postResult({
           ok: false,
-          error: 'Iframe did not respond before timeout (agor-runtime.js may be missing).',
+          error: uiText('Iframe did not respond before timeout (agor-runtime.js may be missing).'),
         });
       }, RUNTIME_QUERY_DEFAULT_TIMEOUT_MS);
 
@@ -196,21 +197,21 @@ export function ArtifactTrustStatusIcon({
   const isSelf = state === 'self';
   const scopeLabel =
     payload.trust_scope === 'instance'
-      ? 'instance-wide'
+      ? uiText('instance-wide')
       : payload.trust_scope === 'author'
-        ? 'this author'
+        ? uiText('this author')
         : payload.trust_scope === 'session'
-          ? 'just-once'
-          : 'this artifact';
+          ? uiText('just-once')
+          : uiText('this artifact');
   const title = isUntrusted
     ? onTrustClick
-      ? 'Click to review and grant trust so secrets are injected'
-      : 'Secrets are locked until trust is granted'
+      ? uiText('Click to review and grant trust so secrets are injected')
+      : uiText('Secrets are locked until trust is granted')
     : isTrusted
-      ? `Secrets injected — trust granted for ${scopeLabel}`
+      ? uiText('Secrets injected — trust granted for {0}', scopeLabel)
       : isSelf
-        ? 'You created this artifact; secrets are injected'
-        : 'Artifact trust status';
+        ? uiText('You created this artifact; secrets are injected')
+        : uiText('Artifact trust status');
   const color = isUntrusted ? token.colorWarning : isTrusted ? token.colorSuccess : token.colorInfo;
   const backgroundColor = isUntrusted
     ? token.colorWarningBg
@@ -241,7 +242,7 @@ export function ArtifactTrustStatusIcon({
       <button
         type="button"
         className={className}
-        aria-label="Review artifact trust"
+        aria-label={uiText('Review artifact trust')}
         style={{
           ...commonStyle,
           backgroundClip: 'padding-box',

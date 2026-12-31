@@ -1,4 +1,5 @@
 import { getUploadPolicyErrorDefinition, UPLOAD_REQUEST_ID_HEADER } from '@agor/core/types';
+import { uiText } from '../../i18n';
 import { isExpiringSoon } from '../../utils/jwtExpiry';
 import {
   readStoredCredentialOwner,
@@ -68,7 +69,7 @@ function isJsonResponse(response: Response): boolean {
 }
 
 async function getUploadErrorMessage(response: Response): Promise<string> {
-  const fallback = `Upload failed (HTTP ${response.status})`;
+  const fallback = uiText('Upload failed (HTTP {0})', response.status);
   const responseText = await response.text();
   let body: { code?: unknown; error?: unknown; requestId?: unknown } = {};
 
@@ -92,7 +93,7 @@ async function getUploadErrorMessage(response: Response): Promise<string> {
   const requestId =
     safeRequestId(response.headers.get(UPLOAD_REQUEST_ID_HEADER)) ?? safeRequestId(body.requestId);
 
-  return requestId ? `${message} (reference: ${requestId})` : message;
+  return requestId ? uiText('{0} (reference: {1})', message, requestId) : message;
 }
 
 export async function uploadFilesToSession({

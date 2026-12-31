@@ -17,6 +17,7 @@ import { useMemo, useState } from 'react';
 import { useAppActions } from '../../contexts/AppActionsContext';
 import { useEnsureBranches, useEnsureSessions } from '../../hooks/useEnsureRows';
 import type { SocketEvent } from '../../hooks/useEventStream';
+import { uiText } from '../../i18n';
 import { useAgorStore } from '../../store/agorStore';
 import {
   selectBranchById,
@@ -229,7 +230,7 @@ export const EventStreamPanel: React.FC<EventStreamPanelProps> = ({
         <Space>
           <ApiOutlined />
           <Title level={5} style={{ margin: 0 }}>
-            Live Event Stream
+            {uiText('Live Event Stream')}
           </Title>
           <Tag color="blue" style={{ fontSize: 10, marginLeft: 4 }}>
             BETA
@@ -272,7 +273,7 @@ export const EventStreamPanel: React.FC<EventStreamPanelProps> = ({
             type={isPaused ? 'primary' : 'default'}
             size="small"
           >
-            {isPaused ? 'Resume' : 'Pause'}
+            {isPaused ? uiText('Resume') : uiText('Pause')}
           </Button>
           <Button
             icon={<DeleteOutlined />}
@@ -282,7 +283,7 @@ export const EventStreamPanel: React.FC<EventStreamPanelProps> = ({
             size="small"
             danger
           >
-            Clear
+            {uiText('Clear')}
           </Button>
         </Space>
       </div>
@@ -297,7 +298,7 @@ export const EventStreamPanel: React.FC<EventStreamPanelProps> = ({
         {/* Event count badge */}
         <div style={{ marginBottom: 12, display: 'flex', alignItems: 'center', gap: 4 }}>
           <Text type="secondary" style={{ fontSize: 12 }}>
-            Showing
+            {uiText('Showing')}
           </Text>
           <Badge
             count={displayCount}
@@ -308,7 +309,7 @@ export const EventStreamPanel: React.FC<EventStreamPanelProps> = ({
             }}
           />
           <Text type="secondary" style={{ fontSize: 12 }}>
-            out of
+            {uiText('out of')}
           </Text>
           <Badge
             count={totalCount}
@@ -319,7 +320,7 @@ export const EventStreamPanel: React.FC<EventStreamPanelProps> = ({
             }}
           />
           <Text type="secondary" style={{ fontSize: 12 }}>
-            events
+            {uiText('events')}
           </Text>
           {isPaused && missedCount > 0 && (
             <>
@@ -334,41 +335,41 @@ export const EventStreamPanel: React.FC<EventStreamPanelProps> = ({
                 }}
               />
               <Text type="warning" style={{ fontSize: 11 }}>
-                new while paused
+                {uiText('new while paused')}
               </Text>
             </>
           )}
         </div>
 
         <Text type="secondary" style={{ display: 'block', marginBottom: 8, fontSize: 12 }}>
-          Quick Filters:
+          {uiText('Quick Filters:')}
         </Text>
         <Space wrap size="middle" style={{ width: '100%' }}>
           <Checkbox checked={includeCursor} onChange={(e) => setIncludeCursor(e.target.checked)}>
-            <Text style={{ fontSize: 12 }}>Cursor movement</Text>
+            <Text style={{ fontSize: 12 }}>{uiText('Cursor movement')}</Text>
           </Checkbox>
           <Checkbox
             checked={includeMessages}
             onChange={(e) => setIncludeMessages(e.target.checked)}
           >
-            <Text style={{ fontSize: 12 }}>Message streams</Text>
+            <Text style={{ fontSize: 12 }}>{uiText('Message streams')}</Text>
           </Checkbox>
           <Checkbox
             checked={includeTerminalData}
             onChange={(e) => setIncludeTerminalData(e.target.checked)}
           >
-            <Text style={{ fontSize: 12 }}>Terminal data</Text>
+            <Text style={{ fontSize: 12 }}>{uiText('Terminal data')}</Text>
           </Checkbox>
         </Space>
 
         <Space orientation="horizontal" size="small" style={{ width: '100%', marginTop: 12 }} wrap>
           <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 200 }}>
             <Text type="secondary" style={{ marginBottom: 4, fontSize: 11 }}>
-              Event Types:
+              {uiText('Event Types:')}
             </Text>
             <Select
               mode="multiple"
-              placeholder="Filter by type"
+              placeholder={uiText('Filter by type')}
               value={Array.from(eventTypeFilters)}
               onChange={(values) => setEventTypeFilters(new Set(values))}
               style={{ width: '100%' }}
@@ -386,11 +387,11 @@ export const EventStreamPanel: React.FC<EventStreamPanelProps> = ({
 
           <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 200 }}>
             <Text type="secondary" style={{ marginBottom: 4, fontSize: 11 }}>
-              CRUD Operations:
+              {uiText('CRUD Operations:')}
             </Text>
             <Select
               mode="multiple"
-              placeholder="Filter by operation"
+              placeholder={uiText('Filter by operation')}
               value={Array.from(crudOperationFilters)}
               onChange={(values) => setCrudOperationFilters(new Set(values))}
               style={{ width: '100%' }}
@@ -412,7 +413,9 @@ export const EventStreamPanel: React.FC<EventStreamPanelProps> = ({
         {filteredEvents.length === 0 ? (
           <Empty
             description={
-              totalCount === 0 ? 'No events captured yet' : 'No events match current filters'
+              totalCount === 0
+                ? uiText('No events captured yet')
+                : uiText('No events match current filters')
             }
             style={{ marginTop: 60 }}
           />

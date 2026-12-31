@@ -26,6 +26,7 @@ import { useAuthorityOperationGuard } from '@/hooks/useAuthorityOperationGuard';
 import { formatActionError, notConnectedMessage } from '@/utils/connectionErrors';
 import { useThemedMessage } from '@/utils/message';
 import { sanitizeSecretValue } from '@/utils/sanitizeSecret';
+import { uiText } from '../../i18n';
 import { CompactNotice, type CompactNoticeProps } from '../CompactNotice';
 import { MCPOAuthRecoveryAlert } from './MCPOAuthRecoveryAlert';
 import { describeMissingForOAuth, missingMCPFieldLabels } from './mcp-form-requirements';
@@ -40,8 +41,8 @@ import { useMCPServerOAuthStart } from './useMCPServerOAuthStart';
 
 const { TextArea } = Input;
 
-const REMOVE_SIGN_IN_ACTION = 'remove the sign-in';
-const TEST_AUTH_ACTION = 'test authentication';
+const REMOVE_SIGN_IN_ACTION = uiText('remove the sign-in');
+const TEST_AUTH_ACTION = uiText('test authentication');
 
 type AuthTestNotice = Pick<CompactNoticeProps, 'type' | 'message' | 'details'>;
 
@@ -50,16 +51,16 @@ function isRemoteTransportValue(transport?: MCPTransport): boolean {
 }
 
 const TRANSPORT_LABELS: Record<MCPTransport, string> = {
-  stdio: 'stdio (Local process)',
+  stdio: uiText('stdio (Local process)'),
   http: 'HTTP',
-  sse: 'SSE (Server-Sent Events)',
+  sse: uiText('SSE (Server-Sent Events)'),
 };
 
 const ALL_TRANSPORTS: MCPTransport[] = [...MCP_TRANSPORTS];
 
 const SCOPE_LABELS: Record<MCPScope, string> = {
-  global: 'Global (all eligible sessions)',
-  session: 'Session',
+  global: uiText('Global (all eligible sessions)'),
+  session: uiText('Session'),
 };
 
 const ALL_SCOPES: MCPScope[] = [...MCP_SCOPES];
@@ -138,7 +139,7 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
   testResult,
   onPrepareOAuthStart,
   mutationAllowed = true,
-  mutationBlockedReason = 'You can no longer change this MCP server.',
+  mutationBlockedReason = uiText('You can no longer change this MCP server.'),
   // Re-renders on every edit (see `formRevision` above) and dates the auth test notice.
   formRevision,
   managedOAuthCompatibilityMode,
@@ -255,13 +256,13 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
       if (!operation.isCurrent()) return;
 
       if (data.success) {
-        showSuccess(data.message || 'Sign-in removed.');
+        showSuccess(data.message || uiText('Sign-in removed.'));
         setOauthBrowserFlowAvailable(true);
       } else {
         showError(
           data.error
             ? formatActionError(REMOVE_SIGN_IN_ACTION, new Error(data.error), { idempotent: true })
-            : `Couldn't ${REMOVE_SIGN_IN_ACTION}.`
+            : uiText("Couldn't {0}.", REMOVE_SIGN_IN_ACTION)
         );
       }
     } catch (error) {
@@ -299,7 +300,10 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
             : values.jwt_api_secret;
 
         if (!apiUrl || !apiToken || !apiSecret) {
-          setAuthTestNotice({ type: 'warning', message: 'Fill in all the JWT fields to test.' });
+          setAuthTestNotice({
+            type: 'warning',
+            message: uiText('Fill in all the JWT fields to test.'),
+          });
           return;
         }
 
@@ -311,18 +315,20 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
         if (!operation.isCurrent()) return;
 
         if (data.success) {
-          showSuccess('JWT authentication successful - token received');
+          showSuccess(uiText('JWT authentication successful - token received'));
         } else if (data.category === 'provider_rejected') {
           // The test uses the unsaved values, so the server's "saved credentials" wording is wrong here.
           setAuthTestNotice({
             type: 'error',
-            message: 'The provider rejected these credentials. Check them and test again.',
+            message: uiText('The provider rejected these credentials. Check them and test again.'),
           });
         } else {
           setAuthTestNotice({
             type: 'error',
-            message: `Couldn't ${TEST_AUTH_ACTION}.`,
-            details: data.error ? [{ label: 'Error', value: data.error, code: true }] : undefined,
+            message: uiText("Couldn't {0}.", TEST_AUTH_ACTION),
+            details: data.error
+              ? [{ label: uiText('Error'), value: data.error, code: true }]
+              : undefined,
           });
         }
       } else if (currentAuthType === 'oauth') {
@@ -333,7 +339,7 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
         if (!requestData) {
           setAuthTestNotice({
             type: 'warning',
-            message: `Enter the server URL to ${TEST_AUTH_ACTION}.`,
+            message: uiText('Enter the server URL to {0}.', TEST_AUTH_ACTION),
           });
           return;
         }
@@ -360,41 +366,41 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
             setOauthBrowserFlowAvailable(true);
             showInfo(
               data.message ||
-                'OAuth 2.1 detected. Click "Start OAuth Flow" to authenticate in browser.'
+                uiText('OAuth 2.1 detected. Click "Start OAuth Flow" to authenticate in browser.')
             );
           } else if (data.oauthType === 'none') {
             setOauthBrowserFlowAvailable(false);
-            showSuccess('This MCP server works without signing in.');
+            showSuccess(uiText('This MCP server works without signing in.'));
           } else {
-            let message = data.message || 'OAuth authentication successful';
+            let message = data.message || uiText('OAuth authentication successful');
             if (data.tokenUrlSource === 'auto-detected') {
-              message += ' (token URL auto-detected)';
+              message += uiText(' (token URL auto-detected)');
             }
             if (data.mcpStatus !== undefined) {
-              message += ` | MCP server responded with ${data.mcpStatus}`;
+              message += uiText(' | MCP server responded with {0}', data.mcpStatus);
             }
             showSuccess(message);
           }
         } else {
           const details = [
-            ...(data.error ? [{ label: 'Error', value: data.error, code: true }] : []),
-            ...(data.hint ? [{ label: 'Hint', value: data.hint }] : []),
+            ...(data.error ? [{ label: uiText('Error'), value: data.error, code: true }] : []),
+            ...(data.hint ? [{ label: uiText('Hint'), value: data.hint }] : []),
           ];
           setAuthTestNotice({
             type: 'error',
-            message: "Couldn't sign in to this server.",
+            message: uiText("Couldn't sign in to this server."),
             details: details.length > 0 ? details : undefined,
           });
         }
       } else if (currentAuthType === 'bearer') {
         const token = values.auth_token;
         if (token) {
-          showSuccess('Bearer token configured');
+          showSuccess(uiText('Bearer token configured'));
         } else {
-          setAuthTestNotice({ type: 'warning', message: 'Enter a token to test.' });
+          setAuthTestNotice({ type: 'warning', message: uiText('Enter a token to test.') });
         }
       } else {
-        showInfo('No authentication required - ready to use');
+        showInfo(uiText('No authentication required - ready to use'));
       }
     } catch (error) {
       if (!operation.isCurrent()) return;
@@ -410,10 +416,10 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
   // One label for both the live and the blocked button, so a retry still reads
   // as a retry while it waits on a field.
   const oauthStartLabel = oauthFailure?.recovery
-    ? 'Save OAuth settings & retry'
+    ? uiText('Save OAuth settings & retry')
     : oauthFailure
-      ? 'Retry OAuth Flow'
-      : 'Start OAuth Flow';
+      ? uiText('Retry OAuth Flow')
+      : uiText('Start OAuth Flow');
 
   const isRemoteTransport = isRemoteTransportValue(transport);
   const showAdvancedSection = isRemoteTransport && authType === 'oauth';
@@ -421,7 +427,7 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
     mode === 'edit' ? (
       <Space size={8} wrap>
         <Typography.Text type="secondary">
-          Leaving this blank preserves the saved secret.
+          {uiText('Leaving this blank preserves the saved secret.')}
         </Typography.Text>
         <Button
           size="small"
@@ -431,7 +437,7 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
             form.setFieldValue(`${formField}_clear`, true);
           }}
         >
-          Clear saved secret
+          {uiText('Clear saved secret')}
         </Button>
       </Space>
     ) : undefined;
@@ -444,25 +450,29 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
         <Col span={12}>
           {isCreate ? (
             <Form.Item
-              label="Name (Internal ID)"
+              label={uiText('Name (Internal ID)')}
               name="name"
               rules={[
-                { required: true, message: 'Please enter a server name' },
+                { required: true, message: uiText('Please enter a server name') },
                 {
                   pattern: /^[a-z][a-z0-9_-]*$/,
-                  message: 'Lowercase letters, digits, _ or - only; must start with a letter',
+                  message: uiText(
+                    'Lowercase letters, digits, _ or - only; must start with a letter'
+                  ),
                 },
-                { max: 64, message: 'Maximum 64 characters' },
+                { max: 64, message: uiText('Maximum 64 characters') },
               ]}
-              tooltip="Internal identifier - lowercase, no spaces (e.g., filesystem, sentry, context7)"
+              tooltip={uiText(
+                'Internal identifier - lowercase, no spaces (e.g., filesystem, sentry, context7)'
+              )}
             >
               <Input placeholder="context7" />
             </Form.Item>
           ) : (
             <Form.Item
-              label="Name (Internal ID)"
+              label={uiText('Name (Internal ID)')}
               name="name"
-              tooltip="Internal identifier - cannot be changed after creation"
+              tooltip={uiText('Internal identifier - cannot be changed after creation')}
             >
               <Input disabled />
             </Form.Item>
@@ -470,25 +480,29 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
         </Col>
         <Col span={12}>
           <Form.Item
-            label={isCreate ? 'Display Name (Optional)' : 'Display Name'}
+            label={isCreate ? uiText('Display Name (Optional)') : uiText('Display Name')}
             name="display_name"
-            tooltip="User-friendly name shown in UI (e.g., Context7 MCP)"
+            tooltip={uiText('User-friendly name shown in UI (e.g., Context7 MCP)')}
           >
-            <Input placeholder={isCreate ? 'Context7 MCP' : 'Filesystem Access'} />
+            <Input placeholder={isCreate ? uiText('Context7 MCP') : uiText('Filesystem Access')} />
           </Form.Item>
         </Col>
       </Row>
       {isCreate && (
         <Form.Item
-          label="Installation ownership"
+          label={uiText('Installation ownership')}
           name="ownership"
           initialValue="private"
-          extra="Ownership controls who can use the configuration. Scope below controls automatic availability."
+          extra={uiText(
+            'Ownership controls who can use the configuration. Scope below controls automatic availability.'
+          )}
         >
           <Select
             options={[
-              { value: 'private', label: 'Private (only you)' },
-              ...(allowSharedOwnership ? [{ value: 'shared', label: 'Shared (workspace)' }] : []),
+              { value: 'private', label: uiText('Private (only you)') },
+              ...(allowSharedOwnership
+                ? [{ value: 'shared', label: uiText('Shared (workspace)') }]
+                : []),
             ]}
           />
         </Form.Item>
@@ -497,26 +511,32 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
         <Alert
           type="warning"
           showIcon
-          title="Shared configuration can share credentials"
-          description="Bearer tokens, custom headers, literal environment values, and shared OAuth grants can be used by everyone with access. Per-user OAuth requires each user to sign in separately; user environment references resolve for the acting user."
+          title={uiText('Shared configuration can share credentials')}
+          description={uiText(
+            'Bearer tokens, custom headers, literal environment values, and shared OAuth grants can be used by everyone with access. Per-user OAuth requires each user to sign in separately; user environment references resolve for the acting user.'
+          )}
         />
       )}
       <Row gutter={16}>
         <Col span={12}>
           <Form.Item
-            label="Scope"
+            label={uiText('Scope')}
             extra={
               (isCreate ? ownership : savedOwnership) === 'private' &&
               offeredScopes.includes('global')
-                ? "Private + Global applies only to the owner's sessions, not everyone in the workspace."
+                ? uiText(
+                    "Private + Global applies only to the owner's sessions, not everyone in the workspace."
+                  )
                 : undefined
             }
             name="scope"
             initialValue={isCreate ? 'session' : 'global'}
             tooltip={
               offeredScopes.includes('global')
-                ? 'Where this server is available'
-                : "Where this server is available. A workspace-wide server is admin-managed under this workspace's MCP policy."
+                ? uiText('Where this server is available')
+                : uiText(
+                    "Where this server is available. A workspace-wide server is admin-managed under this workspace's MCP policy."
+                  )
             }
           >
             <Select
@@ -526,13 +546,15 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
         </Col>
         <Col span={12}>
           <Form.Item
-            label="Enabled"
+            label={uiText('Enabled')}
             name="enabled"
             valuePropName="checked"
             initialValue={true}
             extra={
               mode === 'edit' && authType === 'oauth'
-                ? 'Disabling removes the saved OAuth connection from Agor. Re-enabling requires a new sign-in.'
+                ? uiText(
+                    'Disabling removes the saved OAuth connection from Agor. Re-enabling requires a new sign-in.'
+                  )
                 : undefined
             }
           >
@@ -540,8 +562,8 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
           </Form.Item>
         </Col>
       </Row>
-      <Form.Item label="Description" name="description">
-        <TextArea placeholder="Optional description..." rows={2} />
+      <Form.Item label={uiText('Description')} name="description">
+        <TextArea placeholder={uiText('Optional description...')} rows={2} />
       </Form.Item>
     </>
   );
@@ -552,8 +574,8 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
       <Alert
         title={
           <>
-            Use <Typography.Text code>{'{{ user.env.VAR }}'}</Typography.Text> to inject your
-            environment variables.
+            {uiText('Use')} <Typography.Text code>{'{{ user.env.VAR }}'}</Typography.Text>{' '}
+            {uiText('to inject your environment variables.')}
           </>
         }
         type="info"
@@ -562,14 +584,16 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
       />
 
       <Form.Item
-        label="Transport"
+        label={uiText('Transport')}
         name="transport"
         rules={mode === 'create' ? [{ required: true }] : []}
         initialValue={mode === 'create' ? offeredTransports[0] : undefined}
         tooltip={
           offeredTransports.includes('stdio')
-            ? 'Connection method: stdio for local processes, HTTP/SSE for remote servers'
-            : 'Connection method. A stdio server runs a command on the executor host, which only admins can configure.'
+            ? uiText('Connection method: stdio for local processes, HTTP/SSE for remote servers')
+            : uiText(
+                'Connection method. A stdio server runs a command on the executor host, which only admins can configure.'
+              )
         }
       >
         <Select
@@ -581,21 +605,25 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
       {transport === 'stdio' ? (
         <>
           <Form.Item
-            label="Command"
+            label={uiText('Command')}
             name="command"
             // Required in both modes: a stdio server with no command is as
             // unusable after an edit as it would be on creation.
-            rules={[{ required: true, message: 'Please enter a command' }]}
-            tooltip="Command to execute (e.g., npx, node, python)"
+            rules={[{ required: true, message: uiText('Please enter a command') }]}
+            tooltip={uiText('Command to execute (e.g., npx, node, python)')}
           >
             <Input placeholder="npx" />
           </Form.Item>
           <Form.Item
-            label="Arguments"
+            label={uiText('Arguments')}
             name="args"
-            tooltip="Comma-separated arguments. Each argument will be passed separately to the command. Example: -y, @modelcontextprotocol/server-filesystem, /allowed/path"
+            tooltip={uiText(
+              'Comma-separated arguments. Each argument will be passed separately to the command. Example: -y, @modelcontextprotocol/server-filesystem, /allowed/path'
+            )}
           >
-            <Input placeholder="-y, @modelcontextprotocol/server-filesystem, /allowed/path" />
+            <Input
+              placeholder={uiText('-y, @modelcontextprotocol/server-filesystem, /allowed/path')}
+            />
           </Form.Item>
         </>
       ) : (
@@ -603,17 +631,17 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
           <Form.Item
             label="URL"
             name="url"
-            rules={[{ required: true, message: 'Please enter a URL' }]}
-            tooltip="Server URL. Supports templates like {{ user.env.MCP_URL }}"
+            rules={[{ required: true, message: uiText('Please enter a URL') }]}
+            tooltip={uiText('Server URL. Supports templates like {{ user.env.MCP_URL }}')}
           >
             <Input placeholder="https://mcp.example.com" />
           </Form.Item>
 
           <Form.Item
-            label="Auth Type"
+            label={uiText('Auth Type')}
             name="auth_type"
             initialValue="none"
-            tooltip="Authentication method for the MCP server"
+            tooltip={uiText('Authentication method for the MCP server')}
           >
             <Select
               onChange={(value) => {
@@ -641,8 +669,8 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
                 onAuthTypeChange?.(value as 'none' | 'bearer' | 'jwt' | 'oauth');
               }}
             >
-              <Select.Option value="none">None</Select.Option>
-              <Select.Option value="bearer">Bearer Token</Select.Option>
+              <Select.Option value="none">{uiText('None')}</Select.Option>
+              <Select.Option value="bearer">{uiText('Bearer Token')}</Select.Option>
               <Select.Option value="jwt">JWT</Select.Option>
               <Select.Option value="oauth">OAuth 2.1</Select.Option>
             </Select>
@@ -650,18 +678,18 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
 
           {authType === 'bearer' && (
             <Form.Item
-              label="Token"
+              label={uiText('Token')}
               name="auth_token"
               rules={
                 mode === 'create'
-                  ? [{ required: true, message: 'Please enter a bearer token' }]
+                  ? [{ required: true, message: uiText('Please enter a bearer token') }]
                   : []
               }
-              tooltip="Bearer token. Supports templates like {{ user.env.API_TOKEN }}"
+              tooltip={uiText('Bearer token. Supports templates like {{ user.env.API_TOKEN }}')}
               extra={savedSecretExtra('auth_token')}
             >
               <Input.Password
-                placeholder="{{ user.env.API_TOKEN }} or raw token"
+                placeholder={uiText('{{ user.env.API_TOKEN }} or raw token')}
                 onChange={() => form.setFieldValue('auth_token_clear', false)}
               />
             </Form.Item>
@@ -670,42 +698,44 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
           {authType === 'jwt' && (
             <>
               <Form.Item
-                label="API URL"
+                label={uiText('API URL')}
                 name="jwt_api_url"
-                rules={[{ required: true, message: 'Please enter the API URL' }]}
-                tooltip="JWT auth API URL. Supports templates."
+                rules={[{ required: true, message: uiText('Please enter the API URL') }]}
+                tooltip={uiText('JWT auth API URL. Supports templates.')}
               >
                 <Input placeholder="https://auth.example.com/token" />
               </Form.Item>
               <Form.Item
-                label="API Token"
+                label={uiText('API Token')}
                 name="jwt_api_token"
                 rules={
                   mode === 'create'
-                    ? [{ required: true, message: 'Please enter the API token' }]
+                    ? [{ required: true, message: uiText('Please enter the API token') }]
                     : []
                 }
-                tooltip="JWT API token. Supports templates like {{ user.env.JWT_TOKEN }}"
+                tooltip={uiText('JWT API token. Supports templates like {{ user.env.JWT_TOKEN }}')}
                 extra={savedSecretExtra('jwt_api_token')}
               >
                 <Input.Password
-                  placeholder="{{ user.env.JWT_TOKEN }} or raw token"
+                  placeholder={uiText('{{ user.env.JWT_TOKEN }} or raw token')}
                   onChange={() => form.setFieldValue('jwt_api_token_clear', false)}
                 />
               </Form.Item>
               <Form.Item
-                label="API Secret"
+                label={uiText('API Secret')}
                 name="jwt_api_secret"
                 rules={
                   mode === 'create'
-                    ? [{ required: true, message: 'Please enter the API secret' }]
+                    ? [{ required: true, message: uiText('Please enter the API secret') }]
                     : []
                 }
-                tooltip="JWT API secret. Supports templates like {{ user.env.JWT_SECRET }}"
+                tooltip={uiText(
+                  'JWT API secret. Supports templates like {{ user.env.JWT_SECRET }}'
+                )}
                 extra={savedSecretExtra('jwt_api_secret')}
               >
                 <Input.Password
-                  placeholder="{{ user.env.JWT_SECRET }} or raw secret"
+                  placeholder={uiText('{{ user.env.JWT_SECRET }} or raw secret')}
                   onChange={() => form.setFieldValue('jwt_api_secret_clear', false)}
                 />
               </Form.Item>
@@ -717,7 +747,7 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
       {/* Connection action buttons — surfaced before secondary fields so they
           aren't buried under env vars or the OAuth advanced section. */}
       {isRemoteTransport && (
-        <Form.Item label="Actions" style={{ marginBottom: 16 }}>
+        <Form.Item label={uiText('Actions')} style={{ marginBottom: 16 }}>
           <Space wrap>
             {authType !== 'none' && !serverId && (
               <Button
@@ -726,7 +756,7 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
                 disabled={!oauthStartAllowed || testing}
                 onClick={handleTestAuth}
               >
-                Test Authentication
+                {uiText('Test Authentication')}
               </Button>
             )}
             {authType === 'oauth' &&
@@ -760,9 +790,11 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
               ))}
             {authType === 'oauth' && serverId && !oauthBrowserFlowAvailable && (
               <Popconfirm
-                title="Disconnect this OAuth connection?"
-                description="This removes the saved connection from Agor. Provider-side access may remain until you revoke it with the provider."
-                okText="Disconnect"
+                title={uiText('Disconnect this OAuth connection?')}
+                description={uiText(
+                  'This removes the saved connection from Agor. Provider-side access may remain until you revoke it with the provider.'
+                )}
+                okText={uiText('Disconnect')}
                 okButtonProps={{ danger: true }}
                 disabled={!mutationAllowed}
                 onConfirm={handleDisconnectOAuth}
@@ -773,7 +805,7 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
                   loading={disconnectingOAuth}
                   disabled={!mutationAllowed}
                 >
-                  Disconnect OAuth
+                  {uiText('Disconnect OAuth')}
                 </Button>
               </Popconfirm>
             )}
@@ -791,10 +823,10 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
                 }
               >
                 {testing
-                  ? 'Testing...'
+                  ? uiText('Testing...')
                   : serverId || authType === 'oauth'
-                    ? 'Save & Test Connection'
-                    : 'Test Connection'}
+                    ? uiText('Save & Test Connection')
+                    : uiText('Test Connection')}
               </Button>
             )}
           </Space>
@@ -814,7 +846,12 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
         <div style={{ marginBottom: 16 }}>
           <Alert
             type="success"
-            title={`Connected: ${testResult.capabilities.tools} tools, ${testResult.capabilities.resources} resources, ${testResult.capabilities.prompts} prompts`}
+            title={uiText(
+              'Connected: {0} tools, {1} resources, {2} prompts',
+              testResult.capabilities.tools,
+              testResult.capabilities.resources,
+              testResult.capabilities.prompts
+            )}
             showIcon
             style={{ marginBottom: 8 }}
           />
@@ -822,7 +859,10 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
             <Alert
               type="info"
               showIcon
-              title={`${testResult.metadata.descriptions_truncated} provider description(s) shortened to Agor's safe metadata budget`}
+              title={uiText(
+                "{0} provider description(s) shortened to Agor's safe metadata budget",
+                testResult.metadata.descriptions_truncated
+              )}
               style={{ marginBottom: 8 }}
             />
           )}
@@ -832,13 +872,13 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
                 type="secondary"
                 style={{ fontSize: 12, display: 'block', marginBottom: 4 }}
               >
-                Tools:
+                {uiText('Tools:')}
               </Typography.Text>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
                 {testResult.tools.map((tool) => (
                   <Tooltip
                     key={tool.name}
-                    title={tool.description || 'No description'}
+                    title={tool.description || uiText('No description')}
                     placement="top"
                   >
                     <Tag color="blue" style={{ marginBottom: 4, cursor: 'help' }}>
@@ -855,7 +895,7 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
                 type="secondary"
                 style={{ fontSize: 12, display: 'block', marginBottom: 4 }}
               >
-                Resources:
+                {uiText('Resources:')}
               </Typography.Text>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
                 {testResult.resources.map((resource) => (
@@ -885,13 +925,13 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
                 type="secondary"
                 style={{ fontSize: 12, display: 'block', marginBottom: 4 }}
               >
-                Prompts:
+                {uiText('Prompts:')}
               </Typography.Text>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
                 {testResult.prompts.map((prompt) => (
                   <Tooltip
                     key={prompt.name}
-                    title={prompt.description || 'No description'}
+                    title={prompt.description || uiText('No description')}
                     placement="top"
                   >
                     <Tag color="purple" style={{ marginBottom: 4, cursor: 'help' }}>
@@ -908,7 +948,7 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
       {testResult && !testResult.success && (
         <Alert
           type="error"
-          title="Connection failed"
+          title={uiText('Connection failed')}
           description={testResult.error}
           showIcon
           style={{ marginBottom: 16 }}
@@ -944,12 +984,12 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
               forceRender: true,
               label: (
                 <Space size={8}>
-                  <Typography.Text strong>Advanced — OAuth settings</Typography.Text>
+                  <Typography.Text strong>{uiText('Advanced — OAuth settings')}</Typography.Text>
                   <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                    (auto-discovered when blank)
+                    {uiText('(auto-discovered when blank)')}
                   </Typography.Text>
                   {hasCustomizedAdvanced && (
-                    <Tooltip title="Customized — one or more values overridden">
+                    <Tooltip title={uiText('Customized — one or more values overridden')}>
                       <Badge color="orange" />
                     </Tooltip>
                   )}
@@ -958,22 +998,31 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
               children: (
                 <>
                   <Alert
-                    title="OAuth defaults are usually fine"
+                    title={uiText('OAuth defaults are usually fine')}
                     description={
                       <ul style={{ margin: 0, paddingLeft: 20, fontSize: 12 }}>
                         <li>
                           {managedOAuthCompatibilityMode
-                            ? `The current Catalog entry manages this server's ${managedOAuthCompatibilityMode === 'marketplace' ? 'interoperability' : 'strict'} discovery policy.`
-                            : 'Strict MCP OAuth discovery is enabled by default.'}{' '}
-                          Protected-resource binding, PKCE S256, and issuer checks remain enabled.
+                            ? uiText(
+                                "The current Catalog entry manages this server's {0} discovery policy.",
+                                managedOAuthCompatibilityMode === 'marketplace'
+                                  ? 'interoperability'
+                                  : 'strict'
+                              )
+                            : uiText('Strict MCP OAuth discovery is enabled by default.')}{' '}
+                          {uiText(
+                            'Protected-resource binding, PKCE S256, and issuer checks remain enabled.'
+                          )}
                         </li>
                         <li>
-                          Set Client ID / Client Secret only for servers that require a
-                          pre-registered OAuth app.
+                          {uiText(
+                            'Set Client ID / Client Secret only for servers that require a pre-registered OAuth app.'
+                          )}
                         </li>
                         <li>
-                          Override the URLs only if the server doesn't expose a discovery document
-                          or you need a non-default endpoint.
+                          {uiText(
+                            "Override the URLs only if the server doesn't expose a discovery document or you need a non-default endpoint."
+                          )}
                         </li>
                       </ul>
                     }
@@ -982,111 +1031,144 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
                     style={{ marginBottom: 16 }}
                   />
                   <Form.Item
-                    label="Client ID"
+                    label={uiText('Client ID')}
                     name="oauth_client_id"
-                    tooltip="Register an OAuth app with the provider and paste its client ID. Otherwise Agor can use a registration endpoint advertised by the provider."
+                    tooltip={uiText(
+                      'Register an OAuth app with the provider and paste its client ID. Otherwise Agor can use a registration endpoint advertised by the provider.'
+                    )}
                   >
                     <Input
-                      placeholder="Enter client ID or {{ user.env.OAUTH_CLIENT_ID }}"
+                      placeholder={uiText('Enter client ID or {{ user.env.OAUTH_CLIENT_ID }}')}
                       allowClear
                     />
                   </Form.Item>
                   <Form.Item
-                    label="Dynamic Client Registration"
+                    label={uiText('Dynamic Client Registration')}
                     name="oauth_dcr_mode"
                     initialValue="advertised"
-                    tooltip="Advertised registration uses only validated provider metadata. Legacy fallback additionally guesses an issuer-relative /register endpoint."
+                    tooltip={uiText(
+                      'Advertised registration uses only validated provider metadata. Legacy fallback additionally guesses an issuer-relative /register endpoint.'
+                    )}
                   >
                     <Select>
                       <Select.Option value="advertised">
-                        Advertised endpoint (recommended)
+                        {uiText('Advertised endpoint (recommended)')}
                       </Select.Option>
                       <Select.Option value="disabled">
-                        Disabled — pre-registered client
+                        {uiText('Disabled — pre-registered client')}
                       </Select.Option>
-                      <Select.Option value="fallback">Legacy /register fallback</Select.Option>
+                      <Select.Option value="fallback">
+                        {uiText('Legacy /register fallback')}
+                      </Select.Option>
                     </Select>
                   </Form.Item>
                   <Form.Item
-                    label="OAuth Compatibility"
+                    label={uiText('OAuth Compatibility')}
                     name="oauth_compatibility_mode"
                     initialValue="strict"
                     tooltip={
                       managedOAuthCompatibilityMode
-                        ? 'This effective policy is managed by the current curated Catalog entry. Editing the endpoint or authentication configuration makes that catalog policy stop applying.'
-                        : 'Legacy mode narrowly permits older discovery and metadata deviations. It never relaxes outbound network protections.'
+                        ? uiText(
+                            'This effective policy is managed by the current curated Catalog entry. Editing the endpoint or authentication configuration makes that catalog policy stop applying.'
+                          )
+                        : uiText(
+                            'Legacy mode narrowly permits older discovery and metadata deviations. It never relaxes outbound network protections.'
+                          )
                     }
                   >
                     <Select disabled={!!managedOAuthCompatibilityMode}>
                       {managedOAuthCompatibilityMode === 'marketplace' && (
                         <Select.Option value="marketplace">
-                          Catalog compatibility (managed)
+                          {uiText('Catalog compatibility (managed)')}
                         </Select.Option>
                       )}
                       <Select.Option value="strict">
-                        Strict current MCP OAuth
-                        {managedOAuthCompatibilityMode === 'strict' ? ' (catalog managed)' : ''}
+                        {uiText('Strict current MCP OAuth')}
+                        {managedOAuthCompatibilityMode === 'strict'
+                          ? uiText(' (catalog managed)')
+                          : ''}
                       </Select.Option>
-                      <Select.Option value="legacy">Legacy provider compatibility</Select.Option>
+                      <Select.Option value="legacy">
+                        {uiText('Legacy provider compatibility')}
+                      </Select.Option>
                     </Select>
                   </Form.Item>
                   <Form.Item
-                    label="Client Secret"
+                    label={uiText('Client Secret')}
                     name="oauth_client_secret"
-                    tooltip="Required for servers that use confidential clients. The secret is sent via HTTP Basic Auth during token exchange."
+                    tooltip={uiText(
+                      'Required for servers that use confidential clients. The secret is sent via HTTP Basic Auth during token exchange.'
+                    )}
                     extra={savedSecretExtra('oauth_client_secret')}
                   >
                     <Input.Password
-                      placeholder="Enter client secret or {{ user.env.OAUTH_CLIENT_SECRET }}"
+                      placeholder={uiText(
+                        'Enter client secret or {{ user.env.OAUTH_CLIENT_SECRET }}'
+                      )}
                       allowClear
                       onChange={() => form.setFieldValue('oauth_client_secret_clear', false)}
                     />
                   </Form.Item>
                   <Form.Item
-                    label="OAuth credential mode"
+                    label={uiText('OAuth credential mode')}
                     name="oauth_mode"
                     initialValue="per_user"
-                    tooltip="Separate from configuration ownership. Per User: each user signs in separately. Shared: one account is used by everyone with access to this server (admin-managed)."
-                    extra="This setting controls whose provider account is used, not who owns the server configuration."
+                    tooltip={uiText(
+                      'Separate from configuration ownership. Per User: each user signs in separately. Shared: one account is used by everyone with access to this server (admin-managed).'
+                    )}
+                    extra={uiText(
+                      'This setting controls whose provider account is used, not who owns the server configuration.'
+                    )}
                   >
                     <Select>
                       <Select.Option value="per_user">
-                        Per User (each user authenticates) - Recommended
+                        {uiText('Per User (each user authenticates) - Recommended')}
                       </Select.Option>
                       <Select.Option value="shared">
-                        Shared (single token for all users)
+                        {uiText('Shared (single token for all users)')}
                       </Select.Option>
                     </Select>
                   </Form.Item>
                   <Form.Item
-                    label="Authorization URL"
+                    label={uiText('Authorization URL')}
                     name="oauth_authorization_url"
-                    tooltip="OAuth authorization endpoint for browser-based login. Leave empty for auto-discovery (RFC 8414)."
+                    tooltip={uiText(
+                      'OAuth authorization endpoint for browser-based login. Leave empty for auto-discovery (RFC 8414).'
+                    )}
                   >
                     <Input placeholder="https://auth.example.com/oauth/authorize" allowClear />
                   </Form.Item>
                   <Form.Item
-                    label="Token URL"
+                    label={uiText('Token URL')}
                     name="oauth_token_url"
-                    tooltip="OAuth token endpoint. Leave empty for auto-discovery (OAuth 2.1 RFC 9728)"
+                    tooltip={uiText(
+                      'OAuth token endpoint. Leave empty for auto-discovery (OAuth 2.1 RFC 9728)'
+                    )}
                   >
-                    <Input placeholder="Auto-detect or {{ user.env.OAUTH_TOKEN_URL }}" allowClear />
+                    <Input
+                      placeholder={uiText('Auto-detect or {{ user.env.OAUTH_TOKEN_URL }}')}
+                      allowClear
+                    />
                   </Form.Item>
                   <Form.Item
-                    label="Scope"
+                    label={uiText('Scope')}
                     name="oauth_scope"
-                    tooltip="Optional: OAuth scopes (space-separated, e.g., 'read write')"
+                    tooltip={uiText("Optional: OAuth scopes (space-separated, e.g., 'read write')")}
                   >
-                    <Input placeholder="Leave empty or specify scopes" allowClear />
+                    <Input placeholder={uiText('Leave empty or specify scopes')} allowClear />
                   </Form.Item>
                   <Form.Item
-                    label="Grant Type"
+                    label={uiText('Grant Type')}
                     name="oauth_grant_type"
                     initialValue="client_credentials"
-                    tooltip="OAuth grant type for Client Credentials flow. OAuth 2.1 auto-discovery uses Authorization Code with PKCE instead."
+                    tooltip={uiText(
+                      'OAuth grant type for Client Credentials flow. OAuth 2.1 auto-discovery uses Authorization Code with PKCE instead.'
+                    )}
                   >
                     <Select disabled>
-                      <Select.Option value="client_credentials">Client Credentials</Select.Option>
+                      <Select.Option value="client_credentials">
+                        {uiText('Client Credentials')}
+                      </Select.Option>
                     </Select>
                   </Form.Item>
                 </>
@@ -1101,12 +1183,12 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
   const collapseItems = [
     {
       key: 'basic',
-      label: <Typography.Text strong>Basic Information</Typography.Text>,
+      label: <Typography.Text strong>{uiText('Basic Information')}</Typography.Text>,
       children: basicChildren,
     },
     {
       key: 'connection',
-      label: <Typography.Text strong>Connection</Typography.Text>,
+      label: <Typography.Text strong>{uiText('Connection')}</Typography.Text>,
       children: connectionChildren,
     },
     {
@@ -1114,12 +1196,12 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
       forceRender: true,
       label: (
         <Space size={8}>
-          <Typography.Text strong>Advanced Configuration</Typography.Text>
+          <Typography.Text strong>{uiText('Advanced Configuration')}</Typography.Text>
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            (headers and environment variables)
+            {uiText('(headers and environment variables)')}
           </Typography.Text>
           {(hasHeadersConfigured || hasEnvConfigured) && (
-            <Tooltip title="Advanced configuration set">
+            <Tooltip title={uiText('Advanced configuration set')}>
               <Badge color="orange" />
             </Tooltip>
           )}
@@ -1129,9 +1211,11 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
         <>
           {isRemoteTransport && (
             <Form.Item
-              label="Custom HTTP Headers"
+              label={uiText('Custom HTTP Headers')}
               name="headers"
-              tooltip="JSON object of additional headers for HTTP/SSE transports. Values support templates like {{ user.env.DATADOG_API_KEY }}. Authorization is configured via Auth Type, not here."
+              tooltip={uiText(
+                'JSON object of additional headers for HTTP/SSE transports. Values support templates like {{ user.env.DATADOG_API_KEY }}. Authorization is configured via Auth Type, not here.'
+              )}
               rules={[
                 {
                   validator: async (_, value) => {
@@ -1149,7 +1233,7 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
           )}
 
           <Form.Item
-            label="Environment Variables"
+            label={uiText('Environment Variables')}
             name="env"
             rules={[
               {
@@ -1159,7 +1243,9 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
                 },
               },
             ]}
-            tooltip="JSON object of environment variables. Values support templates like {{ user.env.VAR_NAME }}"
+            tooltip={uiText(
+              'JSON object of environment variables. Values support templates like {{ user.env.VAR_NAME }}'
+            )}
           >
             <TextArea
               placeholder='{"GITHUB_TOKEN": "{{ user.env.GITHUB_TOKEN }}", "ALLOWED_PATHS": "/path"}'
@@ -1185,21 +1271,21 @@ export const MCPServerFormFields: React.FC<MCPServerFormFieldsProps> = ({
 
       {/* OAuth waiting modal - closes automatically when daemon receives the callback */}
       <Modal
-        title="OAuth Authentication"
+        title={uiText('OAuth Authentication')}
         open={oauthCallbackModalVisible}
         onCancel={cancelOAuthWait}
         footer={[
           <Button key="cancel" onClick={cancelOAuthWait}>
-            Cancel
+            {uiText('Cancel')}
           </Button>,
         ]}
       >
         <Space orientation="vertical" style={{ width: '100%' }}>
           <Typography.Paragraph>
-            Waiting for authentication to complete in the browser tab...
+            {uiText('Waiting for authentication to complete in the browser tab...')}
           </Typography.Paragraph>
           <Typography.Paragraph>
-            This dialog will close automatically once sign-in is complete.
+            {uiText('This dialog will close automatically once sign-in is complete.')}
           </Typography.Paragraph>
         </Space>
       </Modal>

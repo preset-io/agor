@@ -12,6 +12,7 @@ import { useAppActions } from '../../contexts/AppActionsContext';
 import { useConnectionDisabled } from '../../contexts/ConnectionContext';
 import { useSharedReactiveSession } from '../../hooks/useSharedReactiveSession';
 import { useStreamingMessagesByTask } from '../../hooks/useStreamingMessagesByTask';
+import { uiText } from '../../i18n';
 import { REACT_FLOW_NO_WHEEL_CLASS } from '../../utils/reactFlowDragClasses';
 import { canSessionStartTurn } from '../../utils/sessionTurn';
 import { CompactNotice } from '../CompactNotice';
@@ -35,17 +36,26 @@ const SESSION_REMOVED_ERROR = 'Session was removed';
 
 function describePeekError(error: string, terminal: boolean) {
   if (error === SESSION_REMOVED_ERROR) {
-    return { type: 'neutral', message: 'This session was deleted.', canRetry: false } as const;
+    return {
+      type: 'neutral',
+      message: uiText('This session was deleted.'),
+      canRetry: false,
+    } as const;
   }
   if (terminal) {
     return {
       type: 'neutral',
-      message:
-        "This session isn't available. It may have been deleted, or you may not have access.",
+      message: uiText(
+        "This session isn't available. It may have been deleted, or you may not have access."
+      ),
       canRetry: false,
     } as const;
   }
-  return { type: 'error', message: "Couldn't load the latest activity.", canRetry: true } as const;
+  return {
+    type: 'error',
+    message: uiText("Couldn't load the latest activity."),
+    canRetry: true,
+  } as const;
 }
 
 function isDisposedReactiveSessionError(error: unknown): boolean {
@@ -205,8 +215,8 @@ export const SessionLatestTaskPeek = React.memo<SessionLatestTaskPeekProps>(
     const promptPermissionMode = currentSession.permission_config?.mode;
     const promptPlaceholder =
       currentSession.status === 'running'
-        ? 'Queue a prompt for this session…'
-        : 'Prompt this session…';
+        ? uiText('Queue a prompt for this session…')
+        : uiText('Prompt this session…');
 
     const handlePromptSubmit = useCallback(async () => {
       if (!onSendPrompt || !trimmedPrompt || connectionDisabled) return;
@@ -246,13 +256,13 @@ export const SessionLatestTaskPeek = React.memo<SessionLatestTaskPeekProps>(
               details={
                 error === SESSION_REMOVED_ERROR
                   ? undefined
-                  : [{ label: 'Error', value: error, code: true }]
+                  : [{ label: uiText('Error'), value: error, code: true }]
               }
               actions={
                 errorNotice.canRetry && reactiveSession
                   ? [
                       {
-                        label: 'Try again',
+                        label: uiText('Try again'),
                         loading: isReloading,
                         onClick: async () => {
                           setIsReloading(true);
@@ -274,15 +284,17 @@ export const SessionLatestTaskPeek = React.memo<SessionLatestTaskPeekProps>(
           ) : !task ? (
             <Empty
               image={Empty.PRESENTED_IMAGE_SIMPLE}
-              description="No task output yet for this session"
+              description={uiText('No task output yet for this session')}
               style={{ marginTop: token.sizeXL }}
             />
           ) : task.status === TaskStatus.QUEUED ? (
             <CompactNotice
               type="info"
-              message="This message is waiting in the queue."
+              message={uiText('This message is waiting in the queue.')}
               details={
-                task.full_prompt ? [{ label: 'Message', value: task.full_prompt }] : undefined
+                task.full_prompt
+                  ? [{ label: uiText('Message'), value: task.full_prompt }]
+                  : undefined
               }
             />
           ) : (
@@ -334,7 +346,9 @@ export const SessionLatestTaskPeek = React.memo<SessionLatestTaskPeekProps>(
                 }
               }}
               disabled={!canPrompt}
-              placeholder={canPrompt ? promptPlaceholder : 'Session prompting is unavailable…'}
+              placeholder={
+                canPrompt ? promptPlaceholder : uiText('Session prompting is unavailable…')
+              }
               autoSize={{ minRows: 1, maxRows: 4 }}
             />
           </div>
@@ -343,7 +357,7 @@ export const SessionLatestTaskPeek = React.memo<SessionLatestTaskPeekProps>(
             onClick={handlePromptSubmit}
             disabled={!canPrompt || !trimmedPrompt}
           >
-            Prompt
+            {uiText('Prompt')}
           </Button>
         </div>
       </div>

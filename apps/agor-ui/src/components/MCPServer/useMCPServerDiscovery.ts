@@ -6,9 +6,10 @@ import {
   useAuthorityOperationGuard,
 } from '@/hooks/useAuthorityOperationGuard';
 import { describeActionError, formatActionError } from '@/utils/connectionErrors';
+import { uiText } from '../../i18n';
 import { useOAuthBrowserEventAttempt } from './useOAuthBrowserEventAttempt';
 
-const TEST_ACTION = 'test the connection';
+const TEST_ACTION = uiText('test the connection');
 
 /** A thrown connection test can carry provider text, so only fixed connection copy keeps its raw bracket. */
 export function connectionTestErrorMessage(error: unknown, action = TEST_ACTION): string {

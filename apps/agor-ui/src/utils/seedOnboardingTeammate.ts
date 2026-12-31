@@ -1,6 +1,7 @@
 import type { AgenticToolName, AgorClient, Branch, Repo, Session, UserID } from '@agor-live/client';
 import { getTeammateConfig } from '@agor-live/client';
 import type { NewSessionConfig, SessionCreationResult } from '../domain/sessionCreation';
+import { uiText } from '../i18n';
 import { stagePromptDraftSeed } from './promptDrafts';
 import { startTeammateBootstrapSession } from './startTeammateBootstrapSession';
 import {
@@ -190,7 +191,9 @@ export async function seedOnboardingTeammate(input: SeedOnboardingTeammateInput)
     } else {
       if (!input.frameworkRepo) {
         warn(
-          "Your board is ready, but your AI teammate's workspace is still finishing setup. You can add a teammate from the board in a moment."
+          uiText(
+            "Your board is ready, but your AI teammate's workspace is still finishing setup. You can add a teammate from the board in a moment."
+          )
         );
         return {};
       }
@@ -219,7 +222,9 @@ export async function seedOnboardingTeammate(input: SeedOnboardingTeammateInput)
     if (!isCurrentUser()) return {};
     if (!branch) {
       warn(
-        "Your board is ready, but we couldn't set up your AI teammate's workspace. You can add a teammate from the board anytime."
+        uiText(
+          "Your board is ready, but we couldn't set up your AI teammate's workspace. You can add a teammate from the board anytime."
+        )
       );
       return {};
     }
@@ -230,7 +235,10 @@ export async function seedOnboardingTeammate(input: SeedOnboardingTeammateInput)
     // the bootstrap session below.
     if (!input.client) {
       warn(
-        `${teammateName}'s workspace is ready, but it couldn't be set as your primary assistant yet.`
+        uiText(
+          "{0}'s workspace is ready, but it couldn't be set as your primary assistant yet.",
+          teammateName
+        )
       );
     } else {
       try {
@@ -240,14 +248,16 @@ export async function seedOnboardingTeammate(input: SeedOnboardingTeammateInput)
         });
       } catch (error) {
         warn(
-          `${teammateName}'s workspace is ready, but it couldn't be set as your primary assistant. (${
+          uiText(
+            "{0}'s workspace is ready, but it couldn't be set as your primary assistant. ({1})",
+            teammateName,
             error instanceof Error ? error.message : String(error)
-          })`
+          )
         );
       }
     }
     if (!isCurrentUser()) return {};
-    if (!input.client) throw new Error('Reconnect to Agor to confirm workspace readiness.');
+    if (!input.client) throw new Error(uiText('Reconnect to Agor to confirm workspace readiness.'));
 
     const existingSession = await findExistingSession(input, branch.branch_id);
     if (!isCurrentUser()) return {};
@@ -271,7 +281,10 @@ export async function seedOnboardingTeammate(input: SeedOnboardingTeammateInput)
     // open a session with, so stop at the workspace with guidance.
     if (!input.agent) {
       warn(
-        `${teammateName}'s workspace is ready. Connect an AI model in Settings - AI & Agents to start your first session.`
+        uiText(
+          "{0}'s workspace is ready. Connect an AI model in Settings - AI & Agents to start your first session.",
+          teammateName
+        )
       );
       return { branchId: branch.branch_id, workspaceReady: true };
     }
@@ -314,12 +327,16 @@ export async function seedOnboardingTeammate(input: SeedOnboardingTeammateInput)
     };
   } catch (error) {
     const recovery = branch
-      ? 'Your teammate is saved. Open it on the board for details. If provisioning failed, ask an administrator to check template setup and Git access, then use Retry on that same teammate.'
-      : 'You can create one from the board anytime.';
+      ? uiText(
+          'Your teammate is saved. Open it on the board for details. If provisioning failed, ask an administrator to check template setup and Git access, then use Retry on that same teammate.'
+        )
+      : uiText('You can create one from the board anytime.');
     warn(
-      `Your board is ready, but your AI teammate didn't start. ${recovery} (${
+      uiText(
+        "Your board is ready, but your AI teammate didn't start. {0} ({1})",
+        recovery,
         error instanceof Error ? error.message : String(error)
-      })`
+      )
     );
     return isCurrentUser() && branch ? { branchId: branch.branch_id } : {};
   }

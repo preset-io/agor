@@ -1,5 +1,6 @@
 import { classifyBranchFilesystemReadiness } from '@agor/core/types';
 import type { AgorClient, Branch } from '@agor-live/client';
+import { uiText } from '../i18n';
 
 export interface WaitForBranchFilesystemReadyOptions {
   timeoutMs?: number;
@@ -32,19 +33,21 @@ export async function waitForBranchFilesystemReady(
     if (readiness === 'ready') return;
 
     if (readiness === 'failed') {
-      throw new Error(branch.error_message || 'Branch filesystem creation failed');
+      throw new Error(branch.error_message || uiText('Branch filesystem creation failed'));
     }
 
     if (readiness === 'unavailable') {
       throw new Error(
         branch.archived
-          ? 'Branch is archived'
-          : `Branch filesystem is ${lastStatus ?? 'unavailable'}`
+          ? uiText('Branch is archived')
+          : uiText('Branch filesystem is {0}', lastStatus ?? 'unavailable')
       );
     }
 
     await sleep(intervalMs);
   }
 
-  throw new Error(`Timed out waiting for branch filesystem to become ready (${lastStatus})`);
+  throw new Error(
+    uiText('Timed out waiting for branch filesystem to become ready ({0})', lastStatus)
+  );
 }

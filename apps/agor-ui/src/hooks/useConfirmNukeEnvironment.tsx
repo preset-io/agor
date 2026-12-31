@@ -1,5 +1,6 @@
 import { FireOutlined } from '@ant-design/icons';
 import { theme } from 'antd';
+import { uiText } from '../i18n';
 import { useThemedModal } from '../utils/modal';
 
 /**
@@ -13,23 +14,23 @@ export function useConfirmNukeEnvironment() {
 
   return (onConfirm: () => void | Promise<void>) =>
     confirm({
-      title: 'Nuke environment?',
+      title: uiText('Nuke environment?'),
       icon: <FireOutlined style={{ color: token.colorError }} />,
       content: (
         <>
           <p>
-            <strong>This is a destructive operation.</strong>
+            <strong>{uiText('This is a destructive operation.')}</strong>
           </p>
           <p>
-            This typically removes all Docker volumes, databases, and other environment state.
-            Source files in the branch are not deleted, but anything stored inside containers or
-            volumes may be lost.
+            {uiText(
+              'This typically removes all Docker volumes, databases, and other environment state. Source files in the branch are not deleted, but anything stored inside containers or volumes may be lost.'
+            )}
           </p>
         </>
       ),
-      okText: 'Nuke environment',
+      okText: uiText('Nuke environment'),
       okType: 'danger',
-      cancelText: 'Cancel',
+      cancelText: uiText('Cancel'),
       onOk: onConfirm,
     });
 }

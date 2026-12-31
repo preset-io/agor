@@ -1,4 +1,5 @@
 import { type DirectoryUser, shortId, type Task } from '@agor-live/client';
+import { uiText } from '../../i18n';
 import { formatAbsoluteTime, formatRelativeTimeSafe } from '../../utils/time';
 import type { CompactNoticeDetail } from '../CompactNotice';
 
@@ -30,20 +31,20 @@ export function turnOutcomeDetails(
   const rows: CompactNoticeDetail[] = [];
   const error = task.error_message?.trim();
   if (error && !DEFAULT_STOP_TEXT.test(error)) {
-    rows.push({ label: 'Error', value: error, code: true });
+    rows.push({ label: uiText('Error'), value: error, code: true });
   }
 
   const causes = [...new Set([task.sdk_failure?.reason, task.termination_request?.cause])].filter(
     (cause): cause is NonNullable<typeof cause> => !!cause
   );
-  if (causes.length) rows.push({ label: 'Cause', value: causes.join(' · '), code: true });
+  if (causes.length) rows.push({ label: uiText('Cause'), value: causes.join(' · '), code: true });
   if (task.sdk_failure?.termination) {
-    rows.push({ label: 'Termination', value: task.sdk_failure.termination, code: true });
+    rows.push({ label: uiText('Termination'), value: task.sdk_failure.termination, code: true });
   }
 
   const request = task.termination_request;
   if (request?.cleanup_diagnostic) {
-    rows.push({ label: 'Cleanup', value: request.cleanup_diagnostic, code: true });
+    rows.push({ label: uiText('Cleanup'), value: request.cleanup_diagnostic, code: true });
   }
   const requesterId = request?.requested_by_user_id;
   if (requesterId || request?.requested_via) {
@@ -51,20 +52,20 @@ export function turnOutcomeDetails(
       ? userById?.get(requesterId)?.name?.trim() || shortId(requesterId)
       : undefined;
     rows.push({
-      label: 'Stopped by',
+      label: uiText('Stopped by'),
       value: [name, request?.requested_via].filter(Boolean).join(' · '),
     });
   }
   const hasSignal = rows.length > 0;
 
   const agent = [agenticTool, task.model].filter(Boolean).join(' · ');
-  if (agent) rows.push({ label: 'Agent', value: agent, code: true });
+  if (agent) rows.push({ label: uiText('Agent'), value: agent, code: true });
 
   const pulse = task.latest_executor_pulse;
   if (pulse) {
     const when = formatRelativeTimeSafe(pulse.observed_at);
     rows.push({
-      label: 'Last activity',
+      label: uiText('Last activity'),
       value: [`${pulse.kind}${pulse.detail ? `: ${pulse.detail}` : ''}`, when]
         .filter(Boolean)
         .join(' · '),
@@ -78,15 +79,15 @@ export function turnOutcomeDetails(
     task.duration_ms ??
     (startedAt && endedAt ? Date.parse(endedAt) - Date.parse(startedAt) : undefined);
   const timing = [
-    startedAt && `started ${formatAbsoluteTime(startedAt)}`,
-    endedAt && `ended ${formatAbsoluteTime(endedAt)}`,
+    startedAt && uiText('started {0}', formatAbsoluteTime(startedAt)),
+    endedAt && uiText('ended {0}', formatAbsoluteTime(endedAt)),
     durationMs !== undefined && Number.isFinite(durationMs) && formatElapsed(durationMs),
   ].filter(Boolean);
-  if (timing.length) rows.push({ label: 'Timing', value: timing.join(' · ') });
+  if (timing.length) rows.push({ label: uiText('Timing'), value: timing.join(' · ') });
 
   if (typeof task.recorded_tool_count === 'number') {
-    rows.push({ label: 'Tool calls', value: String(task.recorded_tool_count) });
+    rows.push({ label: uiText('Tool calls'), value: String(task.recorded_tool_count) });
   }
-  rows.push({ label: 'Task', value: task.task_id, code: true });
+  rows.push({ label: uiText('Task'), value: task.task_id, code: true });
   return { rows, hasSignal };
 }

@@ -7,6 +7,7 @@ import {
   shortId,
   type UserID,
 } from '@agor-live/client';
+import { uiText } from '../../../i18n';
 import type { EffectiveAccessSubject } from './effectiveAccessPreviewModel';
 
 const asUserId = (value: string): UserID => value as UserID;
@@ -41,8 +42,8 @@ export function buildCapabilityPolicyDirectory(options: {
     const user = userById.get(userId);
     return {
       principal: { principal_type: 'user', user_id: userId },
-      display_name: user?.name || user?.email || `Unavailable user · ${shortId(userId)}`,
-      secondary_label: user?.email ?? 'Identity is not present in the active directory',
+      display_name: user?.name || user?.email || uiText('Unavailable user · {0}', shortId(userId)),
+      secondary_label: user?.email ?? uiText('Identity is not present in the active directory'),
       status: user ? 'active' : 'deleted',
     };
   });
@@ -51,8 +52,12 @@ export function buildCapabilityPolicyDirectory(options: {
     display_name: group.name,
     secondary_label:
       memberships.length > 0
-        ? `${memberCountByGroup.get(group.group_id) ?? 0} current ${memberCountByGroup.get(group.group_id) === 1 ? 'member' : 'members'}`
-        : 'Workspace group · membership count unavailable',
+        ? uiText(
+            '{0} current {1}',
+            memberCountByGroup.get(group.group_id) ?? 0,
+            memberCountByGroup.get(group.group_id) === 1 ? 'member' : 'members'
+          )
+        : uiText('Workspace group · membership count unavailable'),
     status: group.archived ? 'inactive' : 'active',
   }));
   const principals = [...userPrincipals, ...groupPrincipals];

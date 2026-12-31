@@ -25,6 +25,7 @@ import { Badge, Button, Collapse, Popover, Tooltip, theme } from 'antd';
 import type React from 'react';
 import { useRef, useState } from 'react';
 import { useIsTouchInput } from '../../hooks/useCanHover';
+import { formatSessionCost, uiCount, uiFixed, uiLocale, uiText } from '../../i18n';
 import { copyToClipboard } from '../../utils/clipboard';
 import { resolveContextWindowPercentage } from '../../utils/contextWindow';
 import { parseGitStateSha } from '../../utils/gitState';
@@ -175,23 +176,37 @@ export const TokenCountPill: React.FC<TokenCountPillProps> = ({
   const hasBreakdown = inputTokens !== undefined || outputTokens !== undefined;
   const tooltipContent = hasBreakdown ? (
     <div>
-      {inputTokens !== undefined && <div>Input: {inputTokens.toLocaleString()}</div>}
-      {outputTokens !== undefined && <div>Output: {outputTokens.toLocaleString()}</div>}
+      {inputTokens !== undefined && (
+        <div>
+          {uiText('Input:')} {inputTokens.toLocaleString(uiLocale)}
+        </div>
+      )}
+      {outputTokens !== undefined && (
+        <div>
+          {uiText('Output:')} {outputTokens.toLocaleString(uiLocale)}
+        </div>
+      )}
       {cacheReadTokens !== undefined && cacheReadTokens > 0 && (
-        <div>Cache Read: {cacheReadTokens.toLocaleString()}</div>
+        <div>
+          {uiText('Cache Read:')} {cacheReadTokens.toLocaleString(uiLocale)}
+        </div>
       )}
       {cacheCreationTokens !== undefined && cacheCreationTokens > 0 && (
-        <div>Cache Creation: {cacheCreationTokens.toLocaleString()}</div>
+        <div>
+          {uiText('Cache Creation:')} {cacheCreationTokens.toLocaleString(uiLocale)}
+        </div>
       )}
-      {estimatedCost !== undefined && <div>Est. Cost: ${estimatedCost.toFixed(4)}</div>}
+      {estimatedCost !== undefined && (
+        <div>{uiText('Est. Cost: {0}', formatSessionCost(estimatedCost))}</div>
+      )}
     </div>
   ) : estimatedCost !== undefined ? (
-    `Est. Cost: $${estimatedCost.toFixed(4)}`
+    uiText('Est. Cost: {0}', formatSessionCost(estimatedCost))
   ) : undefined;
 
   const pill = (
     <Tag icon={<ThunderboltOutlined />} color={PILL_COLORS.token} style={style}>
-      {count.toLocaleString()}
+      {count.toLocaleString(uiLocale)}
     </Tag>
   );
 
@@ -254,21 +269,22 @@ const ContextWindowPopoverContent: React.FC<{
   if (contextUsageSnapshot) {
     advancedItems.push({
       key: 'sdk-context-usage',
-      label: 'Context Window (SDK)',
+      label: uiText('Context Window (SDK)'),
       children: (
         <div style={{ fontSize: '0.9em', color: token.colorTextSecondary }}>
           <div>
-            Used: <strong>{contextUsageSnapshot.totalTokens.toLocaleString()}</strong> tokens
+            {uiText('Used:')} <strong>{uiCount('token', contextUsageSnapshot.totalTokens)}</strong>
           </div>
           <div>
-            Limit: <strong>{contextUsageSnapshot.maxTokens.toLocaleString()}</strong> tokens
+            {uiText('Limit:')} <strong>{uiCount('token', contextUsageSnapshot.maxTokens)}</strong>
           </div>
           <div>
-            Percentage: <strong>{contextUsageSnapshot.percentage}%</strong>
+            {uiText('Percentage:')} <strong>{contextUsageSnapshot.percentage}%</strong>
           </div>
           <div style={{ fontSize: '0.85em', color: token.colorTextTertiary, marginTop: 4 }}>
-            Authoritative snapshot reported by the agent (Claude SDK getContextUsage() or Codex CLI
-            token_count event).
+            {uiText(
+              'Authoritative snapshot reported by the agent (Claude SDK getContextUsage() or Codex CLI token_count event).'
+            )}
           </div>
         </div>
       ),
@@ -286,7 +302,7 @@ const ContextWindowPopoverContent: React.FC<{
   ) {
     advancedItems.push({
       key: 'per-model',
-      label: 'Per-Model Usage',
+      label: uiText('Per-Model Usage'),
       children: (
         <div style={{ fontSize: '0.9em' }}>
           {Object.entries(sdkResponse.modelUsage).map(([modelId, usage]) => {
@@ -298,17 +314,26 @@ const ContextWindowPopoverContent: React.FC<{
                 <div
                   style={{ marginLeft: 12, fontSize: '0.95em', color: token.colorTextSecondary }}
                 >
-                  <div>Input: {usage.inputTokens?.toLocaleString() || 0}</div>
-                  <div>Output: {usage.outputTokens?.toLocaleString() || 0}</div>
+                  <div>
+                    {uiText('Input:')} {usage.inputTokens?.toLocaleString(uiLocale) || 0}
+                  </div>
+                  <div>
+                    {uiText('Output:')} {usage.outputTokens?.toLocaleString(uiLocale) || 0}
+                  </div>
                   {usage.cacheCreationInputTokens !== undefined &&
                     usage.cacheCreationInputTokens > 0 && (
-                      <div>Cache creation: {usage.cacheCreationInputTokens.toLocaleString()}</div>
+                      <div>
+                        {uiText('Cache creation:')}{' '}
+                        {usage.cacheCreationInputTokens.toLocaleString(uiLocale)}
+                      </div>
                     )}
                   {usage.cacheReadInputTokens !== undefined && usage.cacheReadInputTokens > 0 && (
-                    <div>Cache read: {usage.cacheReadInputTokens.toLocaleString()}</div>
+                    <div>
+                      {uiText('Cache read:')} {usage.cacheReadInputTokens.toLocaleString(uiLocale)}
+                    </div>
                   )}
                   <div style={{ marginTop: 4, fontWeight: 500, color: token.colorText }}>
-                    Context limit: {usage.contextWindow?.toLocaleString() || 0}
+                    {uiText('Context limit:')} {usage.contextWindow?.toLocaleString(uiLocale) || 0}
                   </div>
                 </div>
               </div>
@@ -323,7 +348,7 @@ const ContextWindowPopoverContent: React.FC<{
   if (sdkResponse) {
     advancedItems.push({
       key: 'raw-sdk-response',
-      label: '🔍 Raw SDK Response',
+      label: uiText('🔍 Raw SDK Response'),
       children: (
         <pre
           style={{
@@ -356,37 +381,45 @@ const ContextWindowPopoverContent: React.FC<{
       {/* Primary info - always visible */}
       <div style={{ marginBottom: 16 }}>
         <div style={{ fontWeight: 600, fontSize: '1.05em', marginBottom: 8 }}>
-          Context Window Usage
+          {uiText('Context Window Usage')}
         </div>
         <div style={{ fontSize: '1.1em', fontFamily: token.fontFamilyCode }}>
-          {used.toLocaleString()}
-          {limit > 0 ? ` / ${limit.toLocaleString()}` : ''}{' '}
+          {used.toLocaleString(uiLocale)}
+          {limit > 0 ? ` / ${limit.toLocaleString(uiLocale)}` : ''}{' '}
           {limit > 0 && <span style={{ color: token.colorTextSecondary }}>({percentage}%)</span>}
         </div>
         <div style={{ fontSize: '0.85em', color: token.colorTextTertiary, marginTop: 6 }}>
           {limit > 0
-            ? 'Current context window snapshot'
-            : 'Current context window snapshot (limit unknown)'}
+            ? uiText('Current context window snapshot')
+            : uiText('Current context window snapshot (limit unknown)')}
         </div>
       </div>
 
       {/* Token breakdown - normalized from SDK response */}
       {normalized && (
         <div style={{ marginBottom: 16 }}>
-          <div style={{ fontWeight: 500, marginBottom: 6 }}>Token Breakdown</div>
+          <div style={{ fontWeight: 500, marginBottom: 6 }}>{uiText('Token Breakdown')}</div>
           <div style={{ fontSize: '0.9em', marginLeft: 12, color: token.colorTextSecondary }}>
-            <div>Input: {normalized.tokenUsage.inputTokens.toLocaleString()}</div>
-            <div>Output: {normalized.tokenUsage.outputTokens.toLocaleString()}</div>
+            <div>
+              {uiText('Input:')} {normalized.tokenUsage.inputTokens.toLocaleString(uiLocale)}
+            </div>
+            <div>
+              {uiText('Output:')} {normalized.tokenUsage.outputTokens.toLocaleString(uiLocale)}
+            </div>
             {(normalized.tokenUsage.cacheCreationTokens ?? 0) > 0 && (
               <div>
-                Cache creation: {normalized.tokenUsage.cacheCreationTokens?.toLocaleString()}
+                {uiText('Cache creation:')}{' '}
+                {normalized.tokenUsage.cacheCreationTokens?.toLocaleString(uiLocale)}
               </div>
             )}
             {(normalized.tokenUsage.cacheReadTokens ?? 0) > 0 && (
-              <div>Cache read: {normalized.tokenUsage.cacheReadTokens?.toLocaleString()}</div>
+              <div>
+                {uiText('Cache read:')}{' '}
+                {normalized.tokenUsage.cacheReadTokens?.toLocaleString(uiLocale)}
+              </div>
             )}
             <div style={{ marginTop: 4, fontWeight: 500, color: token.colorText }}>
-              Total: {normalized.tokenUsage.totalTokens.toLocaleString()}
+              {uiText('Total:')} {normalized.tokenUsage.totalTokens.toLocaleString(uiLocale)}
             </div>
           </div>
         </div>
@@ -405,11 +438,14 @@ const ContextWindowPopoverContent: React.FC<{
         >
           {taskMetadata?.model && (
             <div>
-              Model: <span style={{ fontFamily: token.fontFamilyCode }}>{taskMetadata.model}</span>
+              {uiText('Model:')}{' '}
+              <span style={{ fontFamily: token.fontFamilyCode }}>{taskMetadata.model}</span>
             </div>
           )}
           {taskMetadata?.duration_ms !== undefined && (
-            <div>Duration: {(taskMetadata.duration_ms / 1000).toFixed(2)}s</div>
+            <div>
+              {uiText('Duration:')} {uiFixed(taskMetadata.duration_ms / 1000, 2)}s
+            </div>
           )}
         </div>
       )}
@@ -489,7 +525,10 @@ export const ContextWindowPill: React.FC<ContextWindowPillProps> = ({
       <Button
         ref={triggerRef}
         type="text"
-        aria-label={`Context window ${hasLimit ? `${percentage}% used` : 'usage unknown'}; show token breakdown`}
+        aria-label={uiText(
+          'Context window {0}; show token breakdown',
+          hasLimit ? uiText('{0}% used', percentage) : uiText('usage unknown')
+        )}
         aria-expanded={open}
         style={{
           padding: 0,
@@ -544,8 +583,8 @@ export const GitShaPill: React.FC<GitShaPillProps> = ({
   const displaySha = cleanSha.substring(0, 7);
   const showDirty = isDirty && showDirtyIndicator;
   const tooltip = showDirty
-    ? 'Git commit SHA (working tree has uncommitted changes) · click to copy'
-    : 'Git commit SHA · click to copy';
+    ? uiText('Git commit SHA (working tree has uncommitted changes) · click to copy')
+    : uiText('Git commit SHA · click to copy');
 
   const handleClick = async (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -590,8 +629,8 @@ export const GitStatePill: React.FC<GitStatePillProps> = ({
   const shouldShowBranch = branch && branch !== branchName;
 
   const tooltip = showDirty
-    ? 'Git commit SHA (working tree has uncommitted changes) · click to copy'
-    : 'Git commit SHA · click to copy';
+    ? uiText('Git commit SHA (working tree has uncommitted changes) · click to copy')
+    : uiText('Git commit SHA · click to copy');
 
   const handleClick = async (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -654,7 +693,7 @@ export const SessionIdPill: React.FC<SessionIdPillProps> = ({
       title={
         <span>
           <IdcardOutlined style={{ marginRight: 8 }} />
-          Session IDs
+          {uiText('Session IDs')}
         </span>
       }
       content={
@@ -715,10 +754,16 @@ export const ForkPill: React.FC<ForkPillProps> = ({
     <Tooltip
       title={
         <div>
-          <div>Forked from session {shortId(fromSessionId)}</div>
-          {messageIndex !== undefined && <div>Message index: {messageIndex}</div>}
+          <div>
+            {uiText('Forked from session')} {shortId(fromSessionId)}
+          </div>
+          {messageIndex !== undefined && (
+            <div>
+              {uiText('Message index:')} {messageIndex}
+            </div>
+          )}
           <div style={{ marginTop: 4, fontSize: '0.9em', opacity: 0.8 }}>
-            Click to copy session ID
+            {uiText('Click to copy session ID')}
           </div>
         </div>
       }
@@ -729,8 +774,8 @@ export const ForkPill: React.FC<ForkPillProps> = ({
         style={{ ...style, cursor: 'pointer' }}
         onClick={handleCopySessionId}
       >
-        FORKED from {shortId(fromSessionId)}
-        {messageIndex !== undefined && ` as of message ${messageIndex}`}
+        {uiText('FORKED from')} {shortId(fromSessionId)}
+        {messageIndex !== undefined && uiText(' as of message {0}', messageIndex)}
       </Tag>
     </Tooltip>
   );
@@ -757,10 +802,16 @@ export const SpawnPill: React.FC<SpawnPillProps> = ({
     <Tooltip
       title={
         <div>
-          <div>Spawned from session {shortId(fromSessionId)}</div>
-          {messageIndex !== undefined && <div>Message index: {messageIndex}</div>}
+          <div>
+            {uiText('Spawned from session')} {shortId(fromSessionId)}
+          </div>
+          {messageIndex !== undefined && (
+            <div>
+              {uiText('Message index:')} {messageIndex}
+            </div>
+          )}
           <div style={{ marginTop: 4, fontSize: '0.9em', opacity: 0.8 }}>
-            Click to copy session ID
+            {uiText('Click to copy session ID')}
           </div>
         </div>
       }
@@ -771,8 +822,8 @@ export const SpawnPill: React.FC<SpawnPillProps> = ({
         style={{ ...style, cursor: 'pointer' }}
         onClick={handleCopySessionId}
       >
-        SPAWNED from {shortId(fromSessionId)}
-        {messageIndex !== undefined && ` as of message ${messageIndex}`}
+        {uiText('SPAWNED from')} {shortId(fromSessionId)}
+        {messageIndex !== undefined && uiText(' as of message {0}', messageIndex)}
       </Tag>
     </Tooltip>
   );
@@ -785,7 +836,7 @@ interface ReportPillProps extends BasePillProps {
 export const ReportPill: React.FC<ReportPillProps> = ({ reportId, style }) => (
   <Tag icon={<FileTextOutlined />} color={PILL_COLORS.report} style={style}>
     {/* shortid-guard:ignore reportId is a `<session>/<task>.md` file path, not a UUIDv7 */}
-    {reportId ? `Report ${reportId.substring(0, 7)}` : 'Has Report'}
+    {reportId ? uiText('Report {0}', reportId.substring(0, 7)) : uiText('Has Report')}
   </Tag>
 );
 
@@ -806,7 +857,7 @@ export const DirtyStatePill: React.FC<DirtyStatePillProps> = ({ style }) => {
 
   return (
     <Tag icon={<EditOutlined />} color={PILL_COLORS.warning} style={style}>
-      <span style={{ fontFamily: token.fontFamilyCode }}>uncommitted changes</span>
+      <span style={{ fontFamily: token.fontFamilyCode }}>{uiText('uncommitted changes')}</span>
     </Tag>
   );
 };
@@ -988,7 +1039,7 @@ export const UserPill: React.FC<UserPillProps> = ({
   onClick,
   style,
 }) => {
-  const label = user.name || user.email || 'Someone';
+  const label = user.name || user.email || uiText('Someone');
 
   return (
     <EntityPill
@@ -1164,7 +1215,9 @@ export const IssuePill: React.FC<IssuePillProps> = ({
         onClick={(event) => event.stopPropagation()}
         style={{ ...style, cursor: 'pointer', maxWidth: 220 }}
       >
-        <span style={pillTextStyle}>Issue: {displayText}</span>
+        <span style={pillTextStyle}>
+          {uiText('Issue:')} {displayText}
+        </span>
       </Tag>
     </Tooltip>
   );
@@ -1195,7 +1248,9 @@ export const PullRequestPill: React.FC<PullRequestPillProps> = ({
         onClick={(event) => event.stopPropagation()}
         style={{ ...style, cursor: 'pointer', maxWidth: 220 }}
       >
-        <span style={pillTextStyle}>PR: {displayText}</span>
+        <span style={pillTextStyle}>
+          {uiText('PR:')} {displayText}
+        </span>
       </Tag>
     </Tooltip>
   );
@@ -1208,17 +1263,21 @@ interface ScheduledRunPillProps extends BasePillProps {
 export const ScheduledRunPill: React.FC<ScheduledRunPillProps> = ({ scheduledRunAt, style }) => {
   // Format timestamp for display
   const runDate = new Date(scheduledRunAt);
-  const displayTime = runDate.toLocaleTimeString('en-US', {
+  const displayTime = runDate.toLocaleTimeString(uiLocale, {
     hour: '2-digit',
     minute: '2-digit',
     hour12: false,
   });
 
   // Build detailed tooltip
-  const tooltip = `Scheduled run at ${runDate.toLocaleString('en-US', {
-    dateStyle: 'medium',
-    timeStyle: 'medium',
-  })}\nRun ID: ${scheduledRunAt}`;
+  const tooltip = uiText(
+    'Scheduled run at {0}\nRun ID: {1}',
+    runDate.toLocaleString(uiLocale, {
+      dateStyle: 'medium',
+      timeStyle: 'medium',
+    }),
+    scheduledRunAt
+  );
 
   return (
     <Pill icon={<ClockCircleOutlined />} color={PILL_COLORS.processing} tooltip={tooltip}>

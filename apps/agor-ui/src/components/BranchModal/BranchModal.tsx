@@ -11,6 +11,7 @@ import { getTeammateConfig, isTeammate } from '@agor-live/client';
 import { Badge, Button, Drawer, Grid, Modal, Space, Tabs, theme } from 'antd';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { mapToArray } from '@/utils/mapHelpers';
+import { uiText } from '../../i18n';
 import { useAgorStore } from '../../store/agorStore';
 import { selectBoardById, selectMcpServerById, selectUserById } from '../../store/selectors';
 import {
@@ -177,35 +178,42 @@ export const BranchModal: React.FC<BranchModalProps> = ({
     const unavailable = (
       <CompactNotice
         type="warning"
-        message="This branch's repository hasn't loaded, so you can't edit it yet."
-        actions={onOpenSettings ? [{ label: 'Open repositories', onClick: onOpenSettings }] : []}
+        message={uiText("This branch's repository hasn't loaded, so you can't edit it yet.")}
+        actions={
+          onOpenSettings ? [{ label: uiText('Open repositories'), onClick: onOpenSettings }] : []
+        }
       />
     );
     // Drill-in mode renders in place, never a dialog over the Settings modal.
     if (embedded) {
-      return <DrillInFrame title={`Branch: ${branch.name}`}>{unavailable}</DrillInFrame>;
+      return <DrillInFrame title={uiText('Branch: {0}', branch.name)}>{unavailable}</DrillInFrame>;
     }
     return presentation === 'bottom-sheet' || compact ? (
       <Drawer
-        title={`Branch: ${branch.name}`}
+        title={uiText('Branch: {0}', branch.name)}
         placement="bottom"
         size="min(52dvh, 440px)"
         open={open}
         onClose={onClose}
-        footer={<Button onClick={onClose}>Close</Button>}
+        footer={<Button onClick={onClose}>{uiText('Close')}</Button>}
       >
         {unavailable}
       </Drawer>
     ) : (
-      <Modal title={`Branch: ${branch.name}`} open={open} onCancel={onClose} footer={null}>
+      <Modal
+        title={uiText('Branch: {0}', branch.name)}
+        open={open}
+        onCancel={onClose}
+        footer={null}
+      >
         {unavailable}
       </Modal>
     );
   }
 
   const title = isATeammate
-    ? `Teammate: ${teammateConfig?.displayName ?? branch.name}`
-    : `Branch: ${branch.name}`;
+    ? uiText('Teammate: {0}', teammateConfig?.displayName ?? branch.name)
+    : uiText('Branch: {0}', branch.name);
 
   const handleSave = async () => {
     setSaveError(null);
@@ -213,7 +221,7 @@ export const BranchModal: React.FC<BranchModalProps> = ({
     const result = await form.save();
     const current = session === formSessionRef.current;
     if (result.ok) {
-      showSuccess(isATeammate ? 'Teammate updated.' : 'Branch updated.');
+      showSuccess(isATeammate ? uiText('Teammate updated.') : uiText('Branch updated.'));
       if (!current) return;
       // The branch is saved, but an open schedule draft is not part of it: show
       // the draft and ask before closing; Keep editing stays on it.
@@ -225,7 +233,10 @@ export const BranchModal: React.FC<BranchModalProps> = ({
       }
     } else if (current) {
       setSaveError(
-        describeSaveFailure(result, isATeammate ? 'save the teammate' : 'save the branch')
+        describeSaveFailure(
+          result,
+          isATeammate ? uiText('save the teammate') : uiText('save the branch')
+        )
       );
     }
   };
@@ -236,7 +247,7 @@ export const BranchModal: React.FC<BranchModalProps> = ({
       ? [
           {
             key: 'teammate',
-            label: 'Teammate',
+            label: uiText('Teammate'),
             children: (
               <TeammateTab
                 branch={branch}
@@ -252,7 +263,7 @@ export const BranchModal: React.FC<BranchModalProps> = ({
       : []),
     {
       key: 'general',
-      label: 'General',
+      label: uiText('General'),
       children: (
         <GeneralTab
           client={client}
@@ -275,7 +286,7 @@ export const BranchModal: React.FC<BranchModalProps> = ({
       key: 'sessions',
       label: (
         <span>
-          Sessions{' '}
+          {uiText('Sessions')}{' '}
           <Badge
             count={sessions.length}
             showZero
@@ -298,7 +309,7 @@ export const BranchModal: React.FC<BranchModalProps> = ({
     },
     {
       key: 'environment',
-      label: 'Environment',
+      label: uiText('Environment'),
       children: (
         <EnvironmentTab
           branch={branch}
@@ -312,14 +323,14 @@ export const BranchModal: React.FC<BranchModalProps> = ({
     },
     {
       key: 'files',
-      label: 'Files',
+      label: uiText('Files'),
       children: <FilesTab branch={branch} client={client} />,
     },
     ...(form.canViewPermissions
       ? [
           {
             key: 'permissions',
-            label: 'Permissions',
+            label: uiText('Permissions'),
             children: (
               <PermissionsTab
                 branchId={branch.branch_id}
@@ -343,7 +354,7 @@ export const BranchModal: React.FC<BranchModalProps> = ({
       : []),
     {
       key: 'schedule',
-      label: 'Schedules',
+      label: uiText('Schedules'),
       children: (
         <ScheduleTab
           branch={branch}
@@ -365,7 +376,7 @@ export const BranchModal: React.FC<BranchModalProps> = ({
       ? [
           {
             key: 'knowledge',
-            label: 'Teammate Knowledge',
+            label: uiText('Teammate Knowledge'),
             children: (
               <KnowledgeTab branch={branch} client={client} canEdit={form.canEditGeneral} />
             ),
@@ -393,22 +404,22 @@ export const BranchModal: React.FC<BranchModalProps> = ({
             form.reset();
           }}
           disabled={form.saving}
-          aria-label="Reset changes"
+          aria-label={uiText('Reset changes')}
         >
-          Reset
+          {uiText('Reset')}
         </Button>
       )}
       <Button onClick={onClose} disabled={form.saving}>
-        Close
+        {uiText('Close')}
       </Button>
       <Button
         type="primary"
         onClick={handleSave}
         loading={form.saving}
         disabled={!canSave}
-        aria-label="Save changes"
+        aria-label={uiText('Save changes')}
       >
-        Save Changes
+        {uiText('Save Changes')}
       </Button>
     </Space>
   );
@@ -417,10 +428,14 @@ export const BranchModal: React.FC<BranchModalProps> = ({
     <>
       {form.permissionsLoadError && (
         <ActionErrorNotice
-          error={describeActionError("load this branch's permissions", form.permissionsLoadError, {
-            idempotent: true,
-          })}
-          action={{ label: 'Try again', onClick: form.reloadPermissions }}
+          error={describeActionError(
+            uiText("load this branch's permissions"),
+            form.permissionsLoadError,
+            {
+              idempotent: true,
+            }
+          )}
+          action={{ label: uiText('Try again'), onClick: form.reloadPermissions }}
           style={{ margin: '12px 16px 0' }}
         />
       )}
@@ -443,7 +458,7 @@ export const BranchModal: React.FC<BranchModalProps> = ({
         title={title}
         dirty={() => form.hasChanges || isScheduleDirty()}
         saving={form.saving}
-        saveLabel="Save Changes"
+        saveLabel={uiText('Save Changes')}
         onSave={canSave ? handleSave : undefined}
         extra={
           form.hasChanges ? (
@@ -453,9 +468,9 @@ export const BranchModal: React.FC<BranchModalProps> = ({
                 form.reset();
               }}
               disabled={form.saving}
-              aria-label="Reset changes"
+              aria-label={uiText('Reset changes')}
             >
-              Reset
+              {uiText('Reset')}
             </Button>
           ) : null
         }
@@ -510,13 +525,16 @@ function describeSaveFailure(
   result: Extract<BranchModalSaveResult, { ok: false }>,
   action: string
 ): ActionErrorCopy {
-  if (result.notReady) return { message: 'Still loading. Try again in a moment.', raw: null };
+  if (result.notReady)
+    return { message: uiText('Still loading. Try again in a moment.'), raw: null };
   if (!result.permissionsSaved)
     return describeActionError(action, result.error, { idempotent: true });
   return {
     message: isInFlightConnectionLossError(result.error)
-      ? 'Permissions saved, but the connection to Agor dropped before the other changes were confirmed.'
-      : "Permissions saved, but the other changes weren't.",
+      ? uiText(
+          'Permissions saved, but the connection to Agor dropped before the other changes were confirmed.'
+        )
+      : uiText("Permissions saved, but the other changes weren't."),
     raw: result.error.message,
   };
 }

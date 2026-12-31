@@ -9,6 +9,7 @@ import type {
 import { Alert, Select, Space, Spin, Switch, Tabs, Typography, theme } from 'antd';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useAuthorityOperationGuard } from '../../hooks/useAuthorityOperationGuard';
+import { uiText } from '../../i18n';
 import { agorStore } from '../../store/agorStore';
 import {
   type AgenticToolFieldConfig,
@@ -54,23 +55,23 @@ const RESOLUTION_POLICIES: Array<{
 }> = [
   {
     value: 'user_required',
-    label: 'Require personal',
-    description: 'Use personal configuration only.',
+    label: uiText('Require personal'),
+    description: uiText('Use personal configuration only.'),
   },
   {
     value: 'user_preferred',
-    label: 'Prefer personal',
-    description: 'Use personal configuration, then workspace configuration.',
+    label: uiText('Prefer personal'),
+    description: uiText('Use personal configuration, then workspace configuration.'),
   },
   {
     value: 'tenant_preferred',
-    label: 'Prefer workspace',
-    description: 'Use workspace configuration, then personal configuration.',
+    label: uiText('Prefer workspace'),
+    description: uiText('Use workspace configuration, then personal configuration.'),
   },
   {
     value: 'tenant_required',
-    label: 'Require workspace',
-    description: 'Use workspace configuration only.',
+    label: uiText('Require workspace'),
+    description: uiText('Use workspace configuration only.'),
   },
 ];
 
@@ -135,7 +136,9 @@ export const AgenticToolsSection: React.FC<AgenticToolsSectionProps> = ({
       );
     } catch (loadError) {
       if (!operation.isCurrent()) return;
-      setError(loadError instanceof Error ? loadError.message : 'Failed to load agentic tools');
+      setError(
+        loadError instanceof Error ? loadError.message : uiText('Failed to load agentic tools')
+      );
     } finally {
       if (operation.isCurrent()) setLoading(false);
     }
@@ -165,7 +168,9 @@ export const AgenticToolsSection: React.FC<AgenticToolsSectionProps> = ({
       agorStore.getState().upsertAgenticToolSetting(updated);
     } catch (saveError) {
       if (!operation.isCurrent()) return;
-      setError(saveError instanceof Error ? saveError.message : 'Failed to save agentic tool');
+      setError(
+        saveError instanceof Error ? saveError.message : uiText('Failed to save agentic tool')
+      );
     }
   };
 
@@ -189,8 +194,10 @@ export const AgenticToolsSection: React.FC<AgenticToolsSectionProps> = ({
         />
       )}
       <Alert
-        title="Workspace agentic tools"
-        description="Control tool availability, choose explicit personal/workspace credential precedence, and manage workspace connections."
+        title={uiText('Workspace agentic tools')}
+        description={uiText(
+          'Control tool availability, choose explicit personal/workspace credential precedence, and manage workspace connections.'
+        )}
         type="info"
         showIcon
         style={{ marginBottom: token.marginLG }}
@@ -235,23 +242,25 @@ export const AgenticToolsSection: React.FC<AgenticToolsSectionProps> = ({
                   />
                   <Typography.Text>
                     {!current.deployment_available
-                      ? 'Not installed by this deployment'
+                      ? uiText('Not installed by this deployment')
                       : current.enabled
-                        ? 'Installed and available in this workspace'
-                        : 'Installed, but disabled in this workspace'}
+                        ? uiText('Installed and available in this workspace')
+                        : uiText('Installed, but disabled in this workspace')}
                   </Typography.Text>
                 </Space>
                 {!current.deployment_available && (
                   <Alert
                     type="warning"
                     showIcon
-                    title="This deployment did not install this agentic tool"
+                    title={uiText('This deployment did not install this agentic tool')}
                     description={
                       <>
-                        Workspace settings cannot install deployment packages. A deployment operator
-                        must add the tool to <code>agentic_tools.installed</code> in{' '}
-                        <code>config.yaml</code>, run <code>agor install --sync</code>, and restart
-                        the daemon.
+                        {uiText(
+                          'Workspace settings cannot install deployment packages. A deployment operator must add the tool to'
+                        )}{' '}
+                        <code>agentic_tools.installed</code> {uiText('in')} <code>config.yaml</code>
+                        {uiText(', run')} <code>agor install --sync</code>
+                        {uiText(', and restart the daemon.')}
                       </>
                     }
                   />
@@ -265,12 +274,14 @@ export const AgenticToolsSection: React.FC<AgenticToolsSectionProps> = ({
                     items={[
                       {
                         key: 'authentication',
-                        label: 'Authentication',
+                        label: uiText('Authentication'),
                         children:
                           TENANT_TOOL_FIELDS[tool].length > 0 ? (
                             <Space direction="vertical" size="large" style={{ width: '100%' }}>
                               <Space direction="vertical" size="small" style={{ width: '100%' }}>
-                                <Typography.Text strong>Credential resolution</Typography.Text>
+                                <Typography.Text strong>
+                                  {uiText('Credential resolution')}
+                                </Typography.Text>
                                 <Select
                                   value={current.resolution_policy}
                                   style={{ width: '100%', maxWidth: 420 }}
@@ -328,14 +339,17 @@ export const AgenticToolsSection: React.FC<AgenticToolsSectionProps> = ({
                             <Alert
                               type="info"
                               showIcon
-                              title="No workspace authentication settings"
-                              description={`${TOOL_LABELS[tool]} does not currently expose a centrally managed connection.`}
+                              title={uiText('No workspace authentication settings')}
+                              description={uiText(
+                                '{0} does not currently expose a centrally managed connection.',
+                                TOOL_LABELS[tool]
+                              )}
                             />
                           ),
                       },
                       {
                         key: 'presets',
-                        label: 'Presets',
+                        label: uiText('Presets'),
                         children: (
                           <Space direction="vertical" size="large" style={{ width: '100%' }}>
                             <Space direction="vertical" size="small">
@@ -346,12 +360,16 @@ export const AgenticToolsSection: React.FC<AgenticToolsSectionProps> = ({
                                     void patch(tool, { inline_configuration_allowed })
                                   }
                                 />
-                                <Typography.Text strong>Allow inline configuration</Typography.Text>
+                                <Typography.Text strong>
+                                  {uiText('Allow inline configuration')}
+                                </Typography.Text>
                               </Space>
                               <Typography.Text type="secondary">
                                 {current.inline_configuration_allowed
-                                  ? 'Members may choose a preset or define configuration directly.'
-                                  : 'Members must choose an administrator-managed preset.'}
+                                  ? uiText(
+                                      'Members may choose a preset or define configuration directly.'
+                                    )
+                                  : uiText('Members must choose an administrator-managed preset.')}
                               </Typography.Text>
                             </Space>
                             {client && (

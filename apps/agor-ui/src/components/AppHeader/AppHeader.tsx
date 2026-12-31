@@ -13,6 +13,7 @@ import { useTheme } from '../../contexts/ThemeContext';
 import type { NewSessionConfig, SessionCreationResult } from '../../domain/sessionCreation';
 import { useIsTouchInput } from '../../hooks/useCanHover';
 import { useRecentBoards } from '../../hooks/useRecentBoards';
+import { uiText } from '../../i18n';
 import { useAgorStore } from '../../store/agorStore';
 import { selectBoardById, selectBranchById, selectUserById } from '../../store/selectors';
 import { BoardSwitcher } from '../BoardSwitcher';
@@ -100,7 +101,7 @@ const RecentBoardPills: React.FC<{
           <Button
             type="text"
             size="small"
-            aria-label={`Switch to board ${board.name}`}
+            aria-label={uiText('Switch to board {0}', board.name)}
             onClick={() => onBoardChange(board.board_id)}
             style={{
               width: 30,
@@ -202,7 +203,7 @@ const AppHeaderInner: React.FC<AppHeaderProps> = ({
       ? [
           {
             key: 'event-stream',
-            label: 'Live Events',
+            label: uiText('Live Events'),
             disabled: mutationDisabled,
             onClick: onEventStreamClick,
           },
@@ -213,19 +214,19 @@ const AppHeaderInner: React.FC<AppHeaderProps> = ({
       key: 'documentation',
       label: (
         <a href="https://agor.live/guide/getting-started" target="_blank" rel="noopener noreferrer">
-          Documentation
+          {uiText('Documentation')}
         </a>
       ),
     },
     {
       key: 'theme',
-      label: 'Theme',
+      label: uiText('Theme'),
       children: buildThemeMenuItems(themeMode, setThemeMode, onThemeEditorClick),
     },
     { type: 'divider' as const },
     {
       key: 'settings',
-      label: 'Settings',
+      label: uiText('Settings'),
       disabled: mutationDisabled,
       onClick: onSettingsClick,
     },
@@ -258,7 +259,7 @@ const AppHeaderInner: React.FC<AppHeaderProps> = ({
       <Space size={16} align="center">
         <button
           type="button"
-          aria-label="Go to Home"
+          aria-label={uiText('Go to Home')}
           onClick={onHomeClick}
           style={{
             height: 54,
@@ -361,7 +362,7 @@ const AppHeaderInner: React.FC<AppHeaderProps> = ({
           boardById={boardById}
         />
         {onCreate && hasMinimumRole(user?.role, ROLES.MEMBER) && (
-          <Tooltip title={mutationGate.message ?? 'Create new'}>
+          <Tooltip title={mutationGate.message ?? uiText('Create new')}>
             {/* A disabled button fires no hover events, so the wrapper carries the tooltip. */}
             <span style={{ display: 'inline-flex' }}>
               <CreateMenu
@@ -372,7 +373,7 @@ const AppHeaderInner: React.FC<AppHeaderProps> = ({
                 <Button
                   type="text"
                   icon={<PlusOutlined style={{ fontSize: token.fontSizeLG }} />}
-                  aria-label="Create new"
+                  aria-label={uiText('Create new')}
                   disabled={mutationDisabled}
                   style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}
                 />
@@ -380,12 +381,12 @@ const AppHeaderInner: React.FC<AppHeaderProps> = ({
             </span>
           </Tooltip>
         )}
-        <Tooltip title="Knowledge Base">
+        <Tooltip title={uiText('Knowledge Base')}>
           <Button
             type="text"
             icon={<BulbOutlined style={{ fontSize: token.fontSizeLG }} />}
             href={knowledgeHref}
-            aria-label="Knowledge Base"
+            aria-label={uiText('Knowledge Base')}
             onClick={(event) => {
               if (isPlainLeftClick(event)) {
                 event.preventDefault();
@@ -396,11 +397,11 @@ const AppHeaderInner: React.FC<AppHeaderProps> = ({
           />
         </Tooltip>
         {catalog && (
-          <Tooltip title="Open MCP Catalog">
+          <Tooltip title={uiText('Open MCP Catalog')}>
             <Button
               type="text"
               icon={<ShopOutlined style={{ fontSize: token.fontSizeLG }} />}
-              aria-label="Open MCP Catalog"
+              aria-label={uiText('Open MCP Catalog')}
               onClick={(event) => catalog.openCatalog(event.currentTarget)}
               style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}
             />

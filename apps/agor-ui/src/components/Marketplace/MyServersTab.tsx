@@ -35,6 +35,7 @@ import {
 } from '@/utils/connectionErrors';
 import { useThemedMessage } from '@/utils/message';
 import { useMcpMemberPolicy } from '../../hooks/useMcpMemberPolicy';
+import { uiText } from '../../i18n';
 import { mcpServerRemoved } from '../../store/agorRealtimeActions';
 import {
   canDeleteMcpServer,
@@ -455,8 +456,8 @@ export const MyServersTab: React.FC<MyServersTabProps> = ({
         if (manual) {
           showInfo(
             busyRef.current.has(key)
-              ? 'Tool discovery is already in progress'
-              : 'Wait for the current tool change to finish before refreshing tools.'
+              ? uiText('Tool discovery is already in progress')
+              : uiText('Wait for the current tool change to finish before refreshing tools.')
           );
         }
         return;
@@ -480,7 +481,8 @@ export const MyServersTab: React.FC<MyServersTabProps> = ({
           error?: string;
           tools?: Array<{ name?: unknown; description?: unknown }>;
         };
-        if (result?.success !== true) throw new Error(result?.error || 'Tool discovery failed');
+        if (result?.success !== true)
+          throw new Error(result?.error || uiText('Tool discovery failed'));
         if (!operation.isCurrent()) return;
         const currentPermissions = new Map(
           uniqueTools(server.tools).map((tool) => [tool.name, tool.permission])
@@ -503,10 +505,10 @@ export const MyServersTab: React.FC<MyServersTabProps> = ({
             tools,
           })
         );
-        if (manual) showSuccess('Tools refreshed.');
+        if (manual) showSuccess(uiText('Tools refreshed.'));
       } catch (cause) {
         if (!operation.isCurrent()) return;
-        const error = describeActionError('refresh tools', cause, { idempotent: true });
+        const error = describeActionError(uiText('refresh tools'), cause, { idempotent: true });
         setDiscoveryErrors((current) => new Map(current).set(server.mcp_server_id, error));
       } finally {
         if (operation.isCurrent()) {
@@ -533,13 +535,13 @@ export const MyServersTab: React.FC<MyServersTabProps> = ({
       const overrideKey = toolMutationKey(server.mcp_server_id, tool.name);
       if (!client || !allowed) return;
       if (busyRef.current.has(`discover:${server.mcp_server_id}`)) {
-        showInfo('Wait for tool discovery to finish before changing a tool.');
+        showInfo(uiText('Wait for tool discovery to finish before changing a tool.'));
         return;
       }
       if (
         Array.from(busyRef.current).some((key) => key.startsWith(`tool:${server.mcp_server_id}:`))
       ) {
-        showInfo('Wait for the current tool change to finish before changing another tool');
+        showInfo(uiText('Wait for the current tool change to finish before changing another tool'));
         return;
       }
       const operation = guard.begin();
@@ -562,12 +564,15 @@ export const MyServersTab: React.FC<MyServersTabProps> = ({
           result.tool_name !== tool.name ||
           (result.permission !== 'default' && result.permission !== 'deny')
         ) {
-          if (operation.isCurrent()) throw new Error('Tool permission response was invalid');
+          if (operation.isCurrent())
+            throw new Error(uiText('Tool permission response was invalid'));
           return;
         }
         setToolOverrides((current) => new Map(current).set(overrideKey, result.permission));
         showSuccess(
-          result.permission === 'deny' ? `${tool.name} is off.` : `${tool.name} uses the default.`
+          result.permission === 'deny'
+            ? uiText('{0} is off.', tool.name)
+            : uiText('{0} uses the default.', tool.name)
         );
         // The daemon emits one caller-targeted `marketplace:changed` hint for
         // cross-device convergence. Do not issue a second overview request
@@ -579,7 +584,9 @@ export const MyServersTab: React.FC<MyServersTabProps> = ({
           next.delete(overrideKey);
           return next;
         });
-        showError(formatActionError("change the tool's permission", cause, { idempotent: true }));
+        showError(
+          formatActionError(uiText("change the tool's permission"), cause, { idempotent: true })
+        );
       } finally {
         if (operation.isCurrent()) {
           const next = new Set(busyRef.current);
@@ -740,7 +747,7 @@ export const MyServersTab: React.FC<MyServersTabProps> = ({
       if (operation.isCurrent()) setEditingApp({ server: fullServer, secretRequired });
     } catch (cause) {
       if (operation.isCurrent()) {
-        showError(formatActionError('open the OAuth app', cause, { idempotent: true }));
+        showError(formatActionError(uiText('open the OAuth app'), cause, { idempotent: true }));
       }
     } finally {
       if (operation.isCurrent()) {
@@ -768,7 +775,9 @@ export const MyServersTab: React.FC<MyServersTabProps> = ({
       if (operation.isCurrent()) onEditServer(fullServer, purpose);
     } catch (cause) {
       if (operation.isCurrent()) {
-        showError(formatActionError(`open ${purpose} settings`, cause, { idempotent: true }));
+        showError(
+          formatActionError(uiText('open {0} settings', purpose), cause, { idempotent: true })
+        );
       }
     } finally {
       if (operation.isCurrent()) {
@@ -794,12 +803,13 @@ export const MyServersTab: React.FC<MyServersTabProps> = ({
         mcp_server_id: server.mcp_server_id,
       })) as { success?: boolean; message?: string; error?: string };
       if (!operation.isCurrent()) return;
-      if (result.success !== true) throw new Error(result.error || 'No reason was returned.');
-      showSuccess(result.message || 'Sign-in removed.');
+      if (result.success !== true)
+        throw new Error(result.error || uiText('No reason was returned.'));
+      showSuccess(result.message || uiText('Sign-in removed.'));
       await refresh();
     } catch (cause) {
       if (operation.isCurrent())
-        showError(formatActionError('remove the sign-in', cause, { idempotent: true }));
+        showError(formatActionError(uiText('remove the sign-in'), cause, { idempotent: true }));
     } finally {
       if (operation.isCurrent()) {
         const next = new Set(busyRef.current);
@@ -819,10 +829,10 @@ export const MyServersTab: React.FC<MyServersTabProps> = ({
         </Text>
         <Space size={token.marginXXS} wrap>
           <Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
-            {server.source === 'catalog' ? 'Catalog' : 'Manual'}
+            {server.source === 'catalog' ? uiText('Catalog') : uiText('Manual')}
           </Text>
-          {server.shared ? <Tag>Shared</Tag> : <Tag>Private</Tag>}
-          {!server.enabled && <Tag color="default">Disabled</Tag>}
+          {server.shared ? <Tag>{uiText('Shared')}</Tag> : <Tag>{uiText('Private')}</Tag>}
+          {!server.enabled && <Tag color="default">{uiText('Disabled')}</Tag>}
         </Space>
       </Flex>
     </Flex>
@@ -832,12 +842,12 @@ export const MyServersTab: React.FC<MyServersTabProps> = ({
     <Button
       block={block}
       data-marketplace-settings-server-id={server.mcp_server_id}
-      aria-label={`Settings for ${marketplaceServerTitle(server)}`}
-      title={`Settings for ${marketplaceServerTitle(server)}`}
+      aria-label={uiText('Settings for {0}', marketplaceServerTitle(server))}
+      title={uiText('Settings for {0}', marketplaceServerTitle(server))}
       icon={<SettingOutlined />}
       onClick={() => openServer(server)}
     >
-      Settings
+      {uiText('Settings')}
     </Button>
   );
 
@@ -847,9 +857,9 @@ export const MyServersTab: React.FC<MyServersTabProps> = ({
         <Alert
           type="error"
           showIcon
-          title="Could not load your servers"
+          title={uiText('Could not load your servers')}
           description={error}
-          action={<Button onClick={() => void refresh()}>Retry</Button>}
+          action={<Button onClick={() => void refresh()}>{uiText('Retry')}</Button>}
         />
       </Flex>
     );
@@ -859,12 +869,12 @@ export const MyServersTab: React.FC<MyServersTabProps> = ({
         <section
           ref={inventoryFocusTarget}
           tabIndex={-1}
-          aria-label="Installed MCP server inventory"
+          aria-label={uiText('Installed MCP server inventory')}
         >
-          <Empty description="No MCP servers installed">
+          <Empty description={uiText('No MCP servers installed')}>
             {onBrowseCatalog && (
               <Button type="primary" onClick={onBrowseCatalog}>
-                Browse catalog
+                {uiText('Browse catalog')}
               </Button>
             )}
           </Empty>
@@ -878,9 +888,9 @@ export const MyServersTab: React.FC<MyServersTabProps> = ({
         <Alert
           type="error"
           showIcon
-          title="Some server data may be out of date"
+          title={uiText('Some server data may be out of date')}
           description={error}
-          action={<Button onClick={() => void refresh()}>Retry</Button>}
+          action={<Button onClick={() => void refresh()}>{uiText('Retry')}</Button>}
         />
       )}
       {(policyState.pending || !capability.canConfigure) && (
@@ -890,11 +900,15 @@ export const MyServersTab: React.FC<MyServersTabProps> = ({
           title={policyState.pending ? policyState.hint : explainManageRestriction(capability)}
         />
       )}
-      <section ref={inventoryFocusTarget} tabIndex={-1} aria-label="Installed MCP server inventory">
+      <section
+        ref={inventoryFocusTarget}
+        tabIndex={-1}
+        aria-label={uiText('Installed MCP server inventory')}
+      >
         {compact ? (
           <Spin spinning={loading}>
             <ul
-              aria-label="Installed MCP servers"
+              aria-label={uiText('Installed MCP servers')}
               aria-busy={loading}
               style={{
                 display: 'flex',
@@ -922,15 +936,15 @@ export const MyServersTab: React.FC<MyServersTabProps> = ({
                           <Badge status={status.badge} text={status.label} />
                         </Tooltip>
                         <Flex justify="space-between" gap={token.marginSM} wrap>
-                          <Text type="secondary">Tools</Text>
+                          <Text type="secondary">{uiText('Tools')}</Text>
                           <Text>
                             {server.tools.length
-                              ? `${enabledTools} of ${server.tools.length} enabled`
-                              : 'None'}
+                              ? uiText('{0} of {1} enabled', enabledTools, server.tools.length)
+                              : uiText('None')}
                           </Text>
                         </Flex>
                         <Flex justify="space-between" gap={token.marginSM} wrap>
-                          <Text type="secondary">Sessions attached</Text>
+                          <Text type="secondary">{uiText('Sessions attached')}</Text>
                           <Text>{server.session_count}</Text>
                         </Flex>
                         {renderSettingsAction(server, true)}
@@ -943,18 +957,18 @@ export const MyServersTab: React.FC<MyServersTabProps> = ({
           </Spin>
         ) : (
           <Table<MCPMarketplaceServer>
-            aria-label="Installed MCP servers"
+            aria-label={uiText('Installed MCP servers')}
             loading={loading}
             rowKey="mcp_server_id"
             dataSource={visibleServers}
             pagination={false}
             columns={[
               {
-                title: 'Server',
+                title: uiText('Server'),
                 render: (_, server) => renderServerIdentity(server),
               },
               {
-                title: 'Authentication',
+                title: uiText('Authentication'),
                 render: (_, server) => {
                   const status = marketplaceCredentialPresentation(
                     credentials.get(server.mcp_server_id),
@@ -968,20 +982,20 @@ export const MyServersTab: React.FC<MyServersTabProps> = ({
                 },
               },
               {
-                title: 'Tools',
+                title: uiText('Tools'),
                 render: (_, server) => {
                   const enabled = server.tools.filter((tool) => tool.permission !== 'deny').length;
                   return server.tools.length
-                    ? `${enabled} of ${server.tools.length} enabled`
-                    : 'None';
+                    ? uiText('{0} of {1} enabled', enabled, server.tools.length)
+                    : uiText('None');
                 },
               },
               {
-                title: 'Sessions attached',
+                title: uiText('Sessions attached'),
                 render: (_, server) => server.session_count,
               },
               {
-                title: 'Updated',
+                title: uiText('Updated'),
                 render: (_, server) => formatMarketplaceDate(server.updated_at),
               },
               {
@@ -1070,7 +1084,7 @@ export const MyServersTab: React.FC<MyServersTabProps> = ({
         }
         onRemove={(server) =>
           void mutate(
-            'remove the server',
+            uiText('remove the server'),
             `remove:${server.mcp_server_id}`,
             canRemove,
             () =>
@@ -1079,7 +1093,7 @@ export const MyServersTab: React.FC<MyServersTabProps> = ({
                 detach: true,
                 expected_session_count: server.session_count,
               }),
-            'Server removed',
+            uiText('Server removed'),
             () => {
               if (!currentUser) return;
               mcpServerRemoved(server);
@@ -1109,7 +1123,7 @@ export const MyServersTab: React.FC<MyServersTabProps> = ({
         onClose={(saved) => {
           setEditingApp(null);
           if (saved) {
-            showSuccess('OAuth app updated. Users must reconnect.');
+            showSuccess(uiText('OAuth app updated. Users must reconnect.'));
             void refresh();
           }
         }}

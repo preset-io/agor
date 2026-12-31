@@ -14,6 +14,7 @@ import {
   useAuthenticatedAuthorityScope,
   useAuthorityOperationGuard,
 } from '../../hooks/useAuthorityOperationGuard';
+import { uiText } from '../../i18n';
 import {
   CLIENT_NOT_CONNECTED_ERROR,
   formatActionError,
@@ -29,13 +30,13 @@ import { useArchiveDeleteEligibility } from './useArchiveDeleteEligibility';
 const { Text } = Typography;
 
 const PRIMARY_ACTION_LEADS = {
-  retire: "Couldn't retire the teammate.",
-  clear: "Couldn't remove this board's primary teammate.",
+  retire: uiText("Couldn't retire the teammate."),
+  clear: uiText("Couldn't remove this board's primary teammate."),
 } as const;
 
 const PRIMARY_ACTION_PHRASES = {
-  retire: 'retire the teammate',
-  clear: 'remove the primary teammate',
+  retire: uiText('retire the teammate'),
+  clear: uiText('remove the primary teammate'),
 } as const;
 
 interface PrimaryActionError {
@@ -58,7 +59,7 @@ function describePrimaryActionError(
   }
   return error instanceof Error && error.message
     ? { message: PRIMARY_ACTION_LEADS[action], raw: error.message, type: 'error' }
-    : { message: "Couldn't update the teammate.", type: 'error' };
+    : { message: uiText("Couldn't update the teammate."), type: 'error' };
 }
 
 interface ArchiveDeleteBranchModalProps {
@@ -112,7 +113,9 @@ export const ArchiveDeleteBranchModal: React.FC<ArchiveDeleteBranchModalProps> =
     : undefined;
   const ownPrimary = currentUser?.primary_teammate_id === branch.branch_id;
   const primaryReason = teammate
-    ? 'For an active teammate, use explicit file-preserving retirement below. Permanent deletion is available after retirement.'
+    ? uiText(
+        'For an active teammate, use explicit file-preserving retirement below. Permanent deletion is available after retirement.'
+      )
     : undefined;
   // While a deletion runs the modal is read-only: it shows status, nothing can be submitted.
   const deleting = branch.deletion_status === 'deleting';
@@ -138,7 +141,7 @@ export const ArchiveDeleteBranchModal: React.FC<ArchiveDeleteBranchModalProps> =
         await client.service(`branches/${branch.branch_id}/retire-teammate`).create({});
         if (operation.isCurrent()) {
           setConfirmPrimary(null);
-          showSuccess('Teammate retired; files preserved');
+          showSuccess(uiText('Teammate retired; files preserved'));
           onCancel();
         }
       }
@@ -210,7 +213,8 @@ export const ArchiveDeleteBranchModal: React.FC<ArchiveDeleteBranchModalProps> =
   };
 
   // Determine button text and style based on metadata action
-  const okText = metadataAction === 'archive' ? 'Archive Branch' : 'Delete Permanently';
+  const okText =
+    metadataAction === 'archive' ? uiText('Archive Branch') : uiText('Delete Permanently');
   const okButtonProps = {
     danger: metadataAction === 'delete',
     disabled: deleting || !!actionReason || connectionDisabled || !!primaryAction,
@@ -218,7 +222,7 @@ export const ArchiveDeleteBranchModal: React.FC<ArchiveDeleteBranchModalProps> =
 
   return (
     <Modal
-      title="Archive or Delete Branch"
+      title={uiText('Archive or Delete Branch')}
       open={open}
       onOk={handleOk}
       onCancel={() => {
@@ -231,16 +235,16 @@ export const ArchiveDeleteBranchModal: React.FC<ArchiveDeleteBranchModalProps> =
       afterClose={afterClose}
       okText={okText}
       okButtonProps={okButtonProps}
-      cancelText="Cancel"
+      cancelText={uiText('Cancel')}
       width={600}
     >
       <Space orientation="vertical" size="large" style={{ width: '100%' }}>
         {/* Branch Info */}
         <div>
-          <Text strong>Name: </Text>
+          <Text strong>{uiText('Name:')} </Text>
           <Text code>{branch.name}</Text>
           <br />
-          <Text strong>Git ref: </Text>
+          <Text strong>{uiText('Git ref:')} </Text>
           <Text>{branch.ref}</Text>
         </div>
 
@@ -248,34 +252,32 @@ export const ArchiveDeleteBranchModal: React.FC<ArchiveDeleteBranchModalProps> =
           <Alert
             type="info"
             showIcon
-            title="Retire a teammate without deleting its files"
+            title={uiText('Retire a teammate without deleting its files')}
             description={
               <Space orientation="vertical">
                 <Text>
-                  Any active teammate may be someone else's private primary. This dialog uses
-                  explicit retirement for all active teammates because those preferences are not
-                  visible to you. Retirement archives this teammate and its sessions, preserves all
-                  files, and clears everyone's personal primary preference for it. It does not
-                  choose a replacement.
+                  {uiText(
+                    "Any active teammate may be someone else's private primary. This dialog uses explicit retirement for all active teammates because those preferences are not visible to you. Retirement archives this teammate and its sessions, preserves all files, and clears everyone's personal primary preference for it. It does not choose a replacement."
+                  )}
                 </Text>
                 {eligibility.boardUnavailable && (
                   <Text>
-                    Board details or permissions are unavailable; board controls are disabled.
-                    Retirement still checks board-primary protection on the server. A board Editor
-                    or Manager must clear or replace any board primary designation first.
+                    {uiText(
+                      'Board details or permissions are unavailable; board controls are disabled. Retirement still checks board-primary protection on the server. A board Editor or Manager must clear or replace any board primary designation first.'
+                    )}
                   </Text>
                 )}
                 {boardPrimary && (
                   <>
                     <Text>
-                      First clear this board's primary teammate. To choose a replacement afterward,
-                      open the board and use Assign in its Teammate panel. Nothing changes until you
-                      confirm.
+                      {uiText(
+                        "First clear this board's primary teammate. To choose a replacement afterward, open the board and use Assign in its Teammate panel. Nothing changes until you confirm."
+                      )}
                     </Text>
                     <Space wrap>
                       {eligibility.canEditBoard && (
                         <Button
-                          aria-label="Clear board primary"
+                          aria-label={uiText('Clear board primary')}
                           disabled={boardActionDisabled}
                           loading={primaryAction === 'clear'}
                           onClick={() => {
@@ -283,30 +285,37 @@ export const ArchiveDeleteBranchModal: React.FC<ArchiveDeleteBranchModalProps> =
                             setConfirmPrimary('clear');
                           }}
                         >
-                          Clear board primary
+                          {uiText('Clear board primary')}
                         </Button>
                       )}
                       {!eligibility.boardUnavailable && (
-                        <Typography.Link href={eligibility.board?.url}>Open board</Typography.Link>
+                        <Typography.Link href={eligibility.board?.url}>
+                          {uiText('Open board')}
+                        </Typography.Link>
                       )}
                     </Space>
                     {!eligibility.canEditBoard && (
-                      <Text>A board Editor or Manager must clear or replace the primary.</Text>
+                      <Text>
+                        {uiText('A board Editor or Manager must clear or replace the primary.')}
+                      </Text>
                     )}
                   </>
                 )}
                 {ownPrimary && (
                   <Text>
-                    This is your personal primary teammate. Retirement clears that preference too.
+                    {uiText(
+                      'This is your personal primary teammate. Retirement clears that preference too.'
+                    )}
                   </Text>
                 )}
                 {eligibility.managementReason && <Text>{eligibility.managementReason}</Text>}
                 <Text>
-                  For active teammates, Archive uses explicit retirement. Permanent deletion is
-                  available after retirement.
+                  {uiText(
+                    'For active teammates, Archive uses explicit retirement. Permanent deletion is available after retirement.'
+                  )}
                 </Text>
                 <Button
-                  aria-label="Retire teammate — keep files"
+                  aria-label={uiText('Retire teammate — keep files')}
                   danger
                   disabled={primaryDisabled || boardPrimary}
                   loading={primaryAction === 'retire'}
@@ -315,7 +324,7 @@ export const ArchiveDeleteBranchModal: React.FC<ArchiveDeleteBranchModalProps> =
                     setConfirmPrimary('retire');
                   }}
                 >
-                  Retire teammate — keep files
+                  {uiText('Retire teammate — keep files')}
                 </Button>
               </Space>
             }
@@ -338,8 +347,8 @@ export const ArchiveDeleteBranchModal: React.FC<ArchiveDeleteBranchModalProps> =
           <Alert
             title={
               metadataAction === 'delete'
-                ? 'Stop the environment before requesting deletion'
-                : 'Stop the environment before archiving'
+                ? uiText('Stop the environment before requesting deletion')
+                : uiText('Stop the environment before archiving')
             }
             type="warning"
             showIcon
@@ -354,7 +363,7 @@ export const ArchiveDeleteBranchModal: React.FC<ArchiveDeleteBranchModalProps> =
         {/* Filesystem Options */}
         <div>
           <Text strong style={{ display: 'block', marginBottom: 8 }}>
-            Filesystem
+            {uiText('Filesystem')}
           </Text>
           <Radio.Group
             name={`${radioGroupId}-filesystem`}
@@ -368,29 +377,34 @@ export const ArchiveDeleteBranchModal: React.FC<ArchiveDeleteBranchModalProps> =
             <Space orientation="vertical">
               <Radio value="preserved">
                 <div>
-                  <div>Leave untouched</div>
+                  <div>{uiText('Leave untouched')}</div>
                   <Text type="secondary" style={{ fontSize: 12 }}>
-                    No changes to disk
+                    {uiText('No changes to disk')}
                   </Text>
                 </div>
               </Radio>
               <Radio value="cleaned" disabled={!!eligibility.cleanupReason || !!primaryReason}>
                 <div>
-                  <div>Clean — {eligibility.policy?.command || 'repository cleanup command'}</div>
+                  <div>
+                    {uiText('Clean —')}{' '}
+                    {eligibility.policy?.command || uiText('repository cleanup command')}
+                  </div>
                   <Text type="secondary" style={{ fontSize: 12 }}>
                     {eligibility.cleanupReason ||
-                      'Runs the configured command. Files may be deleted; there is no undo.'}
+                      uiText(
+                        'Runs the configured command. Files may be deleted; there is no undo.'
+                      )}
                   </Text>
                 </div>
               </Radio>
               <Radio value="deleted" disabled={!!filesystemDeletionReason || !!primaryReason}>
                 <div>
-                  <div>Delete completely</div>
+                  <div>{uiText('Delete completely')}</div>
                   <Text type="secondary" style={{ fontSize: 12 }}>
                     {filesystemDeletionReason ||
                       (metadataAction === 'delete'
-                        ? 'Removes workspace, branch SDK home, and owned uploads'
-                        : 'Removes entire branch directory from disk')}
+                        ? uiText('Removes workspace, branch SDK home, and owned uploads')
+                        : uiText('Removes entire branch directory from disk'))}
                   </Text>
                 </div>
               </Radio>
@@ -406,13 +420,15 @@ export const ArchiveDeleteBranchModal: React.FC<ArchiveDeleteBranchModalProps> =
               !eligibility.workspaceReason &&
               eligibility.policy?.enabled === false &&
               selectedFilesystemAction === 'preserved'
-                ? 'Cleanup is disabled for this repository. Archiving will keep workspace files on disk.'
+                ? uiText(
+                    'Cleanup is disabled for this repository. Archiving will keep workspace files on disk.'
+                  )
                 : eligibility.cleanupReason
             }
             description={
               canConfigure || eligibility.workspaceReason
                 ? undefined
-                : 'A repository administrator can configure branch cleanup.'
+                : uiText('A repository administrator can configure branch cleanup.')
             }
             action={
               canConfigure &&
@@ -423,7 +439,7 @@ export const ArchiveDeleteBranchModal: React.FC<ArchiveDeleteBranchModalProps> =
                     setSettingsOpen(true);
                   }}
                 >
-                  Open repository settings
+                  {uiText('Open repository settings')}
                 </Button>
               )
             }
@@ -433,7 +449,7 @@ export const ArchiveDeleteBranchModal: React.FC<ArchiveDeleteBranchModalProps> =
         {/* Metadata Options */}
         <div>
           <Text strong style={{ display: 'block', marginBottom: 8 }}>
-            Metadata & Sessions
+            {uiText('Metadata & Sessions')}
           </Text>
           <Radio.Group
             name={`${radioGroupId}-metadata`}
@@ -444,17 +460,18 @@ export const ArchiveDeleteBranchModal: React.FC<ArchiveDeleteBranchModalProps> =
             <Space orientation="vertical">
               <Radio value="archive" disabled={!!branch.deletion_status}>
                 <div>
-                  <div>Archive (recommended)</div>
+                  <div>{uiText('Archive (recommended)')}</div>
                   <Text type="secondary" style={{ fontSize: 12 }}>
-                    Hidden from board, data preserved for analytics and history
+                    {uiText('Hidden from board, data preserved for analytics and history')}
                   </Text>
                 </div>
               </Radio>
               <Radio value="delete" disabled={!!eligibility.deletionReason || !!primaryReason}>
                 <div>
-                  <div>Delete permanently</div>
+                  <div>{uiText('Delete permanently')}</div>
                   <Text type="secondary" style={{ fontSize: 12 }}>
-                    {eligibility.deletionReason || 'Owned branch data and files deleted — no undo'}
+                    {eligibility.deletionReason ||
+                      uiText('Owned branch data and files deleted — no undo')}
                   </Text>
                 </div>
               </Radio>
@@ -465,20 +482,31 @@ export const ArchiveDeleteBranchModal: React.FC<ArchiveDeleteBranchModalProps> =
         {/* Delete Warning */}
         {metadataAction === 'delete' && (
           <Alert
-            title="Warning"
+            title={uiText('Warning')}
             description={
               <Space orientation="vertical" size="small" style={{ width: '100%' }}>
                 <Text>
-                  • All {sessionCount} session(s), messages, and history will be permanently deleted
+                  {uiText(
+                    '• All {0} session(s), messages, and history will be permanently deleted',
+                    sessionCount
+                  )}
                 </Text>
-                <Text>• Token usage data will be lost - prevents analytics and cost tracking</Text>
-                <Text>• Workspace, branch SDK home, and owned uploads will be removed</Text>
-                <Text>• Shared resources and remote Git history are retained</Text>
                 <Text>
-                  • This action cannot be undone; partial failures remain visible for recovery
+                  {uiText('• Token usage data will be lost - prevents analytics and cost tracking')}
+                </Text>
+                <Text>
+                  {uiText('• Workspace, branch SDK home, and owned uploads will be removed')}
+                </Text>
+                <Text>{uiText('• Shared resources and remote Git history are retained')}</Text>
+                <Text>
+                  {uiText(
+                    '• This action cannot be undone; partial failures remain visible for recovery'
+                  )}
                 </Text>
                 <Text strong style={{ marginTop: 8, display: 'block' }}>
-                  💡 Consider archiving instead - keeps data for history but hides from board
+                  {uiText(
+                    '💡 Consider archiving instead - keeps data for history but hides from board'
+                  )}
                 </Text>
               </Space>
             }
@@ -490,7 +518,7 @@ export const ArchiveDeleteBranchModal: React.FC<ArchiveDeleteBranchModalProps> =
         {/* Path Display */}
         <div>
           <Text type="secondary" style={{ fontSize: 12 }}>
-            Path:{' '}
+            {uiText('Path:')}{' '}
           </Text>
           <Text code copyable style={{ fontSize: 11 }}>
             {branch.path}
@@ -502,13 +530,14 @@ export const ArchiveDeleteBranchModal: React.FC<ArchiveDeleteBranchModalProps> =
         open={confirmPrimary !== null}
         title={
           confirmPrimary === 'clear'
-            ? 'Clear board primary teammate?'
-            : 'Retire teammate and keep all files?'
+            ? uiText('Clear board primary teammate?')
+            : uiText('Retire teammate and keep all files?')
         }
-        okText={confirmPrimary === 'clear' ? 'Clear primary' : 'Retire teammate'}
+        okText={confirmPrimary === 'clear' ? uiText('Clear primary') : uiText('Retire teammate')}
         confirmLoading={!!primaryAction}
         okButtonProps={{
-          'aria-label': confirmPrimary === 'clear' ? 'Clear primary' : 'Retire teammate',
+          'aria-label':
+            confirmPrimary === 'clear' ? uiText('Clear primary') : uiText('Retire teammate'),
           danger: confirmPrimary === 'retire',
           disabled:
             confirmPrimary === 'clear' ? boardActionDisabled : primaryDisabled || boardPrimary,
@@ -524,8 +553,12 @@ export const ArchiveDeleteBranchModal: React.FC<ArchiveDeleteBranchModalProps> =
       >
         <p>
           {confirmPrimary === 'clear'
-            ? 'The board will have no primary until you assign a replacement. The teammate stays active.'
-            : 'Archives this teammate and its sessions and clears all personal primary preferences. All files stay intact. No replacement is selected.'}
+            ? uiText(
+                'The board will have no primary until you assign a replacement. The teammate stays active.'
+              )
+            : uiText(
+                'Archives this teammate and its sessions and clears all personal primary preferences. All files stay intact. No replacement is selected.'
+              )}
         </p>
         {primaryError && (
           <CompactNotice
@@ -534,7 +567,7 @@ export const ArchiveDeleteBranchModal: React.FC<ArchiveDeleteBranchModalProps> =
             message={primaryError.message}
             details={
               primaryError.raw
-                ? [{ label: 'Error', value: primaryError.raw, code: true }]
+                ? [{ label: uiText('Error'), value: primaryError.raw, code: true }]
                 : undefined
             }
           />

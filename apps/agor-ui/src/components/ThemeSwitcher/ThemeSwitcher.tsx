@@ -3,6 +3,7 @@ import type { MenuProps } from 'antd';
 import { Button, Dropdown, theme } from 'antd';
 import type React from 'react';
 import { type ThemeMode, useTheme } from '../../contexts/ThemeContext';
+import { uiText } from '../../i18n';
 
 export interface ThemeSwitcherProps {
   onOpenThemeEditor?: () => void;
@@ -19,19 +20,19 @@ export function buildThemeMenuItems(
   return [
     {
       key: 'dark',
-      label: 'Dark',
+      label: uiText('Dark'),
       icon: themeMode === 'dark' ? themeCheckIcon : themeBlankIcon,
       onClick: () => setThemeMode('dark'),
     },
     {
       key: 'light',
-      label: 'Light',
+      label: uiText('Light'),
       icon: themeMode === 'light' ? themeCheckIcon : themeBlankIcon,
       onClick: () => setThemeMode('light'),
     },
     {
       key: 'custom',
-      label: 'Custom',
+      label: uiText('Custom'),
       icon: themeMode === 'custom' ? themeCheckIcon : themeBlankIcon,
       onClick: () => setThemeMode('custom'),
       disabled: !onOpenThemeEditor,
@@ -41,7 +42,7 @@ export function buildThemeMenuItems(
     },
     {
       key: 'edit-theme',
-      label: 'Edit Custom Theme',
+      label: uiText('Edit Custom Theme'),
       icon: <EditOutlined />,
       onClick: onOpenThemeEditor,
       disabled: !onOpenThemeEditor,
@@ -60,7 +61,7 @@ export const ThemeSwitcher: React.FC<ThemeSwitcherProps> = ({ onOpenThemeEditor 
       <Button
         type="text"
         icon={<BgColorsOutlined style={{ fontSize: token.fontSizeLG }} />}
-        title="Change theme"
+        title={uiText('Change theme')}
         style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}
       />
     </Dropdown>

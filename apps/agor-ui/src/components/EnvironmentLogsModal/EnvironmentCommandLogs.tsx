@@ -1,5 +1,6 @@
 import { type BranchEnvironmentInstance, hasActiveEnvironmentCommand } from '@agor/core/types';
 import { Collapse, Space, Typography, theme } from 'antd';
+import { uiLocale, uiText } from '../../i18n';
 import { getEnvironmentCommandStatus } from '../../utils/environmentCommand';
 import { Ansi } from '../AnsiText';
 import { CompactNotice } from '../CompactNotice';
@@ -24,38 +25,46 @@ function CommandOutput({ environment }: { environment: BranchEnvironmentInstance
   return (
     <Space orientation="vertical" style={{ width: '100%', minWidth: 0 }}>
       {timestamp && (
-        <Typography.Text type="secondary">{new Date(timestamp).toLocaleString()}</Typography.Text>
+        <Typography.Text type="secondary">
+          {new Date(timestamp).toLocaleString(uiLocale)}
+        </Typography.Text>
       )}
       {active && attempt && (
         <Typography.Text type="secondary">
-          Result deadline: {new Date(attempt.result_deadline).toLocaleString()}
+          {uiText('Result deadline:')} {new Date(attempt.result_deadline).toLocaleString(uiLocale)}
         </Typography.Text>
       )}
       {unconfirmed ? (
         <CompactNotice
           type="warning"
-          message="Agor couldn't confirm how this command ended. The output may be incomplete."
-          details={result?.message ? [{ label: 'Result', value: result.message }] : undefined}
+          message={uiText(
+            "Agor couldn't confirm how this command ended. The output may be incomplete."
+          )}
+          details={
+            result?.message ? [{ label: uiText('Result'), value: result.message }] : undefined
+          }
         />
       ) : result?.status === 'failed' ? (
         <CompactNotice
           type="error"
           message={DIDNT_FINISH[result.action]}
           details={
-            result.message ? [{ label: 'Result', value: result.message, code: true }] : undefined
+            result.message
+              ? [{ label: uiText('Result'), value: result.message, code: true }]
+              : undefined
           }
         />
       ) : reportedError ? (
         <CompactNotice
           type="error"
           message={ENVIRONMENT_REPORTED_ERROR}
-          details={[{ label: 'Error', value: reportedError, code: true }]}
+          details={[{ label: uiText('Error'), value: reportedError, code: true }]}
         />
       ) : (
         result?.message && <Typography.Text>{result.message}</Typography.Text>
       )}
       {(attempt?.output_truncated || result?.output_truncated) && (
-        <Typography.Text type="warning">Command output truncated.</Typography.Text>
+        <Typography.Text type="warning">{uiText('Command output truncated.')}</Typography.Text>
       )}
       <pre
         style={{
@@ -70,7 +79,7 @@ function CommandOutput({ environment }: { environment: BranchEnvironmentInstance
           fontSize: token.fontSizeSM,
         }}
       >
-        {output ? <Ansi>{output}</Ansi> : 'No command output received.'}
+        {output ? <Ansi>{output}</Ansi> : uiText('No command output received.')}
       </pre>
     </Space>
   );
@@ -84,7 +93,8 @@ export function EnvironmentCommandLogs({
   const staleError =
     !environment?.command_attempt && !environment?.last_command && environment?.status !== 'error';
   const status = staleError ? null : getEnvironmentCommandStatus(environment);
-  if (!environment) return <Typography.Text type="secondary">No command history.</Typography.Text>;
+  if (!environment)
+    return <Typography.Text type="secondary">{uiText('No command history.')}</Typography.Text>;
   return (
     <Space orientation="vertical" style={{ width: '100%', minWidth: 0 }}>
       {status && (
@@ -104,14 +114,18 @@ export function EnvironmentCommandLogs({
             };
             return {
               key: attempt.id,
-              label: `Previous ${getEnvironmentCommandStatus(previous)?.text.toLowerCase()} · ${new Date(attempt.requested_at).toLocaleString()}`,
+              label: uiText(
+                'Previous {0} · {1}',
+                getEnvironmentCommandStatus(previous)?.text.toLowerCase(),
+                new Date(attempt.requested_at).toLocaleString(uiLocale)
+              ),
               children: <CommandOutput environment={previous} />,
             };
           })}
         />
       )}
       {!status && !environment.command_history?.length && (
-        <Typography.Text type="secondary">No command history.</Typography.Text>
+        <Typography.Text type="secondary">{uiText('No command history.')}</Typography.Text>
       )}
     </Space>
   );

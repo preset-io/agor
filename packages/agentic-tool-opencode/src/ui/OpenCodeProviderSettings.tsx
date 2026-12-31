@@ -8,6 +8,7 @@ import {
   preferredOAuthMethodIndex,
   visibleAuthPrompts,
 } from './OpenCodeProviderListItem';
+import { englishText, type OpenCodeText } from './text';
 import { publishOpenCodeConfiguration, useOpenCodeConfiguration } from './useOpenCodeConfiguration';
 import { invalidateOpenCodeModelCatalog } from './useOpenCodeModelCatalog';
 
@@ -16,9 +17,13 @@ interface ProviderAction {
   actionId: number;
 }
 
-function providerListEmptyText(settings: Settings | null, error: string | undefined): string {
-  if (error) return 'No provider status available';
-  return settings ? 'Choose a provider to connect' : 'Loading providers';
+function providerListEmptyText(
+  text: OpenCodeText,
+  settings: Settings | null,
+  error: string | undefined
+): string {
+  if (error) return text('No provider status available');
+  return settings ? text('Choose a provider to connect') : text('Loading providers');
 }
 
 function pollOAuthAttempt(input: {
@@ -74,7 +79,9 @@ function pollOAuthAttempt(input: {
 export function OpenCodeProviderSettings({
   client,
   copyText,
+  text = englishText,
 }: {
+  text?: OpenCodeText;
   client: AgorClient;
   copyText: (text: string) => Promise<boolean>;
 }) {
@@ -384,7 +391,7 @@ export function OpenCodeProviderSettings({
       <Alert
         type="info"
         showIcon
-        title="OpenCode is not available in this workspace"
+        title={text('OpenCode is not available in this workspace')}
         description={settings.unsupported.message}
         data-testid="opencode-unsupported"
       />
@@ -395,27 +402,33 @@ export function OpenCodeProviderSettings({
     <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
       <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
         {settings?.isolation.mode === 'managed-projection'
-          ? 'Save an API key for a supported provider. Keys are stored encrypted for your account, delivered only to your own executor runs, and verified by your first prompt.'
-          : 'Connect providers through native API-key or subscription authorization in the managed OpenCode runtime.'}
+          ? text(
+              'Save an API key for a supported provider. Keys are stored encrypted for your account, delivered only to your own executor runs, and verified by your first prompt.'
+            )
+          : text(
+              'Connect providers through native API-key or subscription authorization in the managed OpenCode runtime.'
+            )}
       </Typography.Paragraph>
       {settings && settings.isolation.mode !== 'managed-projection' && (
         <Alert
           type="warning"
           showIcon
-          title="Credentials use logical namespaces in the daemon credential home."
-          description="This is not a host-account boundary. Use sandbox filesystem policy or a reviewed external substrate for untrusted users."
+          title={text('Credentials use logical namespaces in the daemon credential home.')}
+          description={text(
+            'This is not a host-account boundary. Use sandbox filesystem policy or a reviewed external substrate for untrusted users.'
+          )}
         />
       )}
       {(error || loadFailed) && (
         <Alert
           type="error"
           showIcon
-          title={error ?? 'OpenCode provider settings could not be loaded.'}
+          title={text(error ?? 'OpenCode provider settings could not be loaded.')}
           {...(!error && loadFailed
             ? {
                 action: (
                   <Button size="small" onClick={() => void retry()}>
-                    Retry
+                    {text('Retry')}
                   </Button>
                 ),
               }
@@ -425,8 +438,8 @@ export function OpenCodeProviderSettings({
       <Select
         allowClear
         showSearch
-        aria-label="Provider to connect"
-        placeholder="Search for a provider to connect"
+        aria-label={text('Provider to connect')}
+        placeholder={text('Search for a provider to connect')}
         value={selectedProviderId}
         optionFilterProp="searchText"
         options={connectableProviders.map((provider) => ({
@@ -441,10 +454,15 @@ export function OpenCodeProviderSettings({
         loading={loading && !settings}
         dataSource={visibleProviders}
         locale={{
-          emptyText: providerListEmptyText(settings, error ?? (loadFailed ? 'failed' : undefined)),
+          emptyText: providerListEmptyText(
+            text,
+            settings,
+            error ?? (loadFailed ? 'failed' : undefined)
+          ),
         }}
         renderItem={(provider) => (
           <OpenCodeProviderListItem
+            text={text}
             provider={provider}
             copyText={copyText}
             selected={provider.id === selectedProviderId}
@@ -475,7 +493,7 @@ export function OpenCodeProviderSettings({
       />
       {settings && (
         <Typography.Text type="secondary">
-          Managed OpenCode runtime {settings.runtimeVersion}
+          {text('Managed OpenCode runtime {0}', settings.runtimeVersion)}
         </Typography.Text>
       )}
     </Space>

@@ -1,5 +1,6 @@
 import type { Branch, Session } from '@agor-live/client';
 import { useNavigate } from 'react-router-dom';
+import { uiText } from '../../i18n';
 import { getSessionDisplayTitle } from '../../utils/sessionTitle';
 import { StatusPill } from '../Pill';
 import { MobileListRow } from './MobileListRow';
@@ -21,7 +22,7 @@ export const MobileSessionRow: React.FC<MobileSessionRowProps> = ({ session, bra
     <MobileListRow
       title={title}
       subtitle={[branch?.name, session.model_config?.model].filter(Boolean).join(' · ')}
-      ariaLabel={`Open ${title}`}
+      ariaLabel={uiText('Open {0}', title)}
       onPress={() => navigate(`/m/session/${session.session_id}`)}
       trailing={<StatusPill session={session} />}
     />

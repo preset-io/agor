@@ -68,6 +68,8 @@ import {
   useAuthenticatedAuthorityScope,
   useAuthorityOperationGuard,
 } from '../../hooks/useAuthorityOperationGuard';
+import { formatMessage, uiLanguage, uiText } from '../../i18n';
+import { LanguagePicker } from '../../i18n/LanguagePicker';
 import { useAgorStore } from '../../store/agorStore';
 import { selectMcpServerById } from '../../store/selectors';
 import { buildAgenticToolCredentialPatch } from '../../utils/agenticToolCredentials';
@@ -120,7 +122,7 @@ const AGENTIC_TOOL_TABS = AGENTIC_TOOL_NAMES;
 const MAIN_FORM_KEYS = ['profile', 'security', 'preferences', 'access'] as const;
 
 const PROVIDER_KEY_PREFIX = 'provider:';
-const DELETE_CONFIG_ACTION = 'delete the saved configuration';
+const DELETE_CONFIG_ACTION = uiText('delete the saved configuration');
 
 type ProviderSubtab = 'auth' | 'defaults';
 
@@ -165,12 +167,13 @@ function agenticToolReadinessTag(status: AgenticToolReadiness): React.ReactNode 
   if (status.tone === 'positive') {
     return (
       <Tag color="success" icon={<CheckCircleFilled />}>
-        {status.label}
+        {formatMessage(uiLanguage, status.label)}
       </Tag>
     );
   }
-  if (status.tone === 'info') return <Tag color="processing">{status.label}</Tag>;
-  return <Tag icon={<MinusCircleOutlined />}>{status.label}</Tag>;
+  if (status.tone === 'info')
+    return <Tag color="processing">{formatMessage(uiLanguage, status.label)}</Tag>;
+  return <Tag icon={<MinusCircleOutlined />}>{formatMessage(uiLanguage, status.label)}</Tag>;
 }
 
 type AgenticConfigFormValues = Parameters<typeof buildConfigFromFormValues>[1] & {
@@ -225,27 +228,39 @@ interface SettingIndexEntry {
 // its icon, the PanelHeader title, and search-page keywords all read from here
 // so casing/keywords never drift across the three call sites.
 const PANEL_META: Record<string, { title: string; icon: React.ReactNode; keywords: string }> = {
-  profile: { title: 'Profile', icon: <UserOutlined />, keywords: 'account identity name email' },
+  profile: {
+    title: uiText('Profile'),
+    icon: <UserOutlined />,
+    keywords: 'account identity name email',
+  },
   preferences: {
-    title: 'Preferences',
+    title: uiText('Preferences'),
     icon: <BellOutlined />,
     keywords:
       'assistant teammate primary coding agent agentic tool audio sound notification chime event stream',
   },
-  security: { title: 'Security', icon: <LockOutlined />, keywords: 'account password credentials' },
-  tokens: { title: 'API tokens', icon: <KeyOutlined />, keywords: 'api token key ci pipeline' },
+  security: {
+    title: uiText('Security'),
+    icon: <LockOutlined />,
+    keywords: 'account password credentials',
+  },
+  tokens: {
+    title: uiText('API tokens'),
+    icon: <KeyOutlined />,
+    keywords: 'api token key ci pipeline',
+  },
   uploads: {
-    title: 'Uploads',
+    title: uiText('Uploads'),
     icon: <CloudUploadOutlined />,
     keywords: 'files attachments images downloads',
   },
   'env-vars': {
-    title: 'Environment variables',
+    title: uiText('Environment variables'),
     icon: <ThunderboltOutlined />,
     keywords: 'env vars secrets',
   },
   access: {
-    title: 'Groups & access',
+    title: uiText('Groups & access'),
     icon: <SafetyCertificateOutlined />,
     keywords: 'admin groups permissions',
   },
@@ -384,10 +399,10 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
   const canWritePassword = canEditTarget && passwordWriteAvailable;
   const canWriteExecutionHome = canAdministerTarget && identityWriteAvailable;
   const identityWriteHelp = !identityWriteAvailable
-    ? 'Managed by your identity provider'
+    ? uiText('Managed by your identity provider')
     : canWriteIdentity
       ? undefined
-      : 'You do not have authority to edit this user';
+      : uiText('You do not have authority to edit this user');
   const assignableRoleOptions = ROLE_OPTIONS.filter((option) =>
     canAssignUserRole(currentUser?.role, option.value)
   );
@@ -578,7 +593,7 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
       form.setFieldValue('groupIds', nextGroupIds);
     } catch (error) {
       if (!operation.isCurrent()) return;
-      setGroupsLoadError(describeActionError('load groups', error, { idempotent: true }));
+      setGroupsLoadError(describeActionError(uiText('load groups'), error, { idempotent: true }));
     } finally {
       if (operation.isCurrent()) setLoadingGroups(false);
     }
@@ -841,7 +856,7 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
       if (!operation.isCurrent()) return;
       if (!tenantToolSettingsHydrated || !visibleAgenticToolTabs.includes(tool)) {
         throw new Error(
-          'Provider availability changed. Reopen Settings before saving these defaults.'
+          uiText('Provider availability changed. Reopen Settings before saving these defaults.')
         );
       }
       try {
@@ -934,7 +949,7 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
       return operation.isCurrent();
     } catch (err) {
       if (!operation.isCurrent()) return false;
-      setSaveError(describeActionError('save your settings', err, { idempotent: true }));
+      setSaveError(describeActionError(uiText('save your settings'), err, { idempotent: true }));
       return false;
     }
   };
@@ -1196,36 +1211,26 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
         ([field, status]) => status?.configured && !field.endsWith('_BASE_URL')
       );
       const managedByWorkspace = resolutionPolicy === 'tenant_required';
+      const personalSource = personalConfigured ? 'personal' : null;
+      const workspaceSource = workspaceConfigured ? 'workspace' : null;
       const effectiveSource =
         resolutionPolicy === 'user_required'
-          ? personalConfigured
-            ? 'Personal configuration'
-            : 'Unavailable'
-          : resolutionPolicy === 'tenant_required'
-            ? workspaceConfigured
-              ? 'Workspace configuration'
-              : 'Unavailable'
+          ? personalSource
+          : managedByWorkspace
+            ? workspaceSource
             : resolutionPolicy === 'tenant_preferred'
-              ? workspaceConfigured
-                ? 'Workspace configuration'
-                : personalConfigured
-                  ? 'Personal configuration'
-                  : 'Unavailable'
-              : personalConfigured
-                ? 'Personal configuration'
-                : workspaceConfigured
-                  ? 'Workspace configuration'
-                  : 'Unavailable';
+              ? (workspaceSource ?? personalSource)
+              : (personalSource ?? workspaceSource);
       // An unresolvable credential reads as "not connected" even under a
       // workspace-managed policy — otherwise a tenant_required tool with no
       // workspace credential would show a "managed" dot while its own panel
       // says the effective source is Unavailable.
       const status: AgenticToolReadiness =
-        effectiveSource === 'Unavailable'
-          ? { tone: 'neutral', label: 'Not connected' }
+        effectiveSource === null
+          ? { tone: 'neutral', label: uiText('Not connected') }
           : managedByWorkspace
-            ? { tone: 'info', label: 'Managed by workspace' }
-            : { tone: 'positive', label: 'Connected' };
+            ? { tone: 'info', label: uiText('Managed by workspace') }
+            : { tone: 'positive', label: uiText('Connected') };
       return {
         allToolFields,
         fieldStatus,
@@ -1272,7 +1277,7 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
       return [
         {
           key: 'grp-account',
-          label: 'Account',
+          label: uiText('Account'),
           children: [{ key: 'profile', ...PANEL_META.profile }],
         },
       ];
@@ -1292,7 +1297,7 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
     }> = [
       {
         key: 'grp-account',
-        label: 'Account',
+        label: uiText('Account'),
         children: [
           { key: 'profile', ...PANEL_META.profile },
           { key: 'preferences', ...PANEL_META.preferences },
@@ -1313,7 +1318,7 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
       },
       {
         key: 'grp-providers',
-        label: 'AI Providers',
+        label: uiText('AI Providers'),
         children: visibleAgenticToolTabs.map((tool) => ({
           key: providerKeyFor(tool),
           title: AGENTIC_TOOL_DISPLAY_NAMES[tool],
@@ -1322,7 +1327,7 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
       },
       {
         key: 'grp-environment',
-        label: 'Environment',
+        label: uiText('Environment'),
         children: [{ key: 'env-vars', ...PANEL_META['env-vars'] }],
       },
     ];
@@ -1330,7 +1335,7 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
     if (canAdministerTarget) {
       groups.push({
         key: 'grp-admin',
-        label: 'Admin',
+        label: uiText('Admin'),
         children: [{ key: 'access', ...PANEL_META.access }],
       });
     }
@@ -1366,7 +1371,7 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
                   <Badge color={statusDotColor[status.tone]} />
                   <span>{child.title}</span>
                   {child.provider && <ToolBetaBadge tool={child.provider.tool} />}
-                  <span style={SR_ONLY_STYLE}>{status.label}</span>
+                  <span style={SR_ONLY_STYLE}>{formatMessage(uiLanguage, status.label)}</span>
                 </Space>
               )}
             </AgenticToolReadinessSlot>
@@ -1389,47 +1394,47 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
   // lives in `keywords`.
   const settingsIndex = useMemo<SettingIndexEntry[]>(() => {
     const entries: SettingIndexEntry[] = [
-      { label: 'Name', kind: 'setting', panelKey: 'profile' },
-      { label: 'Emoji', kind: 'setting', keywords: 'avatar icon', panelKey: 'profile' },
-      { label: 'Email', kind: 'setting', panelKey: 'profile' },
+      { label: uiText('Name'), kind: 'setting', panelKey: 'profile' },
+      { label: uiText('Emoji'), kind: 'setting', keywords: 'avatar icon', panelKey: 'profile' },
+      { label: uiText('Email'), kind: 'setting', panelKey: 'profile' },
       {
-        label: 'Use Slack avatar when available',
+        label: uiText('Use Slack avatar when available'),
         kind: 'setting',
         keywords: 'profile image picture',
         panelKey: 'profile',
       },
       {
-        label: 'Role',
+        label: uiText('Role'),
         kind: 'setting',
         keywords: 'permission admin member viewer',
         panelKey: 'profile',
       },
       {
-        label: 'Enable chimes',
+        label: uiText('Enable chimes'),
         kind: 'setting',
-        keywords: 'sound audio notification',
+        keywords: 'sound audio notification dźwięk dzwiek powiadomienia',
         panelKey: 'preferences',
       },
       {
-        label: 'Volume',
+        label: uiText('Volume'),
         kind: 'setting',
-        keywords: 'sound audio loudness',
+        keywords: 'sound audio loudness dźwięk glosnosc dzwiek',
         panelKey: 'preferences',
       },
       {
-        label: 'Chime sound',
+        label: uiText('Chime sound'),
         kind: 'setting',
         keywords: 'audio notification tone',
         panelKey: 'preferences',
       },
       {
-        label: 'Only play for tasks longer than',
+        label: uiText('Only play for tasks longer than'),
         kind: 'setting',
         keywords: 'minimum task duration chime seconds threshold',
         panelKey: 'preferences',
       },
       {
-        label: 'Live event stream',
+        label: uiText('Live event stream'),
         kind: 'setting',
         keywords: 'websocket debug beta navbar',
         panelKey: 'preferences',
@@ -1437,7 +1442,7 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
     ];
     if (canWritePassword) {
       entries.push({
-        label: 'Password',
+        label: uiText('Password'),
         kind: 'setting',
         keywords: 'credentials security',
         panelKey: 'security',
@@ -1445,7 +1450,7 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
     }
     if (canWriteExecutionHome) {
       entries.push({
-        label: 'Execution home key',
+        label: uiText('Execution home key'),
         kind: 'setting',
         keywords: 'impersonation os process user',
         panelKey: 'security',
@@ -1453,21 +1458,29 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
     }
     if (!isEditingOther) {
       entries.push({
-        label: 'Primary assistant',
+        label: uiText('Primary assistant'),
         kind: 'setting',
         keywords: 'teammate default agent personal ambient work',
         panelKey: 'preferences',
       });
       entries.push({
-        label: 'Primary coding agent',
+        label: uiText('Primary coding agent'),
         kind: 'setting',
         keywords: 'agentic tool default claude codex gemini opencode copilot cursor',
         panelKey: 'preferences',
       });
     }
+    if (isSelf) {
+      entries.push({
+        label: uiText('Interface language'),
+        keywords: 'language english polish język jezyk angielski polski',
+        kind: 'setting',
+        panelKey: 'preferences',
+      });
+    }
     if (isSelf && onReopenOnboarding) {
       entries.push({
-        label: canResumeOnboarding ? 'Resume onboarding' : 'Restart onboarding',
+        label: canResumeOnboarding ? uiText('Resume onboarding') : uiText('Restart onboarding'),
         kind: 'setting',
         keywords: 'wizard setup teammate',
         panelKey: 'profile',
@@ -1475,7 +1488,7 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
     }
     if (!isEditingOther) {
       entries.push({
-        label: 'Create New Key',
+        label: uiText('Create New Key'),
         kind: 'setting',
         keywords: 'api token new create',
         panelKey: 'tokens',
@@ -1483,7 +1496,7 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
     }
     if (canAdministerTarget) {
       entries.push({
-        label: 'Groups',
+        label: uiText('Groups'),
         kind: 'setting',
         keywords: 'membership branch permissions',
         panelKey: 'access',
@@ -1491,7 +1504,7 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
     }
     if (canAdministerTarget && isEditingOther && canWritePassword) {
       entries.push({
-        label: 'Force password change on next login',
+        label: uiText('Force password change on next login'),
         kind: 'setting',
         keywords: 'security reset',
         panelKey: 'access',
@@ -1513,7 +1526,7 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
 
       if (allToolFields.length > 0) {
         entries.push({
-          label: 'Authentication',
+          label: uiText('Authentication'),
           kind: 'setting',
           keywords: kw('api key credentials sign in oauth'),
           panelKey: providerKey,
@@ -1532,28 +1545,28 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
 
       entries.push(
         {
-          label: 'Session defaults',
+          label: uiText('Session defaults'),
           kind: 'setting',
           keywords: kw('permission mode model mcp effort preset'),
           panelKey: providerKey,
           subtab: 'defaults',
         },
         {
-          label: 'Default for new configurations',
+          label: uiText('Default for new configurations'),
           kind: 'setting',
           keywords: kw('workspace preset inline strategy'),
           panelKey: providerKey,
           subtab: 'defaults',
         },
         {
-          label: 'MCP servers',
+          label: uiText('MCP servers'),
           kind: 'setting',
           keywords: kw('tools'),
           panelKey: providerKey,
           subtab: 'defaults',
         },
         {
-          label: 'Preset',
+          label: uiText('Preset'),
           kind: 'setting',
           keywords: kw('configuration'),
           panelKey: providerKey,
@@ -1567,7 +1580,7 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
           subtab: 'defaults',
         },
         {
-          label: 'Permission Mode',
+          label: uiText('Permission Mode'),
           kind: 'setting',
           keywords: kw('approval'),
           panelKey: providerKey,
@@ -1576,7 +1589,7 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
       );
       if (AGENTIC_TOOL_CAPABILITIES[tool]?.reasoningEffortLevels) {
         entries.push({
-          label: 'Reasoning Effort',
+          label: uiText('Reasoning Effort'),
           kind: 'setting',
           keywords: kw('thinking'),
           panelKey: providerKey,
@@ -1586,21 +1599,21 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
       if (tool === 'codex') {
         entries.push(
           {
-            label: 'Sandbox Mode',
+            label: uiText('Sandbox Mode'),
             kind: 'setting',
             keywords: kw('filesystem'),
             panelKey: providerKey,
             subtab: 'defaults',
           },
           {
-            label: 'Approval Policy',
+            label: uiText('Approval Policy'),
             kind: 'setting',
             keywords: kw('commands'),
             panelKey: providerKey,
             subtab: 'defaults',
           },
           {
-            label: 'Network Access',
+            label: uiText('Network Access'),
             kind: 'setting',
             keywords: kw('http outbound'),
             panelKey: providerKey,
@@ -1771,7 +1784,7 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
           message:
             error instanceof Error
               ? error.message
-              : 'Check the highlighted settings before saving.',
+              : uiText('Check the highlighted settings before saving.'),
           raw: null,
         }
       );
@@ -1796,23 +1809,25 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
         <Alert
           type="info"
           showIcon
-          title="Identity and role are managed by your workspace"
-          description="Changes appear after the next workspace sign-in. Your Agor preferences and connections remain editable."
+          title={uiText('Identity and role are managed by your workspace')}
+          description={uiText(
+            'Changes appear after the next workspace sign-in. Your Agor preferences and connections remain editable.'
+          )}
           style={{ marginBottom: 20 }}
         />
       )}
 
-      <FieldRow label="Name" name="name" help={identityWriteHelp}>
-        <Input placeholder="John Doe" disabled={!canWriteIdentity || saving} />
+      <FieldRow label={uiText('Name')} name="name" help={identityWriteHelp}>
+        <Input placeholder={uiText('John Doe')} disabled={!canWriteIdentity || saving} />
       </FieldRow>
 
       <FieldRow
-        label="Email"
+        label={uiText('Email')}
         required
         name="email"
         rules={[
-          { required: true, message: 'Please enter an email' },
-          { type: 'email', message: 'Please enter a valid email' },
+          { required: true, message: uiText('Please enter an email') },
+          { type: 'email', message: uiText('Please enter a valid email') },
         ]}
         help={identityWriteHelp}
       >
@@ -1820,25 +1835,27 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
       </FieldRow>
 
       <FieldRow
-        label="Use Slack avatar when available"
+        label={uiText('Use Slack avatar when available')}
         name="useSlackAvatar"
         valuePropName="checked"
-        tooltip="Shows your Slack-synced profile image instead of your initials tile. Turns off automatically if Slack sync is removed."
+        tooltip={uiText(
+          'Shows your Slack-synced profile image instead of your initials tile. Turns off automatically if Slack sync is removed.'
+        )}
       >
         <Switch disabled={!canEditTarget || saving} />
       </FieldRow>
 
       <FieldRow
-        label="Role"
+        label={uiText('Role')}
         required
         name="role"
-        rules={[{ required: true, message: 'Please select a role' }]}
+        rules={[{ required: true, message: uiText('Please select a role') }]}
         help={
           !roleWriteAvailable
-            ? 'Managed by your identity provider'
+            ? uiText('Managed by your identity provider')
             : canWriteRole
               ? undefined
-              : 'Maintained by administrators'
+              : uiText('Maintained by administrators')
         }
       >
         <Select
@@ -1862,33 +1879,39 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
 
       {onReopenOnboarding && isSelf && (
         <>
-          <SectionDivider label="Onboarding" />
+          <SectionDivider label={uiText('Onboarding')} />
           <Typography.Paragraph type="secondary" style={{ maxWidth: 480 }}>
             {canResumeOnboarding
-              ? 'Continue the AI teammate setup wizard from your saved progress, or start over.'
-              : 'Reopen the AI teammate setup wizard from the beginning. Existing repos, boards, branches, and credentials stay in place.'}
+              ? uiText(
+                  'Continue the AI teammate setup wizard from your saved progress, or start over.'
+                )
+              : uiText(
+                  'Reopen the AI teammate setup wizard from the beginning. Existing repos, boards, branches, and credentials stay in place.'
+                )}
           </Typography.Paragraph>
           <Space wrap>
             {canResumeOnboarding && (
               <Popconfirm
-                title="Resume onboarding?"
-                description="This keeps saved wizard progress and opens onboarding again."
-                okText="Resume"
-                cancelText="Cancel"
+                title={uiText('Resume onboarding?')}
+                description={uiText('This keeps saved wizard progress and opens onboarding again.')}
+                okText={uiText('Resume')}
+                cancelText={uiText('Cancel')}
                 onConfirm={() => handleReopenOnboarding('resume')}
               >
-                <Button>Resume onboarding</Button>
+                <Button>{uiText('Resume onboarding')}</Button>
               </Popconfirm>
             )}
             <Popconfirm
-              title="Restart onboarding?"
-              description="This clears saved wizard progress and opens onboarding again."
-              okText="Restart"
-              cancelText="Cancel"
+              title={uiText('Restart onboarding?')}
+              description={uiText('This clears saved wizard progress and opens onboarding again.')}
+              okText={uiText('Restart')}
+              cancelText={uiText('Cancel')}
               onConfirm={() => handleReopenOnboarding('restart')}
             >
               <Button>
-                {canResumeOnboarding ? 'Restart from beginning' : 'Restart onboarding'}
+                {canResumeOnboarding
+                  ? uiText('Restart from beginning')
+                  : uiText('Restart onboarding')}
               </Button>
             </Popconfirm>
           </Space>
@@ -1903,9 +1926,12 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
 
       {canWritePassword && (
         <FieldRow
-          label="Password"
+          label={uiText('Password')}
           name="password"
-          help={`Leave blank to keep current password. ${passwordPolicyHelp(passwordRequirements)}`}
+          help={uiText(
+            'Leave blank to keep current password. {0}',
+            passwordPolicyHelp(passwordRequirements)
+          )}
           rules={passwordRules(passwordRequirements, { required: false })}
         >
           <Input.Password placeholder="••••••••" autoComplete="new-password" disabled={saving} />
@@ -1914,16 +1940,17 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
 
       {canWriteExecutionHome && (
         <FieldRow
-          label="Execution home key"
+          label={uiText('Execution home key')}
           name="unix_username"
-          help="Transitional home key used only by delegated execution"
+          help={uiText('Transitional home key used only by delegated execution')}
           rules={[
             {
               pattern: EXECUTION_HOME_KEY_PATTERN,
-              message:
-                'Start with a lowercase letter or underscore; then use lowercase letters, numbers, hyphens, or underscores',
+              message: uiText(
+                'Start with a lowercase letter or underscore; then use lowercase letters, numbers, hyphens, or underscores'
+              ),
             },
-            { max: 32, message: 'Execution home key must be 32 characters or less' },
+            { max: 32, message: uiText('Execution home key must be 32 characters or less') },
           ]}
         >
           <Input placeholder="johnsmith" maxLength={32} disabled={saving} />
@@ -1935,15 +1962,16 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
   const renderPreferencesPanel = () => (
     <>
       <PanelHeader title={PANEL_META.preferences.title} />
+      {isSelf && <LanguagePicker />}
 
       {!isEditingOther && hasMinimumRole(currentUser?.role, ROLES.MEMBER) && (
-        <SettingsSection title="Assistant">
-          <Typography.Text strong>Primary assistant</Typography.Text>
+        <SettingsSection title={uiText('Assistant')}>
+          <Typography.Text strong>{uiText('Primary assistant')}</Typography.Text>
           <Typography.Paragraph
             type="secondary"
             style={{ maxWidth: 560, marginTop: token.marginXXS, marginBottom: token.marginMD }}
           >
-            Choose the teammate Agor uses by default for personal and ambient work.
+            {uiText('Choose the teammate Agor uses by default for personal and ambient work.')}
           </Typography.Paragraph>
           <PrimaryTeammatePicker
             key={currentUser?.user_id ?? 'anonymous'}
@@ -1952,7 +1980,7 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
             compact
           />
 
-          <SectionDivider label="Coding sessions" />
+          <SectionDivider label={uiText('Coding sessions')} />
           <Form
             form={primaryToolForm}
             layout="vertical"
@@ -1960,16 +1988,20 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
           >
             <FieldRow
               name="primaryAgenticTool"
-              label="Primary coding agent"
+              label={uiText('Primary coding agent')}
               help={
                 user?.primary_agentic_tool
-                  ? 'Used to quick-start “Ask your primary assistant” and when an agent creates a session via MCP without specifying a coding agent.'
-                  : 'Used to quick-start “Ask your primary assistant” and when an agent creates a session via MCP without specifying a coding agent. Once you successfully use a coding agent, Agor will remember it here. You can choose one now instead.'
+                  ? uiText(
+                      'Used to quick-start “Ask your primary assistant” and when an agent creates a session via MCP without specifying a coding agent.'
+                    )
+                  : uiText(
+                      'Used to quick-start “Ask your primary assistant” and when an agent creates a session via MCP without specifying a coding agent. Once you successfully use a coding agent, Agor will remember it here. You can choose one now instead.'
+                    )
               }
               style={{ maxWidth: 560, marginBottom: 0 }}
             >
               <Select
-                placeholder="Not set"
+                placeholder={uiText('Not set')}
                 loading={!tenantToolSettingsHydrated}
                 disabled={!tenantToolSettingsHydrated || saving}
                 options={AGENTIC_TOOL_TABS.map((tool) => ({
@@ -1982,7 +2014,7 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
                       <span>{AGENTIC_TOOL_DISPLAY_NAMES[tool]}</span>
                       <ToolBetaBadge tool={tool} />
                       {tenantToolSettings.get(tool as TenantAgenticToolName)?.enabled === false && (
-                        <Typography.Text type="secondary">Disabled</Typography.Text>
+                        <Typography.Text type="secondary">{uiText('Disabled')}</Typography.Text>
                       )}
                     </Space>
                   ),
@@ -1993,16 +2025,16 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
         </SettingsSection>
       )}
 
-      <SettingsSection title="Notifications">
+      <SettingsSection title={uiText('Notifications')}>
         <AudioSettingsTab
           form={audioForm}
           onValuesChange={() => markMainPanelDirty('preferences')}
         />
       </SettingsSection>
 
-      <SettingsSection title="Developer tools">
+      <SettingsSection title={uiText('Developer tools')}>
         <FieldRow
-          label="Live event stream"
+          label={uiText('Live event stream')}
           badge={
             <Tag color={token.colorPrimary} style={{ fontSize: token.fontSizeSM }}>
               BETA
@@ -2010,7 +2042,9 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
           }
           name="eventStreamEnabled"
           valuePropName="checked"
-          help="Show a navbar shortcut for inspecting live WebSocket events while debugging."
+          help={uiText(
+            'Show a navbar shortcut for inspecting live WebSocket events while debugging.'
+          )}
         >
           <Switch disabled={saving} />
         </FieldRow>
@@ -2022,7 +2056,9 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
     <>
       <PanelHeader title={PANEL_META['env-vars'].title} />
       <Typography.Paragraph type="secondary" style={{ marginBottom: 16 }}>
-        Environment variables are encrypted at rest and available to all sessions for this user.
+        {uiText(
+          'Environment variables are encrypted at rest and available to all sessions for this user.'
+        )}
       </Typography.Paragraph>
       <Alert
         type="info"
@@ -2030,9 +2066,9 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
         style={{ marginBottom: 16 }}
         title={
           <span>
-            Looking for SDK credentials? API keys and per-tool config live under{' '}
-            <strong>AI Providers</strong> in the sidebar, scoped so credentials never leak across
-            SDKs.
+            {uiText('Looking for SDK credentials? API keys and per-tool config live under')}{' '}
+            <strong>{uiText('AI Providers')}</strong>{' '}
+            {uiText('in the sidebar, scoped so credentials never leak across SDKs.')}
           </span>
         }
       />
@@ -2052,26 +2088,26 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
     <>
       <PanelHeader title={PANEL_META.access.title} />
       <Typography.Paragraph type="secondary" style={{ marginBottom: 16 }}>
-        Add or remove this user from admin-managed groups.
+        {uiText('Add or remove this user from admin-managed groups.')}
       </Typography.Paragraph>
       {groupsLoadError && (
         <ActionErrorNotice
           error={groupsLoadError}
-          action={{ label: 'Try again', onClick: () => void loadUserGroups() }}
+          action={{ label: uiText('Try again'), onClick: () => void loadUserGroups() }}
           style={{ marginBottom: 16 }}
         />
       )}
 
       <FieldRow
-        label="Groups"
+        label={uiText('Groups')}
         name="groupIds"
-        help="Group memberships affect group-aware branch permissions."
+        help={uiText('Group memberships affect group-aware branch permissions.')}
       >
         <Select
           mode="multiple"
           loading={loadingGroups}
           disabled={saving || !groupsLoaded}
-          placeholder="Select groups..."
+          placeholder={uiText('Select groups...')}
           options={groupSelectOptions}
           {...searchableSelectProps}
         />
@@ -2079,13 +2115,13 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
 
       {canAdministerTarget && isEditingOther && canWritePassword && (
         <>
-          <SectionDivider label="Danger zone" />
+          <SectionDivider label={uiText('Danger zone')} />
           <Form.Item
             name="must_change_password"
             valuePropName="checked"
             style={{ marginBottom: 0 }}
           >
-            <Checkbox disabled={saving}>Force password change on next login</Checkbox>
+            <Checkbox disabled={saving}>{uiText('Force password change on next login')}</Checkbox>
           </Form.Item>
         </>
       )}
@@ -2140,7 +2176,7 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
     const defaultsPane = (
       <>
         <Typography.Paragraph type="secondary" style={{ marginBottom: 20 }}>
-          Prepopulates session creation forms with these defaults.
+          {uiText('Prepopulates session creation forms with these defaults.')}
         </Typography.Paragraph>
         <Form
           key={tool}
@@ -2167,7 +2203,7 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
         </Form>
         <Divider style={{ margin: '20px 0' }} />
         <Button danger type="text" disabled={saving} onClick={() => handleAgenticConfigClear(tool)}>
-          Clear defaults
+          {uiText('Clear defaults')}
         </Button>
       </>
     );
@@ -2177,15 +2213,20 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
         <Alert
           type="info"
           showIcon
-          title={`${displayName} connections can only be managed by that user.`}
+          title={uiText('{0} connections can only be managed by that user.', displayName)}
         />
       );
       if (isSelf && client) {
         providersPane = (
-          <ProviderSettings key={currentUser?.user_id} client={client} copyText={copyToClipboard} />
+          <ProviderSettings
+            text={formatMessage.bind(null, uiLanguage)}
+            key={currentUser?.user_id}
+            client={client}
+            copyText={copyToClipboard}
+          />
         );
       } else if (isSelf) {
-        providersPane = <Alert type="warning" showIcon title="Not connected to Agor." />;
+        providersPane = <Alert type="warning" showIcon title={uiText('Not connected to Agor.')} />;
       }
 
       return (
@@ -2197,12 +2238,12 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
             items={[
               {
                 key: 'auth',
-                label: 'Providers',
+                label: uiText('Providers'),
                 children: open && activeTool === tool ? providersPane : null,
               },
               {
                 key: 'defaults',
-                label: 'Session defaults',
+                label: uiText('Session defaults'),
                 children: defaultsPane,
                 forceRender: true,
               },
@@ -2224,10 +2265,14 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
 
     const personalPolicyDescription =
       resolutionPolicy === 'user_required'
-        ? 'Your personal configuration is required. Workspace credentials will not be used.'
+        ? uiText('Your personal configuration is required. Workspace credentials will not be used.')
         : resolutionPolicy === 'user_preferred'
-          ? 'Your personal configuration is used first, with workspace configuration as fallback.'
-          : 'Workspace configuration is used first. Your personal configuration is retained as fallback.';
+          ? uiText(
+              'Your personal configuration is used first, with workspace configuration as fallback.'
+            )
+          : uiText(
+              'Workspace configuration is used first. Your personal configuration is retained as fallback.'
+            );
 
     // Actionable states surface as a compact Alert above the fields; the
     // steady-state "effective source" reads as a caption below them.
@@ -2235,25 +2280,31 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
       <Alert
         type="info"
         showIcon
-        title="Authentication is managed by this workspace; your personal configuration is never used while this policy is active."
+        title={uiText(
+          'Authentication is managed by this workspace; your personal configuration is never used while this policy is active.'
+        )}
         style={{ marginBottom: 16 }}
       />
-    ) : effectiveSource === 'Unavailable' ? (
+    ) : effectiveSource === null ? (
       <Alert
         type="warning"
         showIcon
-        title="No credentials configured yet"
+        title={uiText('No credentials configured yet')}
         style={{ marginBottom: 16 }}
       />
     ) : null;
 
     const effectiveSourceCaption =
-      !managedByWorkspace && effectiveSource !== 'Unavailable' ? (
+      !managedByWorkspace && effectiveSource !== null ? (
         <Typography.Paragraph
           type="secondary"
           style={{ fontSize: token.fontSizeSM, marginTop: 20, marginBottom: 0 }}
         >
-          Effective source: {effectiveSource}. {personalPolicyDescription}
+          {uiText('Effective source:')}{' '}
+          {effectiveSource === 'personal'
+            ? uiText('Personal configuration')
+            : uiText('Workspace configuration')}
+          . {personalPolicyDescription}
         </Typography.Paragraph>
       ) : null;
 
@@ -2268,17 +2319,20 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
           personalConfigured && (
             <Space direction="vertical">
               <Typography.Text type="secondary">
-                Saved personal configuration is inactive and will be retained if the workspace
-                policy changes.
+                {uiText(
+                  'Saved personal configuration is inactive and will be retained if the workspace policy changes.'
+                )}
               </Typography.Text>
               {nativeClaudeLogin && !isSelf ? (
                 <Typography.Text type="secondary">
-                  Only this user can disconnect their Claude subscription login.
+                  {uiText('Only this user can disconnect their Claude subscription login.')}
                 </Typography.Text>
               ) : (
                 <Popconfirm
-                  title="Delete saved personal configuration?"
-                  description="This permanently removes your saved credentials for this tool."
+                  title={uiText('Delete saved personal configuration?')}
+                  description={uiText(
+                    'This permanently removes your saved credentials for this tool.'
+                  )}
                   onConfirm={async () => {
                     setDeleteConfigError(null);
                     if (nativeClaudeLogin && !client) {
@@ -2313,7 +2367,7 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
                     }
                   }}
                 >
-                  <Button danger>Delete saved personal configuration</Button>
+                  <Button danger>{uiText('Delete saved personal configuration')}</Button>
                 </Popconfirm>
               )}
               {deleteConfigError?.tool === tool && (
@@ -2367,7 +2421,9 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
         ) : (
           <Form component={false} layout="vertical">
             <Typography.Paragraph type="secondary" style={{ marginBottom: 16 }}>
-              Personal credentials are encrypted at rest and injected only into the agent runtime.
+              {uiText(
+                'Personal credentials are encrypted at rest and injected only into the agent runtime.'
+              )}
             </Typography.Paragraph>
             <ApiKeyFields
               identityKey={callerIdentityKey}
@@ -2399,7 +2455,7 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
           items={[
             {
               key: 'auth',
-              label: 'Authentication',
+              label: uiText('Authentication'),
               children: open && activeTool === tool ? authPane : null,
             },
             // Force-render so the Session Defaults <Form> is mounted (and
@@ -2408,7 +2464,7 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
             // unconnected form and Ant logs a "not connected" warning.
             {
               key: 'defaults',
-              label: 'Session defaults',
+              label: uiText('Session defaults'),
               children: defaultsPane,
               forceRender: true,
             },
@@ -2427,8 +2483,9 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
           <>
             <PanelHeader title={PANEL_META.tokens.title} />
             <Typography.Paragraph type="secondary" style={{ marginBottom: 16 }}>
-              Agor API tokens allow you to authenticate with the Agor API from scripts, CI
-              pipelines, and external tools. Tokens have the same permissions as your user account.
+              {uiText(
+                'Agor API tokens allow you to authenticate with the Agor API from scripts, CI pipelines, and external tools. Tokens have the same permissions as your user account.'
+              )}
             </Typography.Paragraph>
             <PersonalApiKeysTab
               client={client}
@@ -2496,12 +2553,12 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
     <Space size={8} align="center">
       <UserIdentityAvatar user={user} size={24} fontSize="14px" />
       <Typography.Text strong style={{ fontSize: token.fontSizeLG }}>
-        Editing {user?.name || user?.email}
+        {uiText('Editing')} {user?.name || user?.email}
       </Typography.Text>
     </Space>
   ) : (
     <Typography.Text strong style={{ fontSize: token.fontSizeLG }}>
-      User Settings
+      {uiText('User Settings')}
     </Typography.Text>
   );
 
@@ -2513,8 +2570,8 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
           style={{ fontSize: token.fontSizeSM, marginRight: token.marginSM }}
         >
           {dirtyMainPanels.size || dirtyAgenticConfigTools.size
-            ? 'Done saves pending changes'
-            : 'Changes save automatically'}
+            ? uiText('Done saves pending changes')
+            : uiText('Changes save automatically')}
         </Typography.Text>,
         <Button
           key="done"
@@ -2523,12 +2580,12 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
           loading={savingModal}
           disabled={inlineSavePending || !canEditTarget}
         >
-          Done
+          {uiText('Done')}
         </Button>,
       ]
     : [
         <Button key="close" onClick={() => confirmLeaveIfDirty(requestClose)} disabled={saving}>
-          Close
+          {uiText('Close')}
         </Button>,
         <Button
           key="save"
@@ -2537,7 +2594,7 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
           loading={savingModal}
           disabled={!canEditTarget || inlineSavePending}
         >
-          Save
+          {uiText('Save')}
         </Button>,
       ];
 
@@ -2589,7 +2646,7 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
           <div style={{ padding: `0 ${token.marginXXS}px ${token.marginSM}px` }}>
             <Input
               allowClear
-              placeholder="Search settings"
+              placeholder={uiText('Search settings')}
               prefix={<SearchOutlined style={{ color: token.colorTextTertiary }} />}
               value={search}
               onChange={(event) => setSearch(event.target.value)}
@@ -2598,7 +2655,10 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
           {searchActive ? (
             searchResults.length === 0 ? (
               <div style={{ padding: '8px 16px' }}>
-                <Typography.Text type="secondary">No settings match “{search}”</Typography.Text>
+                <Typography.Text type="secondary">
+                  {uiText('No settings match “')}
+                  {search}”
+                </Typography.Text>
               </div>
             ) : (
               <Menu
@@ -2645,18 +2705,18 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
               <Button
                 type="text"
                 icon={<CloseOutlined />}
-                aria-label="Close user settings"
+                aria-label={uiText('Close user settings')}
                 disabled={saving}
                 onClick={requestClose}
               />
             )}
           </Flex>
           <Select
-            aria-label="User settings section"
+            aria-label={uiText('User settings section')}
             showSearch
             optionFilterProp="label"
             value={activeInNav ? activeKey : undefined}
-            placeholder="Choose a settings section"
+            placeholder={uiText('Choose a settings section')}
             options={mobileSectionOptions}
             onChange={setActiveKey}
             style={{ width: '100%' }}
@@ -2686,7 +2746,7 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
   if (embedded) {
     return (
       <DrillInFrame
-        title={user?.name || user?.email || 'Edit user'}
+        title={user?.name || user?.email || uiText('Edit user')}
         dirty={dirtyMainPanels.size > 0 || dirtyAgenticConfigTools.size > 0}
         ownsFooter
         onBack={requestClose}
@@ -2716,7 +2776,7 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
         open={open}
         onClose={requestClose}
         title={null}
-        aria-label="User settings"
+        aria-label={uiText('User settings')}
         closable={false}
         placement="bottom"
         size="94dvh"
@@ -2737,7 +2797,7 @@ const UserSettingsModalForIdentity: React.FC<UserSettingsModalProps> = ({
       // accessible name: this `title` becomes rc-dialog's `aria-labelledby`
       // target (its text is used for the name even though the header is
       // `display: none`), so screen readers announce the dialog.
-      title="User Settings"
+      title={uiText('User Settings')}
       footer={footer}
       closable
       closeIcon={<CloseOutlined />}

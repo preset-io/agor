@@ -14,6 +14,7 @@ import {
 import { InfoCircleOutlined } from '@ant-design/icons';
 import { AutoComplete, Button, Flex, Select, Space, Tag, Tooltip, Typography, theme } from 'antd';
 import { useEffect, useRef, useState } from 'react';
+import { formatMessage, uiLanguage, uiText } from '../../i18n';
 import { AdvisorModelSelect } from './AdvisorModelSelect';
 import {
   curateModelOptions,
@@ -218,7 +219,7 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
             ensureDefaultModelOption(models, defaultModel, (id) => ({
               id,
               label: id,
-              description: 'Default model',
+              description: uiText('Default model'),
             })),
             defaultModel
           )
@@ -252,7 +253,7 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
             ensureDefaultModelOption(models, defaultModel, (id) => ({
               id,
               label: id,
-              description: 'Default model',
+              description: uiText('Default model'),
             })),
             defaultModel
           )
@@ -314,6 +315,7 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
   if (ToolModelSelector) {
     return (
       <ToolModelSelector
+        text={formatMessage.bind(null, uiLanguage)}
         client={client}
         branchId={branchId}
         catalogEnabled={catalogEnabled}
@@ -474,12 +476,12 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
         <Space size={4}>
           {data?.availability === 'provider-dependent' && (
             <Tag bordered={false} color="gold" style={{ marginInlineEnd: 0, fontSize: 10 }}>
-              account-dependent
+              {uiText('account-dependent')}
             </Tag>
           )}
           {data?.isDefault && (
             <Tag bordered={false} color="blue" style={{ marginInlineEnd: 0, fontSize: 10 }}>
-              default
+              {uiText('default')}
             </Tag>
           )}
         </Space>
@@ -491,7 +493,10 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
   if (compact) {
     const compactOptions = aliasOptions.map((o) => ({
       value: o.value,
-      label: o.availability === 'provider-dependent' ? `${o.label} (account-dependent)` : o.label,
+      label:
+        o.availability === 'provider-dependent'
+          ? uiText('{0} (account-dependent)', o.label)
+          : o.label,
       searchText: o.searchText,
     }));
     // Compact has no pin toggle, so an exact/pinned current value would be
@@ -582,7 +587,9 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
                 .toLowerCase()
                 .includes(input.toLowerCase())
             }
-            placeholder={PIN_PLACEHOLDERS[effectiveTool] ?? 'e.g., claude-opus-4-8-20251115'}
+            placeholder={
+              PIN_PLACEHOLDERS[effectiveTool] ?? uiText('e.g., claude-opus-4-8-20251115')
+            }
             style={{ width: '100%' }}
           />
         )}
@@ -594,7 +601,7 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
             onClick={enablePin}
             style={{ height: 'auto', padding: 0, fontSize: token.fontSizeSM }}
           >
-            Pin a specific version…
+            {uiText('Pin a specific version…')}
           </Button>
         ) : (
           <Button
@@ -603,15 +610,19 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
             onClick={disablePin}
             style={{ height: 'auto', padding: 0, fontSize: token.fontSizeSM }}
           >
-            Use a recommended model
+            {uiText('Use a recommended model')}
           </Button>
         )}
 
         {isClaude && showAdvisor && (
           <div>
             <Space size={4}>
-              <span>Advisor model</span>
-              <Tooltip title="Optional Claude Code advisor-tool model. Leave off to use existing Claude settings.">
+              <span>{uiText('Advisor model')}</span>
+              <Tooltip
+                title={uiText(
+                  'Optional Claude Code advisor-tool model. Leave off to use existing Claude settings.'
+                )}
+              >
                 <InfoCircleOutlined />
               </Tooltip>
             </Space>

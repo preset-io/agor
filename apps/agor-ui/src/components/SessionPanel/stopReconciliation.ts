@@ -7,6 +7,7 @@ import type {
   TaskID,
 } from '@agor-live/client';
 import { isTerminalTaskStatus, TaskStatus } from '@agor-live/client';
+import { uiText } from '../../i18n';
 
 export type StopTransportReconciliation =
   | { outcome: 'accepted'; reason: string }
@@ -137,16 +138,16 @@ export async function reconcileStopTransportFailure(
       if (task.status === TaskStatus.STOPPING) {
         return {
           outcome: 'accepted',
-          reason: 'Stop was accepted; waiting for executor termination.',
+          reason: uiText('Stop was accepted; waiting for executor termination.'),
         };
       }
       if (isTerminalTaskStatus(task.status)) {
-        return { outcome: 'accepted', reason: 'Stop completed.' };
+        return { outcome: 'accepted', reason: uiText('Stop completed.') };
       }
     }
 
     if (isTerminalTaskStatus(task.status)) {
-      return { outcome: 'ended', reason: 'Execution already ended.' };
+      return { outcome: 'ended', reason: uiText('Execution already ended.') };
     }
   } catch {
     // The durable read may still fail after reconnect (for example an

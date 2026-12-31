@@ -1,5 +1,6 @@
 import { ArrowLeftOutlined } from '@ant-design/icons';
 import { Button, Layout, Typography, theme } from 'antd';
+import { uiText } from '../../i18n';
 import { MOBILE_TOUCH_TARGET } from '../../utils/deviceDetection';
 
 const { Header } = Layout;
@@ -30,7 +31,7 @@ export const MobileHeader: React.FC<MobileHeaderProps> = ({ title, onBack }) => 
       {onBack && (
         <Button
           type="text"
-          aria-label="Back"
+          aria-label={uiText('Back')}
           icon={<ArrowLeftOutlined />}
           onClick={onBack}
           style={{

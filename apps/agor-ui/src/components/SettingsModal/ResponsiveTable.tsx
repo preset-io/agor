@@ -11,6 +11,7 @@ import {
 } from 'antd';
 import { useState } from 'react';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
+import { uiText } from '../../i18n';
 import { COMPACT_SETTINGS_MEDIA_QUERY } from '../../utils/deviceDetection';
 import { pressableProps } from '../../utils/pressableProps';
 
@@ -196,7 +197,8 @@ export function ResponsiveTable<RecordType extends object>({
       )}
       {!paginationDisabled && !serverPage && visibleCount < rows.length && (
         <Button block onClick={() => setVisibleCount((c) => c + pageSizeFor(pagination))}>
-          Load more ({rows.length - visibleCount})
+          {uiText('Load more (')}
+          {rows.length - visibleCount})
         </Button>
       )}
     </Flex>

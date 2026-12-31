@@ -1,6 +1,7 @@
 // src/utils/audio.ts
 import type { AudioPreferences, ChimeSound, Task } from '@agor-live/client';
 import { isNaturalCompletion } from '@agor-live/client';
+import { uiText } from '../i18n';
 
 /**
  * Map of chime sound names to their filenames in public/sounds/
@@ -252,13 +253,13 @@ export async function previewChimeSound(chime: ChimeSound, volume: number = 0.5)
  */
 export function getChimeDisplayName(chime: ChimeSound): string {
   const displayNames: Record<ChimeSound, string> = {
-    'gentle-chime': 'Gentle Chime',
-    'notification-bell': 'Notification Bell',
-    '8bit-coin': '8-Bit Coin',
-    'retro-coin': 'Retro Coin',
-    'power-up': 'Power Up',
-    'you-got-mail': "You've Got Mail",
-    'success-tone': 'Success Tone',
+    'gentle-chime': uiText('Gentle Chime'),
+    'notification-bell': uiText('Notification Bell'),
+    '8bit-coin': uiText('8-Bit Coin'),
+    'retro-coin': uiText('Retro Coin'),
+    'power-up': uiText('Power Up'),
+    'you-got-mail': uiText("You've Got Mail"),
+    'success-tone': uiText('Success Tone'),
   };
   return displayNames[chime] || chime;
 }

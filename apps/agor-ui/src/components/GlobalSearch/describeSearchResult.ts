@@ -1,4 +1,5 @@
 import { getTeammateConfig } from '@agor-live/client';
+import { uiText } from '../../i18n';
 import { getSessionDisplayTitle } from '../../utils/sessionTitle';
 import { formatRelativeTimeSafe } from '../../utils/time';
 import type { SearchResultItem } from './types';
@@ -20,7 +21,7 @@ export function describeSearchResult(result: SearchResultItem): SearchResultDesc
       return {
         title,
         tag: result.item.agentic_tool,
-        secondary: result.parentBranch ? `in ${result.parentBranch.name}` : undefined,
+        secondary: result.parentBranch ? uiText('in {0}', result.parentBranch.name) : undefined,
         time: formatRelativeTimeSafe(result.item.last_updated),
       };
     }
@@ -43,7 +44,7 @@ export function describeSearchResult(result: SearchResultItem): SearchResultDesc
       return {
         title: result.item.name,
         tag: result.item.template,
-        secondary: result.parentBranch ? `in ${result.parentBranch.name}` : undefined,
+        secondary: result.parentBranch ? uiText('in {0}', result.parentBranch.name) : undefined,
         time: formatRelativeTimeSafe(result.item.updated_at),
       };
     }

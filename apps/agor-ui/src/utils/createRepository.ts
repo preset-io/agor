@@ -1,5 +1,6 @@
 import type { CloneRepositoryResult } from '@agor/core/types';
 import type { AgorClient, CreateRepoRequest, Repo } from '@agor-live/client';
+import { uiText } from '../i18n';
 import type { CreateRepoOptions } from '../types';
 import {
   CLIENT_NOT_CONNECTED_ERROR,
@@ -25,7 +26,8 @@ export async function createRepository(
 ) {
   if (options.shouldApply && !options.shouldApply()) return;
   if (!client) {
-    if (!options.silent || options.showErrors) showError(notConnectedMessage('add the repository'));
+    if (!options.silent || options.showErrors)
+      showError(notConnectedMessage(uiText('add the repository')));
     throw new Error(CLIENT_NOT_CONNECTED_ERROR);
   }
 
@@ -44,7 +46,7 @@ export async function createRepository(
     if (!options.silent || options.showErrors) {
       showError(
         isInFlightConnectionLossError(error)
-          ? formatActionError('add the repository', error, { idempotent: false })
+          ? formatActionError(uiText('add the repository'), error, { idempotent: false })
           : repositorySetupMessage(undefined, error),
         { key: toastKey }
       );
@@ -64,7 +66,9 @@ export async function createRepository(
       if (options.shouldApply && !options.shouldApply()) return;
       if (!options.silent || options.showErrors) {
         showWarning(
-          'Repository request accepted, but its status could not be refreshed. Check Settings → Repos.',
+          uiText(
+            'Repository request accepted, but its status could not be refreshed. Check Settings → Repos.'
+          ),
           { key: toastKey, duration: 4 }
         );
       }
@@ -77,8 +81,11 @@ export async function createRepository(
   if (!options.silent) {
     showInfo(
       result?.status === 'exists'
-        ? `Repository "${data.slug}" is already registered. Check Settings → Repos for status.`
-        : `Repository clone started for ${data.slug}. Check Settings → Repos for status.`,
+        ? uiText(
+            'Repository "{0}" is already registered. Check Settings → Repos for status.',
+            data.slug
+          )
+        : uiText('Repository clone started for {0}. Check Settings → Repos for status.', data.slug),
       { key: toastKey, duration: 3 }
     );
   }

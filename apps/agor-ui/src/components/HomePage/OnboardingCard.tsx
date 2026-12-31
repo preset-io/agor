@@ -1,6 +1,7 @@
 import { CheckOutlined } from '@ant-design/icons';
 import { Button, Progress, Typography, theme } from 'antd';
 import type React from 'react';
+import { uiText } from '../../i18n';
 import { glassCardStyle } from '../GlassSurface/glassStyles';
 import { HomeLink } from './HomeSection';
 
@@ -44,7 +45,7 @@ export const OnboardingCard: React.FC<OnboardingCardProps> = ({ steps, onDismiss
         }}
       >
         <Text strong style={{ fontSize: 14, flex: 1 }}>
-          Get started with Agor
+          {uiText('Get started with Agor')}
         </Text>
         <Text type="secondary" style={{ fontSize: 12, flexShrink: 0 }}>
           {doneCount}/{steps.length}
@@ -120,7 +121,7 @@ export const OnboardingCard: React.FC<OnboardingCardProps> = ({ steps, onDismiss
             height: 'auto',
           }}
         >
-          Don't show again
+          {uiText("Don't show again")}
         </Button>
       </div>
     </div>

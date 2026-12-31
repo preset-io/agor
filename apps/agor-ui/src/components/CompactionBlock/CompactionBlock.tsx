@@ -14,6 +14,7 @@ import type { Message } from '@agor-live/client';
 import { CheckCircleFilled } from '@ant-design/icons';
 import { Space, Spin, Typography, theme } from 'antd';
 import type React from 'react';
+import { uiFixed, uiLocale, uiText } from '../../i18n';
 import { SystemMessage } from '../SystemMessage';
 
 const { Text } = Typography;
@@ -67,7 +68,7 @@ export const CompactionBlock: React.FC<CompactionBlockProps> = ({ messages, agen
         <Space orientation="vertical" size="small" style={{ width: '100%' }}>
           <Space>
             <CheckCircleFilled style={{ color: token.colorSuccess, fontSize: 14 }} />
-            <Text type="secondary">Context compacted successfully</Text>
+            <Text type="secondary">{uiText('Context compacted successfully')}</Text>
           </Space>
           {/* Show metadata if available */}
           {(trigger || preTokens || duration) && (
@@ -78,9 +79,21 @@ export const CompactionBlock: React.FC<CompactionBlockProps> = ({ messages, agen
                 paddingLeft: 22,
               }}
             >
-              {trigger && <div>Trigger: {trigger}</div>}
-              {preTokens && <div>Pre-compaction tokens: {preTokens.toLocaleString()}</div>}
-              {duration && <div>Duration: {(duration / 1000).toFixed(2)}s</div>}
+              {trigger && (
+                <div>
+                  {uiText('Trigger:')} {trigger}
+                </div>
+              )}
+              {preTokens && (
+                <div>
+                  {uiText('Pre-compaction tokens:')} {preTokens.toLocaleString(uiLocale)}
+                </div>
+              )}
+              {duration && (
+                <div>
+                  {uiText('Duration:')} {uiFixed(duration / 1000, 2)}s
+                </div>
+              )}
             </div>
           )}
         </Space>
@@ -96,7 +109,7 @@ export const CompactionBlock: React.FC<CompactionBlockProps> = ({ messages, agen
   const spinnerContent = (
     <Space>
       <Spin size="small" />
-      <Text type="secondary">Compacting conversation context...</Text>
+      <Text type="secondary">{uiText('Compacting conversation context...')}</Text>
     </Space>
   );
 

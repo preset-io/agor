@@ -2,6 +2,7 @@ import type { Branch } from '@agor-live/client';
 import { DownOutlined } from '@ant-design/icons';
 import { Button, Dropdown, Space, Tooltip } from 'antd';
 import { useCanHover } from '../../hooks/useCanHover';
+import { uiText } from '../../i18n';
 import { teammateLabel } from '../../utils/teammateLabels';
 import type { ComposeSendMode } from './usePrimaryAssistantSend';
 
@@ -22,7 +23,9 @@ export const ComposeSendButtons: React.FC<ComposeSendButtonsProps> = ({
   compact,
   onSend,
 }) => {
-  const board = branch ? `${teammateLabel(branch)}'s board` : "your primary assistant's board";
+  const board = branch
+    ? uiText("{0}'s board", teammateLabel(branch))
+    : uiText("your primary assistant's board");
   const inactive = disabled || submitting !== null;
   // Hover tooltips stick after a tap on touch screens, so skip them there.
   const canHover = useCanHover();
@@ -30,18 +33,18 @@ export const ComposeSendButtons: React.FC<ComposeSendButtonsProps> = ({
     <Tooltip
       title={
         canHover
-          ? `Starts the session in the background on ${board}. Check on it anytime.`
+          ? uiText('Starts the session in the background on {0}. Check on it anytime.', board)
           : undefined
       }
     >
       <Button
         type="primary"
-        aria-label={compact ? 'Send in background' : undefined}
+        aria-label={compact ? uiText('Send in background') : undefined}
         loading={submitting === 'background'}
         disabled={inactive}
         onClick={() => onSend('background')}
       >
-        {compact ? 'Send' : 'Send in background'}
+        {compact ? uiText('Send') : uiText('Send in background')}
       </Button>
     </Tooltip>
   );
@@ -52,12 +55,15 @@ export const ComposeSendButtons: React.FC<ComposeSendButtonsProps> = ({
         <Dropdown
           trigger={['click']}
           disabled={inactive}
-          menu={{ items: [{ key: 'open', label: 'Send & open' }], onClick: () => onSend('open') }}
+          menu={{
+            items: [{ key: 'open', label: uiText('Send & open') }],
+            onClick: () => onSend('open'),
+          }}
         >
           <Button
             type="primary"
             icon={<DownOutlined />}
-            aria-label="More send options"
+            aria-label={uiText('More send options')}
             loading={submitting === 'open'}
             disabled={inactive}
           />
@@ -69,10 +75,12 @@ export const ComposeSendButtons: React.FC<ComposeSendButtonsProps> = ({
   return (
     <>
       <Tooltip
-        title={canHover ? `Starts the session and takes you there now on ${board}.` : undefined}
+        title={
+          canHover ? uiText('Starts the session and takes you there now on {0}.', board) : undefined
+        }
       >
         <Button loading={submitting === 'open'} disabled={inactive} onClick={() => onSend('open')}>
-          Send &amp; open
+          {uiText('Send & open')}
         </Button>
       </Tooltip>
       {background}

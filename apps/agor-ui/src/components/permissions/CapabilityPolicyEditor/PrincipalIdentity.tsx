@@ -2,6 +2,7 @@ import type { CapabilityPolicyPrincipalDescriptor } from '@agor/core/types';
 import { TeamOutlined, UserOutlined, WarningOutlined } from '@ant-design/icons';
 import { Avatar, Flex, Typography, theme } from 'antd';
 import { Tag } from '@/components/Tag';
+import { uiText } from '../../../i18n';
 
 interface PrincipalIdentityProps {
   descriptor?: CapabilityPolicyPrincipalDescriptor;
@@ -12,21 +13,21 @@ const statusLabel: Readonly<
   Record<CapabilityPolicyPrincipalDescriptor['status'], string | undefined>
 > = {
   active: undefined,
-  inactive: 'Inactive',
-  deleted: 'Deleted',
+  inactive: uiText('Inactive'),
+  deleted: uiText('Deleted'),
 };
 
 export const PrincipalIdentity: React.FC<PrincipalIdentityProps> = ({ descriptor, compact }) => {
   const { token } = theme.useToken();
   const isGroup = descriptor?.principal.principal_type === 'group';
-  const label = descriptor?.display_name ?? 'Unavailable principal';
+  const label = descriptor?.display_name ?? uiText('Unavailable principal');
   const status = descriptor?.status ?? 'deleted';
   const secondaryLabel = descriptor?.secondary_label
     ? isGroup
-      ? `Group · ${descriptor.secondary_label}`
+      ? uiText('Group · {0}', descriptor.secondary_label)
       : descriptor.secondary_label
     : isGroup
-      ? 'Workspace group'
+      ? uiText('Workspace group')
       : undefined;
 
   return (
@@ -49,7 +50,7 @@ export const PrincipalIdentity: React.FC<PrincipalIdentityProps> = ({ descriptor
             <Tag
               icon={<WarningOutlined />}
               color={status === 'deleted' ? 'error' : 'warning'}
-              aria-label={`Principal status: ${statusLabel[status]}`}
+              aria-label={uiText('Principal status: {0}', statusLabel[status])}
             >
               {statusLabel[status]}
             </Tag>

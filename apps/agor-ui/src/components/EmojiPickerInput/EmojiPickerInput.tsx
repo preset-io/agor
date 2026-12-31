@@ -1,6 +1,7 @@
 import { Button, Flex, Form, Popover, Typography } from 'antd';
 import type { EmojiClickData, PickerProps } from 'emoji-picker-react';
 import { lazy, Suspense, useState } from 'react';
+import { uiText } from '../../i18n';
 
 // Lazy-load the emoji-picker-react render (~60KB) so the library is fetched
 // only when a picker is first opened, not at app mount. Types above are
@@ -13,7 +14,7 @@ const AgorEmojiPickerInner = lazy(() => import('./AgorEmojiPickerInner'));
  */
 const EmojiPickerFallback: React.FC = () => (
   <Flex align="center" justify="center" style={{ width: 350, height: 400 }}>
-    <Typography.Text type="secondary">Loading…</Typography.Text>
+    <Typography.Text type="secondary">{uiText('Loading…')}</Typography.Text>
   </Flex>
 );
 
@@ -69,7 +70,7 @@ export const EmojiPickerInput: React.FC<EmojiPickerInputProps> = ({
       placement="right"
     >
       <Button
-        aria-label="Choose emoji"
+        aria-label={uiText('Choose emoji')}
         disabled={disabled}
         style={{
           width: 40,

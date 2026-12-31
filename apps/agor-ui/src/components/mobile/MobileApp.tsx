@@ -34,6 +34,7 @@ import { reducedMotionSurface, usePrefersReducedMotion } from '../../hooks/usePr
 import { usePrimaryTeammate } from '../../hooks/usePrimaryTeammate';
 import { useRecentBoards } from '../../hooks/useRecentBoards';
 import { useStableCallback } from '../../hooks/useStableCallback';
+import { uiText } from '../../i18n';
 import { agorStore, useAgorStore } from '../../store/agorStore';
 import {
   selectBoardById,
@@ -482,7 +483,7 @@ export const MobileApp: React.FC<MobileAppProps> = ({
           type="warning"
           role="status"
           message={formatOutOfSyncMessage(capturedSha, currentSha)}
-          actions={[{ label: 'Reload page', onClick: () => window.location.reload() }]}
+          actions={[{ label: uiText('Reload page'), onClick: () => window.location.reload() }]}
           style={connectionBannerStyle}
         />
       ) : (
@@ -494,7 +495,9 @@ export const MobileApp: React.FC<MobileAppProps> = ({
             message={RECONNECTING_MESSAGE}
             // Browser sockets retry forever, so without this a dead daemon leaves no action.
             actions={
-              onRetryConnection ? [{ label: 'Reconnect', onClick: onRetryConnection }] : undefined
+              onRetryConnection
+                ? [{ label: uiText('Reconnect'), onClick: onRetryConnection }]
+                : undefined
             }
             style={connectionBannerStyle}
           />
@@ -502,9 +505,11 @@ export const MobileApp: React.FC<MobileAppProps> = ({
           <CompactNotice
             type="error"
             role="alert"
-            message={`${CONNECTION_LOST_MESSAGE} You can't make changes until it's back.`}
+            message={uiText("{0} You can't make changes until it's back.", CONNECTION_LOST_MESSAGE)}
             actions={
-              onRetryConnection ? [{ label: 'Reconnect', onClick: onRetryConnection }] : undefined
+              onRetryConnection
+                ? [{ label: uiText('Reconnect'), onClick: onRetryConnection }]
+                : undefined
             }
             style={connectionBannerStyle}
           />
@@ -551,7 +556,7 @@ export const MobileApp: React.FC<MobileAppProps> = ({
           <Route
             path="teammates"
             element={withHeader(
-              'AI teammates',
+              uiText('AI teammates'),
               <TeammatesDirectory
                 client={client}
                 currentUser={user}
@@ -675,7 +680,11 @@ export const MobileApp: React.FC<MobileAppProps> = ({
         onClose={() => setAskPickerOpen(false)}
         placement="bottom"
         height="auto"
-        title={primaryLookupFailed ? 'Ask your primary assistant' : 'Choose your primary assistant'}
+        title={
+          primaryLookupFailed
+            ? uiText('Ask your primary assistant')
+            : uiText('Choose your primary assistant')
+        }
         {...reducedMotionSurface(reducedMotion)}
         styles={{ body: { paddingBottom: 'env(safe-area-inset-bottom)' } }}
       >
@@ -688,7 +697,9 @@ export const MobileApp: React.FC<MobileAppProps> = ({
         ) : (
           <>
             <Typography.Paragraph type="secondary">
-              Pick the teammate to message from the Ask button. You can change it later in Settings.
+              {uiText(
+                'Pick the teammate to message from the Ask button. You can change it later in Settings.'
+              )}
             </Typography.Paragraph>
             <PrimaryTeammatePicker
               key={`${user?.user_id ?? 'anonymous'}:${authGeneration}`}
@@ -712,7 +723,7 @@ export const MobileApp: React.FC<MobileAppProps> = ({
                   createFlows.openCreate('teammate');
                 }}
               >
-                Create a new teammate
+                {uiText('Create a new teammate')}
               </Button>
             )}
           </>
@@ -724,7 +735,7 @@ export const MobileApp: React.FC<MobileAppProps> = ({
         onClose={() => setNewSessionBranchId(null)}
         placement="bottom"
         height="auto"
-        title="Choose a coding agent"
+        title={uiText('Choose a coding agent')}
         {...reducedMotionSurface(reducedMotion)}
         styles={{ body: { paddingBottom: 'env(safe-area-inset-bottom)' } }}
       >

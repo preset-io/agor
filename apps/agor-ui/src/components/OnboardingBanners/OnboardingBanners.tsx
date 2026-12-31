@@ -19,6 +19,7 @@ import { useMCPCatalogModal } from '../../contexts/MCPCatalogModalContext';
 import { useIsMobileViewport } from '../../hooks/useIsMobileViewport';
 import { useLocalStorage } from '../../hooks/useLocalStorage';
 import { useUserLocalStorage } from '../../hooks/useUserLocalStorage';
+import { uiText } from '../../i18n';
 import { useAgorStore } from '../../store/agorStore';
 import {
   BannerDecision,
@@ -239,24 +240,25 @@ function OwnedOnboardingBanners({
   });
   if (decision === BannerDecision.None) return null;
   if (decision === BannerDecision.Integrations) {
-    const integrationsMessage =
-      'Connect Slack, GitHub, or other tools via MCP to let your AI post updates and track issues.';
+    const integrationsMessage = uiText(
+      'Connect Slack, GitHub, or other tools via MCP to let your AI post updates and track issues.'
+    );
     const integrationsActions = (
       <Space size="small" wrap={isMobile}>
         <Button
           type="text"
           size="small"
-          title="Hide this reminder for 24 hours"
+          title={uiText('Hide this reminder for 24 hours')}
           onClick={() => setIntegrationsSnoozedUntil(Date.now() + INTEGRATIONS_SNOOZE_MS)}
         >
-          Maybe later
+          {uiText('Maybe later')}
         </Button>
         <Button
           type="primary"
           size="small"
           onClick={onOpenCatalog ?? (() => catalog?.openCatalog())}
         >
-          Browse the catalog
+          {uiText('Browse the catalog')}
         </Button>
       </Space>
     );
@@ -288,27 +290,35 @@ function OwnedOnboardingBanners({
   const personalOverride = credentialOwner === 'tenant' && remediationTarget === 'user';
   const message =
     decision === BannerDecision.NoAi
-      ? `${displayName} isn't connected.`
-      : `${displayName} rejected the ${credentialOwner === 'tenant' ? (personalOverride ? 'workspace fallback' : 'workspace-managed') : 'configured'} credential.`;
+      ? uiText("{0} isn't connected.", displayName)
+      : uiText(
+          '{0} rejected the {1} credential.',
+          displayName,
+          credentialOwner === 'tenant'
+            ? personalOverride
+              ? uiText('workspace fallback')
+              : uiText('workspace-managed')
+            : uiText('configured')
+        );
   const guidance = needsAdmin
-    ? ' Ask a workspace admin to update it.'
+    ? uiText(' Ask a workspace admin to update it.')
     : personalOverride
-      ? ' Add a personal credential to override the workspace fallback.'
+      ? uiText(' Add a personal credential to override the workspace fallback.')
       : '';
   const actionLabel = personalOverride
-    ? 'Add personal credential'
+    ? uiText('Add personal credential')
     : decision === BannerDecision.NoAi
-      ? 'Open settings'
-      : 'Review settings';
+      ? uiText('Open settings')
+      : uiText('Review settings');
   const actionName = personalOverride
-    ? `Add personal ${displayName} credential`
+    ? uiText('Add personal {0} credential', displayName)
     : decision === BannerDecision.NoAi
-      ? `Open ${displayName} settings`
-      : `Review ${displayName} settings`;
+      ? uiText('Open {0} settings', displayName)
+      : uiText('Review {0} settings', displayName);
   return (
     <ReminderBanner
       message={message + guidance}
-      dismissLabel={`Don't remind me about ${displayName}`}
+      dismissLabel={uiText("Don't remind me about {0}", displayName)}
       onDismiss={() => setWarningOptOut(true)}
       action={
         !needsAdmin && (

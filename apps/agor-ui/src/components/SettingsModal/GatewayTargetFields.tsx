@@ -2,6 +2,7 @@ import type { AgorClient, Branch } from '@agor-live/client';
 import { Form, Radio } from 'antd';
 import { useState } from 'react';
 import { teammateLabel } from '@/utils/teammateLabels';
+import { uiText } from '../../i18n';
 import { BranchSelect } from './BranchSelect';
 import { GatewayNameInput } from './GatewayNameInput';
 
@@ -27,18 +28,18 @@ export function GatewayTargetFields({
 
   return (
     <>
-      <Form.Item label="Route messages to" name="target_kind" initialValue="teammate">
+      <Form.Item label={uiText('Route messages to')} name="target_kind" initialValue="teammate">
         <Radio.Group
           name="gateway-target-kind"
-          aria-label="Route messages to"
+          aria-label={uiText('Route messages to')}
           onChange={() => {
             // Never silently carry a branch into the other mode. setFieldValue
             // also clears validation errors belonging to the previous choice.
             form.setFieldValue('target_branch_id', undefined);
           }}
           options={[
-            { value: 'teammate', label: 'AI Teammate' },
-            { value: 'branch', label: 'Specific branch' },
+            { value: 'teammate', label: uiText('AI Teammate') },
+            { value: 'branch', label: uiText('Specific branch') },
           ]}
         />
       </Form.Item>
@@ -48,33 +49,35 @@ export function GatewayTargetFields({
           {
             required: true,
             message: teammatesOnly
-              ? 'Please select an AI Teammate'
-              : 'Please select a target branch',
+              ? uiText('Please select an AI Teammate')
+              : uiText('Please select a target branch'),
           },
         ]}
       >
         <BranchSelect
           key={targetKind}
-          aria-label={teammatesOnly ? 'AI Teammate' : 'Target Branch'}
+          aria-label={teammatesOnly ? uiText('AI Teammate') : uiText('Target Branch')}
           client={client}
           teammatesOnly={teammatesOnly}
           onChange={(_id, branch) => setSelectedBranch(branch)}
           emptyText={
             teammatesOnly
-              ? 'No AI Teammates available. Create a teammate first, or choose Specific branch.'
+              ? uiText(
+                  'No AI Teammates available. Create a teammate first, or choose Specific branch.'
+                )
               : undefined
           }
-          placeholder={teammatesOnly ? 'Select an AI Teammate' : 'Select a branch'}
+          placeholder={teammatesOnly ? uiText('Select an AI Teammate') : uiText('Select a branch')}
         />
       </Form.Item>
       <Form.Item
-        label="Channel name"
+        label={uiText('Channel name')}
         required={false}
         name="name"
         hidden={!targetId}
         rules={
           targetId
-            ? [{ required: true, whitespace: true, message: 'Please enter a channel name' }]
+            ? [{ required: true, whitespace: true, message: uiText('Please enter a channel name') }]
             : []
         }
       >

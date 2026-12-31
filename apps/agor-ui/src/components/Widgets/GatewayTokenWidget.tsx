@@ -39,6 +39,7 @@ import {
 } from '@/utils/connectionErrors';
 import { useThemedMessage } from '@/utils/message';
 import { sanitizeSecretValue } from '@/utils/sanitizeSecret';
+import { uiText } from '../../i18n';
 import { ActionErrorNotice, CompactNotice } from '../CompactNotice';
 import { registerWidgetComponent, type WidgetComponentProps } from '../MessageBlock/WidgetBlock';
 import { useWidgetReplay, WIDGET_ALREADY_ANSWERED_MESSAGE } from './widgetReplay';
@@ -151,7 +152,7 @@ const FieldRow: React.FC<FieldRowProps> = ({
       onChange(e.target.value),
     placeholder: presentation.placeholder,
     disabled,
-    'aria-label': `Value for ${presentation.label}`,
+    'aria-label': uiText('Value for {0}', presentation.label),
     autoComplete: 'off',
     status: error ? ('error' as const) : undefined,
   };
@@ -173,7 +174,7 @@ const FieldRow: React.FC<FieldRowProps> = ({
             <Space size={6}>
               <LockOutlined style={{ color: token.colorTextSecondary }} />
               <Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
-                {presentation.label} provided
+                {presentation.label} {uiText('provided')}
               </Text>
             </Space>
             <Button
@@ -185,7 +186,7 @@ const FieldRow: React.FC<FieldRowProps> = ({
                 setRevealed(true);
               }}
             >
-              Replace
+              {uiText('Replace')}
             </Button>
           </Space>
         );
@@ -283,12 +284,12 @@ const PendingForm: React.FC<PendingFormProps> = ({ widgetId, params, client }) =
         ? normalizeFieldValue(params.channelType, field, values[field])
         : '';
       if (!value) {
-        errors[field] = 'Enter a value.';
+        errors[field] = uiText('Enter a value.');
         continue;
       }
       const prefix = presentationFor(params.channelType, field).prefix;
       if (prefix && !value.startsWith(prefix)) {
-        errors[field] = `Expected a value starting with ${prefix}.`;
+        errors[field] = uiText('Expected a value starting with {0}.', prefix);
       }
     }
     return errors;
@@ -315,7 +316,7 @@ const PendingForm: React.FC<PendingFormProps> = ({ widgetId, params, client }) =
       return true;
     }
     setLocalResolution(outcome.resolution);
-    if (outcome.resolution === 'submitted') showInfo('Tokens submitted');
+    if (outcome.resolution === 'submitted') showInfo(uiText('Tokens submitted'));
     return true;
   };
 
@@ -324,7 +325,7 @@ const PendingForm: React.FC<PendingFormProps> = ({ widgetId, params, client }) =
     const errors = validate();
     if (Object.keys(errors).length > 0) {
       setFieldErrors(errors);
-      setValidationMessage('Fix the highlighted fields before saving.');
+      setValidationMessage(uiText('Fix the highlighted fields before saving.'));
       return;
     }
     resolvingRef.current = true;
@@ -341,11 +342,11 @@ const PendingForm: React.FC<PendingFormProps> = ({ widgetId, params, client }) =
     try {
       await post('submit', { tokens });
       setLocalResolution('submitted');
-      showSuccess('Tokens submitted');
+      showSuccess(uiText('Tokens submitted'));
     } catch (err) {
       resolvingRef.current = false;
       if (!resolveFailure('submit', 'submitted', err)) {
-        setActionError(describeActionError('save the tokens', err, { idempotent: true }));
+        setActionError(describeActionError(uiText('save the tokens'), err, { idempotent: true }));
       }
     } finally {
       setSubmitting(false);
@@ -365,7 +366,9 @@ const PendingForm: React.FC<PendingFormProps> = ({ widgetId, params, client }) =
     } catch (err) {
       resolvingRef.current = false;
       if (!resolveFailure('dismiss', 'dismissed', err)) {
-        setActionError(describeActionError('dismiss this request', err, { idempotent: true }));
+        setActionError(
+          describeActionError(uiText('dismiss this request'), err, { idempotent: true })
+        );
       }
     } finally {
       setDismissing(false);
@@ -377,7 +380,12 @@ const PendingForm: React.FC<PendingFormProps> = ({ widgetId, params, client }) =
       <TerminalLine
         icon={<CheckCircleOutlined style={{ color: token.colorSuccess }} />}
         borderColor={token.colorSuccess}
-        text={<Text>Tokens submitted for "{params.channelName}"</Text>}
+        text={
+          <Text>
+            {uiText('Tokens submitted for "')}
+            {params.channelName}"
+          </Text>
+        }
       />
     );
   }
@@ -387,7 +395,13 @@ const PendingForm: React.FC<PendingFormProps> = ({ widgetId, params, client }) =
       <TerminalLine
         icon={<MinusCircleOutlined style={{ color: token.colorTextSecondary }} />}
         borderColor={token.colorBorder}
-        text={<Text type="secondary">Token setup for "{params.channelName}" dismissed</Text>}
+        text={
+          <Text type="secondary">
+            {uiText('Token setup for "')}
+            {params.channelName}
+            {uiText('" dismissed')}
+          </Text>
+        }
       />
     );
   }
@@ -403,7 +417,8 @@ const PendingForm: React.FC<PendingFormProps> = ({ widgetId, params, client }) =
         borderColor={token.colorWarning}
         text={
           <Text type="secondary">
-            An admin must complete token setup for "{params.channelName}".
+            {uiText('An admin must complete token setup for "')}
+            {params.channelName}".
           </Text>
         }
       />
@@ -420,7 +435,11 @@ const PendingForm: React.FC<PendingFormProps> = ({ widgetId, params, client }) =
         <Space size="small" style={{ width: '100%' }}>
           <SafetyCertificateOutlined style={{ color: token.colorPrimary }} />
           <Text strong>
-            Securely provide {params.channelType} tokens for "{params.channelName}"
+            {uiText(
+              'Securely provide {0} tokens for "{1}"',
+              params.channelType,
+              params.channelName
+            )}
           </Text>
         </Space>
 
@@ -468,7 +487,7 @@ const PendingForm: React.FC<PendingFormProps> = ({ widgetId, params, client }) =
               loading={dismissing}
               disabled={submitting || answeredElsewhere}
             >
-              Dismiss
+              {uiText('Dismiss')}
             </Button>
           ) : null}
           <Button
@@ -478,7 +497,7 @@ const PendingForm: React.FC<PendingFormProps> = ({ widgetId, params, client }) =
             loading={submitting}
             disabled={!allFilled || dismissing || answeredElsewhere}
           >
-            Save
+            {uiText('Save')}
           </Button>
         </Space>
       </Space>
@@ -501,10 +520,14 @@ const SubmittedSummary: React.FC<{ widget: WidgetMessageMetadata }> = ({ widget 
         borderColor={token.colorSuccess}
         text={
           <Space orientation="vertical" size={0}>
-            <Text>Tokens saved — "{name}" enabled</Text>
+            <Text>
+              {uiText('Tokens saved — "')}
+              {name}
+              {uiText('" enabled')}
+            </Text>
             {summary ? (
               <Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
-                Connection test: {summary}
+                {uiText('Connection test:')} {summary}
               </Text>
             ) : null}
           </Space>
@@ -519,9 +542,15 @@ const SubmittedSummary: React.FC<{ widget: WidgetMessageMetadata }> = ({ widget 
         borderColor={token.colorWarning}
         text={
           <Space orientation="vertical" size={0}>
-            <Text>Tokens saved — "{name}" left disabled, unverified</Text>
+            <Text>
+              {uiText('Tokens saved — "')}
+              {name}
+              {uiText('" left disabled, unverified')}
+            </Text>
             <Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
-              Credentials can't be auto-verified yet; enable the channel manually once confirmed.
+              {uiText(
+                "Credentials can't be auto-verified yet; enable the channel manually once confirmed."
+              )}
             </Text>
           </Space>
         }
@@ -534,7 +563,11 @@ const SubmittedSummary: React.FC<{ widget: WidgetMessageMetadata }> = ({ widget 
       borderColor={token.colorWarning}
       text={
         <Space orientation="vertical" size={0}>
-          <Text>Test failed — "{name}" left disabled</Text>
+          <Text>
+            {uiText('Test failed — "')}
+            {name}
+            {uiText('" left disabled')}
+          </Text>
           {summary ? (
             <Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
               {summary}
@@ -553,7 +586,13 @@ const DismissedSummary: React.FC<{ widget: WidgetMessageMetadata }> = ({ widget 
     <TerminalLine
       icon={<MinusCircleOutlined style={{ color: token.colorTextSecondary }} />}
       borderColor={token.colorBorder}
-      text={<Text type="secondary">Token setup for "{name}" dismissed</Text>}
+      text={
+        <Text type="secondary">
+          {uiText('Token setup for "')}
+          {name}
+          {uiText('" dismissed')}
+        </Text>
+      }
     />
   );
 };

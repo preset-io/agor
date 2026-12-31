@@ -1,5 +1,6 @@
 import type { Board, Branch, Repo } from '@agor-live/client';
 import { getTeammateConfig } from '@agor-live/client';
+import { uiText } from '../i18n';
 
 /** Shown for a teammate without an emoji of its own. */
 export const DEFAULT_TEAMMATE_EMOJI = '🤖';
@@ -17,7 +18,7 @@ export function teammateContext(
 ): string {
   const board = branch.board_id ? boardById.get(branch.board_id) : undefined;
   if (board) return `${board.icon ?? '📋'} ${board.name}`;
-  return repoById.get(branch.repo_id)?.slug ?? 'Unknown board';
+  return repoById.get(branch.repo_id)?.slug ?? uiText('Unknown board');
 }
 
 export interface TeammateOption {

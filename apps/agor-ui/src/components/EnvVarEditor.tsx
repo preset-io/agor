@@ -4,6 +4,7 @@ import { Button, Input, Select, Space, Table, Tooltip, Typography } from 'antd';
 import { useLayoutEffect, useMemo, useState } from 'react';
 import { useAuthorityOperationGuard } from '@/hooks/useAuthorityOperationGuard';
 import { type ActionErrorCopy, describeActionError } from '@/utils/connectionErrors';
+import { uiText } from '../i18n';
 import { ActionErrorNotice } from './CompactNotice';
 import { Tag } from './Tag';
 
@@ -41,12 +42,12 @@ function entryToMetadata(entry: EnvVarEntry): { set: boolean; scope: EnvVarScope
 }
 
 const SCOPE_LABEL: Record<EnvVarScope, string> = {
-  global: 'Global',
-  session: 'Session',
-  repo: 'Repo',
-  mcp_server: 'MCP server',
-  artifact_feature: 'Artifact feature',
-  executor: 'Executor',
+  global: uiText('Global'),
+  session: uiText('Session'),
+  repo: uiText('Repo'),
+  mcp_server: uiText('MCP server'),
+  artifact_feature: uiText('Artifact feature'),
+  executor: uiText('Executor'),
 };
 
 const SCOPE_COLOR: Record<EnvVarScope, string> = {
@@ -104,7 +105,7 @@ export const EnvVarEditor: React.FC<EnvVarEditorProps> = ({
       setNewScope('global');
     } catch (err) {
       if (!operation.isCurrent()) return;
-      setError(describeActionError('save the variable', err, { idempotent: true }));
+      setError(describeActionError(uiText('save the variable'), err, { idempotent: true }));
     }
   };
 
@@ -120,7 +121,7 @@ export const EnvVarEditor: React.FC<EnvVarEditorProps> = ({
       setEditingValue('');
     } catch (err) {
       if (!operation.isCurrent()) return;
-      setError(describeActionError('save the variable', err, { idempotent: true }));
+      setError(describeActionError(uiText('save the variable'), err, { idempotent: true }));
     }
   };
 
@@ -133,7 +134,7 @@ export const EnvVarEditor: React.FC<EnvVarEditorProps> = ({
       if (!operation.isCurrent()) return;
     } catch (err) {
       if (!operation.isCurrent()) return;
-      setError(describeActionError('change the scope', err, { idempotent: true }));
+      setError(describeActionError(uiText('change the scope'), err, { idempotent: true }));
     }
   };
 
@@ -146,7 +147,7 @@ export const EnvVarEditor: React.FC<EnvVarEditorProps> = ({
       if (!operation.isCurrent()) return;
     } catch (err) {
       if (!operation.isCurrent()) return;
-      setError(describeActionError('delete the variable', err, { idempotent: true }));
+      setError(describeActionError(uiText('delete the variable'), err, { idempotent: true }));
     }
   };
 
@@ -154,7 +155,7 @@ export const EnvVarEditor: React.FC<EnvVarEditorProps> = ({
 
   const columns = [
     {
-      title: 'Variable Name',
+      title: uiText('Variable Name'),
       dataIndex: 'key',
       key: 'key',
       width: '30%',
@@ -162,7 +163,7 @@ export const EnvVarEditor: React.FC<EnvVarEditorProps> = ({
       render: (key: string) => <code>{key}</code>,
     },
     {
-      title: 'Scope',
+      title: uiText('Scope'),
       dataIndex: 'scope',
       key: 'scope',
       width: 140,
@@ -184,7 +185,7 @@ export const EnvVarEditor: React.FC<EnvVarEditorProps> = ({
       },
     },
     {
-      title: 'Value',
+      title: uiText('Value'),
       dataIndex: 'isSet',
       key: 'value',
       render: (isSet: boolean, record: Row) => {
@@ -194,7 +195,7 @@ export const EnvVarEditor: React.FC<EnvVarEditorProps> = ({
           return (
             <Space.Compact style={{ width: '100%' }}>
               <Input.Password
-                placeholder="Enter new value"
+                placeholder={uiText('Enter new value')}
                 value={editingValue}
                 onChange={(e) => setEditingValue(e.target.value)}
                 onPressEnter={() => handleUpdate(record.key, record.scope)}
@@ -208,10 +209,10 @@ export const EnvVarEditor: React.FC<EnvVarEditorProps> = ({
                 loading={loading[record.key]}
                 disabled={disabled || !editingValue.trim()}
               >
-                Save
+                {uiText('Save')}
               </Button>
               <Button onClick={() => setEditingKey(null)} disabled={disabled}>
-                Cancel
+                {uiText('Cancel')}
               </Button>
             </Space.Compact>
           );
@@ -219,7 +220,9 @@ export const EnvVarEditor: React.FC<EnvVarEditorProps> = ({
 
         return (
           <Space>
-            <Tag color={isSet ? 'success' : 'default'}>{isSet ? 'Set (encrypted)' : 'Not Set'}</Tag>
+            <Tag color={isSet ? 'success' : 'default'}>
+              {isSet ? uiText('Set (encrypted)') : uiText('Not Set')}
+            </Tag>
             {isSet && (
               <Button
                 type="link"
@@ -230,7 +233,7 @@ export const EnvVarEditor: React.FC<EnvVarEditorProps> = ({
                 }}
                 disabled={disabled}
               >
-                Update
+                {uiText('Update')}
               </Button>
             )}
           </Space>
@@ -238,12 +241,12 @@ export const EnvVarEditor: React.FC<EnvVarEditorProps> = ({
       },
     },
     {
-      title: 'Actions',
+      title: uiText('Actions'),
       key: 'actions',
       width: 72,
       align: 'center' as const,
       render: (_: unknown, record: Row) => (
-        <Tooltip title="Delete">
+        <Tooltip title={uiText('Delete')}>
           <Button
             danger
             type="text"
@@ -252,7 +255,7 @@ export const EnvVarEditor: React.FC<EnvVarEditorProps> = ({
             onClick={() => handleDeleteClick(record.key)}
             loading={loading[record.key]}
             disabled={disabled}
-            aria-label={`Delete ${record.key}`}
+            aria-label={uiText('Delete {0}', record.key)}
           />
         </Tooltip>
       ),
@@ -277,9 +280,11 @@ export const EnvVarEditor: React.FC<EnvVarEditorProps> = ({
   return (
     <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
       <Text type="secondary">
-        Environment variables are encrypted at rest. <b>Global</b> vars are exported to every
-        session you own. <b>Session</b> vars are only exported to sessions where you explicitly
-        select them (configure per-session under Session → Settings → Env vars).
+        {uiText('Environment variables are encrypted at rest.')} <b>{uiText('Global')}</b>{' '}
+        {uiText('vars are exported to every session you own.')} <b>{uiText('Session')}</b>{' '}
+        {uiText(
+          'vars are only exported to sessions where you explicitly select them (configure per-session under Session → Settings → Env vars).'
+        )}
       </Text>
 
       {error && <ActionErrorNotice error={error} />}
@@ -290,16 +295,16 @@ export const EnvVarEditor: React.FC<EnvVarEditorProps> = ({
         dataSource={dataSource}
         pagination={false}
         size="small"
-        locale={{ emptyText: 'No environment variables configured' }}
+        locale={{ emptyText: uiText('No environment variables configured') }}
         style={{ width: '100%' }}
       />
 
       {/* Add New Variable Form */}
       <Space orientation="vertical" size="small" style={{ width: '100%' }}>
-        <Text strong>Add New Variable</Text>
+        <Text strong>{uiText('Add New Variable')}</Text>
         <Space.Compact style={{ width: '100%' }}>
           <Input
-            placeholder="Variable name (e.g., GITHUB_TOKEN)"
+            placeholder={uiText('Variable name (e.g., GITHUB_TOKEN)')}
             value={newKey}
             onChange={(e) => setNewKey(e.target.value)}
             onPressEnter={handleAdd}
@@ -314,7 +319,7 @@ export const EnvVarEditor: React.FC<EnvVarEditorProps> = ({
             options={SCOPE_OPTIONS}
           />
           <Input.Password
-            placeholder="Value"
+            placeholder={uiText('Value')}
             value={newValue}
             onChange={(e) => setNewValue(e.target.value)}
             onPressEnter={handleAdd}
@@ -327,7 +332,7 @@ export const EnvVarEditor: React.FC<EnvVarEditorProps> = ({
             onClick={handleAdd}
             disabled={disabled || !newKey.trim() || !newValue.trim()}
           >
-            Add
+            {uiText('Add')}
           </Button>
         </Space.Compact>
       </Space>

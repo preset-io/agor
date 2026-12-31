@@ -18,6 +18,7 @@ import { getDefaultPermissionMode, isAgenticToolName } from '@agor-live/client';
 import { Alert, Checkbox, Form, Modal, Radio, Typography, theme } from 'antd';
 import { useCallback, useEffect, useState } from 'react';
 import { useSessionMcpServerIds } from '../../hooks/useSessionMcpServerIds';
+import { uiText } from '../../i18n';
 import { AgenticConfigChipRow } from '../AgenticConfigChipRow';
 import {
   buildModelConfigFromFormValues,
@@ -258,18 +259,18 @@ export const ForkSpawnModal: React.FC<ForkSpawnModalProps> = ({
     onCancel();
   };
 
-  const actionLabel = action === 'fork' ? 'Fork' : 'Spawn';
+  const actionLabel = action === 'fork' ? uiText('Fork Session') : uiText('Spawn Session');
   const actionDescription =
     action === 'fork'
-      ? 'Create a sibling session to explore an alternative approach'
-      : 'Create a child session to work on a focused subsession';
+      ? uiText('Create a sibling session to explore an alternative approach')
+      : uiText('Create a child session to work on a focused subsession');
 
   return (
     <Modal
       title={
         <div>
           <Typography.Text strong>
-            {actionLabel} Session: {session?.title || session?.description || 'Untitled'}
+            {actionLabel}: {session?.title || session?.description || uiText('Untitled')}
           </Typography.Text>
         </div>
       }
@@ -277,7 +278,7 @@ export const ForkSpawnModal: React.FC<ForkSpawnModalProps> = ({
       onOk={handleOk}
       onCancel={handleCancel}
       afterClose={afterClose}
-      okText={`${actionLabel} Session`}
+      okText={actionLabel}
       confirmLoading={loading}
       okButtonProps={{ disabled: !hasActiveParentTool }}
       width={700}
@@ -297,8 +298,10 @@ export const ForkSpawnModal: React.FC<ForkSpawnModalProps> = ({
         <Alert
           type="warning"
           showIcon
-          title="This historical session cannot be continued"
-          description="The session uses a removed agentic tool. Its transcript remains readable, but fork and spawn are disabled."
+          title={uiText('This historical session cannot be continued')}
+          description={uiText(
+            'The session uses a removed agentic tool. Its transcript remains readable, but fork and spawn are disabled.'
+          )}
           style={{ marginBottom: 16 }}
         />
       )}
@@ -319,16 +322,18 @@ export const ForkSpawnModal: React.FC<ForkSpawnModalProps> = ({
         {/* Prompt */}
         <Form.Item
           name="prompt"
-          label={`Prompt for ${action === 'fork' ? 'forked' : 'spawned'} session`}
-          rules={[{ required: true, message: 'Please enter a prompt' }]}
+          label={uiText(
+            action === 'fork' ? 'Prompt for forked session' : 'Prompt for spawned session'
+          )}
+          rules={[{ required: true, message: uiText('Please enter a prompt') }]}
         >
           <AutocompleteTextarea
             value={form.getFieldValue('prompt') || ''}
             onChange={(value) => form.setFieldValue('prompt', value)}
             placeholder={
               action === 'fork'
-                ? 'Try a different approach by... (type @ for autocomplete)'
-                : 'Work on this subsession... (type @ for autocomplete)'
+                ? uiText('Try a different approach by... (type @ for autocomplete)')
+                : uiText('Work on this subsession... (type @ for autocomplete)')
             }
             autoSize={{ minRows: 3, maxRows: 8 }}
             client={client}
@@ -343,14 +348,14 @@ export const ForkSpawnModal: React.FC<ForkSpawnModalProps> = ({
         {action === 'spawn' && (
           <>
             {/* Start-from preset vs a custom configuration */}
-            <Form.Item label="Start from">
+            <Form.Item label={uiText('Start from')}>
               <Radio.Group
                 value={configPreset}
                 onChange={(e) => setConfigPreset(e.target.value)}
                 buttonStyle="solid"
               >
-                <Radio.Button value="parent">Same as parent</Radio.Button>
-                <Radio.Button value="custom">Custom config</Radio.Button>
+                <Radio.Button value="parent">{uiText('Same as parent')}</Radio.Button>
+                <Radio.Button value="custom">{uiText('Custom config')}</Radio.Button>
               </Radio.Group>
             </Form.Item>
 
@@ -358,7 +363,7 @@ export const ForkSpawnModal: React.FC<ForkSpawnModalProps> = ({
             {configPreset === 'custom' && (
               <>
                 {/* Agent Selection */}
-                <Form.Item name="agent" label="Agent">
+                <Form.Item name="agent" label={uiText('Agent')}>
                   <AgentSelectionGrid
                     agents={AVAILABLE_AGENTS}
                     selectedAgentId={selectedAgent}
@@ -393,8 +398,8 @@ export const ForkSpawnModal: React.FC<ForkSpawnModalProps> = ({
                     can actually persist these; backend silently ignores for others). */}
                 {currentUser && client && (
                   <Form.Item
-                    label="Environment Variables"
-                    tooltip="Exported into the spawned session's executor process."
+                    label={uiText('Environment Variables')}
+                    tooltip={uiText("Exported into the spawned session's executor process.")}
                   >
                     <SessionEnvVarsSelector
                       ownerUserId={currentUser.user_id}
@@ -409,13 +414,17 @@ export const ForkSpawnModal: React.FC<ForkSpawnModalProps> = ({
                 {/* Extra Instructions */}
                 <Form.Item
                   name="extraInstructions"
-                  label="Extra Instructions"
-                  tooltip="Appended as additional context or constraints to the spawn prompt."
+                  label={uiText('Extra Instructions')}
+                  tooltip={uiText(
+                    'Appended as additional context or constraints to the spawn prompt.'
+                  )}
                 >
                   <AutocompleteTextarea
                     value={form.getFieldValue('extraInstructions') || ''}
                     onChange={(value) => form.setFieldValue('extraInstructions', value)}
-                    placeholder='e.g., "Only use safe operations", "Prioritize performance" (type @ for autocomplete)'
+                    placeholder={uiText(
+                      'e.g., "Only use safe operations", "Prioritize performance" (type @ for autocomplete)'
+                    )}
                     autoSize={{ minRows: 2, maxRows: 4 }}
                     client={client}
                     sessionId={session?.session_id || null}
@@ -429,9 +438,9 @@ export const ForkSpawnModal: React.FC<ForkSpawnModalProps> = ({
 
             {/* Callback Options — always visible */}
             <div style={{ marginTop: 16, marginBottom: 16 }}>
-              <Typography.Text strong>Callback Options</Typography.Text>
+              <Typography.Text strong>{uiText('Callback Options')}</Typography.Text>
               <Form.Item name="enableCallback" valuePropName="checked" style={{ marginTop: 8 }}>
-                <Checkbox>Notify parent on completion</Checkbox>
+                <Checkbox>{uiText('Notify parent on completion')}</Checkbox>
               </Form.Item>
 
               <Form.Item
@@ -446,7 +455,7 @@ export const ForkSpawnModal: React.FC<ForkSpawnModalProps> = ({
                         valuePropName="checked"
                         style={{ marginLeft: 24 }}
                       >
-                        <Checkbox>Include child&apos;s final result</Checkbox>
+                        <Checkbox>{uiText("Include child's final result")}</Checkbox>
                       </Form.Item>
 
                       <Form.Item
@@ -454,7 +463,7 @@ export const ForkSpawnModal: React.FC<ForkSpawnModalProps> = ({
                         valuePropName="checked"
                         style={{ marginLeft: 24 }}
                       >
-                        <Checkbox>Include original prompt</Checkbox>
+                        <Checkbox>{uiText('Include original prompt')}</Checkbox>
                       </Form.Item>
                     </>
                   )

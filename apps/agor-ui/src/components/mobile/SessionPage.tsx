@@ -14,6 +14,7 @@ import { type AppActionsContextValue, AppActionsProvider } from '../../contexts/
 import { usePermissionDecision } from '../../hooks/usePermissionDecision';
 import { usePinnedOpenRows } from '../../hooks/usePinnedRows';
 import { useSessionMcpServerIds } from '../../hooks/useSessionMcpServerIds';
+import { uiText } from '../../i18n';
 import { useAgorStore } from '../../store/agorStore';
 import { resolveSessionFromShortIdPure } from '../../utils/urlResolution';
 import { AVAILABLE_AGENTS } from '../AgentSelectionGrid';
@@ -151,8 +152,8 @@ export const SessionPage: React.FC<SessionPageProps> = ({
       <div style={{ padding: token.padding }}>
         <CompactNotice
           type="neutral"
-          message="This link is missing a session."
-          actions={[{ label: 'Back to home', onClick: closeSession }]}
+          message={uiText('This link is missing a session.')}
+          actions={[{ label: uiText('Back to home'), onClick: closeSession }]}
         />
       </div>
     );
@@ -165,7 +166,7 @@ export const SessionPage: React.FC<SessionPageProps> = ({
     // in-body button share the same history-aware handler.
     return (
       <div style={mobilePageStyle}>
-        <MobileHeader title="Session" onBack={closeSession} />
+        <MobileHeader title={uiText('Session')} onBack={closeSession} />
         <Flex
           vertical
           align="center"
@@ -178,11 +179,11 @@ export const SessionPage: React.FC<SessionPageProps> = ({
           ) : (
             <Alert
               type="info"
-              title="Session not loaded"
-              description="It may still be loading or may no longer be available."
+              title={uiText('Session not loaded')}
+              description={uiText('It may still be loading or may no longer be available.')}
             />
           )}
-          <Button onClick={closeSession}>Back to home</Button>
+          <Button onClick={closeSession}>{uiText('Back to home')}</Button>
         </Flex>
       </div>
     );

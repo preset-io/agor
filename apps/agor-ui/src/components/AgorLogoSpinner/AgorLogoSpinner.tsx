@@ -1,3 +1,4 @@
+import { uiText } from '../../i18n';
 import './AgorLogoSpinner.css';
 
 /* Agor logo brand teal — explicit brand asset color, overridable via `color`. */
@@ -42,7 +43,7 @@ export function AgorLogoSpinner({ size = 96, color = BRAND_TEAL, ...rest }: Prop
       height={size}
       viewBox="0 0 734 734"
       role="img"
-      aria-label={rest['aria-label'] ?? 'Loading'}
+      aria-label={rest['aria-label'] ?? uiText('Loading')}
       style={{ color, display: 'block' }}
       fill="none"
       stroke="currentColor"

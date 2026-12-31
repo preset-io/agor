@@ -1,4 +1,5 @@
 import type { MCPCatalogSharing } from '@agor/core/types';
+import { uiText } from '../../i18n';
 /**
  * The Catalog: browse the MCP catalog, open an entry, connect it.
  *
@@ -148,7 +149,7 @@ const CatalogTabForIdentity: React.FC<CatalogTabProps> = ({
   addCustomServerAction,
 }) => {
   const handoff = context?.mode === 'handoff' ? context : undefined;
-  const returnTarget = handoff?.returnTo ?? 'the conversation';
+  const returnTarget = handoff?.returnTo ?? uiText('the conversation');
   const { token } = theme.useToken();
   const navigate = useNavigate();
   const [filters, setFilters] = useState<CatalogFilterState>(INITIAL_FILTERS);
@@ -572,8 +573,8 @@ const CatalogTabForIdentity: React.FC<CatalogTabProps> = ({
                 authentication = 'failed';
                 showWarning(
                   handoff
-                    ? "Sign-in didn't open. Try again here when you're ready."
-                    : "Sign-in didn't open. Try again from My Servers when you're ready.",
+                    ? uiText("Sign-in didn't open. Try again here when you're ready.")
+                    : uiText("Sign-in didn't open. Try again from My Servers when you're ready."),
                   { duration: 0 }
                 );
               }
@@ -589,8 +590,8 @@ const CatalogTabForIdentity: React.FC<CatalogTabProps> = ({
               authentication = 'failed';
               showError(
                 handoff
-                  ? `Couldn't open sign-in. Go back to ${returnTarget} or try again here.`
-                  : formatActionError('open sign-in', cause, { idempotent: true })
+                  ? uiText("Couldn't open sign-in. Go back to {0} or try again here.", returnTarget)
+                  : formatActionError(uiText('open sign-in'), cause, { idempotent: true })
               );
             }
           } else if (result.mcp_server.auth?.type === 'oauth') {
@@ -614,7 +615,9 @@ const CatalogTabForIdentity: React.FC<CatalogTabProps> = ({
       } catch (err: unknown) {
         oauthPopup?.close();
         if (!operation.isCurrent()) return;
-        const failure = describeActionError('connect this server', err, { idempotent: false });
+        const failure = describeActionError(uiText('connect this server'), err, {
+          idempotent: false,
+        });
         // Onboarding never shows provider text, which can echo submitted secrets.
         setConnectError(handoff ? { ...failure, raw: null } : failure);
         const requirement = readCredentialRequirement(err);
@@ -681,8 +684,8 @@ const CatalogTabForIdentity: React.FC<CatalogTabProps> = ({
         );
         showError(
           handoff
-            ? `Couldn't open sign-in. Go back to ${returnTarget} or try again here.`
-            : formatActionError('open sign-in', cause, { idempotent: true })
+            ? uiText("Couldn't open sign-in. Go back to {0} or try again here.", returnTarget)
+            : formatActionError(uiText('open sign-in'), cause, { idempotent: true })
         );
       } finally {
         if (operation.isCurrent()) setConnecting(false);
@@ -736,7 +739,9 @@ const CatalogTabForIdentity: React.FC<CatalogTabProps> = ({
       } catch (cause) {
         if (!operation.isCurrent()) return;
         setStartSessionError(
-          cause instanceof Error ? cause.message : 'Could not start a session with this server'
+          cause instanceof Error
+            ? cause.message
+            : uiText('Could not start a session with this server')
         );
       } finally {
         if (operation.isCurrent()) {
@@ -780,19 +785,21 @@ const CatalogTabForIdentity: React.FC<CatalogTabProps> = ({
           handoff && (
             <>
               {status === 'loading' ? (
-                <Skeleton active aria-label="Loading Catalog" />
+                <Skeleton active aria-label={uiText('Loading Catalog')} />
               ) : (
                 <Alert
                   type="warning"
                   title={
                     status === 'error'
-                      ? 'Could not load Catalog'
-                      : 'This tool is not currently in Catalog'
+                      ? uiText('Could not load Catalog')
+                      : uiText('This tool is not currently in Catalog')
                   }
-                  action={<Button onClick={retry}>Retry</Button>}
+                  action={<Button onClick={retry}>{uiText('Retry')}</Button>}
                 />
               )}
-              <Button onClick={handoff.onClose}>Return to {returnTarget}</Button>
+              <Button onClick={handoff.onClose}>
+                {uiText('Return to')} {returnTarget}
+              </Button>
             </>
           )
         }
@@ -850,8 +857,8 @@ const CatalogTabForIdentity: React.FC<CatalogTabProps> = ({
         <Alert
           type="warning"
           showIcon
-          title="Not connected to the Agor daemon"
-          description="The catalog will load as soon as the connection is back."
+          title={uiText('Not connected to the Agor daemon')}
+          description={uiText('The catalog will load as soon as the connection is back.')}
         />
       )}
 
@@ -861,11 +868,11 @@ const CatalogTabForIdentity: React.FC<CatalogTabProps> = ({
         <Alert
           type="error"
           showIcon
-          title="Could not load the catalog"
+          title={uiText('Could not load the catalog')}
           description={error}
           action={
             <Button size="small" onClick={retry}>
-              Retry
+              {uiText('Retry')}
             </Button>
           }
         />
@@ -892,16 +899,18 @@ const CatalogTabForIdentity: React.FC<CatalogTabProps> = ({
           <Empty
             description={
               <Flex vertical>
-                <span>No servers match</span>
-                {addCustomServerAction && <span>Can't find it? Add a custom server.</span>}
+                <span>{uiText('No servers match')}</span>
+                {addCustomServerAction && (
+                  <span>{uiText("Can't find it? Add a custom server.")}</span>
+                )}
               </Flex>
             }
           >
             {addCustomServerAction}
           </Empty>
         ) : (
-          <Empty description="No servers in the catalog yet">
-            <Button onClick={retry}>Check again</Button>
+          <Empty description={uiText('No servers in the catalog yet')}>
+            <Button onClick={retry}>{uiText('Check again')}</Button>
           </Empty>
         )
       ) : (

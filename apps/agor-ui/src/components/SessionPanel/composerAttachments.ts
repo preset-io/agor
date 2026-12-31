@@ -5,6 +5,7 @@ import {
   UPLOAD_PREVIEW_IMAGE_MIME_TYPES,
   type UploadIngressPolicy,
 } from '@agor/core/types';
+import { uiCount, uiLanguage, uiText } from '../../i18n';
 import { formatActionError, unconfirmedMessage, withRawDetail } from '../../utils/connectionErrors';
 import type { UploadedFile } from '../FileUpload';
 import { UploadConnectionError } from '../FileUpload/upload';
@@ -32,7 +33,16 @@ const COMPOSER_UPLOAD_EXTENSION_MIME_TYPES = new Map<string, string>([
 export const MAX_COMPOSER_UPLOAD_FILES = 10;
 export const MAX_COMPOSER_UPLOAD_FILE_SIZE = 50 * 1024 * 1024;
 export const MAX_COMPOSER_UPLOAD_TOTAL_SIZE = 100 * 1024 * 1024;
-export const MAX_COMPOSER_UPLOAD_FILES_MESSAGE = `Composer supports up to ${MAX_COMPOSER_UPLOAD_FILES} pending files`;
+
+function pendingFilesMessage(limit: number) {
+  if (uiLanguage === 'en' && limit === 1) return 'Composer supports up to 1 pending file';
+  return uiText(
+    'Composer supports up to {0} pending files',
+    uiLanguage === 'pl' ? uiCount('file', limit) : limit
+  );
+}
+
+export const MAX_COMPOSER_UPLOAD_FILES_MESSAGE = pendingFilesMessage(MAX_COMPOSER_UPLOAD_FILES);
 
 export type ComposerAttachmentStatus = 'pending' | 'uploading' | 'uploaded' | 'failed';
 
@@ -47,6 +57,7 @@ export interface ComposerAttachment {
 
 export interface ComposerFileRejection {
   file: File;
+  code: 'file-size' | 'file-count' | 'total-size';
   reason: string;
 }
 
@@ -80,6 +91,12 @@ export function isPreviewableComposerImage(file: File): boolean {
   return UPLOAD_PREVIEW_IMAGE_MIME_TYPES.has(inferComposerUploadMimeType(file));
 }
 
+// Localize only the display value, never the attachment prompt sent to the agent.
+function displayUploadBytes(bytes: number) {
+  const size = formatUploadBytes(bytes);
+  return uiLanguage === 'pl' ? size.replace('.', ',') : size;
+}
+
 export function validateComposerFileIntake(
   files: File[],
   currentAttachments: ComposerAttachment[] = [],
@@ -102,7 +119,12 @@ export function validateComposerFileIntake(
     if (file.size > policy.maxFileBytes) {
       rejections.push({
         file,
-        reason: `File is ${formatUploadBytes(file.size)}; the per-file limit is ${formatUploadBytes(policy.maxFileBytes)}`,
+        code: 'file-size',
+        reason: uiText(
+          'File is {0}; the per-file limit is {1}',
+          displayUploadBytes(file.size),
+          displayUploadBytes(policy.maxFileBytes)
+        ),
       });
       continue;
     }
@@ -111,12 +133,15 @@ export function validateComposerFileIntake(
   }
 
   if (currentUploadBatch.length + candidates.length > policy.maxFiles) {
-    const filesMessage = `Composer supports up to ${policy.maxFiles} pending files`;
+    const filesMessage = pendingFilesMessage(policy.maxFiles);
     rejections.push(
-      ...candidates.map((file) => ({
-        file,
-        reason: filesMessage,
-      }))
+      ...candidates.map(
+        (file): ComposerFileRejection => ({
+          file,
+          code: 'file-count',
+          reason: filesMessage,
+        })
+      )
     );
     return { acceptedFiles: [], rejections };
   }
@@ -126,7 +151,11 @@ export function validateComposerFileIntake(
     if (totalSize + file.size > policy.maxTotalBytes) {
       rejections.push({
         file,
-        reason: `Selected files exceed the ${formatUploadBytes(policy.maxTotalBytes)} combined upload limit`,
+        code: 'total-size',
+        reason: uiText(
+          'Selected files exceed the {0} combined upload limit',
+          displayUploadBytes(policy.maxTotalBytes)
+        ),
       });
       continue;
     }
@@ -141,10 +170,8 @@ export function validateComposerFileIntake(
 export function summarizeComposerFileRejections(rejections: ComposerFileRejection[]): string {
   if (rejections.length === 0) return '';
 
-  const first =
-    rejections.find((rejection) => rejection.reason.startsWith('Composer supports up to ')) ??
-    rejections[0];
-  const suffix = rejections.length > 1 ? ` (+${rejections.length - 1} more)` : '';
+  const first = rejections.find((rejection) => rejection.code === 'file-count') ?? rejections[0];
+  const suffix = rejections.length > 1 ? ` (+${uiText('{0} more', rejections.length - 1)})` : '';
   return `${first.file.name}: ${first.reason}${suffix}`;
 }
 
@@ -157,7 +184,11 @@ export class BlockingAttachmentError extends Error {
   constructor(attachment: ComposerAttachment) {
     const reason = attachment.error?.trim();
     super(
-      `Couldn't send, because ${attachment.file.name} didn't upload${reason ? ` (${reason})` : ''}. Remove it, then send again.`
+      uiText(
+        "Couldn't send, because {0} didn't upload{1}. Remove it, then send again.",
+        attachment.file.name,
+        reason ? ` (${reason})` : ''
+      )
     );
     this.name = 'BlockingAttachmentError';
   }
@@ -165,14 +196,15 @@ export class BlockingAttachmentError extends Error {
 
 /** Composer uploads don't notify the agent, so repeating one only stages another copy. */
 export function formatComposerUploadError(files: File[], error: unknown): string {
-  const action = files.length === 1 ? `upload ${files[0].name}` : 'upload the files';
+  const action =
+    files.length === 1 ? uiText('upload {0}', files[0].name) : uiText('upload the files');
   return error instanceof UploadConnectionError
     ? withRawDetail(unconfirmedMessage(action, { idempotent: true }), error)
     : formatActionError(action, error, { idempotent: true });
 }
 
 export function getComposerAttachmentFailureMessage(attachment: ComposerAttachment): string {
-  return `${attachment.file.name}: ${attachment.error?.trim() || 'Upload failed'}`;
+  return `${attachment.file.name}: ${attachment.error?.trim() || uiText('Upload failed')}`;
 }
 
 export interface ComposerPromptValueSource {

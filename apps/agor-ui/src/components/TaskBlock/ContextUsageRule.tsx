@@ -1,6 +1,7 @@
 import type { ContextUsageSnapshot } from '@agor/core/types';
 import { theme } from 'antd';
 import type { ReactNode } from 'react';
+import { uiText } from '../../i18n';
 import { getContextWindowGradient } from '../../utils/contextWindow';
 
 /** A stable turn wrapper with an always-readable, horizontally scrollable metadata footer. */
@@ -28,7 +29,7 @@ export function ContextUsageRule({
   });
   // The wrapper is unconditional so usage arriving mid-stream never remounts the answer.
   return (
-    <section aria-label="Turn and its metadata">
+    <section aria-label={uiText('Turn and its metadata')}>
       {children}
       <div
         style={{
@@ -40,7 +41,7 @@ export function ContextUsageRule({
       >
         {metadata && (
           <section
-            aria-label="Turn metadata"
+            aria-label={uiText('Turn metadata')}
             style={{
               minWidth: 0,
               flex: '0 1 auto',

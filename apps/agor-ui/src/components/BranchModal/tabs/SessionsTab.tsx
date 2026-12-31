@@ -21,10 +21,12 @@ import {
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { relativeDays, relativeYears, uiLocale, uiText } from '../../../i18n';
 import { formatActionError } from '../../../utils/connectionErrors';
 import { useThemedMessage } from '../../../utils/message';
 import { getSessionStatusLabel, READY_STATUS } from '../../../utils/sessionStatus';
 import { getSessionDisplayTitle } from '../../../utils/sessionTitle';
+
 import { ArchiveIcon } from '../../ArchiveButton';
 import { StatusPill } from '../../Pill';
 import { getSessionStatusPresentation } from '../../Pill/SessionStatusIcon';
@@ -242,12 +244,16 @@ const SessionsTabInner: React.FC<SessionsTabProps> = ({
           void loadActiveSessions();
         }
 
-        showSuccess(archive ? 'Session archived.' : 'Session unarchived.');
+        showSuccess(archive ? uiText('Session archived.') : uiText('Session unarchived.'));
       } catch (err) {
         showError(
-          formatActionError(archive ? 'archive the session' : 'unarchive the session', err, {
-            idempotent: true,
-          })
+          formatActionError(
+            archive ? uiText('archive the session') : uiText('unarchive the session'),
+            err,
+            {
+              idempotent: true,
+            }
+          )
         );
       } finally {
         setArchivingIds((prev) => {
@@ -315,7 +321,7 @@ const SessionsTabInner: React.FC<SessionsTabProps> = ({
 
   const columns: ColumnsType<Session> = [
     {
-      title: 'Session',
+      title: uiText('Session'),
       key: 'title',
       ellipsis: true,
       render: (_, session) => (
@@ -337,14 +343,14 @@ const SessionsTabInner: React.FC<SessionsTabProps> = ({
           </Typography.Link>
           {session.archived && (
             <Tag color="default" style={{ fontSize: 10, lineHeight: '16px', padding: '0 4px' }}>
-              archived
+              {uiText('archived')}
             </Tag>
           )}
         </Space>
       ),
     },
     {
-      title: 'Status',
+      title: uiText('Status'),
       key: 'status',
       width: 190,
       render: (_, session) => <StatusPill session={session} style={{ margin: 0 }} />,
@@ -352,11 +358,11 @@ const SessionsTabInner: React.FC<SessionsTabProps> = ({
       onFilter: (value, record) => getStatusFilterValue(record) === value,
     },
     {
-      title: 'Created',
+      title: uiText('Created'),
       key: 'created_at',
       width: 150,
       render: (_, session) => (
-        <Tooltip title={new Date(session.created_at).toLocaleString()}>
+        <Tooltip title={new Date(session.created_at).toLocaleString(uiLocale)}>
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
             {formatRelativeTime(session.created_at)}
           </Typography.Text>
@@ -370,23 +376,27 @@ const SessionsTabInner: React.FC<SessionsTabProps> = ({
       width: 40,
       render: (_, session) => {
         const nextArchived = !session.archived;
-        const actionLabel = nextArchived ? 'archive' : 'unarchive';
+        const actionLabel = nextArchived ? uiText('archive') : uiText('unarchive');
         const title = nextArchived
-          ? 'Archive this session and its subsessions?'
-          : 'Unarchive this session and its subsessions?';
+          ? uiText('Archive this session and its subsessions?')
+          : uiText('Unarchive this session and its subsessions?');
         const description = nextArchived
-          ? 'Sessions started from it on this branch are archived too. Sessions on other branches stay active.'
-          : 'Sessions on this branch that were archived with it are restored too. Sessions on other branches are unchanged.';
+          ? uiText(
+              'Sessions started from it on this branch are archived too. Sessions on other branches stay active.'
+            )
+          : uiText(
+              'Sessions on this branch that were archived with it are restored too. Sessions on other branches are unchanged.'
+            );
         const tooltip = nextArchived
-          ? 'Archive session and child sessions'
-          : 'Archived • Click to unarchive session and child sessions';
+          ? uiText('Archive session and child sessions')
+          : uiText('Archived • Click to unarchive session and child sessions');
 
         return (
           <Popconfirm
             title={title}
             description={description}
-            okText={nextArchived ? 'Archive' : 'Unarchive'}
-            cancelText="Cancel"
+            okText={nextArchived ? uiText('Archive') : uiText('Unarchive')}
+            cancelText={uiText('Cancel')}
             okButtonProps={{ danger: nextArchived }}
             onConfirm={() => handleArchiveToggle(session.session_id as SessionID, nextArchived)}
           >
@@ -396,7 +406,7 @@ const SessionsTabInner: React.FC<SessionsTabProps> = ({
                 size="small"
                 icon={<ArchiveIcon />}
                 loading={archivingIds.has(session.session_id)}
-                aria-label={`${actionLabel} session and child sessions`}
+                aria-label={uiText('{0} session and child sessions', actionLabel)}
                 onClick={(event) => event.stopPropagation()}
               />
             </Tooltip>
@@ -420,7 +430,7 @@ const SessionsTabInner: React.FC<SessionsTabProps> = ({
           }}
         >
           <Input
-            placeholder="Search sessions..."
+            placeholder={uiText('Search sessions...')}
             prefix={<SearchOutlined />}
             value={searchText}
             onChange={(e) => setSearchText(e.target.value)}
@@ -431,7 +441,7 @@ const SessionsTabInner: React.FC<SessionsTabProps> = ({
             <Space size={4}>
               <Badge count={activeCount} showZero style={{ backgroundColor: token.colorPrimary }} />
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                active
+                {uiText('active')}
               </Typography.Text>
             </Space>
             {archivedCount > 0 && (
@@ -442,7 +452,7 @@ const SessionsTabInner: React.FC<SessionsTabProps> = ({
                   style={{ backgroundColor: token.colorTextQuaternary }}
                 />
                 <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                  archived
+                  {uiText('archived')}
                 </Typography.Text>
               </Space>
             )}
@@ -456,7 +466,7 @@ const SessionsTabInner: React.FC<SessionsTabProps> = ({
                 unCheckedChildren={<EyeInvisibleOutlined />}
               />
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                Show archived
+                {uiText('Show archived')}
               </Typography.Text>
             </Space>
           </Space>
@@ -473,10 +483,10 @@ const SessionsTabInner: React.FC<SessionsTabProps> = ({
           }
           locale={{
             emptyText: showArchived
-              ? 'No sessions match your search'
+              ? uiText('No sessions match your search')
               : combinedSessions.length > 0
-                ? 'All sessions are archived. Toggle "Show archived" to see them.'
-                : 'No sessions yet',
+                ? uiText('All sessions are archived. Toggle "Show archived" to see them.')
+                : uiText('No sessions yet'),
           }}
           onRow={(session) => ({
             style: {
@@ -500,22 +510,22 @@ function formatRelativeTime(dateStr: string): string {
   const diffMs = now - date;
 
   const seconds = Math.floor(diffMs / 1000);
-  if (seconds < 60) return 'just now';
+  if (seconds < 60) return uiText('just now');
 
   const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}m ago`;
+  if (minutes < 60) return uiText('{0}m ago', minutes);
 
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h ago`;
+  if (hours < 24) return uiText('{0}h ago', hours);
 
   const days = Math.floor(hours / 24);
-  if (days < 30) return `${days}d ago`;
+  if (days < 30) return relativeDays(days);
 
   const months = Math.floor(days / 30);
-  if (months < 12) return `${months}mo ago`;
+  if (days < 365) return uiText('{0}mo ago', months);
 
   const years = Math.floor(days / 365);
-  return `${years}y ago`;
+  return relativeYears(years);
 }
 
 // Memoize to prevent re-renders when parent updates with same data

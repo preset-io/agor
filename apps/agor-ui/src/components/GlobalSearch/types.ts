@@ -1,4 +1,5 @@
 import type { Artifact, Board, Branch, MCPServer, Session } from '@agor-live/client';
+import { uiText } from '../../i18n';
 
 export type SearchEntityType = 'session' | 'branch' | 'teammate' | 'artifact' | 'board' | 'mcp';
 
@@ -35,23 +36,23 @@ export const TYPE_CHIP_ORDER: ChipFilter[] = [
  * in the dropdown body use the plural form (see `SECTION_LABELS`).
  */
 export const TYPE_CHIP_LABELS: Record<ChipFilter, string> = {
-  all: 'All',
-  session: 'Session',
-  branch: 'Branch',
-  teammate: 'Teammate',
-  artifact: 'Artifact',
-  board: 'Board',
+  all: uiText('All'),
+  session: uiText('Session'),
+  branch: uiText('Branch'),
+  teammate: uiText('Teammate'),
+  artifact: uiText('Artifact'),
+  board: uiText('Board'),
   mcp: 'MCP',
 };
 
 /** Plural section-header labels for the dropdown body (e.g. "Sessions"). Per-
  * section counts are surfaced as badges on the chip row, not inline here. */
 export const SECTION_LABELS: Record<SearchEntityType, string> = {
-  session: 'Sessions',
-  branch: 'Branches',
-  teammate: 'Teammates',
-  artifact: 'Artifacts',
-  board: 'Boards',
+  session: uiText('Sessions'),
+  branch: uiText('Branches'),
+  teammate: uiText('Teammates'),
+  artifact: uiText('Artifacts'),
+  board: uiText('Boards'),
   mcp: 'MCP',
 };
 

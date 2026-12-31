@@ -1,5 +1,6 @@
 // biome-ignore-all lint/plugin/noHardcodedColorLiteral: xterm requires an exact ANSI terminal palette
 // biome-ignore-all lint/plugin/noHardcodedColorProperty: xterm requires compound terminal overlay colors
+
 import type { AgorClient, TerminalAllocatedEvent, User, UserID } from '@agor-live/client';
 import { hasMinimumRole } from '@agor-live/client';
 import { ClipboardAddon } from '@xterm/addon-clipboard';
@@ -8,6 +9,7 @@ import { WebLinksAddon } from '@xterm/addon-web-links';
 import { Terminal } from '@xterm/xterm';
 import { App, Badge, Button, Modal } from 'antd';
 import { useEffect, useRef, useState } from 'react';
+import { uiText } from '../../i18n';
 import { loadWebglRenderer } from '../../utils/xtermWebgl';
 import '@xterm/xterm/css/xterm.css';
 import { WEB_TERMINAL_MIN_ROLE } from './constants';
@@ -189,8 +191,10 @@ export const TerminalModal: React.FC<TerminalModalProps> = ({
       if (!terminalRef.current) return;
       if (payload.userId === user?.user_id && payload.terminalId === currentTerminalId) {
         failedTerminalIds.add(payload.terminalId);
-        terminalRef.current.writeln(`\r\n\r\n[Terminal exited with code ${payload.exitCode}]`);
-        terminalRef.current.writeln('[Close and reopen terminal to start a new session]');
+        terminalRef.current.writeln(
+          uiText('\r\n\r\n[Terminal exited with code {0}]', payload.exitCode)
+        );
+        terminalRef.current.writeln(uiText('[Close and reopen terminal to start a new session]'));
         setIsConnected(false);
         setNeedsReconnect(true);
       }
@@ -217,7 +221,9 @@ export const TerminalModal: React.FC<TerminalModalProps> = ({
       if (payload.userId !== user?.user_id || payload.terminalId !== currentTerminalId) return;
       failedTerminalIds.add(payload.terminalId);
       if (terminalRef.current) {
-        terminalRef.current.writeln(`\r\n[Terminal error: ${payload.message ?? 'attach failed'}]`);
+        terminalRef.current.writeln(
+          uiText('\r\n[Terminal error: {0}]', payload.message ?? uiText('attach failed'))
+        );
       }
       setIsConnected(false);
       setReconnecting(false);
@@ -416,8 +422,8 @@ export const TerminalModal: React.FC<TerminalModalProps> = ({
           return;
         }
         if (terminalRef.current) {
-          terminalRef.current.writeln('\r\nFailed to connect to terminal');
-          terminalRef.current.writeln(`Error: ${message}`);
+          terminalRef.current.writeln(uiText('\r\nFailed to connect to terminal'));
+          terminalRef.current.writeln(uiText('Error: {0}', message));
         }
       }
     };
@@ -481,12 +487,13 @@ export const TerminalModal: React.FC<TerminalModalProps> = ({
   const handleClose = () => {
     if (isConnected) {
       modal.confirm({
-        title: 'Close Terminal?',
-        content:
-          'This Agor terminal attachment will close. If this runtime supports persistent Zellij sessions, the branch shell may be available when you reconnect.',
-        okText: 'Close',
+        title: uiText('Close Terminal?'),
+        content: uiText(
+          'This Agor terminal attachment will close. If this runtime supports persistent Zellij sessions, the branch shell may be available when you reconnect.'
+        ),
+        okText: uiText('Close'),
         okType: 'primary',
-        cancelText: 'Cancel',
+        cancelText: uiText('Cancel'),
         onOk: () => {
           onClose();
         },
@@ -498,7 +505,7 @@ export const TerminalModal: React.FC<TerminalModalProps> = ({
 
   return (
     <Modal
-      title={`Terminal${sessionInfo.branchName ? ` - ${sessionInfo.branchName}` : ''}`}
+      title={uiText('Terminal{0}', sessionInfo.branchName ? ` - ${sessionInfo.branchName}` : '')}
       open={open}
       onCancel={handleClose}
       afterOpenChange={setModalReady}
@@ -515,29 +522,31 @@ export const TerminalModal: React.FC<TerminalModalProps> = ({
       {!canUseTerminal ? (
         <div style={{ padding: '24px', color: '#fff' }}>
           <p>
-            Terminal access requires at least <strong>{WEB_TERMINAL_MIN_ROLE}</strong> role.
+            {uiText('Terminal access requires at least')} <strong>{WEB_TERMINAL_MIN_ROLE}</strong>{' '}
+            {uiText('role.')}
           </p>
           <p style={{ marginBottom: 0 }}>
-            Contact your Agor administrator to request elevated permissions.
+            {uiText('Contact your Agor administrator to request elevated permissions.')}
           </p>
         </div>
       ) : zellijMissing ? (
         <div style={{ padding: '24px', color: '#fff', maxWidth: 560 }}>
           <p style={{ marginTop: 0 }}>
-            <strong>Zellij isn't installed in the selected terminal runtime.</strong>
+            <strong>{uiText("Zellij isn't installed in the selected terminal runtime.")}</strong>
           </p>
           <p>
-            The web terminal uses{' '}
+            {uiText('The web terminal uses')}{' '}
             <a
               href="https://zellij.dev/"
               target="_blank"
               rel="noopener noreferrer"
               style={{ color: '#3db5ab' }}
             >
-              Zellij
+              {uiText('Zellij')}
             </a>{' '}
-            for optional shell persistence on that runtime. Agor terminal transport remains
-            ephemeral. Install it to enable terminals — everything else in Agor works without it.
+            {uiText(
+              'for optional shell persistence on that runtime. Agor terminal transport remains ephemeral. Install it to enable terminals — everything else in Agor works without it.'
+            )}
           </p>
           <p style={{ marginBottom: 0 }}>
             <a
@@ -546,7 +555,7 @@ export const TerminalModal: React.FC<TerminalModalProps> = ({
               rel="noopener noreferrer"
               style={{ color: '#3db5ab' }}
             >
-              Extended install guide →
+              {uiText('Extended install guide →')}
             </a>
           </p>
         </div>
@@ -554,7 +563,7 @@ export const TerminalModal: React.FC<TerminalModalProps> = ({
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12, color: '#fff' }}>
           {needsReconnect ? (
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-              <Badge status="error" text="Disconnected" />
+              <Badge status="error" text={uiText('Disconnected')} />
               <Button
                 size="small"
                 disabled={!socketConnected}
@@ -564,13 +573,13 @@ export const TerminalModal: React.FC<TerminalModalProps> = ({
                   setReconnectGeneration((generation) => generation + 1);
                 }}
               >
-                Reconnect
+                {uiText('Reconnect')}
               </Button>
             </div>
           ) : reconnecting ? (
-            <Badge status="warning" text="Reconnecting…" />
+            <Badge status="warning" text={uiText('Reconnecting…')} />
           ) : !isConnected ? (
-            <Badge status="processing" text="Connecting to terminal…" />
+            <Badge status="processing" text={uiText('Connecting to terminal…')} />
           ) : null}
           {/* Concrete size gives @xterm/addon-fit a box to measure; the
               width="auto" Modal then sizes itself to the terminal. */}

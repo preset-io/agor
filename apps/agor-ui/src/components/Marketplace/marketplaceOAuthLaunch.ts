@@ -1,6 +1,7 @@
 import { MCP_HEADER_REDACTED_SENTINEL } from '@agor/core/tools/mcp/http-headers';
 import type { MCPCatalogConnectResult, MCPOAuthStartFailure } from '@agor/core/types';
 import type { AgorClient } from '@agor-live/client';
+import { uiText } from '../../i18n';
 import { mcpServerNeedsAuth } from '../../utils/mcpAuth';
 import type { MarketplaceOAuthPopup } from './marketplaceOAuthPopup';
 
@@ -24,14 +25,16 @@ export function catalogConnectNeedsAuthentication(
 
 export class MarketplaceOAuthPopupNavigationError extends Error {
   constructor() {
-    super('The sign-in window closed before it could open the provider. Try connecting again.');
+    super(
+      uiText('The sign-in window closed before it could open the provider. Try connecting again.')
+    );
     this.name = 'MarketplaceOAuthPopupNavigationError';
   }
 }
 
 export class MarketplaceOAuthStartError extends Error {
   constructor(message?: string) {
-    super(message || 'Agor returned no sign-in link.');
+    super(message || uiText('Agor returned no sign-in link.'));
     this.name = 'MarketplaceOAuthStartError';
   }
 }

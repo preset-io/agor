@@ -27,6 +27,7 @@ import { filterBySettingsSearch } from '@/utils/settingsSearch';
 import { uiRouteHref } from '@/utils/uiRoutes';
 import { useAppNavigation } from '../../hooks/useAppNavigation';
 import { useEnsureBranches } from '../../hooks/useEnsureRows';
+import { uiLocale, uiText } from '../../i18n';
 import { boardSelectFilter, boardSelectOptions, getBoardEmoji } from '../BoardTile';
 import { HighlightMatch } from '../HighlightMatch';
 import { ResponsiveSettingsHeader } from './ResponsiveSettingsHeader';
@@ -137,7 +138,7 @@ export const ArtifactsTable: React.FC<ArtifactsTableProps> = ({
 
   const columns = [
     {
-      title: 'Artifact',
+      title: uiText('Artifact'),
       dataIndex: 'name',
       key: 'name',
       render: (name: string, artifact: Artifact) => (
@@ -154,13 +155,15 @@ export const ArtifactsTable: React.FC<ArtifactsTableProps> = ({
       ),
     },
     {
-      title: 'Board',
+      title: uiText('Board'),
       key: 'board',
       width: 140,
       render: (_: unknown, artifact: Artifact) => {
         const board = boardById.get(artifact.board_id);
         const emoji = board ? getBoardEmoji(board, branchById) : undefined;
-        const label = board ? `${emoji ? `${emoji} ` : ''}${board.name}` : 'Unavailable board';
+        const label = board
+          ? `${emoji ? `${emoji} ` : ''}${board.name}`
+          : uiText('Unavailable board');
         return (
           <Typography.Text ellipsis={{ tooltip: label }} style={artifactTextStyle}>
             <HighlightMatch text={label} query={searchTerm} />
@@ -169,7 +172,7 @@ export const ArtifactsTable: React.FC<ArtifactsTableProps> = ({
       },
     },
     {
-      title: 'Owner',
+      title: uiText('Owner'),
       key: 'owner',
       width: 140,
       render: (_: unknown, artifact: Artifact) => {
@@ -177,7 +180,9 @@ export const ArtifactsTable: React.FC<ArtifactsTableProps> = ({
         // from the existing authorized directory; never fetch identities per row.
         const user = artifact.created_by ? userById.get(artifact.created_by) : undefined;
         const label =
-          user?.name || user?.email || (artifact.created_by ? 'Unavailable user' : 'Not recorded');
+          user?.name ||
+          user?.email ||
+          (artifact.created_by ? uiText('Unavailable user') : uiText('Not recorded'));
         return (
           <Typography.Text ellipsis={{ tooltip: label }} style={artifactTextStyle}>
             <HighlightMatch text={label} query={searchTerm} />
@@ -186,7 +191,7 @@ export const ArtifactsTable: React.FC<ArtifactsTableProps> = ({
       },
     },
     {
-      title: 'Build',
+      title: uiText('Build status'),
       key: 'status',
       width: 100,
       render: (_: unknown, artifact: Artifact) => {
@@ -194,28 +199,28 @@ export const ArtifactsTable: React.FC<ArtifactsTableProps> = ({
           string,
           { status: 'success' | 'error' | 'processing' | 'default'; text: string }
         > = {
-          success: { status: 'success', text: 'Success' },
-          error: { status: 'error', text: 'Error' },
-          checking: { status: 'processing', text: 'Checking' },
-          unknown: { status: 'default', text: 'Unknown' },
+          success: { status: 'success', text: uiText('Success') },
+          error: { status: 'error', text: uiText('Error') },
+          checking: { status: 'processing', text: uiText('Checking') },
+          unknown: { status: 'default', text: uiText('Unknown') },
         };
         const info = map[artifact.build_status] || map.unknown;
         return <Badge status={info.status} text={info.text} />;
       },
     },
     {
-      title: 'Actions',
+      title: uiText('Actions'),
       key: 'actions',
       width: 124,
       fixed: 'right' as const,
       render: (_: unknown, artifact: Artifact) => (
         <SettingsActionGroup>
           {artifact.board_id && (
-            <Tooltip title="Center map on artifact">
+            <Tooltip title={uiText('Center map on artifact')}>
               <Button
                 type="text"
                 size="small"
-                aria-label="Center map on artifact"
+                aria-label={uiText('Center map on artifact')}
                 icon={<AimOutlined />}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -224,11 +229,11 @@ export const ArtifactsTable: React.FC<ArtifactsTableProps> = ({
               />
             </Tooltip>
           )}
-          <Tooltip title="Open fullscreen">
+          <Tooltip title={uiText('Open fullscreen')}>
             <Button
               type="text"
               size="small"
-              aria-label="Open fullscreen"
+              aria-label={uiText('Open fullscreen')}
               icon={<ExportOutlined />}
               href={uiRouteHref(artifactFullscreenPath(artifact.artifact_id as ArtifactID))}
               target="_blank"
@@ -236,26 +241,26 @@ export const ArtifactsTable: React.FC<ArtifactsTableProps> = ({
               onClick={(e) => e.stopPropagation()}
             />
           </Tooltip>
-          <Tooltip title="Edit artifact">
+          <Tooltip title={uiText('Edit artifact')}>
             <Button
               type="text"
               size="small"
-              aria-label="Edit artifact"
+              aria-label={uiText('Edit artifact')}
               icon={<EditOutlined />}
               onClick={() => handleEdit(artifact)}
             />
           </Tooltip>
           <Popconfirm
-            title="Delete artifact?"
-            description={`This will remove "${artifact.name}" and its files.`}
+            title={uiText('Delete artifact?')}
+            description={uiText('This will remove "{0}" and its files.', artifact.name)}
             onConfirm={() => onDelete?.(artifact.artifact_id)}
-            okText="Delete"
-            cancelText="Cancel"
+            okText={uiText('Delete')}
+            cancelText={uiText('Cancel')}
             okButtonProps={{ danger: true }}
           >
-            <Tooltip title="Delete artifact">
+            <Tooltip title={uiText('Delete artifact')}>
               <Button
-                aria-label="Delete artifact"
+                aria-label={uiText('Delete artifact')}
                 type="text"
                 size="small"
                 icon={<DeleteOutlined />}
@@ -302,7 +307,7 @@ export const ArtifactsTable: React.FC<ArtifactsTableProps> = ({
   if (editingArtifact) {
     return (
       <DrillInFrame
-        title="Edit Artifact"
+        title={uiText('Edit Artifact')}
         dirty={isDraftDirty}
         onSave={handleUpdate}
         onBack={() => {
@@ -311,33 +316,35 @@ export const ArtifactsTable: React.FC<ArtifactsTableProps> = ({
         }}
       >
         <Typography.Paragraph type="secondary">
-          Created {new Date(editingArtifact.created_at).toLocaleString()}
+          {uiText('Created')} {new Date(editingArtifact.created_at).toLocaleString(uiLocale)}
           <br />
-          Source branch:{' '}
+          {uiText('Source branch:')}{' '}
           {editingArtifact.branch_id
-            ? branchById.get(editingArtifact.branch_id)?.name || 'Unavailable branch'
-            : 'Not recorded'}
+            ? branchById.get(editingArtifact.branch_id)?.name || uiText('Unavailable branch')
+            : uiText('Not recorded')}
         </Typography.Paragraph>
         <Form form={form} layout="vertical" style={{ maxWidth: 520 }}>
           <Form.Item
-            label="Name"
+            label={uiText('Name')}
             name="name"
-            rules={[{ required: true, message: 'Please enter a name' }]}
+            rules={[{ required: true, message: uiText('Please enter a name') }]}
           >
-            <Input placeholder="My Artifact" />
+            <Input placeholder={uiText('My Artifact')} />
           </Form.Item>
-          <Form.Item label="Description" name="description">
-            <Input.TextArea rows={3} placeholder="Optional description" />
+          <Form.Item label={uiText('Description')} name="description">
+            <Input.TextArea rows={3} placeholder={uiText('Optional description')} />
           </Form.Item>
           <Form.Item
-            label="Board"
+            label={uiText('Board')}
             name="board_id"
-            tooltip="Move this artifact to a different board. Its position on the board is preserved."
-            rules={[{ required: true, message: 'Please select a board' }]}
+            tooltip={uiText(
+              'Move this artifact to a different board. Its position on the board is preserved.'
+            )}
+            rules={[{ required: true, message: uiText('Please select a board') }]}
           >
             <Select
               showSearch
-              placeholder="Select board..."
+              placeholder={uiText('Select board...')}
               options={boardOptions}
               filterOption={boardSelectFilter}
             />
@@ -350,12 +357,12 @@ export const ArtifactsTable: React.FC<ArtifactsTableProps> = ({
   return (
     <div>
       <ResponsiveSettingsHeader
-        title="Artifacts"
-        description="Live web application artifacts created by agents via MCP tools."
+        title={uiText('Artifacts')}
+        description={uiText('Live web application artifacts created by agents via MCP tools.')}
         search={
           <Input
             allowClear
-            placeholder="Search name, description, template, branch, board, or owner"
+            placeholder={uiText('Search name, description, template, branch, board, or owner')}
             value={searchTerm}
             onChange={(event) => setSearchTerm(event.target.value)}
           />
@@ -372,10 +379,12 @@ export const ArtifactsTable: React.FC<ArtifactsTableProps> = ({
             minHeight: 400,
           }}
         >
-          <Empty description={searchTerm ? 'No matching artifacts' : 'No artifacts yet'}>
+          <Empty
+            description={searchTerm ? uiText('No matching artifacts') : uiText('No artifacts yet')}
+          >
             <Typography.Text type="secondary">
-              Artifacts are created by agents using the <code>agor_artifacts_publish</code> MCP
-              tool.
+              {uiText('Artifacts are created by agents using the')}{' '}
+              <code>agor_artifacts_publish</code> {uiText('MCP tool.')}
             </Typography.Text>
           </Empty>
         </div>

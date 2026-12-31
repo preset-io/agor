@@ -14,6 +14,7 @@ import {
   theme,
 } from 'antd';
 import { memo, useMemo, useState } from 'react';
+import { uiCount, uiText } from '../../i18n';
 import {
   type AgorState,
   agorStore,
@@ -46,7 +47,10 @@ import {
 
 export const MY_WORK_PAGE = 20;
 
-const VIEW_LABELS: Record<HomeWorkView, string> = { list: 'List', board: 'By board' };
+const VIEW_LABELS: Record<HomeWorkView, string> = {
+  list: uiText('List'),
+  board: uiText('By board'),
+};
 const VIEW_OPTIONS = HOME_WORK_VIEWS.map((value) => ({ value, label: VIEW_LABELS[value] }));
 
 export type MyWorkTab = 'recent' | 'running';
@@ -86,7 +90,7 @@ const BoardGroupHeader: React.FC<{ boardId?: string; onOpenBoard: (id: string) =
   return (
     <HomePressable
       onOpen={board && (() => onOpenBoard(board.board_id))}
-      ariaLabel={`Open ${board?.name}`}
+      ariaLabel={uiText('Open {0}', board?.name)}
       align="center"
       gap={token.marginXS}
       style={{
@@ -101,7 +105,7 @@ const BoardGroupHeader: React.FC<{ boardId?: string; onOpenBoard: (id: string) =
             className="agor-home-reveal"
             style={{ fontSize: token.fontSizeSM, paddingInlineEnd: token.paddingSM }}
           >
-            {!compact && 'Open board '}
+            {!compact && uiText('Open board ')}
             <RightOutlined />
           </Typography.Text>
         )
@@ -109,7 +113,7 @@ const BoardGroupHeader: React.FC<{ boardId?: string; onOpenBoard: (id: string) =
     >
       <BoardTile emoji={board ? getBoardEmoji(board) : undefined} size={HOME_ROW_LEAD} />
       <Typography.Text strong ellipsis style={{ flex: 1, minWidth: 0 }}>
-        {board?.name ?? 'No board'}
+        {board?.name ?? uiText('No board')}
       </Typography.Text>
     </HomePressable>
   );
@@ -201,14 +205,21 @@ export const HomeMyWork = memo(function HomeMyWork({
   const empty =
     filtered && (tab === 'recent' || runningCount > 0) ? (
       <>
-        No {tab === 'running' ? 'running sessions' : 'sessions'} match{' '}
-        {query.trim() ? `“${query}”` : 'your filters'}.{' '}
-        <HomeLink onClick={clearFilters}>Clear filters</HomeLink>
+        {tab === 'running'
+          ? uiText(
+              'No running sessions match {0}.',
+              query.trim() ? `“${query}”` : uiText('your filters')
+            )
+          : uiText(
+              'No sessions match {0}.',
+              query.trim() ? `“${query}”` : uiText('your filters')
+            )}{' '}
+        <HomeLink onClick={clearFilters}>{uiText('Clear filters')}</HomeLink>
       </>
     ) : tab === 'running' ? (
-      'No agents running right now.'
+      uiText('No agents running right now.')
     ) : (
-      'Nothing here yet.'
+      uiText('Nothing here yet.')
     );
 
   // A view, not a filter: in the toolbar where it fits, in the Filters sheet on phones.
@@ -216,9 +227,9 @@ export const HomeMyWork = memo(function HomeMyWork({
     <Select<HomeWorkView>
       value={view}
       onChange={onViewChange}
-      prefix="View"
+      prefix={uiText('View')}
       styles={{ prefix: { color: token.colorTextSecondary } }}
-      aria-label="View"
+      aria-label={uiText('View')}
       popupMatchSelectWidth={false}
       style={{ flex: '0 0 auto' }}
       options={VIEW_OPTIONS}
@@ -231,7 +242,7 @@ export const HomeMyWork = memo(function HomeMyWork({
         checked={onlyStartedByMe}
         onChange={(e) => onOnlyStartedByMeChange(e.target.checked)}
       >
-        Only sessions I started
+        {uiText('Only sessions I started')}
       </Checkbox>
     </Flex>
   );
@@ -239,10 +250,10 @@ export const HomeMyWork = memo(function HomeMyWork({
     <Badge count={activeFilters} size="small">
       <Button
         icon={<FilterOutlined />}
-        aria-label="Filters"
+        aria-label={uiText('Filters')}
         onClick={compact ? () => setFiltersOpen(true) : undefined}
       >
-        {!compact && 'Filters'}
+        {!compact && uiText('Filters')}
       </Button>
     </Badge>
   );
@@ -250,8 +261,8 @@ export const HomeMyWork = memo(function HomeMyWork({
   return (
     <HomeSection
       id="mywork"
-      title="My work"
-      extra={<HomeLink onClick={onSeeAll}>See all sessions</HomeLink>}
+      title={uiText('My work')}
+      extra={<HomeLink onClick={onSeeAll}>{uiText('See all sessions')}</HomeLink>}
     >
       {!hydrated && recent.length === 0 && running.length === 0 ? (
         <HomeSkeleton rows={6} />
@@ -271,13 +282,13 @@ export const HomeMyWork = memo(function HomeMyWork({
               onChange={onTabChange}
               style={{ flex: '0 0 auto' }}
               options={[
-                { value: 'recent', label: 'Recent' },
+                { value: 'recent', label: uiText('Recent') },
                 {
                   value: 'running',
                   label:
                     hydrated && runningCount
-                      ? `Running ${formatCount(runningCount, truncated)}`
-                      : 'Running',
+                      ? uiText('Running {0}', formatCount(runningCount, truncated))
+                      : uiText('Running'),
                 },
               ]}
             />
@@ -286,8 +297,10 @@ export const HomeMyWork = memo(function HomeMyWork({
               value={query}
               onChange={(e) => onQueryChange(e.target.value)}
               prefix={<SearchOutlined style={{ color: token.colorTextTertiary }} />}
-              placeholder={compact ? 'Filter' : 'Filter by title, branch, assistant or board'}
-              aria-label="Filter sessions"
+              placeholder={
+                compact ? uiText('Filter') : uiText('Filter by title, branch, assistant or board')
+              }
+              aria-label={uiText('Filter sessions')}
               style={{ flex: 1, minWidth: 0 }}
             />
             {!compact && viewSelect}
@@ -300,7 +313,11 @@ export const HomeMyWork = memo(function HomeMyWork({
             )}
           </Flex>
           {compact && (
-            <HomeSheet open={filtersOpen} title="Filters" onClose={() => setFiltersOpen(false)}>
+            <HomeSheet
+              open={filtersOpen}
+              title={uiText('Filters')}
+              onClose={() => setFiltersOpen(false)}
+            >
               {filters}
             </HomeSheet>
           )}
@@ -337,7 +354,7 @@ export const HomeMyWork = memo(function HomeMyWork({
                         <HomeContext branchId={branchId} showBoard={false} />
                         {items.length > 1 && (
                           <Typography.Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
-                            {items.length} sessions
+                            {uiCount('session', items.length)}
                           </Typography.Text>
                         )}
                       </Flex>
@@ -376,7 +393,7 @@ export const HomeMyWork = memo(function HomeMyWork({
           )}
           {total > sessions.length && (
             <HomeShowMore
-              label={`Show ${Math.min(total - sessions.length, MY_WORK_PAGE)} more`}
+              label={uiText('Show {0} more', Math.min(total - sessions.length, MY_WORK_PAGE))}
               onClick={onShowMore}
             />
           )}

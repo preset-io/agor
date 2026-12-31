@@ -4,6 +4,7 @@
 
 import type { AgorClient, Board, UUID } from '@agor-live/client';
 import { useState } from 'react';
+import { uiText } from '../i18n';
 import {
   ALREADY_DONE,
   formatActionError,
@@ -28,7 +29,7 @@ export function useBoardActions(client: AgorClient | null): UseBoardActionsResul
 
   const createBoard = async (board: Partial<Board>): Promise<Board | null> => {
     if (!client) {
-      notConnected('create the board');
+      notConnected(uiText('create the board'));
       return null;
     }
 
@@ -37,7 +38,7 @@ export function useBoardActions(client: AgorClient | null): UseBoardActionsResul
       const created = await client.service('boards').create(board);
       return created;
     } catch (error) {
-      showError(formatActionError('create the board', error, { idempotent: false }));
+      showError(formatActionError(uiText('create the board'), error, { idempotent: false }));
       return null;
     } finally {
       setLoading(false);
@@ -46,7 +47,7 @@ export function useBoardActions(client: AgorClient | null): UseBoardActionsResul
 
   const updateBoard = async (boardId: UUID, updates: Partial<Board>): Promise<Board | null> => {
     if (!client) {
-      notConnected('update the board');
+      notConnected(uiText('update the board'));
       return null;
     }
 
@@ -55,7 +56,7 @@ export function useBoardActions(client: AgorClient | null): UseBoardActionsResul
       const updated = await client.service('boards').patch(boardId, updates);
       return updated;
     } catch (error) {
-      showError(formatActionError('update the board', error, { idempotent: true }));
+      showError(formatActionError(uiText('update the board'), error, { idempotent: true }));
       return null;
     } finally {
       setLoading(false);
@@ -64,7 +65,7 @@ export function useBoardActions(client: AgorClient | null): UseBoardActionsResul
 
   const deleteBoard = async (boardId: UUID): Promise<boolean> => {
     if (!client) {
-      notConnected('delete the board');
+      notConnected(uiText('delete the board'));
       return false;
     }
 
@@ -74,7 +75,7 @@ export function useBoardActions(client: AgorClient | null): UseBoardActionsResul
       return true;
     } catch (error) {
       if (isAlreadyDone(error, ALREADY_DONE.boardMissing)) return true;
-      showError(formatActionError('delete the board', error, { idempotent: true }));
+      showError(formatActionError(uiText('delete the board'), error, { idempotent: true }));
       return false;
     } finally {
       setLoading(false);
@@ -83,7 +84,7 @@ export function useBoardActions(client: AgorClient | null): UseBoardActionsResul
 
   const archiveBoard = async (boardId: UUID): Promise<boolean> => {
     if (!client) {
-      notConnected('archive the board');
+      notConnected(uiText('archive the board'));
       return false;
     }
 
@@ -93,7 +94,7 @@ export function useBoardActions(client: AgorClient | null): UseBoardActionsResul
       return true;
     } catch (error) {
       if (isAlreadyDone(error, ALREADY_DONE.boardArchived)) return true;
-      showError(formatActionError('archive the board', error, { idempotent: true }));
+      showError(formatActionError(uiText('archive the board'), error, { idempotent: true }));
       return false;
     } finally {
       setLoading(false);
@@ -102,7 +103,7 @@ export function useBoardActions(client: AgorClient | null): UseBoardActionsResul
 
   const unarchiveBoard = async (boardId: UUID): Promise<boolean> => {
     if (!client) {
-      notConnected('unarchive the board');
+      notConnected(uiText('unarchive the board'));
       return false;
     }
 
@@ -112,7 +113,7 @@ export function useBoardActions(client: AgorClient | null): UseBoardActionsResul
       return true;
     } catch (error) {
       if (isAlreadyDone(error, ALREADY_DONE.boardNotArchived)) return true;
-      showError(formatActionError('unarchive the board', error, { idempotent: true }));
+      showError(formatActionError(uiText('unarchive the board'), error, { idempotent: true }));
       return false;
     } finally {
       setLoading(false);

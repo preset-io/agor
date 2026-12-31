@@ -8,6 +8,7 @@
 import { CheckCircleOutlined, ClockCircleOutlined, CloseCircleOutlined } from '@ant-design/icons';
 import { Spin, Tooltip } from 'antd';
 import type React from 'react';
+import { uiText } from '../../i18n';
 
 export type ToolStatus = 'success' | 'error' | 'pending' | 'stale';
 
@@ -65,7 +66,7 @@ export function renderToolStatusIcon(status: ToolStatus): React.ReactNode {
       return <Spin size="small" />;
     case 'stale':
       return (
-        <Tooltip title="Agent moved on — result not captured">
+        <Tooltip title={uiText('Agent moved on — result not captured')}>
           <ClockCircleOutlined style={{ fontSize: 14 }} />
         </Tooltip>
       );

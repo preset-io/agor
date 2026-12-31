@@ -2,6 +2,7 @@ import type { Board } from '@agor-live/client';
 import { LockOutlined } from '@ant-design/icons';
 import type { FormInstance } from 'antd';
 import { Alert, Form, Input, Space, Tabs, Typography } from 'antd';
+import { uiText } from '../../i18n';
 import { FormEmojiPickerInput } from '../EmojiPickerInput';
 import {
   RbacPermissionFields,
@@ -121,14 +122,14 @@ export const BoardFormFields: React.FC<BoardFormFieldsProps> = ({
   const generalFields = (
     <>
       <Form.Item
-        label="Name"
+        label={uiText('Name')}
         required
         style={{ marginBottom: 24 }}
         help={
           canEditGeneral ? undefined : (
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
               <LockOutlined style={{ marginRight: 4 }} />
-              You don't have permission to edit this board.
+              {uiText("You don't have permission to edit this board.")}
             </Typography.Text>
           )
         }
@@ -138,10 +139,10 @@ export const BoardFormFields: React.FC<BoardFormFieldsProps> = ({
           <Form.Item
             name="name"
             noStyle
-            rules={[{ required: true, message: 'Please enter a board name' }]}
+            rules={[{ required: true, message: uiText('Please enter a board name') }]}
           >
             <Input
-              placeholder="My Board"
+              placeholder={uiText('My Board')}
               style={{ flex: 1 }}
               autoFocus={autoFocus}
               disabled={!canEditGeneral}
@@ -150,8 +151,12 @@ export const BoardFormFields: React.FC<BoardFormFieldsProps> = ({
         </Space.Compact>
       </Form.Item>
 
-      <Form.Item label="Description" name="description">
-        <Input.TextArea placeholder="Optional description..." rows={3} disabled={!canEditGeneral} />
+      <Form.Item label={uiText('Description')} name="description">
+        <Input.TextArea
+          placeholder={uiText('Optional description...')}
+          rows={3}
+          disabled={!canEditGeneral}
+        />
       </Form.Item>
     </>
   );
@@ -189,7 +194,9 @@ export const BoardFormFields: React.FC<BoardFormFieldsProps> = ({
       <Alert
         type="info"
         showIcon
-        description="Default branch permissions apply to new/aligned branches; branch overrides can still share individual branches."
+        description={uiText(
+          'Default branch permissions apply to new/aligned branches; branch overrides can still share individual branches.'
+        )}
         style={{ marginBottom: 24 }}
       />
       <RbacPermissionFields
@@ -200,11 +207,11 @@ export const BoardFormFields: React.FC<BoardFormFieldsProps> = ({
         canEdit
         canEditOwners={false}
         canEditGroups={false}
-        ownerHelp="Manage board owners"
-        groupsHelp="Inherited by aligned branches"
-        visibilityLabel="Board visibility"
-        othersCanLabel="Default others can"
-        othersFsAccessLabel="Default filesystem access"
+        ownerHelp={uiText('Manage board owners')}
+        groupsHelp={uiText('Inherited by aligned branches')}
+        visibilityLabel={uiText('Board visibility')}
+        othersCanLabel={uiText('Default others can')}
+        othersFsAccessLabel={uiText('Default filesystem access')}
       />
     </Form>
   );
@@ -223,17 +230,17 @@ export const BoardFormFields: React.FC<BoardFormFieldsProps> = ({
       type="info"
       showIcon
       icon={<LockOutlined />}
-      message="You need edit access to change how this board looks."
+      message={uiText('You need edit access to change how this board looks.')}
     />
   );
 
   return (
     <Tabs
       items={[
-        { key: 'general', label: 'General', children: generalFields },
-        { key: 'permissions', label: 'Permissions', children: permissionsFields },
+        { key: 'general', label: uiText('General'), children: generalFields },
+        { key: 'permissions', label: uiText('Permissions'), children: permissionsFields },
         { key: 'css', label: 'CSS', children: cssFields },
-        ...(extra ? [{ key: 'advanced', label: 'Advanced', children: extra }] : []),
+        ...(extra ? [{ key: 'advanced', label: uiText('Advanced'), children: extra }] : []),
       ]}
     />
   );

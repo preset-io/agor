@@ -12,6 +12,7 @@ import { useAuthorityOperationGuard } from '@/hooks/useAuthorityOperationGuard';
 import { useIsTouchInput } from '@/hooks/useCanHover';
 import { VISUALLY_HIDDEN_STYLE } from '@/utils/accessibility';
 import { formatActionError } from '@/utils/connectionErrors';
+import { uiText } from '../../i18n';
 import { refreshAndRefetchMCPOAuthGrant } from '../../utils/mcpOAuthAttempt';
 import { useThemedMessage } from '../../utils/message';
 import { formatAbsoluteTime } from '../../utils/time';
@@ -55,34 +56,48 @@ function formatExpiresIn(expiresAtMs: number): { verb: 'Expires' | 'Expired'; ph
   const value = sec < 60 ? `${sec}s` : min < 60 ? `${min}m` : hr < 24 ? `${hr}h` : `${day}d`;
 
   return diffMs >= 0
-    ? { verb: 'Expires', phrase: `in ${value}` }
-    : { verb: 'Expired', phrase: `${value} ago` };
+    ? { verb: 'Expires', phrase: uiText('in {0}', value) }
+    : { verb: 'Expired', phrase: uiText('{0} ago', value) };
 }
 
-const REFRESH_ACTION = 'refresh the sign-in';
+const REFRESH_ACTION = uiText('refresh the sign-in');
 
 /** Copy for a refresh the server refused; `needs_reauth` and `missing_client_id` start a new sign-in. */
 export function formatRefreshError(error?: string): string {
   switch (error) {
     case 'needs_reauth':
-      return 'Your sign-in to this server expired. Sign in again.';
+      return uiText('Your sign-in to this server expired. Sign in again.');
     case 'missing_client_id':
-      return "This sign-in has no OAuth client ID. Sign in again, or ask an administrator to check the server's OAuth settings.";
+      return uiText(
+        "This sign-in has no OAuth client ID. Sign in again, or ask an administrator to check the server's OAuth settings."
+      );
     case 'missing_token_endpoint':
-      return `Couldn't ${REFRESH_ACTION}. This server has no token URL, so sign in again or ask an administrator to add it.`;
+      return uiText(
+        "Couldn't {0}. This server has no token URL, so sign in again or ask an administrator to add it.",
+        REFRESH_ACTION
+      );
     case 'token_refresh_failed':
-      return `Couldn't ${REFRESH_ACTION}. The provider refused it, so try again or sign in again if it keeps happening.`;
+      return uiText(
+        "Couldn't {0}. The provider refused it, so try again or sign in again if it keeps happening.",
+        REFRESH_ACTION
+      );
     case 'refresh_in_progress':
-      return `Couldn't ${REFRESH_ACTION}. A refresh is already running, so try again in a moment.`;
+      return uiText(
+        "Couldn't {0}. A refresh is already running, so try again in a moment.",
+        REFRESH_ACTION
+      );
     case 'not_oauth_server':
-      return `Couldn't ${REFRESH_ACTION}. This server doesn't use OAuth sign-in.`;
+      return uiText("Couldn't {0}. This server doesn't use OAuth sign-in.", REFRESH_ACTION);
     case 'server_not_found':
-      return `Couldn't ${REFRESH_ACTION}. This server may have been deleted, or you may not have access.`;
+      return uiText(
+        "Couldn't {0}. This server may have been deleted, or you may not have access.",
+        REFRESH_ACTION
+      );
     default:
       // Other codes (such as `unknown_error`) mean nothing to a reader; only readable text goes in brackets.
       return error && !/^[a-z_]+$/.test(error)
-        ? `Couldn't ${REFRESH_ACTION}. (${error})`
-        : `Couldn't ${REFRESH_ACTION}.`;
+        ? uiText("Couldn't {0}. ({1})", REFRESH_ACTION, error)
+        : uiText("Couldn't {0}.", REFRESH_ACTION);
   }
 }
 
@@ -141,7 +156,8 @@ export const MCPServerPill: React.FC<MCPServerPillProps> = ({
     authorityKey,
     onPrepareOAuthStart: async () => server.mcp_server_id,
     onOAuthAttemptStarted,
-    onOAuthSucceeded: () => showSuccess(`Signed in to ${server.display_name || server.name}.`),
+    onOAuthSucceeded: () =>
+      showSuccess(uiText('Signed in to {0}.', server.display_name || server.name)),
     showError,
     showInfo,
     showSuccess,
@@ -167,8 +183,12 @@ export const MCPServerPill: React.FC<MCPServerPillProps> = ({
         setExpiresAtOverride(result.expires_at);
         showSuccess(
           result.expires_at
-            ? `${server.display_name || server.name} refreshed. It expires ${formatExpiresIn(result.expires_at).phrase}.`
-            : `${server.display_name || server.name} refreshed.`
+            ? uiText(
+                '{0} refreshed. It expires {1}.',
+                server.display_name || server.name,
+                formatExpiresIn(result.expires_at).phrase
+              )
+            : uiText('{0} refreshed.', server.display_name || server.name)
         );
       } else if (result.error === 'needs_reauth' || result.error === 'missing_client_id') {
         setExpiresAtOverride(undefined);
@@ -191,7 +211,7 @@ export const MCPServerPill: React.FC<MCPServerPillProps> = ({
   // for spotting providers with suspiciously short or long TTLs.
   let authedTooltip: React.ReactNode;
   if (!isOAuthServer) {
-    authedTooltip = `${server.transport.toUpperCase()} MCP server`;
+    authedTooltip = uiText('{0} MCP server', server.transport.toUpperCase());
   } else if (expiresAt) {
     const date = new Date(expiresAt);
     const { verb, phrase } = formatExpiresIn(expiresAt);
@@ -201,7 +221,9 @@ export const MCPServerPill: React.FC<MCPServerPillProps> = ({
           {verb} {phrase}
         </div>
         <div style={{ opacity: 0.75, fontSize: 12 }}>{formatAbsoluteTime(date)}</div>
-        <div style={{ opacity: 0.75, fontSize: 12, marginTop: 4 }}>Activate to refresh now</div>
+        <div style={{ opacity: 0.75, fontSize: 12, marginTop: 4 }}>
+          {uiText('Activate to refresh now')}
+        </div>
       </>
     );
   } else {
@@ -212,11 +234,13 @@ export const MCPServerPill: React.FC<MCPServerPillProps> = ({
     // operator can force a refresh from this pill if it stops working.
     authedTooltip = (
       <>
-        <div>Expires in: unknown</div>
+        <div>{uiText('Expires in: unknown')}</div>
         <div style={{ opacity: 0.75, fontSize: 12 }}>
-          Provider returned no expiry. Token is used until it stops working.
+          {uiText('Provider returned no expiry. Token is used until it stops working.')}
         </div>
-        <div style={{ opacity: 0.75, fontSize: 12, marginTop: 4 }}>Activate to refresh now</div>
+        <div style={{ opacity: 0.75, fontSize: 12, marginTop: 4 }}>
+          {uiText('Activate to refresh now')}
+        </div>
       </>
     );
   }
@@ -224,11 +248,11 @@ export const MCPServerPill: React.FC<MCPServerPillProps> = ({
   const label = server.display_name || server.name;
   const needsAuthTooltip = isOAuthServer
     ? actionAllowed
-      ? `${label} isn’t connected. Activate to sign in.`
+      ? uiText('{0} isn’t connected. Activate to sign in.', label)
       : actionBlockedReason
     : configureAllowed && onEdit
-      ? `${label} needs configuration. Activate to configure saved credentials.`
-      : `${label} needs configuration. ${configureBlockedReason}`;
+      ? uiText('{0} needs configuration. Activate to configure saved credentials.', label)
+      : uiText('{0} needs configuration. {1}', label, configureBlockedReason);
 
   // OAuth and static credential recovery are deliberately separate actions:
   // only OAuth may enter the browser-flow hook; bearer/JWT opens the editor.
@@ -247,15 +271,15 @@ export const MCPServerPill: React.FC<MCPServerPillProps> = ({
     const previous = previousStatus.current;
     let announcement = '';
     if (!previous.startingOAuthFlow && startingOAuthFlow) {
-      announcement = `${label} sign-in is starting.`;
+      announcement = uiText('{0} sign-in is starting.', label);
     } else if (!previous.refreshing && refreshing) {
-      announcement = `${label} credentials are refreshing.`;
+      announcement = uiText('{0} credentials are refreshing.', label);
     } else if (previous.needsAuth !== needsAuth) {
       announcement = needsAuth
         ? isOAuthServer
-          ? `${label} requires authentication.`
-          : `${label} needs configuration.`
-        : `${label} is ready.`;
+          ? uiText('{0} requires authentication.', label)
+          : uiText('{0} needs configuration.', label)
+        : uiText('{0} is ready.', label);
     }
     previousStatus.current = { needsAuth, startingOAuthFlow, refreshing };
     if (announcement) setAnnouncedState(announcement);
@@ -279,7 +303,7 @@ export const MCPServerPill: React.FC<MCPServerPillProps> = ({
               ? actionBlockedReason
               : needsAuth
                 ? startingOAuthFlow
-                  ? 'Starting OAuth authentication'
+                  ? uiText('Starting OAuth authentication')
                   : needsAuthTooltip
                 : authedTooltip
         }
@@ -312,10 +336,10 @@ export const MCPServerPill: React.FC<MCPServerPillProps> = ({
               type="button"
               aria-label={
                 needsConfiguration
-                  ? `Needs configuration: ${label}`
+                  ? uiText('Needs configuration: {0}', label)
                   : needsAuth
-                    ? `Sign in to ${label}`
-                    : `Refresh OAuth credentials for ${label}`
+                    ? uiText('Sign in to {0}', label)
+                    : uiText('Refresh OAuth credentials for {0}', label)
               }
               aria-busy={startingOAuthFlow || refreshing}
               onClick={(event) => {
@@ -338,7 +362,15 @@ export const MCPServerPill: React.FC<MCPServerPillProps> = ({
             <button
               type="button"
               aria-disabled="true"
-              aria-label={`${label} MCP server. ${needsConfiguration ? `Needs configuration. ${configureBlockedReason}` : needsAuth ? 'Authentication required.' : 'Ready.'}`}
+              aria-label={uiText(
+                '{0} MCP server. {1}',
+                label,
+                needsConfiguration
+                  ? uiText('Needs configuration. {0}', configureBlockedReason)
+                  : needsAuth
+                    ? uiText('Authentication required.')
+                    : uiText('Ready.')
+              )}
               style={{
                 margin: 0,
                 padding: 0,
@@ -357,8 +389,8 @@ export const MCPServerPill: React.FC<MCPServerPillProps> = ({
             // AntD tooltip on top of the parent expiry/auth tooltip.
             <button
               type="button"
-              aria-label={`Edit ${label} MCP server`}
-              title={`Edit ${label} MCP server`}
+              aria-label={uiText('Edit {0} MCP server', label)}
+              title={uiText('Edit {0} MCP server', label)}
               onClick={(e) => {
                 e.stopPropagation();
                 onEdit(server);

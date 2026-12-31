@@ -17,6 +17,7 @@ import { useEffect, useState } from 'react';
 import { slugify } from '@/utils/repoSlug';
 import { useEnsureFrameworkRepo } from '../../../hooks/useEnsureFrameworkRepo';
 import { useTeammateForm } from '../../../hooks/useTeammateForm';
+import { uiText } from '../../../i18n';
 import type { AgenticToolOption } from '../../../types';
 import { buildConfigFromFormValues, getFormValuesFromConfig } from '../../AgenticToolConfigForm';
 import {
@@ -200,10 +201,12 @@ export const TeammateTab: React.FC<TeammateTabProps> = ({
             items={[
               {
                 key: 'first-session',
-                label: <Typography.Text strong>First Session Configuration</Typography.Text>,
+                label: (
+                  <Typography.Text strong>{uiText('First Session Configuration')}</Typography.Text>
+                ),
                 children: (
                   <>
-                    <Form.Item label="Agentic Tool" required>
+                    <Form.Item label={uiText('Agentic Tool')} required>
                       <AgentSelectionGrid
                         agents={availableAgents}
                         selectedAgentId={selectedAgent}
@@ -224,7 +227,7 @@ export const TeammateTab: React.FC<TeammateTabProps> = ({
                           key: 'session-config',
                           label: (
                             <Typography.Text type="secondary">
-                              Session Configuration
+                              {uiText('Session Configuration')}
                             </Typography.Text>
                           ),
                           children: (

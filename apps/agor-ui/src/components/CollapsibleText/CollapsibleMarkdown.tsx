@@ -1,6 +1,7 @@
 import { theme } from 'antd';
 import type React from 'react';
 import { useState } from 'react';
+import { uiText } from '../../i18n';
 import { MarkdownRenderer } from '../MarkdownRenderer';
 import { getMarkdownPreview, isLongMarkdown } from './markdownPreview';
 
@@ -99,7 +100,7 @@ export const CollapsibleMarkdown: React.FC<CollapsibleMarkdownProps> = ({
             padding: 0,
           }}
         >
-          {expanded ? 'show less' : 'show more'}
+          {expanded ? uiText('show less') : uiText('show more')}
         </button>
       </div>
     </div>

@@ -7,6 +7,7 @@ import { useRecenterMap } from '../../contexts/CanvasNavigationContext';
 import { useIdleReady } from '../../hooks/useIdleReady';
 import { useLocalStorage } from '../../hooks/useLocalStorage';
 import { useStableCallback } from '../../hooks/useStableCallback';
+import { uiText } from '../../i18n';
 import { useAgorStore } from '../../store/agorStore';
 import { makeBoardPartitionSelector } from '../../store/boardPartitions';
 import {
@@ -135,8 +136,8 @@ const BoardSessionRow = memo(function BoardSessionRow({
         type="button"
         data-session-id={session.session_id}
         aria-label={[
-          `Open session ${titleText}`,
-          branchLabel ? `branch ${branchLabel}` : 'no branch',
+          uiText('Open session {0}', titleText),
+          branchLabel ? uiText('branch {0}', branchLabel) : uiText('no branch'),
           state,
         ]
           .filter(Boolean)
@@ -174,7 +175,7 @@ const BoardSessionRow = memo(function BoardSessionRow({
           </span>
           {/* The branch is quiet metadata beside the title, like a gateway channel. */}
           <span
-            title={branchLabel ?? 'No branch'}
+            title={branchLabel ?? uiText('No branch')}
             style={{
               color: token.colorTextDescription,
               fontSize: token.fontSizeSM,
@@ -187,7 +188,7 @@ const BoardSessionRow = memo(function BoardSessionRow({
               whiteSpace: 'nowrap',
             }}
           >
-            <BranchesOutlined /> {branch?.name ?? 'No branch'}
+            <BranchesOutlined /> {branch?.name ?? uiText('No branch')}
           </span>
           <span style={{ flex: 1 }} />
           <SessionStatusMark session={session} />
@@ -201,7 +202,7 @@ const BoardSessionRow = memo(function BoardSessionRow({
               paddingInlineStart: SESSION_ROW_LOGO_SIZE + token.marginXS,
             }}
           >
-            Agent: <HighlightMatch text={session.agentic_tool} query={query} />
+            {uiText('Agent:')} <HighlightMatch text={session.agentic_tool} query={query} />
           </Typography.Text>
         )}
         {descriptionSnippet && descriptionSnippet !== titleText && (
@@ -223,7 +224,7 @@ const BoardSessionRow = memo(function BoardSessionRow({
       {toolbarMounted && (
         <Flex
           role="group"
-          aria-label="Session actions"
+          aria-label={uiText('Session actions')}
           align="center"
           gap={token.marginXXS}
           style={{
@@ -249,11 +250,11 @@ const BoardSessionRow = memo(function BoardSessionRow({
             </Typography.Text>
           </Tooltip>
           {branch && boardId && (
-            <Tooltip title="Go to card on board">
+            <Tooltip title={uiText('Go to card on board')}>
               <Button
                 type="text"
                 size="small"
-                aria-label="Go to card on board"
+                aria-label={uiText('Go to card on board')}
                 icon={<AimOutlined />}
                 onClick={(event) => {
                   event.stopPropagation();
@@ -421,7 +422,7 @@ export const BoardSessionList: React.FC<BoardSessionListProps> = ({
                 type="secondary"
                 style={{ fontSize: 12, textAlign: 'center', lineHeight: 1.5, maxWidth: 240 }}
               >
-                {`No results for “${trimmedQuery}”.`}
+                {uiText('No results for “{0}”.', trimmedQuery)}
               </Typography.Text>
             </div>
           ) : partitionStatus === 'error' ? null : (
@@ -429,7 +430,9 @@ export const BoardSessionList: React.FC<BoardSessionListProps> = ({
               type="secondary"
               style={{ display: 'block', textAlign: 'center', padding: '24px 0', fontSize: 12 }}
             >
-              {sessionsLoaded ? 'No sessions on this board yet.' : 'Loading sessions…'}
+              {sessionsLoaded
+                ? uiText('No sessions on this board yet.')
+                : uiText('Loading sessions…')}
             </Typography.Text>
           )
         ) : (
@@ -463,7 +466,8 @@ export const BoardSessionList: React.FC<BoardSessionListProps> = ({
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
             {searchActive ? (
               <>
-                {displaySessions.length} of {boardSessions.length} · <SessionRelevanceLabel />
+                {displaySessions.length} {uiText('of')} {boardSessions.length} ·{' '}
+                <SessionRelevanceLabel />
                 {board.description && ` • ${board.description}`}
               </>
             ) : (

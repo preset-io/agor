@@ -9,6 +9,7 @@ import { shortId } from '@agor-live/client';
 import type { AntdIconProps } from '@ant-design/icons/lib/components/AntdIcon';
 import { Popover } from 'antd';
 import type React from 'react';
+import { uiText } from '../../i18n';
 import { copyToClipboard } from '../../utils/clipboard';
 import { useThemedMessage } from '../../utils/message';
 import { Tag } from '../Tag';
@@ -45,9 +46,9 @@ export const EventStreamPill = ({
     : async () => {
         const ok = await copyToClipboard(id);
         if (ok) {
-          showSuccess(`${copyLabel} copied: ${id}`);
+          showSuccess(uiText('{0} copied: {1}', copyLabel, id));
         } else {
-          showError("Couldn't copy. Select the text and copy it manually.");
+          showError(uiText("Couldn't copy. Select the text and copy it manually."));
         }
       };
 

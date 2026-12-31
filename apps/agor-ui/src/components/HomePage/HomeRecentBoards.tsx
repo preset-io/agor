@@ -1,6 +1,7 @@
 import type { Board } from '@agor-live/client';
 import { Badge, Button, Flex, Typography, theme } from 'antd';
 import { memo, useMemo } from 'react';
+import { uiText } from '../../i18n';
 import { agorStore, shallow, useAgorStore, useStoreWithEqualityFn } from '../../store/agorStore';
 import { makeOwnBoardActivitySelector } from '../../store/selectors';
 import { BoardTile, getBoardEmoji } from '../BoardTile';
@@ -20,7 +21,11 @@ const RecentBoardPill: React.FC<{
     useMemo(() => makeOwnBoardActivitySelector(board.board_id, userId), [board.board_id, userId]),
     shallow
   );
-  const status = activity.hasReady ? 'needs you' : activity.hasRunning ? 'running' : null;
+  const status = activity.hasReady
+    ? uiText('needs you')
+    : activity.hasRunning
+      ? uiText('running')
+      : null;
   return (
     <Button
       shape="round"
@@ -73,10 +78,16 @@ export const HomeRecentBoards = memo(function HomeRecentBoards({
     [boardById, recentBoardIds, limit]
   );
   return (
-    <Flex align="center" gap={token.marginXS} wrap aria-label="Recent boards" role="group">
+    <Flex
+      align="center"
+      gap={token.marginXS}
+      wrap
+      aria-label={uiText('Recent boards')}
+      role="group"
+    >
       {!isMobile && boards.length > 0 && (
         <Typography.Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
-          Recent boards
+          {uiText('Recent boards')}
         </Typography.Text>
       )}
       {boards.map((board) => (
@@ -87,7 +98,7 @@ export const HomeRecentBoards = memo(function HomeRecentBoards({
           onClick={onBoardClick}
         />
       ))}
-      <HomeLink onClick={onAllBoards}>All boards</HomeLink>
+      <HomeLink onClick={onAllBoards}>{uiText('All boards')}</HomeLink>
     </Flex>
   );
 });

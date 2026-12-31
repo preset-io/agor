@@ -4,6 +4,7 @@ import { Skeleton, Tag, Tooltip, Typography, theme } from 'antd';
 import type React from 'react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRecenterMap } from '../../contexts/CanvasNavigationContext';
+import { uiText } from '../../i18n';
 import { formatRelativeTime, formatTimestampWithRelative } from '../../utils/time';
 import { BranchBoardLocatorIcon } from '../BranchBoardLocatorIcon';
 import { BranchStateTag } from '../BranchFilesystemRecovery';
@@ -148,7 +149,7 @@ export const BoardBranchList: React.FC<BoardBranchListProps> = ({
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
       <section
-        aria-label="Board branches"
+        aria-label={uiText('Board branches')}
         // biome-ignore lint/a11y/noNoninteractiveTabindex: Keyboard users need to focus the scrollable list to reach older branches.
         tabIndex={0}
         style={{ padding: '8px 0', flex: 1, minHeight: 0, overflowY: 'auto' }}
@@ -159,11 +160,11 @@ export const BoardBranchList: React.FC<BoardBranchListProps> = ({
             role={loaded ? 'status' : 'alert'}
             message={
               loaded
-                ? "Couldn't refresh branches. This list may be out of date."
-                : "Couldn't load branches."
+                ? uiText("Couldn't refresh branches. This list may be out of date.")
+                : uiText("Couldn't load branches.")
             }
-            actions={[{ label: 'Try again', onClick: () => void loadBranches(), loading }]}
-            details={[{ label: 'Error', value: loadError, code: true }]}
+            actions={[{ label: uiText('Try again'), onClick: () => void loadBranches(), loading }]}
+            details={[{ label: uiText('Error'), value: loadError, code: true }]}
             style={{ marginInline: 24, marginBlockEnd: 8 }}
           />
         )}
@@ -178,7 +179,7 @@ export const BoardBranchList: React.FC<BoardBranchListProps> = ({
             type="secondary"
             style={{ display: 'block', textAlign: 'center', padding: '24px 0', fontSize: 12 }}
           >
-            No branches on this board yet.
+            {uiText('No branches on this board yet.')}
           </Typography.Text>
         ) : (
           sortedBranches.map((branch) => {
@@ -222,7 +223,7 @@ export const BoardBranchList: React.FC<BoardBranchListProps> = ({
                   </Typography.Text>
                   {branch.archived && (
                     <Tag color="default" style={{ marginInlineEnd: 0, flexShrink: 0 }}>
-                      Archived
+                      {uiText('Archived')}
                     </Tag>
                   )}
                   <BranchStateTag branch={branch} style={{ marginInlineEnd: 0, flexShrink: 0 }} />
@@ -255,13 +256,13 @@ export const BoardBranchList: React.FC<BoardBranchListProps> = ({
                         icon={<EnvironmentOutlined />}
                         color="geekblue"
                         style={{ marginInlineEnd: 0, maxWidth: '100%' }}
-                        title={`Pinned to zone: ${branch.zone_label}`}
+                        title={uiText('Pinned to zone: {0}', branch.zone_label)}
                       >
                         {branch.zone_label}
                       </Tag>
                     ) : (
                       <Typography.Text type="secondary" style={{ fontSize: 11 }}>
-                        No zone
+                        {uiText('No zone')}
                       </Typography.Text>
                     )}
                   </div>

@@ -1,6 +1,7 @@
 import { Typography, theme } from 'antd';
 import type React from 'react';
 import { useCallback, useEffect, useState } from 'react';
+import { uiText } from '../../i18n';
 
 interface SessionComposerDropZoneProps {
   children: React.ReactNode;
@@ -93,7 +94,7 @@ export const SessionComposerDropZone: React.FC<SessionComposerDropZoneProps> = (
 
   return (
     <section
-      aria-label="Composer attachments and input drop zone"
+      aria-label={uiText('Composer attachments and input drop zone')}
       aria-disabled={disabled}
       onDragEnter={handleDragEnter}
       onDragOver={handleDragOver}
@@ -126,7 +127,7 @@ export const SessionComposerDropZone: React.FC<SessionComposerDropZoneProps> = (
           }}
         >
           <Typography.Text strong style={{ color: token.colorPrimary }}>
-            Drop files here to attach
+            {uiText('Drop files here to attach')}
           </Typography.Text>
         </div>
       )}

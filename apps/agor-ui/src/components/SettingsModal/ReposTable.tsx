@@ -28,6 +28,7 @@ import { useAuthorityOperationGuard } from '@/hooks/useAuthorityOperationGuard';
 import { mapToArray } from '@/utils/mapHelpers';
 import { repositorySetupMessage } from '@/utils/repositorySetupMessage';
 import { filterBySettingsSearch } from '@/utils/settingsSearch';
+import { uiText } from '../../i18n';
 import { RepoFormFields } from '../forms/RepoFormFields';
 import { HighlightMatch } from '../HighlightMatch';
 import { Tag } from '../Tag';
@@ -244,16 +245,20 @@ export const ReposTable: React.FC<ReposTableProps> = ({
   const isReadOnly = isEditing && !canEditRepos;
   const drillTitle = isEditing
     ? isReadOnly
-      ? 'Repository'
-      : 'Edit Repository'
+      ? uiText('Repository')
+      : uiText('Edit Repository')
     : repoMode === 'local'
-      ? 'Add Local Repository'
-      : 'Clone Repository';
-  const drillSaveLabel = isEditing ? 'Save' : repoMode === 'local' ? 'Add' : 'Clone';
+      ? uiText('Add Local Repository')
+      : uiText('Clone Repository');
+  const drillSaveLabel = isEditing
+    ? uiText('Save')
+    : repoMode === 'local'
+      ? uiText('Add')
+      : uiText('Clone');
 
   const columns = [
     {
-      title: 'Name',
+      title: uiText('Name'),
       dataIndex: 'name',
       key: 'name',
       width: 220,
@@ -280,32 +285,36 @@ export const ReposTable: React.FC<ReposTableProps> = ({
               }
             >
               {repo.clone_status === 'failed'
-                ? 'Failed'
+                ? uiText('Failed')
                 : repo.clone_status === 'cloning'
-                  ? 'Cloning'
-                  : 'Ready'}
+                  ? uiText('Cloning')
+                  : uiText('Ready')}
             </Tag>
           </Tooltip>
         </Space>
       ),
     },
     {
-      title: 'Type',
+      title: uiText('Type'),
       dataIndex: 'repo_type',
       key: 'repo_type',
       width: 100,
       filters: [
-        { text: 'Remote', value: 'remote' },
-        { text: 'Local', value: 'local' },
+        { text: uiText('Remote'), value: 'remote' },
+        { text: uiText('Local'), value: 'local' },
       ],
       onFilter: (value: Key | boolean, repo: Repo) => (repo.repo_type ?? 'remote') === value,
       render: (_: unknown, repo: Repo) => {
         const isLocal = repo.repo_type === 'local';
-        return <Tag color={isLocal ? 'green' : 'blue'}>{isLocal ? 'Local' : 'Remote'}</Tag>;
+        return (
+          <Tag color={isLocal ? 'green' : 'blue'}>
+            {isLocal ? uiText('Local') : uiText('Remote')}
+          </Tag>
+        );
       },
     },
     {
-      title: 'Slug',
+      title: uiText('Slug'),
       dataIndex: 'slug',
       key: 'slug',
       width: 200,
@@ -316,7 +325,7 @@ export const ReposTable: React.FC<ReposTableProps> = ({
       ),
     },
     {
-      title: 'Location',
+      title: uiText('Location'),
       key: 'location',
       render: (_: unknown, repo: Repo) => {
         const location = repo.remote_url || repo.local_path;
@@ -330,7 +339,7 @@ export const ReposTable: React.FC<ReposTableProps> = ({
       },
     },
     {
-      title: 'Branch',
+      title: uiText('Branch'),
       dataIndex: 'default_branch',
       key: 'default_branch',
       width: 120,
@@ -344,12 +353,12 @@ export const ReposTable: React.FC<ReposTableProps> = ({
         ),
     },
     {
-      title: 'Actions',
+      title: uiText('Actions'),
       key: 'actions',
       width: 88,
       render: (_: unknown, repo: Repo) => (
         <SettingsActionGroup>
-          <Tooltip title={canEditRepos ? 'Edit repository' : 'View repository'}>
+          <Tooltip title={canEditRepos ? uiText('Edit repository') : uiText('View repository')}>
             <Button
               type="text"
               size="small"
@@ -359,7 +368,9 @@ export const ReposTable: React.FC<ReposTableProps> = ({
           </Tooltip>
           <Tooltip
             title={
-              canEditRepos ? 'Delete repository' : 'Only administrators can delete repositories'
+              canEditRepos
+                ? uiText('Delete repository')
+                : uiText('Only administrators can delete repositories')
             }
           >
             <Button
@@ -404,7 +415,7 @@ export const ReposTable: React.FC<ReposTableProps> = ({
         )}
         {isReadOnly && (
           <Typography.Paragraph type="secondary">
-            Only administrators can change repository settings.
+            {uiText('Only administrators can change repository settings.')}
           </Typography.Paragraph>
         )}
         <Form form={repoForm} layout="vertical" disabled={isReadOnly} style={{ maxWidth: 520 }}>
@@ -423,19 +434,19 @@ export const ReposTable: React.FC<ReposTableProps> = ({
   return (
     <div>
       <ResponsiveSettingsHeader
-        title="Repositories"
-        description="Connect remote or local git repositories for your sessions."
+        title={uiText('Repositories')}
+        description={uiText('Connect remote or local git repositories for your sessions.')}
         search={
           <Input
             allowClear
-            placeholder="Search name, slug, URL, path, type, or branch"
+            placeholder={uiText('Search name, slug, URL, path, type, or branch')}
             value={searchTerm}
             onChange={(event) => setSearchTerm(event.target.value)}
           />
         }
         primaryActions={
           <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
-            New Repository
+            {uiText('New Repository')}
           </Button>
         }
       />
@@ -449,11 +460,12 @@ export const ReposTable: React.FC<ReposTableProps> = ({
             minHeight: 400,
           }}
         >
-          <Empty description="No repositories yet">
+          <Empty description={uiText('No repositories yet')}>
             <Typography.Text type="secondary">
-              Click "New Repository" to clone a remote repo or switch to "Local" mode to link an
-              existing clone. You can also run <code>agor local add-repo &lt;path&gt;</code> from
-              the CLI.
+              {uiText(
+                'Click "New Repository" to clone a remote repo or switch to "Local" mode to link an existing clone. You can also run'
+              )}{' '}
+              <code>agor local add-repo &lt;path&gt;</code> {uiText('from the CLI.')}
             </Typography.Text>
           </Empty>
         </div>
@@ -466,7 +478,7 @@ export const ReposTable: React.FC<ReposTableProps> = ({
             minHeight: 400,
           }}
         >
-          <Empty description={`No repositories match “${searchTerm}”`} />
+          <Empty description={uiText('No repositories match “{0}”', searchTerm)} />
         </div>
       ) : (
         <ResponsiveTable
@@ -481,7 +493,7 @@ export const ReposTable: React.FC<ReposTableProps> = ({
 
       {/* Delete Repository Modal */}
       <Modal
-        title="Delete Repository"
+        title={uiText('Delete Repository')}
         open={deleteModalOpen}
         onCancel={() => {
           setDeleteModalOpen(false);
@@ -492,25 +504,27 @@ export const ReposTable: React.FC<ReposTableProps> = ({
         {repoToDelete && (
           <Space orientation="vertical" size={16} style={{ width: '100%' }}>
             <Typography.Text>
-              How would you like to delete{' '}
+              {uiText('How would you like to delete')}{' '}
               <Typography.Text strong>"{repoToDelete.name}"</Typography.Text>?
             </Typography.Text>
 
             {repoToDelete.repo_type === 'local' ? (
               <Card style={{ marginBottom: 8 }} styles={{ body: { padding: 16 } }}>
                 <Space orientation="vertical" size={8} style={{ width: '100%' }}>
-                  <Typography.Text strong>Remove from Agor</Typography.Text>
+                  <Typography.Text strong>{uiText('Remove from Agor')}</Typography.Text>
                   <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                    Remove this repository from Agor's database only. Your local files at{' '}
-                    <Typography.Text code>{repoToDelete.local_path}</Typography.Text> will remain
-                    untouched.
+                    {uiText(
+                      "Remove this repository from Agor's database only. Your local files at"
+                    )}{' '}
+                    <Typography.Text code>{repoToDelete.local_path}</Typography.Text>{' '}
+                    {uiText('will remain untouched.')}
                   </Typography.Text>
                   <Button
                     danger
                     onClick={() => handleConfirmDelete(false)}
                     style={{ marginTop: 8 }}
                   >
-                    Remove from Agor
+                    {uiText('Remove from Agor')}
                   </Button>
                 </Space>
               </Card>
@@ -518,32 +532,37 @@ export const ReposTable: React.FC<ReposTableProps> = ({
               <>
                 <Card style={{ marginBottom: 8 }} styles={{ body: { padding: 16 } }}>
                   <Space orientation="vertical" size={8} style={{ width: '100%' }}>
-                    <Typography.Text strong>Remove from Agor (Keep Files)</Typography.Text>
+                    <Typography.Text strong>
+                      {uiText('Remove from Agor (Keep Files)')}
+                    </Typography.Text>
                     <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                      Remove from database only. Repository and branch directories in{' '}
-                      <Typography.Text code>~/.agor/repos/</Typography.Text> and{' '}
-                      <Typography.Text code>~/.agor/worktrees/</Typography.Text> will remain on
-                      disk.
+                      {uiText('Remove from database only. Repository and branch directories in')}{' '}
+                      <Typography.Text code>~/.agor/repos/</Typography.Text> {uiText('and')}{' '}
+                      <Typography.Text code>~/.agor/worktrees/</Typography.Text>{' '}
+                      {uiText('will remain on disk.')}
                     </Typography.Text>
                     <Button onClick={() => handleConfirmDelete(false)} style={{ marginTop: 8 }}>
-                      Keep Files
+                      {uiText('Keep Files')}
                     </Button>
                   </Space>
                 </Card>
 
                 <Card styles={{ body: { padding: 16 } }}>
                   <Space orientation="vertical" size={8} style={{ width: '100%' }}>
-                    <Typography.Text strong>Delete Completely (Remove Files)</Typography.Text>
+                    <Typography.Text strong>
+                      {uiText('Delete Completely (Remove Files)')}
+                    </Typography.Text>
                     <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                      ⚠️ Remove from database AND delete all filesystem directories (repository +
-                      branches). This will free up disk space but cannot be undone.
+                      {uiText(
+                        '⚠️ Remove from database AND delete all filesystem directories (repository + branches). This will free up disk space but cannot be undone.'
+                      )}
                     </Typography.Text>
                     <Button
                       danger
                       onClick={() => handleConfirmDelete(true)}
                       style={{ marginTop: 8 }}
                     >
-                      Delete Files
+                      {uiText('Delete Files')}
                     </Button>
                   </Space>
                 </Card>
@@ -574,8 +593,8 @@ const RepoSetupStatus: React.FC<{
         showIcon
         title={
           repo.clone_status === 'failed'
-            ? 'Repository setup failed'
-            : 'Repository setup in progress'
+            ? uiText('Repository setup failed')
+            : uiText('Repository setup in progress')
         }
         description={repositorySetupMessage(repo)}
         action={
@@ -590,7 +609,7 @@ const RepoSetupStatus: React.FC<{
                 })
               }
             >
-              Retry setup
+              {uiText('Retry setup')}
             </Button>
           ) : undefined
         }
@@ -601,12 +620,12 @@ const RepoSetupStatus: React.FC<{
           items={[
             {
               key: 'setup',
-              label: 'Setup diagnostics',
+              label: uiText('Setup diagnostics'),
               children: (
                 <>
                   <Typography.Paragraph>
-                    Attempt {repo.clone_generation ?? 'legacy'} · {repo.clone_error.category} · exit{' '}
-                    {repo.clone_error.exit_code}
+                    {uiText('Attempt')} {repo.clone_generation ?? uiText('legacy')} ·{' '}
+                    {repo.clone_error.category} {uiText('· exit')} {repo.clone_error.exit_code}
                   </Typography.Paragraph>
                   <Typography.Paragraph code>
                     {repo.clone_error.message.slice(0, 2000)}

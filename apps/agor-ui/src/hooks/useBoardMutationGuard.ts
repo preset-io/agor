@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 import { useConnectionState, useMutationGate } from '../contexts/ConnectionContext';
+import { uiText } from '../i18n';
 import { useAgorStore } from '../store/agorStore';
 import {
   type BoardWriteTicket,
@@ -37,7 +38,9 @@ export interface BoardMutationGuard {
   warnDropped: (message?: string) => void;
 }
 
-export const BOARD_RELOADED_WARNING = "Couldn't save your change, because the board reloaded.";
+export const BOARD_RELOADED_WARNING = uiText(
+  "Couldn't save your change, because the board reloaded."
+);
 
 /**
  * The outcome of a ticketed board write: `true` saved, `false` the request

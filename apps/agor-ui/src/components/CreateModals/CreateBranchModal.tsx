@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { BranchStorageConfig } from '@/utils/branchStorage';
+import { uiText } from '../../i18n';
 import { useAgorStore } from '../../store/agorStore';
 import { selectBoardById, selectRepoById } from '../../store/selectors';
 import type { BranchTabConfig } from '../CreateDialog/tabs/BranchTab';
@@ -8,12 +9,13 @@ import { CreateModalShell } from './CreateModalShell';
 
 const PURPOSE = (
   <>
-    A branch (built on{' '}
+    {uiText('A branch (built on')}{' '}
     <a href="https://git-scm.com/docs/git-branch" target="_blank" rel="noopener noreferrer">
-      git branches
+      {uiText('git branches')}
     </a>
-    ) is an isolated place in the filesystem where one or more coding sessions take place. In Agor
-    they're generally ephemeral and follow the lifecycle of a given feature.
+    {uiText(
+      ") is an isolated place in the filesystem where one or more coding sessions take place. In Agor they're generally ephemeral and follow the lifecycle of a given feature."
+    )}
   </>
 );
 
@@ -76,9 +78,9 @@ export const CreateBranchModal: React.FC<CreateBranchModalProps> = ({
   return (
     <CreateModalShell
       open={open}
-      title="New branch"
+      title={uiText('New branch')}
       description={PURPOSE}
-      submitLabel="Create branch"
+      submitLabel={uiText('Create branch')}
       onCancel={onClose}
       onSubmit={handleSubmit}
       submitDisabled={!isValid}

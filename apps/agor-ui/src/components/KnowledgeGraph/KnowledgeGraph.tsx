@@ -38,6 +38,7 @@ import {
   type ReactFlowInstance,
   useNodesState,
 } from 'reactflow';
+import { uiText } from '../../i18n';
 import 'reactflow/dist/style.css';
 import { ForcePanel } from './ForcePanel';
 import {
@@ -195,7 +196,7 @@ export function KnowledgeGraph({
   onSelectDoc,
   onHoverDoc,
   loading = false,
-  emptyText = 'No documents in this space yet.',
+  emptyText = uiText('No documents in this space yet.'),
 }: KnowledgeGraphProps) {
   const { token } = theme.useToken();
   const [rfNodes, setRfNodes, onNodesChange] = useNodesState([]);

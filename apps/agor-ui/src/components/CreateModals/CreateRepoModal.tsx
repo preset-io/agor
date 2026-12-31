@@ -1,12 +1,14 @@
 import type { CreateLocalRepoRequest, CreateRepoRequest } from '@agor-live/client';
 import { useEffect, useRef, useState } from 'react';
+import { uiText } from '../../i18n';
 import { formatActionError } from '../../utils/connectionErrors';
 import type { RepoTabResult } from '../CreateDialog/tabs/RepoTab';
 import { RepoTab } from '../CreateDialog/tabs/RepoTab';
 import { CreateModalShell } from './CreateModalShell';
 
-const PURPOSE =
-  'Repositories connect your code to Agor. They can be cloned from GitHub or registered from a local path. Once connected, you can create branches for coding tasks.';
+const PURPOSE = uiText(
+  'Repositories connect your code to Agor. They can be cloned from GitHub or registered from a local path. Once connected, you can create branches for coding tasks.'
+);
 
 export interface CreateRepoModalProps {
   open: boolean;
@@ -52,7 +54,7 @@ export const CreateRepoModal: React.FC<CreateRepoModalProps> = ({
         onClose();
       }
     } catch (error) {
-      setSubmitError(formatActionError('add the repository', error, { idempotent: false }));
+      setSubmitError(formatActionError(uiText('add the repository'), error, { idempotent: false }));
     } finally {
       setIsSubmitting(false);
     }
@@ -61,9 +63,9 @@ export const CreateRepoModal: React.FC<CreateRepoModalProps> = ({
   return (
     <CreateModalShell
       open={open}
-      title="New repository"
+      title={uiText('New repository')}
       description={PURPOSE}
-      submitLabel="Add repository"
+      submitLabel={uiText('Add repository')}
       onCancel={onClose}
       onSubmit={handleSubmit}
       submitDisabled={!isValid}

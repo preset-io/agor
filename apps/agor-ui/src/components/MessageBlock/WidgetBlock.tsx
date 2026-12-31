@@ -16,6 +16,7 @@ import {
 } from '@ant-design/icons';
 import { Card, Space, Typography, theme } from 'antd';
 import type React from 'react';
+import { uiText } from '../../i18n';
 
 const { Text } = Typography;
 
@@ -77,9 +78,9 @@ export const WidgetBlock: React.FC<WidgetBlockProps> = ({ message, client, viewe
         <Space>
           <ExclamationCircleOutlined style={{ color: token.colorTextSecondary }} />
           <Space direction="vertical" size={0}>
-            <Text strong>Completing request</Text>
+            <Text strong>{uiText('Completing request')}</Text>
             <Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
-              This request is already in progress.
+              {uiText('This request is already in progress.')}
             </Text>
           </Space>
         </Space>
@@ -102,10 +103,11 @@ export const WidgetBlock: React.FC<WidgetBlockProps> = ({ message, client, viewe
         <Space>
           <ExclamationCircleOutlined style={{ color: token.colorWarning }} />
           <Space direction="vertical" size={0}>
-            <Text strong>Unknown widget type — update your client</Text>
+            <Text strong>{uiText('Unknown widget type — update your client')}</Text>
             <Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
-              The agent requested a <code>{widget.widget_type}</code> widget, but this client
-              doesn't know how to render it. Status: {renderStatusBadge(widget.status)}
+              {uiText('The agent requested a')} <code>{widget.widget_type}</code>{' '}
+              {uiText("widget, but this client doesn't know how to render it. Status:")}{' '}
+              {renderStatusBadge(widget.status)}
             </Text>
           </Space>
         </Space>
@@ -123,25 +125,25 @@ function renderStatusBadge(status: WidgetMessageMetadata['status']): React.React
     case 'submitted':
       return (
         <>
-          <CheckCircleOutlined /> submitted
+          <CheckCircleOutlined /> {uiText('submitted')}
         </>
       );
     case 'dismissed':
       return (
         <>
-          <MinusCircleOutlined /> dismissed
+          <MinusCircleOutlined /> {uiText('dismissed')}
         </>
       );
     case 'already_present':
       return (
         <>
-          <CheckCircleOutlined /> already configured
+          <CheckCircleOutlined /> {uiText('already configured')}
         </>
       );
     case 'resolving':
-      return <Text>resolving</Text>;
+      return <Text>{uiText('resolving')}</Text>;
     default:
-      return <Text>pending</Text>;
+      return <Text>{uiText('pending')}</Text>;
   }
 }
 

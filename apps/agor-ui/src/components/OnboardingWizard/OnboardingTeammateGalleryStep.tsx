@@ -1,6 +1,7 @@
 // biome-ignore-all lint/plugin/noHardcodedColorLiteral: intentional dark-glass onboarding input treatment, matching the owning wizard surface
 import { Flex, Input, Typography, theme } from 'antd';
 import { type Ref, useRef, useState } from 'react';
+import { uiText } from '../../i18n';
 import type { TeammateGalleryCardId } from '../../utils/teammateTemplates';
 import { EmojiPickerInput } from '../EmojiPickerInput/EmojiPickerInput';
 import { TeammateGalleryCards } from '../TeammateGallery/TeammateGallery';
@@ -63,11 +64,14 @@ export const OnboardingTeammateGalleryStep: React.FC<OnboardingTeammateGallerySt
             tabIndex={-1}
             style={{ color: token.colorText, margin: 0, outline: 'none' }}
           >
-            Hi {firstName || 'there'}, meet your teammate
+            {firstName
+              ? uiText('Hi {0}, meet your teammate', firstName)
+              : uiText('Hi there, meet your teammate')}
           </Title>
           <Paragraph style={{ color: token.colorTextSecondary, margin: `${token.marginXS}px 0 0` }}>
-            Your teammate is your AI helper. They work with you and your team, and remember how you
-            like things done.
+            {uiText(
+              'Your teammate is your AI helper. They work with you and your team, and remember how you like things done.'
+            )}
           </Paragraph>
         </div>
 
@@ -79,7 +83,7 @@ export const OnboardingTeammateGalleryStep: React.FC<OnboardingTeammateGallerySt
               marginBottom: token.marginXXS,
             }}
           >
-            Teammate name
+            {uiText('Teammate name')}
           </Text>
           <Flex>
             <EmojiPickerInput
@@ -88,8 +92,8 @@ export const OnboardingTeammateGalleryStep: React.FC<OnboardingTeammateGallerySt
               defaultEmoji="🤖"
             />
             <Input
-              aria-label="Teammate name"
-              placeholder="e.g. Rusty, Ada, Scout…"
+              aria-label={uiText('Teammate name')}
+              placeholder={uiText('e.g. Rusty, Ada, Scout…')}
               value={teammateName}
               onChange={(event) => onTeammateNameChange(event.target.value)}
               style={{
@@ -110,7 +114,7 @@ export const OnboardingTeammateGalleryStep: React.FC<OnboardingTeammateGallerySt
               marginTop: token.marginXXS,
             }}
           >
-            They'll get their own board when you finish.
+            {uiText("They'll get their own board when you finish.")}
           </Text>
         </div>
       </div>
@@ -131,16 +135,17 @@ export const OnboardingTeammateGalleryStep: React.FC<OnboardingTeammateGallerySt
         style={{ flex: '1 1 auto', minHeight: 0, overflowY: 'auto' }}
       >
         <Text strong style={{ display: 'block' }}>
-          Pick a starting point
+          {uiText('Pick a starting point')}
         </Text>
         <Paragraph style={{ color: token.colorTextSecondary, marginBottom: token.marginXS }}>
-          Pick the one closest to what you need. You can shape them as you chat.
+          {uiText('Pick the one closest to what you need. You can shape them as you chat.')}
         </Paragraph>
         <TeammateGalleryCards value={selectedTemplateId} onChange={onTemplateChange} compact />
         {showPublicStarterNote && (
           <Text type="secondary">
-            With the public starter, home files stay on this installation without private backup.
-            Memory lives in Knowledge.
+            {uiText(
+              'With the public starter, home files stay on this installation without private backup. Memory lives in Knowledge.'
+            )}
           </Text>
         )}
       </div>

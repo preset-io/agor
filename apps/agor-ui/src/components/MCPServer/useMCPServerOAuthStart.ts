@@ -8,6 +8,7 @@ import {
   refetchMCPOAuthDurableState,
   waitForMCPOAuthAttempt,
 } from '@/utils/mcpOAuthAttempt';
+import { uiText } from '../../i18n';
 
 export interface MCPServerOAuthFailure {
   message: string;
@@ -19,7 +20,7 @@ export interface MCPServerOAuthFailure {
   severity?: 'warning';
 }
 
-const START_ACTION = 'start sign-in';
+const START_ACTION = uiText('start sign-in');
 
 interface OAuthStartSuccess {
   success: true;
@@ -59,7 +60,7 @@ export function useMCPServerOAuthStart({
   showWarning = showError,
   errorShownInline = false,
   startAllowed = true,
-  blockedMessage = 'You can no longer change this MCP server.',
+  blockedMessage = uiText('You can no longer change this MCP server.'),
 }: UseMCPServerOAuthStartOptions) {
   const [startingOAuthFlow, setStartingOAuthFlow] = useState(false);
   const [oauthFailure, setOauthFailure] = useState<MCPServerOAuthFailure | null>(null);
@@ -154,7 +155,7 @@ export function useMCPServerOAuthStart({
       if (!isCurrentStart()) return;
       if (!targetServerId || !startAllowedRef.current) return;
 
-      showInfo('Starting sign-in…');
+      showInfo(uiText('Starting sign-in…'));
       if (!isCurrentStart()) return;
       const data = (await client.service('mcp-servers/oauth-start').create({
         mcp_server_id: targetServerId,
@@ -172,7 +173,7 @@ export function useMCPServerOAuthStart({
         if (!isCurrentStart()) return;
         window.open(data.authorizationUrl, '_blank', 'noopener,noreferrer');
         setOauthCallbackModalVisible(true);
-        showInfo('Finish signing in in the new tab.');
+        showInfo(uiText('Finish signing in in the new tab.'));
 
         const controller = new AbortController();
         const cleanup = () => {
@@ -192,7 +193,7 @@ export function useMCPServerOAuthStart({
                 if (isCurrentStart()) console.warn('[OAuth] Durable completion refetch failed');
               }
               if (!isCurrentStart()) return;
-              showSuccess('Signed in.');
+              showSuccess(uiText('Signed in.'));
               setOauthCallbackModalVisible(false);
               setOauthFailure(null);
               onOAuthSucceeded?.();
@@ -216,7 +217,9 @@ export function useMCPServerOAuthStart({
             // The attempt may still have succeeded, so this is not a failed sign-in.
             showWarning(
               withRawDetail(
-                "Couldn't confirm the sign-in. Check this server's status before you sign in again.",
+                uiText(
+                  "Couldn't confirm the sign-in. Check this server's status before you sign in again."
+                ),
                 error
               )
             );
@@ -227,13 +230,13 @@ export function useMCPServerOAuthStart({
       } else if (!data.success) {
         if (!isCurrentStart()) return;
         failStart({
-          message: data.error || "Couldn't start sign-in.",
+          message: data.error || uiText("Couldn't start sign-in."),
           recovery: data.recovery,
           redirectUri: data.recovery?.redirect_uri ?? data.redirect_uri,
         });
       } else {
         if (!isCurrentStart()) return;
-        failStart({ message: "Couldn't start sign-in." });
+        failStart({ message: uiText("Couldn't start sign-in.") });
       }
     } catch (error) {
       if (isCurrentStart()) {

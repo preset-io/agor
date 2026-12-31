@@ -2,6 +2,7 @@ import type { AgorClient, CodexAuthImportResult } from '@agor-live/client';
 import { Alert, Button, Input, Space, Typography, theme } from 'antd';
 import { memo, useCallback, useLayoutEffect, useState } from 'react';
 import { useAuthorityOperationGuard } from '../../hooks/useAuthorityOperationGuard';
+import { uiText } from '../../i18n';
 
 const { Text } = Typography;
 const { useToken } = theme;
@@ -32,7 +33,7 @@ export interface CodexImportAuthJsonProps {
 export const CodexImportAuthJson = memo(function CodexImportAuthJson({
   client,
   onImported,
-  submitLabel = 'Import login',
+  submitLabel = uiText('Import login'),
   identityKey,
   operationScope,
 }: CodexImportAuthJsonProps) {
@@ -83,7 +84,7 @@ export const CodexImportAuthJson = memo(function CodexImportAuthJson({
       setError(
         err instanceof Error && err.message
           ? err.message
-          : 'Could not import the Codex login — try again.'
+          : uiText('Could not import the Codex login — try again.')
       );
     } finally {
       if (operation.isCurrent()) setSubmitting(false);
@@ -98,18 +99,19 @@ export const CodexImportAuthJson = memo(function CodexImportAuthJson({
         style={{ fontSize: token.fontSizeSM }}
         message={
           <span>
-            Already use Codex on your own machine? Its credential file lives there at{' '}
-            <Text code>~/.codex/auth.json</Text>. On that machine, print it with{' '}
-            <Text code>cat ~/.codex/auth.json</Text> and paste the whole thing below — this replaces
-            the Codex login already stored on this server, which in shared setups is one login for
-            the whole server, not one per person. Or skip the copy-paste entirely: open a branch
-            terminal on this server and run <Text code>codex login --device-auth</Text>.
+            {uiText('Already use Codex on your own machine? Its credential file lives there at')}{' '}
+            <Text code>~/.codex/auth.json</Text>
+            {uiText('. On that machine, print it with')} <Text code>cat ~/.codex/auth.json</Text>{' '}
+            {uiText(
+              'and paste the whole thing below — this replaces the Codex login already stored on this server, which in shared setups is one login for the whole server, not one per person. Or skip the copy-paste entirely: open a branch terminal on this server and run'
+            )}{' '}
+            <Text code>codex login --device-auth</Text>.
           </span>
         }
       />
       <Input.Password
-        aria-label="Codex auth.json contents"
-        placeholder="Paste the JSON from ~/.codex/auth.json…"
+        aria-label={uiText('Codex auth.json contents')}
+        placeholder={uiText('Paste the JSON from ~/.codex/auth.json…')}
         value={authJson}
         onChange={(e) => {
           setAuthJson(e.target.value);

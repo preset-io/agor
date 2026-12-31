@@ -1,4 +1,5 @@
 import { Alert, Card, Flex, Switch, Typography, theme } from 'antd';
+import { uiText } from '../../../i18n';
 
 interface SharedSessionPromptingSectionProps {
   value: boolean;
@@ -18,21 +19,23 @@ export const SharedSessionPromptingSection: React.FC<SharedSessionPromptingSecti
   const { token } = theme.useToken();
   const description =
     scope === 'board_defaults'
-      ? 'Default for branches that inherit these settings.'
-      : 'Allow branch Collaborators and Managers to continue sessions created by other people on this branch.';
+      ? uiText('Default for branches that inherit these settings.')
+      : uiText(
+          'Allow branch Collaborators and Managers to continue sessions created by other people on this branch.'
+        );
 
   return (
     <Card size="small">
       <Flex vertical gap={token.paddingSM}>
         <Flex justify="space-between" align="center" gap={token.paddingMD} wrap>
           <Flex vertical gap={token.paddingXXS} style={{ flex: 1, minWidth: 240 }}>
-            <Typography.Text strong>Allow shared session prompting</Typography.Text>
+            <Typography.Text strong>{uiText('Allow shared session prompting')}</Typography.Text>
             <Typography.Text type="secondary">{description}</Typography.Text>
           </Flex>
           <Switch
             checked={value}
             disabled={!workspaceEnabled || readOnly}
-            aria-label="Allow shared session prompting"
+            aria-label={uiText('Allow shared session prompting')}
             onChange={onChange}
           />
         </Flex>
@@ -41,7 +44,9 @@ export const SharedSessionPromptingSection: React.FC<SharedSessionPromptingSecti
           <Alert
             type="info"
             showIcon
-            description="Disabled in Workspace Preferences. An administrator must enable session sharing first."
+            description={uiText(
+              'Disabled in Workspace Preferences. An administrator must enable session sharing first.'
+            )}
           />
         )}
 
@@ -49,7 +54,9 @@ export const SharedSessionPromptingSection: React.FC<SharedSessionPromptingSecti
           <Alert
             type="warning"
             showIcon
-            description="People who can prompt a session can read its conversation and influence its future context. Prompts use the caller’s identity and credentials, while the conversation and branch SDK state are shared."
+            description={uiText(
+              'People who can prompt a session can read its conversation and influence its future context. Prompts use the caller’s identity and credentials, while the conversation and branch SDK state are shared.'
+            )}
           />
         )}
       </Flex>

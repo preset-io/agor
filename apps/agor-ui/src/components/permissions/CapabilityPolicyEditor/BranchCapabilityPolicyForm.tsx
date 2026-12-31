@@ -8,6 +8,7 @@ import type {
 import { CAPABILITY_POLICY_SCHEMA_VERSION } from '@agor/core/types';
 import { Alert, Button, Divider, Flex, Typography, theme } from 'antd';
 import { useState } from 'react';
+import { uiText } from '../../../i18n';
 import { BranchPermissionConfigEditor } from './BranchPermissionConfigEditor';
 import type { EffectiveAccessSubject } from './effectiveAccessPreviewModel';
 import { PolicyModeSelector, type PolicyModeSelectorValue } from './PolicyModeSelector';
@@ -118,7 +119,7 @@ export const BranchCapabilityPolicyForm: React.FC<BranchCapabilityPolicyFormProp
     <Flex vertical gap={token.paddingMD}>
       <div>
         <Typography.Title level={4} style={{ marginBottom: token.paddingXXS }}>
-          Branch permissions
+          {uiText('Branch permissions')}
         </Typography.Title>
       </div>
       <PrimaryOwner action={ownershipAction} owner={owner} resourceLabel="branch" />
@@ -126,26 +127,26 @@ export const BranchCapabilityPolicyForm: React.FC<BranchCapabilityPolicyFormProp
 
       <PolicyModeSelector
         mode="inheritable"
-        title="Access"
-        ariaLabel="Branch permission mode"
+        title={uiText('Access')}
+        ariaLabel={uiText('Branch permission mode')}
         value={selectedMode}
         onChange={setMode}
         disabled={!canManageAccess}
         descriptions={{
-          inherit: 'Uses board defaults for access, files, and session sharing.',
-          private: 'Only the primary owner can access this branch.',
-          shared: 'Configure access for this branch.',
+          inherit: uiText('Uses board defaults for access, files, and session sharing.'),
+          private: uiText('Only the primary owner can access this branch.'),
+          shared: uiText('Configure access for this branch.'),
         }}
       />
       {confirmInherit && (
         <Alert
           type="warning"
           showIcon
-          description="Discard this override and follow the board defaults?"
+          description={uiText('Discard this override and follow the board defaults?')}
           action={
             <Flex gap={token.paddingXS} wrap>
               <Button size="small" onClick={() => setConfirmInherit(false)}>
-                Keep override
+                {uiText('Keep override')}
               </Button>
               <Button
                 size="small"
@@ -156,7 +157,7 @@ export const BranchCapabilityPolicyForm: React.FC<BranchCapabilityPolicyFormProp
                   setConfirmInherit(false);
                 }}
               >
-                Discard & inherit
+                {uiText('Discard & inherit')}
               </Button>
             </Flex>
           }
@@ -167,11 +168,11 @@ export const BranchCapabilityPolicyForm: React.FC<BranchCapabilityPolicyFormProp
         <Alert
           type="warning"
           showIcon
-          description="Make this owner-only? Named entries and Others will be removed."
+          description={uiText('Make this owner-only? Named entries and Others will be removed.')}
           action={
             <Flex gap={token.paddingXS} wrap>
               <Button size="small" onClick={() => setConfirmPrivate(false)}>
-                Keep shared
+                {uiText('Keep shared')}
               </Button>
               <Button
                 size="small"
@@ -179,7 +180,7 @@ export const BranchCapabilityPolicyForm: React.FC<BranchCapabilityPolicyFormProp
                 type="primary"
                 onClick={() => applyOverrideMode('private')}
               >
-                Make private
+                {uiText('Make private')}
               </Button>
             </Flex>
           }
@@ -187,7 +188,7 @@ export const BranchCapabilityPolicyForm: React.FC<BranchCapabilityPolicyFormProp
       )}
 
       <BranchPermissionConfigEditor
-        accessTitle="Branch access"
+        accessTitle={uiText('Branch access')}
         value={effectiveConfig}
         onChange={(overrideConfig) => onChange({ ...value, override_config: overrideConfig })}
         accessReadOnly={value.binding_mode === 'inherit' || !canManageAccess}

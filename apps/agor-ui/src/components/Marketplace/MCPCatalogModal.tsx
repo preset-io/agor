@@ -2,6 +2,7 @@ import type { SessionID, User } from '@agor/core/types';
 import type { AgorClient } from '@agor-live/client';
 import { ShopOutlined } from '@ant-design/icons';
 import { Modal, Space, theme } from 'antd';
+import { uiText } from '../../i18n';
 import { MCPCatalogContent } from './MCPCatalogContent';
 
 export interface MCPCatalogModalProps {
@@ -35,7 +36,7 @@ export function MCPCatalogModal({
       title={
         <Space>
           <ShopOutlined aria-hidden />
-          <span>MCP Catalog</span>
+          <span>{uiText('MCP Catalog')}</span>
         </Space>
       }
       open={open}

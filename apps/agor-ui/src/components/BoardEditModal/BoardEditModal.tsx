@@ -11,6 +11,7 @@ import type {
 import { Alert, Form, Modal, Skeleton } from 'antd';
 import { useEffect, useMemo, useState } from 'react';
 import { useThemedMessage } from '@/utils/message';
+import { uiText } from '../../i18n';
 import { useAgorStore } from '../../store/agorStore';
 import { selectUserById } from '../../store/selectors';
 import { BoardFormFields, extractBoardFormValues } from '../forms/BoardFormFields';
@@ -84,7 +85,7 @@ export function BoardEditModal({
     // ownership command and its completion result. Reopen to refresh authority.
     const load = async () => {
       try {
-        if (!client) throw new Error('Agor client is unavailable');
+        if (!client) throw new Error(uiText('Agor client is unavailable'));
         const fresh = await client.service('boards').get(boardId);
         const [usersResult, groupsResult] = await Promise.allSettled([
           client.service('users').findAll({}),
@@ -143,7 +144,7 @@ export function BoardEditModal({
       } catch (error) {
         if (!cancelled) {
           const detail = error instanceof Error ? error.message : String(error);
-          setLoadError(`Could not load current board settings: ${detail}`);
+          setLoadError(uiText('Could not load current board settings: {0}', detail));
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -196,14 +197,19 @@ export function BoardEditModal({
       await syncPermissions();
       close();
     } catch (error) {
-      if (error instanceof Error) showError(`Failed to update board: ${error.message}`);
+      if (error instanceof Error) showError(uiText('Failed to update board: {0}', error.message));
     } finally {
       setSaving(false);
     }
   };
 
   const body = loadError ? (
-    <Alert type="error" showIcon title="Board settings unavailable" description={loadError} />
+    <Alert
+      type="error"
+      showIcon
+      title={uiText('Board settings unavailable')}
+      description={loadError}
+    />
   ) : !loadedBoard ? (
     // Render the form only once the full board has loaded, so its fields —
     // including the background editor's mode — initialize from real values
@@ -241,14 +247,16 @@ export function BoardEditModal({
               workspacePreferences={workspacePreferences}
             />
           ) : (
-            <Alert type="error" showIcon description="Permissions are unavailable." />
+            <Alert type="error" showIcon description={uiText('Permissions are unavailable.')} />
           )
         }
         extra={
           <Form.Item
-            label="Custom Context (JSON)"
+            label={uiText('Custom Context (JSON)')}
             name="custom_context"
-            help="Add custom fields for use in zone trigger templates (e.g., {{ board.context.yourField }})"
+            help={uiText(
+              'Add custom fields for use in zone trigger templates (e.g., {{ board.context.yourField }})'
+            )}
             rules={[{ validator: validateJSON }]}
           >
             <JSONEditor
@@ -269,11 +277,11 @@ export function BoardEditModal({
     if (!open) return null;
     return (
       <DrillInFrame
-        title="Edit Board"
+        title={uiText('Edit Board')}
         dirty={isDirty}
         onBack={close}
         saving={loading || saving}
-        saveLabel="Save"
+        saveLabel={uiText('Save')}
         saveDisabled={loading || saving || Boolean(loadError) || !canEditGeneral}
         onSave={() => void save()}
       >
@@ -284,14 +292,14 @@ export function BoardEditModal({
 
   return (
     <Modal
-      title="Edit Board"
+      title={uiText('Edit Board')}
       open={open}
       width={760}
       confirmLoading={loading || saving}
       okButtonProps={{ disabled: loading || saving || Boolean(loadError) || !canEditGeneral }}
       onOk={() => void save()}
       onCancel={close}
-      okText="Save"
+      okText={uiText('Save')}
       destroyOnHidden
     >
       {body}

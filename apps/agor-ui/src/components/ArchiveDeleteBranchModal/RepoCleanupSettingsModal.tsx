@@ -6,6 +6,7 @@ import {
   useAuthenticatedAuthorityScope,
   useAuthorityOperationGuard,
 } from '@/hooks/useAuthorityOperationGuard';
+import { uiText } from '../../i18n';
 import { RepoCleanupPolicyFields } from '../forms/RepoCleanupPolicyFields';
 
 /** An independent draft above the archive modal; saving never submits the parent. */
@@ -55,7 +56,9 @@ export function RepoCleanupSettingsModal({
     } catch {
       if (operation.isCurrent())
         setError(
-          'Repository settings were not saved. Check the command and your configuration access, then retry.'
+          uiText(
+            'Repository settings were not saved. Check the command and your configuration access, then retry.'
+          )
         );
     } finally {
       if (operation.isCurrent()) setSaving(false);
@@ -63,11 +66,11 @@ export function RepoCleanupSettingsModal({
   };
   return (
     <Modal
-      title={`Repository settings — ${repo.name}`}
+      title={uiText('Repository settings — {0}', repo.name)}
       open={open}
       onOk={save}
       onCancel={onCancel}
-      okText="Save settings"
+      okText={uiText('Save settings')}
       confirmLoading={saving}
       okButtonProps={{ disabled: !canSave }}
       destroyOnHidden

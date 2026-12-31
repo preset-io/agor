@@ -29,6 +29,7 @@ import { useConnectionDisabled } from '../../contexts/ConnectionContext';
 import { useBranchAccess } from '../../hooks/useBranchAccess';
 import { useLocalStorage } from '../../hooks/useLocalStorage';
 import { useProgressiveMount } from '../../hooks/useProgressiveMount';
+import { uiText } from '../../i18n';
 import { readCollapsedBranchNode } from '../../utils/collapsedBranchNodes';
 import {
   REACT_FLOW_DRAG_HANDLE_CLASS,
@@ -522,9 +523,9 @@ const BranchCardComponent = ({
                 <Typography.Text
                   type="secondary"
                   style={{ fontSize: 12 }}
-                  ellipsis={{ tooltip: repo?.slug ?? 'Repository not loaded' }}
+                  ellipsis={{ tooltip: repo?.slug ?? uiText('Repository not loaded') }}
                 >
-                  {repo?.slug ?? 'Repository not loaded'}
+                  {repo?.slug ?? uiText('Repository not loaded')}
                 </Typography.Text>
               </>
             )}
@@ -536,8 +537,8 @@ const BranchCardComponent = ({
             <Tooltip
               title={
                 zoneName
-                  ? `Pinned to [${zoneName}] zone (click to unpin)`
-                  : 'Pinned (click to unpin)'
+                  ? uiText('Pinned to [{0}] zone (click to unpin)', zoneName)
+                  : uiText('Pinned (click to unpin)')
               }
             >
               <Button
@@ -558,7 +559,7 @@ const BranchCardComponent = ({
               type="text"
               icon={<DragOutlined style={{ fontSize: 16 }} />}
               className={REACT_FLOW_DRAG_HANDLE_CLASS}
-              title="Drag to reposition"
+              title={uiText('Drag to reposition')}
               style={{ cursor: 'grab', padding: '4px 8px' }}
             />
           )}
@@ -573,7 +574,7 @@ const BranchCardComponent = ({
                   e.stopPropagation();
                   onOpenTerminal([], branch.branch_id);
                 }}
-                title="Open terminal in branch directory"
+                title={uiText('Open terminal in branch directory')}
               />
             )}
             {/*
@@ -594,13 +595,15 @@ const BranchCardComponent = ({
                   e.stopPropagation();
                   onOpenSettings(branch.branch_id);
                 }}
-                title="Edit branch"
+                title={uiText('Edit branch')}
               />
             )}
             {!inPopover && !panelMode && onArchiveOrDelete && (
               <ArchiveActionButton
                 tooltip={
-                  branch.deletion_status ? 'View deletion status' : 'Archive or delete branch'
+                  branch.deletion_status
+                    ? uiText('View deletion status')
+                    : uiText('Archive or delete branch')
                 }
                 // A persisted deletion stays viewable; handleArchiveOrDelete refuses to submit.
                 disabled={connectionDisabled || pendingOperation !== null}
@@ -627,7 +630,7 @@ const BranchCardComponent = ({
               createdBy={branch.created_by}
               currentUserId={currentUserId}
               userById={userById}
-              prefix="Created by"
+              prefix={uiText('Created by')}
             />
           )}
           {branch.issue_url && <IssuePill issueUrl={branch.issue_url} currentRepo={repo} />}
@@ -671,8 +674,8 @@ const BranchCardComponent = ({
             key={branch.branch_id}
             content={branch.notes}
             collapsedHeight={120}
-            moreLabel="See more"
-            lessLabel="See less"
+            moreLabel={uiText('See more')}
+            lessLabel={uiText('See less')}
           />
         </div>
       )}
@@ -687,7 +690,9 @@ const BranchCardComponent = ({
           <Space role="status" aria-live="polite" style={{ paddingBlock: token.paddingSM }}>
             {inPopover && <Spin size="small" />}
             <Typography.Text type="secondary">
-              {operation === 'archiving' ? 'Archiving branch…' : 'Agor is deleting this branch…'}
+              {operation === 'archiving'
+                ? uiText('Archiving branch…')
+                : uiText('Agor is deleting this branch…')}
             </Typography.Text>
           </Space>
         ) : sectionsReady ? (
@@ -714,7 +719,8 @@ const BranchCardComponent = ({
             type="secondary"
             style={{ fontSize: 12, display: 'block', padding: '4px 0' }}
           >
-            Sessions ({peekableSessions.length})
+            {uiText('Sessions (')}
+            {peekableSessions.length})
           </Typography.Text>
         )}
       </div>

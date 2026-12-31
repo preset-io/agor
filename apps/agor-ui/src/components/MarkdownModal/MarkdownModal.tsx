@@ -12,6 +12,7 @@
 import { CopyOutlined } from '@ant-design/icons';
 import { Button, Modal } from 'antd';
 import type React from 'react';
+import { uiText } from '../../i18n';
 import { copyToClipboard } from '../../utils/clipboard';
 import { useThemedMessage } from '../../utils/message';
 import { MarkdownRenderer } from '../MarkdownRenderer';
@@ -54,12 +55,12 @@ export const MarkdownModal: React.FC<MarkdownModalProps> = ({
 
   const handleCopyPath = async () => {
     await copyToClipboard(filePath);
-    showSuccess('Path copied to clipboard!');
+    showSuccess(uiText('Path copied to clipboard!'));
   };
 
   const handleCopyContent = async () => {
     await copyToClipboard(content);
-    showSuccess('Content copied to clipboard!');
+    showSuccess(uiText('Content copied to clipboard!'));
   };
 
   return (
@@ -77,7 +78,7 @@ export const MarkdownModal: React.FC<MarkdownModalProps> = ({
       }}
       footer={[
         <Button key="copy-path" icon={<CopyOutlined />} onClick={handleCopyPath}>
-          Copy Path
+          {uiText('Copy Path')}
         </Button>,
         <Button
           key="copy-content"
@@ -85,10 +86,10 @@ export const MarkdownModal: React.FC<MarkdownModalProps> = ({
           icon={<CopyOutlined />}
           onClick={handleCopyContent}
         >
-          Copy Content
+          {uiText('Copy Content')}
         </Button>,
         <Button key="close" onClick={onClose}>
-          Close
+          {uiText('Close')}
         </Button>,
       ]}
     >

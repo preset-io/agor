@@ -40,6 +40,7 @@ import { useThemedMessage } from '@/utils/message';
 import { ensureSandpackCryptoSubtle } from '@/utils/sandpackCrypto';
 import { uiRouteHref } from '@/utils/uiRoutes';
 import { useMutationGate } from '../../../contexts/ConnectionContext';
+import { uiText } from '../../../i18n';
 import type { BoardWriteTicket } from '../../../store/boardMutationGuard';
 import { ArtifactConsentModal } from '../../ArtifactConsentModal/ArtifactConsentModal';
 import { ArtifactLegacyNotice, ArtifactLoadErrorNotice } from './ArtifactNotices';
@@ -157,7 +158,10 @@ function CodeSandboxExporter({ artifactId }: { artifactId: string }) {
         form.submit();
       } catch (err) {
         showError(
-          `Couldn't open in CodeSandbox. (${err instanceof Error ? err.message : String(err)})`
+          uiText(
+            "Couldn't open in CodeSandbox. ({0})",
+            err instanceof Error ? err.message : String(err)
+          )
         );
       } finally {
         form.remove();
@@ -310,13 +314,17 @@ export const ArtifactNode = ({
   // valid payload to do anything useful (export, interact, consent)
   // only render when `payload` exists; reload and delete are always
   // available so a stuck artifact can be retried or removed.
-  const fallbackName = `Artifact ${shortId(data.artifactId)}`;
+  const fallbackName = uiText('Artifact {0}', shortId(data.artifactId));
   const headerBadgeStatus: 'processing' | 'error' | 'success' = error
     ? 'error'
     : loading
       ? 'processing'
       : 'success';
-  const headerBadgeTitle = error ? "Couldn't load" : loading ? 'Reloading…' : 'Live';
+  const headerBadgeTitle = error
+    ? uiText("Couldn't load")
+    : loading
+      ? uiText('Reloading…')
+      : uiText('Live');
   // A loaded payload that's also in the error state is stale — the body
   // renders the error placeholder, so the header shouldn't expose
   // payload-acting controls (Export / Interact / Consent) that operate
@@ -347,11 +355,13 @@ export const ArtifactNode = ({
           handler has already armed). Same pattern used elsewhere in this
           file for the interact-mode iframe wrapper. */}
       <div className="nodrag nopan" style={{ display: 'flex', gap: 2 }}>
-        <Tooltip title={data.locked ? 'Unlock artifact card' : 'Lock artifact card'}>
+        <Tooltip
+          title={data.locked ? uiText('Unlock artifact card') : uiText('Lock artifact card')}
+        >
           <Button
             type="text"
             size="small"
-            aria-label={data.locked ? 'Unlock artifact card' : 'Lock artifact card'}
+            aria-label={data.locked ? uiText('Unlock artifact card') : uiText('Lock artifact card')}
             icon={data.locked ? <LockOutlined /> : <UnlockOutlined />}
             disabled={layoutMutationDisabled}
             onClick={(e) => {
@@ -365,7 +375,7 @@ export const ArtifactNode = ({
           />
         </Tooltip>
         {payload?.source_session_id && (
-          <Tooltip title="Open session that created this artifact">
+          <Tooltip title={uiText('Open session that created this artifact')}>
             <Button
               type="text"
               size="small"
@@ -377,7 +387,7 @@ export const ArtifactNode = ({
             />
           </Tooltip>
         )}
-        <Tooltip title="Open fullscreen">
+        <Tooltip title={uiText('Open fullscreen')}>
           <Button
             type="text"
             size="small"
@@ -389,7 +399,11 @@ export const ArtifactNode = ({
           />
         </Tooltip>
         {hasUsablePayload && (
-          <Tooltip title="Open in CodeSandbox. Features Agor adds to this artifact won't carry over.">
+          <Tooltip
+            title={uiText(
+              "Open in CodeSandbox. Features Agor adds to this artifact won't carry over."
+            )}
+          >
             <Button
               type="text"
               size="small"
@@ -401,7 +415,7 @@ export const ArtifactNode = ({
             />
           </Tooltip>
         )}
-        <Tooltip title="Reload">
+        <Tooltip title={uiText('Reload')}>
           <Button
             type="text"
             size="small"
@@ -413,7 +427,9 @@ export const ArtifactNode = ({
           />
         </Tooltip>
         {hasUsablePayload && (
-          <Tooltip title={interactMode ? 'Exit interact mode' : 'Interact with app'}>
+          <Tooltip
+            title={interactMode ? uiText('Exit interact mode') : uiText('Interact with app')}
+          >
             <Button
               type={interactMode ? 'primary' : 'text'}
               size="small"
@@ -434,26 +450,29 @@ export const ArtifactNode = ({
                 setDeleteTicket(data.beginArtifactDelete?.() ?? null);
               if (!open || mutationGate.canMutate) setDeleteConfirmOpen(open);
             }}
-            title="Delete artifact?"
-            description={`This will delete "${payload?.name ?? fallbackName}" and its files.`}
+            title={uiText('Delete artifact?')}
+            description={uiText(
+              'This will delete "{0}" and its files.',
+              payload?.name ?? fallbackName
+            )}
             onConfirm={(e) => {
               e?.stopPropagation();
               if (!mutationGate.canMutate) return;
               data.onDeleteArtifact?.(data.objectId, data.artifactId, deleteTicket);
             }}
             onCancel={(e) => e?.stopPropagation()}
-            okText="Delete"
-            cancelText="Cancel"
+            okText={uiText('Delete')}
+            cancelText={uiText('Cancel')}
             okButtonProps={{ danger: true, disabled: !mutationGate.canMutate }}
             disabled={!mutationGate.canMutate}
           >
-            <Tooltip title="Delete artifact">
+            <Tooltip title={uiText('Delete artifact')}>
               <Button
                 type="text"
                 size="small"
                 danger
                 icon={<DeleteOutlined />}
-                aria-label="Delete artifact"
+                aria-label={uiText('Delete artifact')}
                 disabled={!mutationGate.canMutate}
                 onClick={(e) => e.stopPropagation()}
               />
@@ -526,7 +545,7 @@ export const ArtifactNode = ({
           size="small"
           title={cardTitle}
         >
-          <Spin indicator={<LoadingOutlined />} description="Loading artifact…" />
+          <Spin indicator={<LoadingOutlined />} description={uiText('Loading artifact…')} />
         </Card>
       </>
     );

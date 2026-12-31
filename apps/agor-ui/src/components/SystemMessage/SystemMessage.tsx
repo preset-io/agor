@@ -12,6 +12,7 @@ import { Button, theme } from 'antd';
 import type React from 'react';
 import { useId, useState } from 'react';
 import { IDENTITY_AVATAR_SIZE } from '../../constants/ui';
+import { uiText } from '../../i18n';
 import { AgorAvatar } from '../AgorAvatar';
 import { ToolIcon } from '../ToolIcon';
 
@@ -71,7 +72,7 @@ export const SystemMessage: React.FC<SystemMessageProps> = ({
                     lineHeight: 'inherit',
                   }}
                 >
-                  {rawExpanded ? '▼' : '▶'} Details
+                  {rawExpanded ? '▼' : '▶'} {uiText('Details')}
                 </Button>
                 {rawExpanded && (
                   <pre

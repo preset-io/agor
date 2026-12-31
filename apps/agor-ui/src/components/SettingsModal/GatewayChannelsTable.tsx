@@ -1,3 +1,4 @@
+import { uiCount, uiLocale, uiText } from '../../i18n';
 // Import the manifest helpers from the connector-free subpath so the browser
 // bundle never pulls in @slack/web-api / @slack/socket-mode (node-only) via the
 // gateway barrel.
@@ -151,12 +152,12 @@ const validateTeamsUserMapField = (_: unknown, value: unknown) => {
   try {
     parsed = JSON.parse(value);
   } catch {
-    return Promise.reject(new Error('Enter a valid JSON object.'));
+    return Promise.reject(new Error(uiText('Enter a valid JSON object.')));
   }
   const validation = validateTeamsUserMap(parsed);
   return validation.ok
     ? Promise.resolve()
-    : Promise.reject(new Error(validation.errors[0] ?? 'Invalid Teams user map.'));
+    : Promise.reject(new Error(validation.errors[0] ?? uiText('Invalid Teams user map.')));
 };
 
 interface GatewayChannelsTableProps {
@@ -185,10 +186,10 @@ const CHANNEL_TYPE_OPTIONS: {
   { value: 'slack', label: 'Slack', icon: <SlackOutlined /> },
   { value: 'github', label: 'GitHub', icon: <GithubOutlined /> },
   { value: 'teams', label: 'Microsoft Teams', icon: <TeamOutlined /> },
-  { value: 'shortcut', label: 'Shortcut', icon: <ThunderboltOutlined /> },
+  { value: 'shortcut', label: uiText('Shortcut'), icon: <ThunderboltOutlined /> },
   { value: 'discord', label: 'Discord', icon: <MessageOutlined /> },
-  { value: 'whatsapp', label: 'WhatsApp', icon: <MessageOutlined />, comingSoon: true },
-  { value: 'telegram', label: 'Telegram', icon: <MessageOutlined />, comingSoon: true },
+  { value: 'whatsapp', label: uiText('WhatsApp'), icon: <MessageOutlined />, comingSoon: true },
+  { value: 'telegram', label: uiText('Telegram'), icon: <MessageOutlined />, comingSoon: true },
 ];
 
 function getChannelTypeIcon(type: ChannelType): React.ReactNode {
@@ -226,7 +227,7 @@ const SectionLabel: React.FC<{ icon: React.ReactNode; title: string; subtitle?: 
 );
 
 const getIdentitySubtitle = (alignUsers: boolean): string =>
-  alignUsers ? 'align users' : 'run as selected user';
+  alignUsers ? uiText('align users') : uiText('run as selected user');
 
 const PlatformIdentityFields: React.FC<{
   alignFieldName: string;
@@ -248,7 +249,7 @@ const PlatformIdentityFields: React.FC<{
 }) => (
   <>
     <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 12 }}>
-      Choose which Agor user identity gateway-created sessions run as.
+      {uiText('Choose which Agor user identity gateway-created sessions run as.')}
     </Typography.Text>
 
     <Form.Item name={alignFieldName} initialValue={defaultAligned}>
@@ -264,9 +265,9 @@ const PlatformIdentityFields: React.FC<{
           </Radio>
           <Radio value={false}>
             <Space orientation="vertical" size={0}>
-              <Typography.Text>Run as selected user</Typography.Text>
+              <Typography.Text>{uiText('Run as selected user')}</Typography.Text>
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                Every message uses one configured Agor user.
+                {uiText('Every message uses one configured Agor user.')}
               </Typography.Text>
             </Space>
           </Radio>
@@ -278,10 +279,10 @@ const PlatformIdentityFields: React.FC<{
       alignedContent
     ) : (
       <Form.Item
-        label="Run as"
+        label={uiText('Run as')}
         name="agor_user_id"
-        rules={[{ required: true, message: 'Please select a user' }]}
-        tooltip="All sessions from this channel will run as this Agor user"
+        rules={[{ required: true, message: uiText('Please select a user') }]}
+        tooltip={uiText('All sessions from this channel will run as this Agor user')}
       >
         <UserSelect userById={userById} />
       </Form.Item>
@@ -349,7 +350,7 @@ const GatewayEnvVarsEditor: React.FC<{
           />
           {envVar.value === '••••••••' ? (
             <Input
-              placeholder="click to replace value"
+              placeholder={uiText('click to replace value')}
               value=""
               onFocus={() => updateVar(index, 'value', '')}
               readOnly
@@ -363,20 +364,22 @@ const GatewayEnvVarsEditor: React.FC<{
             />
           ) : (
             <Input.Password
-              placeholder="value"
+              placeholder={uiText('value')}
               value={envVar.value}
               onChange={(e) => updateVar(index, 'value', e.target.value)}
               style={{ flex: 1, fontFamily: 'monospace', fontSize: 12 }}
             />
           )}
-          <Tooltip title="Force override: always use this value, even if the user has their own">
+          <Tooltip
+            title={uiText('Force override: always use this value, even if the user has their own')}
+          >
             <Checkbox
               checked={envVar.forceOverride}
               onChange={(e) => updateVar(index, 'forceOverride', e.target.checked)}
               style={{ marginTop: 5 }}
             >
               <Typography.Text style={{ fontSize: 11, whiteSpace: 'nowrap' }}>
-                Force
+                {uiText('Force')}
               </Typography.Text>
             </Checkbox>
           </Tooltip>
@@ -391,13 +394,15 @@ const GatewayEnvVarsEditor: React.FC<{
         </div>
       ))}
       <Button type="dashed" size="small" icon={<PlusOutlined />} onClick={addVar} block>
-        Add Variable
+        {uiText('Add Variable')}
       </Button>
       {value.length > 0 && (
         <Typography.Text type="secondary" style={{ fontSize: 11, display: 'block', marginTop: 8 }}>
           <LockOutlined style={{ marginRight: 4 }} />
-          <strong>Fallback</strong> (default): used only when the user hasn&apos;t set this key.{' '}
-          <strong>Force</strong>: always overrides the user&apos;s value.
+          <strong>{uiText('Fallback')}</strong>{' '}
+          {uiText("(default): used only when the user hasn't set this key.")}{' '}
+          <strong>{uiText('Force')}</strong>
+          {uiText(": always overrides the user's value.")}
         </Typography.Text>
       )}
     </div>
@@ -418,31 +423,35 @@ function createStepsForType(type: ChannelType): { title: string }[] {
   switch (type) {
     case 'slack':
       return [
-        { title: 'Channel' },
-        { title: 'Options' },
-        { title: 'Create app' },
-        { title: 'Tokens & test' },
+        { title: uiText('Channel') },
+        { title: uiText('Options') },
+        { title: uiText('Create app') },
+        { title: uiText('Tokens & test') },
       ];
     case 'github':
       return [
-        { title: 'Channel' },
-        { title: 'Create app' },
-        { title: 'Credentials' },
-        { title: 'Configure' },
+        { title: uiText('Channel') },
+        { title: uiText('Create app') },
+        { title: uiText('Credentials') },
+        { title: uiText('Configure') },
       ];
     case 'teams':
-      return [{ title: 'Channel' }, { title: 'Access' }, { title: 'Credentials & test' }];
+      return [
+        { title: uiText('Channel') },
+        { title: uiText('Access') },
+        { title: uiText('Credentials & test') },
+      ];
     case 'shortcut':
-      return [{ title: 'Channel' }, { title: 'Setup' }];
+      return [{ title: uiText('Channel') }, { title: uiText('Setup') }];
     case 'discord':
       return [
-        { title: 'Channel' },
-        { title: 'Create app' },
-        { title: 'Access' },
-        { title: 'Token & test' },
+        { title: uiText('Channel') },
+        { title: uiText('Create app') },
+        { title: uiText('Access') },
+        { title: uiText('Token & test') },
       ];
     default:
-      return [{ title: 'Channel' }];
+      return [{ title: uiText('Channel') }];
   }
 }
 
@@ -612,8 +621,8 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
 }
 
 const DISCORD_ID_FIELD_LABELS: Record<string, string> = {
-  application_id: 'Application ID',
-  guild_id: 'Guild ID',
+  application_id: uiText('Application ID'),
+  guild_id: uiText('Guild ID'),
 };
 
 /** Banner for a Discord config the browser rejected; the first explainable error gives the reason. */
@@ -623,15 +632,21 @@ function discordConfigError(action: string, prefix: string, errors: string[]): A
     const label =
       DISCORD_ID_FIELD_LABELS[/^(\w+) must be a Discord snowflake$/.exec(error)?.[1] ?? ''];
     if (label)
-      return { message: `Couldn't ${action}. Use the numeric Discord ID for ${label}.`, raw };
+      return {
+        message: uiText("Couldn't {0}. Use the numeric Discord ID for {1}.", action, label),
+        raw,
+      };
     if (error === 'allowed_channel_ids must contain one or more Discord snowflakes') {
       return {
-        message: `Couldn't ${action}. Add at least one Discord channel ID, or allow all public channels.`,
+        message: uiText(
+          "Couldn't {0}. Add at least one Discord channel ID, or allow all public channels.",
+          action
+        ),
         raw,
       };
     }
   }
-  return { message: `Couldn't ${action}.`, raw };
+  return { message: uiText("Couldn't {0}.", action), raw };
 }
 
 /**
@@ -668,7 +683,7 @@ const CompactAlert: React.FC<{
       <Typography.Paragraph
         type="secondary"
         style={{ fontSize: token.fontSizeSM, marginBottom: 0 }}
-        ellipsis={{ rows: expandRows, expandable: true, symbol: 'show more' }}
+        ellipsis={{ rows: expandRows, expandable: true, symbol: uiText('show more') }}
       >
         {description}
       </Typography.Paragraph>
@@ -730,15 +745,15 @@ const TeamsManifestPanel: React.FC<{
   return (
     <CompactAlert
       type="info"
-      heading="Messaging endpoint and app manifest"
+      heading={uiText('Messaging endpoint and app manifest')}
       expandable
       description={
         <>
-          Set the Azure Bot messaging endpoint to{' '}
+          {uiText('Set the Azure Bot messaging endpoint to')}{' '}
           <Typography.Text code copyable>
             {callbackUrl}
           </Typography.Text>
-          , then paste this manifest into the Developer Portal for Teams.
+          {uiText(', then paste this manifest into the Developer Portal for Teams.')}
           <pre
             style={{
               maxHeight: 180,
@@ -782,41 +797,42 @@ const ConnectionTestResultView: React.FC<{ result: GatewayConnectionTestResult }
         }
         heading={
           !result.ok
-            ? 'Connection failed'
+            ? uiText('Connection failed')
             : hasVerificationWarning
-              ? 'Connection reachable; verification incomplete'
-              : 'Connection succeeded'
+              ? uiText('Connection reachable; verification incomplete')
+              : uiText('Connection succeeded')
         }
         description={
           <>
             {result.team && (
               <div>
-                Team: <strong>{result.team.name}</strong> ({result.team.id})
+                {uiText('Team:')} <strong>{result.team.name}</strong> ({result.team.id})
               </div>
             )}
             {result.bot && (
               <div>
-                Bot: <strong>{result.bot.name}</strong> ({result.bot.userId})
+                {uiText('Bot:')} <strong>{result.bot.name}</strong> ({result.bot.userId})
               </div>
             )}
             {result.appTokenValid !== undefined && (
               <div>
-                App token (Socket Mode):{' '}
-                <strong>{result.appTokenValid ? 'valid' : 'not verified'}</strong>
+                {uiText('App token (Socket Mode):')}{' '}
+                <strong>{result.appTokenValid ? uiText('valid') : uiText('not verified')}</strong>
               </div>
             )}
             {result.directMessages && (
               <Typography.Text>
-                Direct messages: {result.directMessages.enabled ? 'On' : 'Off'}
+                {uiText('Direct messages:')}{' '}
+                {result.directMessages.enabled ? uiText('On') : uiText('Off')}
               </Typography.Text>
             )}
             {result.channelAccess && result.channelAccess.length > 0 && (
               <Typography.Paragraph
                 type="secondary"
                 style={{ fontSize: 'inherit', margin: '4px 0 0' }}
-                ellipsis={{ rows: 1, expandable: true, symbol: 'show more' }}
+                ellipsis={{ rows: 1, expandable: true, symbol: uiText('show more') }}
               >
-                Sampled channel access:{' '}
+                {uiText('Sampled channel access:')}{' '}
                 {result.channelAccess.map((c, i) => (
                   <span key={c.channelId}>
                     {i > 0 ? ', ' : ''}
@@ -824,11 +840,23 @@ const ConnectionTestResultView: React.FC<{ result: GatewayConnectionTestResult }
                     {c.kind ? ` (${c.kind})` : ''}:{' '}
                     {c.permissions
                       ? c.kind === 'forum'
-                        ? `view ${c.permissions.view ? 'ok' : 'no'}, history ${c.permissions.readHistory ? 'ok' : 'no'}, post replies ${c.permissions.sendInThreads ? 'ok' : 'no'}`
-                        : `view ${c.permissions.view ? 'ok' : 'no'}, send ${c.permissions.send ? 'ok' : 'no'}, history ${c.permissions.readHistory ? 'ok' : 'no'}, public threads ${c.permissions.createPublicThreads ? 'ok' : 'no'}, thread replies ${c.permissions.sendInThreads ? 'ok' : 'no'}`
+                        ? uiText(
+                            'view {0}, history {1}, post replies {2}',
+                            c.permissions.view ? 'ok' : 'no',
+                            c.permissions.readHistory ? 'ok' : 'no',
+                            c.permissions.sendInThreads ? 'ok' : 'no'
+                          )
+                        : uiText(
+                            'view {0}, send {1}, history {2}, public threads {3}, thread replies {4}',
+                            c.permissions.view ? 'ok' : 'no',
+                            c.permissions.send ? 'ok' : 'no',
+                            c.permissions.readHistory ? 'ok' : 'no',
+                            c.permissions.createPublicThreads ? 'ok' : 'no',
+                            c.permissions.sendInThreads ? 'ok' : 'no'
+                          )
                       : c.ok
-                        ? 'ok'
-                        : 'no access'}
+                        ? uiText('ok')
+                        : uiText('no access')}
                   </span>
                 ))}
               </Typography.Paragraph>
@@ -836,7 +864,7 @@ const ConnectionTestResultView: React.FC<{ result: GatewayConnectionTestResult }
             {hasVerificationWarning &&
               verification?.warnings.map((warning) => (
                 <div key={warning}>
-                  <strong>Verification warning:</strong> {warning}
+                  <strong>{uiText('Verification warning:')}</strong> {warning}
                 </div>
               ))}
           </>
@@ -846,14 +874,14 @@ const ConnectionTestResultView: React.FC<{ result: GatewayConnectionTestResult }
       {result.failures.length > 0 && (
         <CompactAlert
           type="error"
-          heading="Failures"
+          heading={uiText('Failures')}
           expandable
           description={
             <ul style={{ margin: 0, paddingLeft: 18 }}>
               {result.failures.map((f) => (
                 <li key={`${f.capability}:${f.reason}`}>
                   <strong>{f.capability}</strong>: {f.reason}
-                  {f.needed ? ` (needs ${f.needed})` : ''}
+                  {f.needed ? uiText(' (needs {0})', f.needed) : ''}
                 </li>
               ))}
             </ul>
@@ -865,11 +893,11 @@ const ConnectionTestResultView: React.FC<{ result: GatewayConnectionTestResult }
         <CompactAlert
           type="warning"
           icon={<ExclamationCircleOutlined />}
-          heading="Not verifiable from here"
+          heading={uiText('Not verifiable from here')}
           expandable
           description={
             <>
-              A green result does not guarantee these; confirm them on the platform:
+              {uiText('A green result does not guarantee these; confirm them on the platform:')}
               <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
                 {result.notVerifiable.map((n) => (
                   <li key={n}>{n}</li>
@@ -893,7 +921,7 @@ const SlackAppManifestLink: React.FC<{ appInfo: SlackAppInfo | null }> = ({ appI
   const href = slackAppManifestUrl(appInfo?.appId, appInfo?.teamId);
   return (
     <Typography.Link href={href} target="_blank" rel="noopener noreferrer">
-      {href === SLACK_APPS_URL ? 'Open Slack apps' : 'Open Slack app manifest'} ↗
+      {href === SLACK_APPS_URL ? uiText('Open Slack apps') : uiText('Open Slack app manifest')} ↗
     </Typography.Link>
   );
 };
@@ -931,7 +959,7 @@ const SlackScopeChangeWarning: React.FC<{
     if (ok) {
       setCopied(true);
     } else {
-      showError("Couldn't copy. Copy the manifest from the App manifest section.");
+      showError(uiText("Couldn't copy. Copy the manifest from the App manifest section."));
     }
   };
 
@@ -941,21 +969,22 @@ const SlackScopeChangeWarning: React.FC<{
       icon={<ExclamationCircleOutlined />}
       heading={
         <>
-          This change adds the{' '}
+          {uiText('This change adds the')}{' '}
           {addedScopes.map((scope, i) => (
             <span key={scope}>
               {i > 0 ? ', ' : ''}
               <code>{scope}</code>
             </span>
           ))}{' '}
-          scope{addedScopes.length > 1 ? 's' : ''}
+          {addedScopes.length > 1 ? uiText('scopes') : uiText('scope')}
         </>
       }
       description={
         <>
           <div style={{ marginBottom: 6 }}>
-            Saving here does not change the Slack app; update its manifest and reinstall the app for
-            the new scope{addedScopes.length > 1 ? 's' : ''} to take effect.
+            {uiText(
+              'To apply the new permissions, update the Slack app manifest and reinstall the app.'
+            )}
           </div>
           <Space size="small" wrap>
             <SlackAppManifestLink appInfo={appInfo} />
@@ -964,7 +993,7 @@ const SlackScopeChangeWarning: React.FC<{
               icon={copied ? <CheckCircleOutlined /> : <CopyOutlined />}
               onClick={handleCopy}
             >
-              {copied ? 'Copied' : 'Copy manifest'}
+              {copied ? uiText('Copied') : uiText('Copy manifest')}
             </Button>
           </Space>
         </>
@@ -1006,7 +1035,7 @@ const SlackManifestPanel: React.FC<{
     if (ok) {
       setCopied(true);
     } else {
-      showError("Couldn't copy. Select the manifest text and copy it manually.");
+      showError(uiText("Couldn't copy. Select the manifest text and copy it manually."));
     }
   };
 
@@ -1016,9 +1045,11 @@ const SlackManifestPanel: React.FC<{
         type="secondary"
         style={{ fontSize: 12, display: 'block', marginBottom: 12 }}
       >
-        The recommended manifest for this channel&apos;s current options; the desired Slack app
-        configuration, not a readout of your app&apos;s live settings. Paste it into{' '}
-        <strong>App Manifest</strong> in your Slack app to align its scopes and events.
+        {uiText(
+          "The recommended manifest for this channel's current options; the desired Slack app configuration, not a readout of your app's live settings. Paste it into"
+        )}{' '}
+        <strong>{uiText('App Manifest')}</strong>{' '}
+        {uiText('in your Slack app to align its scopes and events.')}
       </Typography.Text>
       <div
         style={{
@@ -1034,7 +1065,7 @@ const SlackManifestPanel: React.FC<{
           icon={copied ? <CheckCircleOutlined /> : <CopyOutlined />}
           onClick={handleCopy}
         >
-          {copied ? 'Copied' : 'Copy app manifest'}
+          {copied ? uiText('Copied') : uiText('Copy app manifest')}
         </Button>
       </div>
       <pre
@@ -1067,10 +1098,10 @@ function isSecretStored(config: Record<string, unknown> | undefined, field: stri
 const SecretStatusTag: React.FC<{ stored: boolean }> = ({ stored }) =>
   stored ? (
     <Tag color="green" icon={<CheckCircleOutlined />} style={{ marginInlineStart: 8 }}>
-      Stored
+      {uiText('Stored')}
     </Tag>
   ) : (
-    <Tag style={{ marginInlineStart: 8 }}>Not set</Tag>
+    <Tag style={{ marginInlineStart: 8 }}>{uiText('Not set')}</Tag>
   );
 
 const GatewayAgentConfigurationFields: React.FC<{
@@ -1128,13 +1159,17 @@ const GatewayAgentConfigurationFields: React.FC<{
   return (
     <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
       <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-        Configure which agent and settings to use for sessions created from this channel.
+        {uiText(
+          'Configure which agent and settings to use for sessions created from this channel.'
+        )}
       </Typography.Text>
       {requiresSupportedToolSelection && (
         <Alert
           type="warning"
           showIcon
-          title="This channel's agent is no longer available. Its settings are kept, so choose another agent to use it again."
+          title={uiText(
+            "This channel's agent is no longer available. Its settings are kept, so choose another agent to use it again."
+          )}
         />
       )}
       <AgentSelectionGrid
@@ -1166,9 +1201,9 @@ const GatewayAgentConfigurationFields: React.FC<{
 
 /** Section titles shared by create and edit so the two screens can't drift apart. */
 const SLACK_SECTION_TITLES = {
-  listening: 'Where it listens',
-  inputs: 'What it receives',
-  agentActions: 'What agents can do',
+  listening: uiText('Where it listens'),
+  inputs: uiText('What it receives'),
+  agentActions: uiText('What agents can do'),
 } as const;
 
 type SlackFormDefaults = Partial<Record<string, boolean>>;
@@ -1201,12 +1236,12 @@ function slackListeningSummary(
   limitedChannelCount: number
 ): string {
   const parts = ['DMs'];
-  if (surfaces.publicChannels) parts.push('public');
-  if (surfaces.privateChannels) parts.push('private');
-  if (surfaces.groupDms) parts.push('group DMs');
+  if (surfaces.publicChannels) parts.push(uiText('public'));
+  if (surfaces.privateChannels) parts.push(uiText('private'));
+  if (surfaces.groupDms) parts.push(uiText('group DMs'));
   const summary = parts.join(', ');
   if (limitedChannelCount === 0) return summary;
-  return `${summary} · ${limitedChannelCount} channel${limitedChannelCount === 1 ? '' : 's'} only`;
+  return uiText('{0} · {1} only', summary, uiCount('channel', limitedChannelCount));
 }
 
 const SlackOptionGrid: React.FC<{ children: React.ReactNode }> = ({ children }) => (
@@ -1269,29 +1304,30 @@ const SlackListeningFields: React.FC<{ defaults?: SlackFormDefaults }> = ({ defa
   return (
     <>
       <SlackSectionCaption>
-        The bot only hears conversations it has been added to. In channels and group DMs, people
-        @mention it.
+        {uiText(
+          'The bot only hears conversations it has been added to. In channels and group DMs, people @mention it.'
+        )}
       </SlackSectionCaption>
       <SlackOptionGrid>
         <Checkbox checked disabled>
-          <SlackOptionLabel label="Direct messages" caption="Always on" />
+          <SlackOptionLabel label={uiText('Direct messages')} caption={uiText('Always on')} />
         </Checkbox>
         <SlackOptionCheckbox
           name="enable_channels"
-          label="Public channels"
-          caption="Channels the bot is added to"
+          label={uiText('Public channels')}
+          caption={uiText('Channels the bot is added to')}
           defaults={defaults}
         />
         <SlackOptionCheckbox
           name="enable_groups"
-          label="Private channels"
-          caption="After someone invites the bot"
+          label={uiText('Private channels')}
+          caption={uiText('After someone invites the bot')}
           defaults={defaults}
         />
         <SlackOptionCheckbox
           name="enable_mpim"
-          label="Group DMs"
-          caption="When someone adds the bot"
+          label={uiText('Group DMs')}
+          caption={uiText('When someone adds the bot')}
           defaults={defaults}
         />
       </SlackOptionGrid>
@@ -1299,8 +1335,10 @@ const SlackListeningFields: React.FC<{ defaults?: SlackFormDefaults }> = ({ defa
       <div style={{ marginTop: 16 }}>
         <SlackOptionCheckbox
           name="slack_limit_channels"
-          label="Limit to specific channels"
-          caption="Applies to channels, group DMs, outbound sends, agent posts, file downloads, and whole-conversation history reads. DMs are exempt everywhere except whole-conversation history reads."
+          label={uiText('Limit to specific channels')}
+          caption={uiText(
+            'Applies to channels, group DMs, outbound sends, agent posts, file downloads, and whole-conversation history reads. DMs are exempt everywhere except whole-conversation history reads.'
+          )}
           defaults={defaults}
         />
         {limitChannels && (
@@ -1312,10 +1350,12 @@ const SlackListeningFields: React.FC<{ defaults?: SlackFormDefaults }> = ({ defa
                 required: true,
                 type: 'array',
                 min: 1,
-                message: 'Add at least one Slack channel ID, or turn off the limit.',
+                message: uiText('Add at least one Slack channel ID, or turn off the limit.'),
               },
             ]}
-            extra="Find a channel ID in Slack: channel details, then scroll to the bottom."
+            extra={uiText(
+              'Find a channel ID in Slack: channel details, then scroll to the bottom.'
+            )}
           >
             <Select
               mode="tags"
@@ -1330,9 +1370,11 @@ const SlackListeningFields: React.FC<{ defaults?: SlackFormDefaults }> = ({ defa
       {(publicChannels || privateChannels || groupDms) && (
         <CompactAlert
           type="info"
-          heading="Prompts and commands in channels need an @mention"
+          heading={uiText('Prompts and commands in channels need an @mention')}
           expandable
-          description="In channels, threads, and group DMs, mention the bot for prompts and commands such as !help. Direct messages need no mention. Earlier replies in the thread are read as context on the next mention."
+          description={uiText(
+            'In channels, threads, and group DMs, mention the bot for prompts and commands such as !help. Direct messages need no mention. Earlier replies in the thread are read as context on the next mention.'
+          )}
           style={{ marginTop: 16 }}
         />
       )}
@@ -1345,14 +1387,14 @@ const SlackInputFields: React.FC<{ defaults?: SlackFormDefaults }> = ({ defaults
   <SlackOptionGrid>
     <SlackOptionCheckbox
       name="ingest_files"
-      label="Attached files"
-      caption="Images and text files on incoming messages"
+      label={uiText('Attached files')}
+      caption={uiText('Images and text files on incoming messages')}
       defaults={defaults}
     />
     <SlackOptionCheckbox
       name="inbound_reactions"
-      label="Reactions in session threads"
-      caption="Emoji reactions become short prompts"
+      label={uiText('Reactions in session threads')}
+      caption={uiText('Emoji reactions become short prompts')}
       defaults={defaults}
     />
   </SlackOptionGrid>
@@ -1370,47 +1412,49 @@ const SlackAgentActionFields: React.FC<{ defaults?: SlackFormDefaults }> = ({ de
       <SlackOptionGrid>
         <SlackOptionCheckbox
           name="agent_thread_history"
-          label="Read thread history"
-          caption="The session's own Slack thread"
+          label={uiText('Read thread history')}
+          caption={uiText("The session's own Slack thread")}
           defaults={defaults}
         />
         <SlackOptionCheckbox
           name="agent_channel_history"
-          label="Read channel history"
-          caption="Recent messages in the whole channel"
+          label={uiText('Read channel history')}
+          caption={uiText('Recent messages in the whole channel')}
           defaults={defaults}
         />
         <SlackOptionCheckbox
           name="agent_reactions"
-          label="Add and remove reactions"
-          caption="Emoji on Slack messages"
+          label={uiText('Add and remove reactions')}
+          caption={uiText('Emoji on Slack messages')}
           defaults={defaults}
         />
         <SlackOptionCheckbox
           name="agent_file_upload"
-          label="Upload files"
-          caption="Files and images into a channel or thread"
+          label={uiText('Upload files')}
+          caption={uiText('Files and images into a channel or thread')}
           defaults={defaults}
         />
         <SlackOptionCheckbox
           name="agent_file_download"
-          label="Download files"
-          caption="Files referenced in Slack history"
+          label={uiText('Download files')}
+          caption={uiText('Files referenced in Slack history')}
           defaults={defaults}
         />
         <SlackOptionCheckbox
           name="outbound_enabled"
-          label="Send proactive messages"
-          caption="Post to channels and DM people by email"
+          label={uiText('Send proactive messages')}
+          caption={uiText('Post to channels and DM people by email')}
           defaults={defaults}
         />
       </SlackOptionGrid>
       {outbound && (
         <Form.Item
-          label="Default outbound target"
+          label={uiText('Default outbound target')}
           name="default_outbound_target"
           style={{ marginTop: 16, marginBottom: 0 }}
-          tooltip="Optional. Used when the agent omits a target. Examples: #project-updates, channel:C01ABC123, user@example.com."
+          tooltip={uiText(
+            'Optional. Used when the agent omits a target. Examples: #project-updates, channel:C01ABC123, user@example.com.'
+          )}
         >
           <Input placeholder="#project-updates, channel:C01ABC123, or user@example.com" />
         </Form.Item>
@@ -1427,19 +1471,25 @@ const SlackScopeSummary: React.FC<{
 }> = ({ scopes, events, style }) => (
   <CompactAlert
     type="info"
-    heading={`Required Slack scopes and events (${scopes.length} scopes, ${events.length} events)`}
+    heading={uiText(
+      'Required Slack scopes and events ({0} scopes, {1} events)',
+      scopes.length,
+      events.length
+    )}
     expandable
     expandRows={1}
     style={style}
     description={
       <div>
         <Typography.Text type="secondary" style={{ fontSize: 'inherit' }}>
-          Derived from the options above. Channels and group DMs trigger on <code>app_mention</code>
-          , without subscribing to all channel messages.
+          {uiText('Derived from the options above. Channels and group DMs trigger on')}{' '}
+          <code>app_mention</code>
+          {uiText(', without subscribing to all channel messages.')}
         </Typography.Text>
         <div style={{ marginTop: 8 }}>
           <Typography.Text strong style={{ fontSize: 'inherit' }}>
-            Bot scopes ({scopes.length})
+            {uiText('Bot scopes (')}
+            {scopes.length})
           </Typography.Text>
           <div style={{ marginTop: 6 }}>
             {scopes.map((s) => (
@@ -1451,7 +1501,8 @@ const SlackScopeSummary: React.FC<{
         </div>
         <div style={{ marginTop: 8 }}>
           <Typography.Text strong style={{ fontSize: 'inherit' }}>
-            Event subscriptions ({events.length})
+            {uiText('Event subscriptions (')}
+            {events.length})
           </Typography.Text>
           <div style={{ marginTop: 6 }}>
             {events.map((e) => (
@@ -1623,7 +1674,7 @@ const SlackSetupWizard: React.FC<{
     if (ok) {
       setCopied(true);
     } else {
-      showError("Couldn't copy. Select the manifest text and copy it manually.");
+      showError(uiText("Couldn't copy. Select the manifest text and copy it manually."));
     }
   };
 
@@ -1644,16 +1695,17 @@ const SlackSetupWizard: React.FC<{
       {/* Step 0: Options (kept mounted so Form.Items stay registered for validation) */}
       <div style={{ display: step === 0 ? undefined : 'none' }}>
         <Typography.Paragraph type="secondary" style={{ fontSize: 13 }}>
-          Choose what the bot can do. Your selections become a Slack app manifest you'll paste into
-          Slack on the next step, so every scope and event is preconfigured for you.
+          {uiText(
+            "Choose what the bot can do. Your selections become a Slack app manifest you'll paste into Slack on the next step, so every scope and event is preconfigured for you."
+          )}
         </Typography.Paragraph>
 
         <Form.Item
-          label="App Name"
+          label={uiText('App Name')}
           name="slack_app_name"
           initialValue="Agor"
-          rules={[{ required: true, message: 'Enter a name for the Slack app' }]}
-          tooltip="Display name for the Slack app created from the manifest"
+          rules={[{ required: true, message: uiText('Enter a name for the Slack app') }]}
+          tooltip={uiText('Display name for the Slack app created from the manifest')}
         >
           <Input placeholder="Agor" />
         </Form.Item>
@@ -1662,19 +1714,23 @@ const SlackSetupWizard: React.FC<{
           <SlackListeningFields defaults={SLACK_CREATE_FORM_DEFAULTS} />
         </SlackOptionSection>
 
-        <SlackOptionSection icon={<TeamOutlined />} title="Identity">
+        <SlackOptionSection icon={<TeamOutlined />} title={uiText('Identity')}>
           <PlatformIdentityFields
             alignFieldName="align_slack_users"
-            alignLabel="Align Slack users"
-            alignDescription="Match each Slack profile email to an Agor user. Unmatched users are rejected."
+            alignLabel={uiText('Align Slack users')}
+            alignDescription={uiText(
+              'Match each Slack profile email to an Agor user. Unmatched users are rejected.'
+            )}
             alignUsers={alignUsers}
             userById={userById}
             defaultAligned={SLACK_SETUP_DEFAULTS.alignUsers}
             alignedContent={
               <CompactAlert
                 type="info"
-                heading="Requires users:read.email scope"
-                description="Added to the manifest automatically so Agor can match Slack profiles by email."
+                heading={uiText('Requires users:read.email scope')}
+                description={uiText(
+                  'Added to the manifest automatically so Agor can match Slack profiles by email.'
+                )}
               />
             }
           />
@@ -1694,8 +1750,9 @@ const SlackSetupWizard: React.FC<{
       {/* Step 1: Create app from manifest */}
       <div style={{ display: step === 1 ? undefined : 'none' }}>
         <Typography.Paragraph type="secondary" style={{ fontSize: 13 }}>
-          Create the Slack app from this manifest. Slack preconfigures every scope and event for you
-          with no manual scope entry needed.
+          {uiText(
+            'Create the Slack app from this manifest. Slack preconfigures every scope and event for you with no manual scope entry needed.'
+          )}
         </Typography.Paragraph>
 
         <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 8 }}>
@@ -1704,14 +1761,14 @@ const SlackSetupWizard: React.FC<{
             icon={copied ? <CheckCircleOutlined /> : <CopyOutlined />}
             onClick={handleCopy}
           >
-            {copied ? 'Copied' : 'Copy manifest'}
+            {copied ? uiText('Copied') : uiText('Copy manifest')}
           </Button>
         </div>
         {manifestPreview}
 
         <ol style={{ paddingLeft: 20, margin: '0 0 16px', fontSize: 13 }}>
           <li>
-            Open{' '}
+            {uiText('Open')}{' '}
             <Typography.Link
               href="https://api.slack.com/apps?new_app=1"
               target="_blank"
@@ -1719,17 +1776,21 @@ const SlackSetupWizard: React.FC<{
             >
               api.slack.com/apps
             </Typography.Link>{' '}
-            → <strong>Create New App</strong> → <strong>From a manifest</strong>.
+            → <strong>{uiText('Create New App')}</strong> →{' '}
+            <strong>{uiText('From a manifest')}</strong>.
           </li>
           <li>
-            Pick your workspace, paste the manifest above, and click <strong>Create</strong>.
+            {uiText('Pick your workspace, paste the manifest above, and click')}{' '}
+            <strong>{uiText('Create')}</strong>.
           </li>
           <li>
-            <strong>Install</strong> the app to your workspace when prompted.
+            <strong>{uiText('Install')}</strong>{' '}
+            {uiText('the app to your workspace when prompted.')}
           </li>
           <li>
-            Go to <strong>Basic Information → App-Level Tokens</strong> and generate a token with
-            the <code>connections:write</code> scope; this is your <code>xapp-</code> token.
+            {uiText('Go to')} <strong>{uiText('Basic Information → App-Level Tokens')}</strong>{' '}
+            {uiText('and generate a token with the')} <code>connections:write</code>{' '}
+            {uiText('scope; this is your')} <code>xapp-</code> {uiText('token.')}
           </li>
         </ol>
       </div>
@@ -1738,31 +1799,33 @@ const SlackSetupWizard: React.FC<{
       <div style={{ display: step === 2 ? undefined : 'none' }}>
         <CompactAlert
           type="info"
-          heading="Where to find these tokens"
+          heading={uiText('Where to find these tokens')}
           description={
             <span>
-              <strong>Bot token (xoxb-)</strong>: OAuth &amp; Permissions → Bot User OAuth Token.
+              <strong>{uiText('Bot token (xoxb-)')}</strong>
+              {uiText(': OAuth & Permissions → Bot User OAuth Token.')}
               <br />
-              <strong>App token (xapp-)</strong>: Basic Information → App-Level Tokens.
+              <strong>{uiText('App token (xapp-)')}</strong>
+              {uiText(': Basic Information → App-Level Tokens.')}
             </span>
           }
           style={{ marginBottom: 16 }}
         />
 
         <Form.Item
-          label="Bot Token"
+          label={uiText('Bot Token')}
           name="bot_token"
-          rules={[{ required: true, message: 'Bot token is required' }]}
-          tooltip="OAuth & Permissions → Bot User OAuth Token (xoxb-...)"
+          rules={[{ required: true, message: uiText('Bot token is required') }]}
+          tooltip={uiText('OAuth & Permissions → Bot User OAuth Token (xoxb-...)')}
         >
           <Input.Password placeholder="xoxb-..." />
         </Form.Item>
 
         <Form.Item
-          label="App Token"
+          label={uiText('App Token')}
           name="app_token"
-          rules={[{ required: true, message: 'App token is required' }]}
-          tooltip="Basic Information → App-Level Tokens (xapp-...)"
+          rules={[{ required: true, message: uiText('App token is required') }]}
+          tooltip={uiText('Basic Information → App-Level Tokens (xapp-...)')}
         >
           <Input.Password placeholder="xapp-..." />
         </Form.Item>
@@ -1773,7 +1836,7 @@ const SlackSetupWizard: React.FC<{
           onClick={handleTestClick}
           style={{ marginBottom: 12 }}
         >
-          Test connection
+          {uiText('Test connection')}
         </Button>
 
         {testResult && <ConnectionTestResultView result={testResult} />}
@@ -1781,8 +1844,10 @@ const SlackSetupWizard: React.FC<{
         {!testResult?.ok && (
           <CompactAlert
             type="warning"
-            heading="Testing is optional"
-            description="Slack can't be fully verified up front. Save now and confirm by messaging the bot, but an untested channel may not work."
+            heading={uiText('Testing is optional')}
+            description={uiText(
+              "Slack can't be fully verified up front. Save now and confirm by messaging the bot, but an untested channel may not work."
+            )}
             style={{ marginBottom: 16 }}
           />
         )}
@@ -1797,8 +1862,8 @@ const SlackSetupWizard: React.FC<{
               label: (
                 <SectionLabel
                   icon={<ThunderboltOutlined />}
-                  title="Agent Configuration"
-                  subtitle={selectedAgent ?? 'Choose a supported tool'}
+                  title={uiText('Agent Configuration')}
+                  subtitle={selectedAgent ?? uiText('Choose a supported tool')}
                 />
               ),
               children: (
@@ -1818,8 +1883,8 @@ const SlackSetupWizard: React.FC<{
               label: (
                 <SectionLabel
                   icon={<LockOutlined />}
-                  title="Environment Variables"
-                  subtitle="channel-level secrets"
+                  title={uiText('Environment Variables')}
+                  subtitle={uiText('channel-level secrets')}
                 />
               ),
               children: (
@@ -1828,8 +1893,9 @@ const SlackSetupWizard: React.FC<{
                     type="secondary"
                     style={{ fontSize: 12, display: 'block', marginBottom: 12 }}
                   >
-                    Define environment variables for sessions created from this channel. Useful for
-                    service account tokens or API keys for MCP servers.
+                    {uiText(
+                      'Define environment variables for sessions created from this channel. Useful for service account tokens or API keys for MCP servers.'
+                    )}
                   </Typography.Text>
                   <Form.Item name="envVars" noStyle>
                     <GatewayEnvVarsEditor />
@@ -1883,7 +1949,7 @@ const DiscordSetupFields: React.FC<{
   const validateSnowflakes = (_: unknown, value: unknown) => {
     if (!Array.isArray(value) || value.length === 0) return Promise.resolve();
     if (value.some((id) => typeof id !== 'string' || !/^\d{17,20}$/.test(id))) {
-      return Promise.reject(new Error('Use Discord snowflake IDs (17–20 digits).'));
+      return Promise.reject(new Error(uiText('Use Discord snowflake IDs (17–20 digits).')));
     }
     return Promise.resolve();
   };
@@ -1891,23 +1957,25 @@ const DiscordSetupFields: React.FC<{
     if (allowAllPublicChannels) return validateSnowflakes(_, value);
     if (!Array.isArray(value) || value.length === 0) {
       return Promise.reject(
-        new Error('Add at least one Discord channel ID, or allow all public channels.')
+        new Error(uiText('Add at least one Discord channel ID, or allow all public channels.'))
       );
     }
     return validateSnowflakes(_, value);
   };
   const validateUserMap = (_: unknown, value: unknown) => {
     if (typeof value !== 'string' || !value.trim()) {
-      return Promise.reject(new Error('A tenant-owned Discord user map is required.'));
+      return Promise.reject(new Error(uiText('A tenant-owned Discord user map is required.')));
     }
     let parsed: unknown;
     try {
       parsed = JSON.parse(value);
     } catch {
-      return Promise.reject(new Error('Enter a valid JSON object.'));
+      return Promise.reject(new Error(uiText('Enter a valid JSON object.')));
     }
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return Promise.reject(new Error('Use a JSON object mapping Discord IDs to Agor emails.'));
+      return Promise.reject(
+        new Error(uiText('Use a JSON object mapping Discord IDs to Agor emails.'))
+      );
     }
     const entries = Object.entries(parsed as Record<string, unknown>);
     if (
@@ -1917,14 +1985,14 @@ const DiscordSetupFields: React.FC<{
       )
     ) {
       return Promise.reject(
-        new Error('Map each 17–20 digit Discord user ID to a non-empty Agor email.')
+        new Error(uiText('Map each 17–20 digit Discord user ID to a non-empty Agor email.'))
       );
     }
     return Promise.resolve();
   };
   const validateAuthorAllowlist = (_: unknown, value: unknown) => {
     if (allowedUserIds.length === 0 && allowedRoleIds.length === 0) {
-      return Promise.reject(new Error('Add at least one allowed user or role ID.'));
+      return Promise.reject(new Error(uiText('Add at least one allowed user or role ID.')));
     }
     return validateSnowflakes(_, value);
   };
@@ -1932,36 +2000,41 @@ const DiscordSetupFields: React.FC<{
     <div style={{ paddingTop: 8 }}>
       <CompactAlert
         type="info"
-        heading="Discord setup"
-        description="This explicit contract uses structured mentions as the wake-up trigger, REST catch-up for the bounded interval, and one public thread per top-level summon. Older implicit Discord configurations remain inert until translated."
+        heading={uiText('Discord setup')}
+        description={uiText(
+          'This explicit contract uses structured mentions as the wake-up trigger, REST catch-up for the bounded interval, and one public thread per top-level summon. Older implicit Discord configurations remain inert until translated.'
+        )}
         style={{ marginBottom: 16 }}
       />
       {(mode === 'edit' || step >= 1) && (
         <div style={sectionStyle(1)}>
           <CompactAlert
             type="info"
-            heading="Create the Discord app"
+            heading={uiText('Create the Discord app')}
             description={
               <span>
-                Open the{' '}
+                {uiText('Open the')}{' '}
                 <Typography.Link
                   href={DISCORD_DEVELOPER_PORTAL_URL}
                   target="_blank"
                   rel="noopener noreferrer"
                 >
-                  Discord Developer Portal
+                  {uiText('Discord Developer Portal')}
                 </Typography.Link>
-                , create an application and bot, and copy the Application ID and the target Guild
-                ID. Enable and acknowledge Discord&apos;s privileged{' '}
-                <strong>Message Content</strong> intent; an explicit mention is not a substitute for
-                that intent.
+                {uiText(
+                  ", create an application and bot, and copy the Application ID and the target Guild ID. Enable and acknowledge Discord's privileged"
+                )}{' '}
+                <strong>{uiText('Message Content')}</strong>{' '}
+                {uiText('intent; an explicit mention is not a substitute for that intent.')}
               </span>
             }
             style={{ marginBottom: 16 }}
           />
           <Typography.Paragraph type="secondary" style={{ fontSize: 12 }}>
-            Required Gateway Intents: Guilds, Guild Messages, and Message Content. Minimum bot
-            permissions ({DISCORD_MINIMUM_BOT_PERMISSION_BITMASK}):{' '}
+            {uiText(
+              'Required Gateway Intents: Guilds, Guild Messages, and Message Content. Minimum bot permissions ('
+            )}
+            {DISCORD_MINIMUM_BOT_PERMISSION_BITMASK}):{' '}
             {DISCORD_MINIMUM_BOT_PERMISSION_NAMES.join(', ')}.
             {applicationId ? (
               <>
@@ -1971,22 +2044,22 @@ const DiscordSetupFields: React.FC<{
                   target="_blank"
                   rel="noopener noreferrer"
                 >
-                  Open the exact bot invite URL
+                  {uiText('Open the exact bot invite URL')}
                 </Typography.Link>
               </>
             ) : null}
           </Typography.Paragraph>
           <Form.Item
-            label="Application ID"
+            label={uiText('Application ID')}
             name="discord_application_id"
-            rules={[{ required: true, message: 'Application ID is required' }]}
+            rules={[{ required: true, message: uiText('Application ID is required') }]}
           >
             <Input placeholder="123456789012345678" />
           </Form.Item>
           <Form.Item
-            label="Guild ID"
+            label={uiText('Guild ID')}
             name="discord_guild_id"
-            rules={[{ required: true, message: 'Guild ID is required' }]}
+            rules={[{ required: true, message: uiText('Guild ID is required') }]}
           >
             <Input placeholder="123456789012345678" />
           </Form.Item>
@@ -1998,25 +2071,31 @@ const DiscordSetupFields: React.FC<{
                 validator: (_, value) =>
                   value === true
                     ? Promise.resolve()
-                    : Promise.reject(new Error('Enable and acknowledge Message Content intent.')),
+                    : Promise.reject(
+                        new Error(uiText('Enable and acknowledge Message Content intent.'))
+                      ),
               },
             ]}
           >
             <Checkbox>
-              I enabled the privileged <strong>Message Content</strong> intent in the Discord
-              Developer Portal
+              {uiText('I enabled the privileged')} <strong>{uiText('Message Content')}</strong>{' '}
+              {uiText('intent in the Discord Developer Portal')}
             </Checkbox>
           </Form.Item>
           <Form.Item
-            label="Thread mode"
+            label={uiText('Thread mode')}
             name="discord_thread_mode"
             initialValue="public_thread_per_summon"
-            rules={[{ required: true, message: 'Choose the supported Discord thread mode' }]}
-            tooltip="Top-level summons create or reuse one public thread; existing public-thread mappings remain readable for compatibility."
+            rules={[
+              { required: true, message: uiText('Choose the supported Discord thread mode') },
+            ]}
+            tooltip={uiText(
+              'Top-level summons create or reuse one public thread; existing public-thread mappings remain readable for compatibility.'
+            )}
           >
             <Select>
               <Select.Option value="public_thread_per_summon">
-                Public thread per summon
+                {uiText('Public thread per summon')}
               </Select.Option>
             </Select>
           </Form.Item>
@@ -2027,79 +2106,121 @@ const DiscordSetupFields: React.FC<{
         <div style={sectionStyle(2)}>
           <CompactAlert
             type="info"
-            heading="Grant minimum access"
-            description="Invite the bot to the guild and each allowed channel with View Channel, Read Message History, and Send Messages in Threads, plus Send Messages and Create Public Threads in text channels. Forum channels need only the first three; the bot answers mentions inside their posts. The probe can inspect these bits, but cannot prove future event delivery, role matchability, or an end-to-end Agor session."
+            heading={uiText('Grant minimum access')}
+            description={uiText(
+              'Invite the bot to the guild and each allowed channel with View Channel, Read Message History, and Send Messages in Threads, plus Send Messages and Create Public Threads in text channels. Forum channels need only the first three; the bot answers mentions inside their posts. The probe can inspect these bits, but cannot prove future event delivery, role matchability, or an end-to-end Agor session.'
+            )}
             style={{ marginBottom: 16 }}
           />
           <Form.Item
-            label="Allowed public channel IDs"
+            label={uiText('Allowed public channel IDs')}
             name="discord_allowed_channel_ids"
             dependencies={['discord_allow_all_public_channels']}
             rules={[{ validator: validateAllowedChannels }]}
-            tooltip="Public text or forum channels. Inbound traffic is restricted to this list unless all public channels are allowed; proactive messages always target a listed text channel."
+            tooltip={uiText(
+              'Public text or forum channels. Inbound traffic is restricted to this list unless all public channels are allowed; proactive messages always target a listed text channel.'
+            )}
           >
-            <Select mode="tags" tokenSeparators={[',', ' ']} placeholder="Channel snowflakes" />
+            <Select
+              mode="tags"
+              tokenSeparators={[',', ' ']}
+              placeholder={uiText('Channel snowflakes')}
+            />
           </Form.Item>
           <Form.Item
             name="discord_allow_all_public_channels"
-            label="All public channels"
+            label={uiText('All public channels')}
             valuePropName="checked"
             initialValue={false}
-            help="Also answer mentions in every public text or forum channel the bot can see, including channels added later. User and role allowlists still apply."
+            help={uiText(
+              'Also answer mentions in every public text or forum channel the bot can see, including channels added later. User and role allowlists still apply.'
+            )}
           >
             <Switch />
           </Form.Item>
           {allowAllPublicChannels && (
             <Form.Item
-              label="Excluded channel IDs"
+              label={uiText('Excluded channel IDs')}
               name="discord_denied_channel_ids"
               rules={[{ validator: validateSnowflakes }]}
-              tooltip="Public channels the bot ignores, such as staff or moderation channels. Threads and forum posts under them are ignored too."
+              tooltip={uiText(
+                'Public channels the bot ignores, such as staff or moderation channels. Threads and forum posts under them are ignored too.'
+              )}
             >
-              <Select mode="tags" tokenSeparators={[',', ' ']} placeholder="Channel snowflakes" />
+              <Select
+                mode="tags"
+                tokenSeparators={[',', ' ']}
+                placeholder={uiText('Channel snowflakes')}
+              />
             </Form.Item>
           )}
           <Form.Item
-            label="Answer new forum posts in"
+            label={uiText('Answer new forum posts in')}
             name="discord_respond_starters_channel_ids"
-            tooltip="Allowed forum channels where the bot answers each new post without a mention. Follow-ups in the post still need a mention. Forum channels only; text channels stay mention-only."
+            tooltip={uiText(
+              'Allowed forum channels where the bot answers each new post without a mention. Follow-ups in the post still need a mention. Forum channels only; text channels stay mention-only.'
+            )}
           >
-            <Select mode="tags" tokenSeparators={[',', ' ']} placeholder="Channel snowflakes" />
+            <Select
+              mode="tags"
+              tokenSeparators={[',', ' ']}
+              placeholder={uiText('Channel snowflakes')}
+            />
           </Form.Item>
           <Form.Item
-            label="Answer every forum message in"
+            label={uiText('Answer every forum message in')}
             name="discord_respond_all_channel_ids"
-            tooltip="Allowed forum channels where the bot answers every message from allowed authors in their posts, without a mention. It may stay silent when it has nothing useful to add. Forum channels only; text channels stay mention-only."
+            tooltip={uiText(
+              'Allowed forum channels where the bot answers every message from allowed authors in their posts, without a mention. It may stay silent when it has nothing useful to add. Forum channels only; text channels stay mention-only.'
+            )}
           >
-            <Select mode="tags" tokenSeparators={[',', ' ']} placeholder="Channel snowflakes" />
+            <Select
+              mode="tags"
+              tokenSeparators={[',', ' ']}
+              placeholder={uiText('Channel snowflakes')}
+            />
           </Form.Item>
           <Form.Item
-            label="Allowed user IDs"
+            label={uiText('Allowed user IDs')}
             name="discord_allowed_user_ids"
             rules={[{ validator: validateAuthorAllowlist }]}
-            tooltip="At least one user or role allowlist entry is required."
+            tooltip={uiText('At least one user or role allowlist entry is required.')}
           >
-            <Select mode="tags" tokenSeparators={[',', ' ']} placeholder="User snowflakes" />
+            <Select
+              mode="tags"
+              tokenSeparators={[',', ' ']}
+              placeholder={uiText('User snowflakes')}
+            />
           </Form.Item>
           <Form.Item
-            label="Allowed role IDs"
+            label={uiText('Allowed role IDs')}
             name="discord_allowed_role_ids"
             rules={[{ validator: validateAuthorAllowlist }]}
-            tooltip="At least one user or role allowlist entry is required. Add the Guild ID to admit every member (@everyone)."
+            tooltip={uiText(
+              'At least one user or role allowlist entry is required. Add the Guild ID to admit every member (@everyone).'
+            )}
           >
-            <Select mode="tags" tokenSeparators={[',', ' ']} placeholder="Role snowflakes" />
+            <Select
+              mode="tags"
+              tokenSeparators={[',', ' ']}
+              placeholder={uiText('Role snowflakes')}
+            />
           </Form.Item>
           <PlatformIdentityFields
             alignFieldName="discord_align_users"
-            alignLabel="Align Discord users"
-            alignDescription="Use a tenant-owned Discord user ID → Agor email map. Unmapped authors are rejected; there is no fallback identity."
+            alignLabel={uiText('Align Discord users')}
+            alignDescription={uiText(
+              'Use a tenant-owned Discord user ID → Agor email map. Unmapped authors are rejected; there is no fallback identity.'
+            )}
             alignUsers={alignUsers}
             userById={userById}
             alignedContent={
               <Form.Item
-                label="Tenant-owned Discord user map"
+                label={uiText('Tenant-owned Discord user map')}
                 name="discord_user_map"
-                tooltip="JSON object mapping Discord user snowflakes to Agor email addresses."
+                tooltip={uiText(
+                  'JSON object mapping Discord user snowflakes to Agor email addresses.'
+                )}
                 rules={[{ validator: validateUserMap }]}
               >
                 <JSONEditor
@@ -2110,62 +2231,64 @@ const DiscordSetupFields: React.FC<{
             }
           />
           <Form.Item
-            label="Thread auto-archive"
+            label={uiText('Thread auto-archive')}
             name="discord_thread_auto_archive_minutes"
             initialValue={1440}
-            tooltip="Applied to threads created for top-level summons."
+            tooltip={uiText('Applied to threads created for top-level summons.')}
           >
             <Select>
               {[60, 1440, 4320, 10080].map((minutes) => (
                 <Select.Option key={minutes} value={minutes}>
-                  {minutes >= 1440
-                    ? `${minutes / 1440} day${minutes === 1440 ? '' : 's'}`
-                    : `${minutes} minutes`}
+                  {minutes >= 1440 ? uiCount('day', minutes / 1440) : uiCount('minute', minutes)}
                 </Select.Option>
               ))}
             </Select>
           </Form.Item>
           <Form.Item
             name="discord_direct_messages_enabled"
-            label="Direct messages"
+            label={uiText('Direct messages')}
             valuePropName="checked"
             initialValue={false}
-            help="Allowed current server members can DM the bot. DM sessions are visible to people with access to the target branch."
+            help={uiText(
+              'Allowed current server members can DM the bot. DM sessions are visible to people with access to the target branch.'
+            )}
           >
             <Switch />
           </Form.Item>
           <Form.Item name="discord_files" valuePropName="checked" initialValue={false}>
             <Checkbox>
-              Enable inbound image and text attachments (<code>files:true</code>)
+              {uiText('Enable inbound image and text attachments (')}
+              <code>files:true</code>)
             </Checkbox>
           </Form.Item>
           <Typography.Text type="secondary" style={{ display: 'block', marginBottom: 12 }}>
-            Images (PNG, JPEG, GIF, WebP) and text files (.txt, .log, .md, .csv, .json) are passed
-            to the agent. Other files are not read, and the agent tells the user which ones it
-            skipped; existing text-only channels remain
+            {uiText(
+              'Images (PNG, JPEG, GIF, WebP) and text files (.txt, .log, .md, .csv, .json) are passed to the agent. Other files are not read, and the agent tells the user which ones it skipped; existing text-only channels remain'
+            )}
             <code> files:false</code>.
           </Typography.Text>
           <Form.Item name="discord_channel_history" valuePropName="checked" initialValue={false}>
             <Checkbox>
-              Let session agents read channel history (<code>agent_tools.channel_history</code>)
+              {uiText('Let session agents read channel history (')}
+              <code>agent_tools.channel_history</code>)
             </Checkbox>
           </Form.Item>
           <Typography.Text type="secondary" style={{ display: 'block', marginBottom: 12 }}>
-            Agents on this channel's branch can read recent messages from the allowed channels and
-            public threads under them, and list the posts (titles, tags, authors) of allowed forums,
-            through tools that never expose the bot token. This content is untrusted and is kept
-            only in the reading session's transcript.
+            {uiText(
+              "Agents on this channel's branch can read recent messages from the allowed channels and public threads under them, and list the posts (titles, tags, authors) of allowed forums, through tools that never expose the bot token. This content is untrusted and is kept only in the reading session's transcript."
+            )}
           </Typography.Text>
           <Typography.Text strong style={{ display: 'block', margin: '16px 0 8px' }}>
-            Bounded Discord REST catch-up
+            {uiText('Bounded Discord REST catch-up')}
           </Typography.Text>
           <Typography.Text type="secondary" style={{ display: 'block', marginBottom: 12 }}>
-            The live mention is the only wake-up trigger. Messages fetched after the last admitted
-            cursor are bounded, treated as untrusted context, and are not stored as a transcript.
+            {uiText(
+              'The live mention is the only wake-up trigger. Messages fetched after the last admitted cursor are bounded, treated as untrusted context, and are not stored as a transcript.'
+            )}
           </Typography.Text>
           <Space orientation="vertical" size="small" style={{ width: '100%' }}>
             <Form.Item
-              label="Maximum REST pages"
+              label={uiText('Maximum REST pages')}
               name="discord_catch_up_max_pages"
               initialValue={DEFAULT_DISCORD_CATCH_UP.max_pages}
             >
@@ -2176,7 +2299,7 @@ const DiscordSetupFields: React.FC<{
               />
             </Form.Item>
             <Form.Item
-              label="Maximum messages"
+              label={uiText('Maximum messages')}
               name="discord_catch_up_max_messages"
               initialValue={DEFAULT_DISCORD_CATCH_UP.max_messages}
             >
@@ -2187,7 +2310,7 @@ const DiscordSetupFields: React.FC<{
               />
             </Form.Item>
             <Form.Item
-              label="Maximum prompt bytes"
+              label={uiText('Maximum prompt bytes')}
               name="discord_catch_up_max_prompt_bytes"
               initialValue={DEFAULT_DISCORD_CATCH_UP.max_prompt_bytes}
             >
@@ -2198,7 +2321,7 @@ const DiscordSetupFields: React.FC<{
               />
             </Form.Item>
             <Form.Item
-              label="REST request timeout (ms)"
+              label={uiText('REST request timeout (ms)')}
               name="discord_catch_up_request_timeout_ms"
               initialValue={DEFAULT_DISCORD_CATCH_UP.request_timeout_ms}
             >
@@ -2209,7 +2332,7 @@ const DiscordSetupFields: React.FC<{
               />
             </Form.Item>
             <Form.Item
-              label="Rate-limit retries"
+              label={uiText('Rate-limit retries')}
               name="discord_catch_up_rate_limit_max_retries"
               initialValue={DEFAULT_DISCORD_CATCH_UP.rate_limit_max_retries}
             >
@@ -2220,7 +2343,7 @@ const DiscordSetupFields: React.FC<{
               />
             </Form.Item>
             <Form.Item
-              label="Maximum rate-limit delay (ms)"
+              label={uiText('Maximum rate-limit delay (ms)')}
               name="discord_catch_up_rate_limit_max_total_delay_ms"
               initialValue={DEFAULT_DISCORD_CATCH_UP.rate_limit_max_total_delay_ms}
             >
@@ -2233,8 +2356,16 @@ const DiscordSetupFields: React.FC<{
           </Space>
           <CompactAlert
             type="info"
-            heading="Capabilities"
-            description={`Files: ${filesEnabled ? 'inbound image and text attachments enabled (files:true)' : 'disabled (files:false)'}. Agent tools: ${channelHistoryEnabled ? 'channel history enabled (agent_tools.channel_history:true)' : 'none'}.`}
+            heading={uiText('Capabilities')}
+            description={uiText(
+              'Files: {0}. Agent tools: {1}.',
+              filesEnabled
+                ? uiText('inbound image and text attachments enabled (files:true)')
+                : uiText('disabled (files:false)'),
+              channelHistoryEnabled
+                ? uiText('channel history enabled (agent_tools.channel_history:true)')
+                : 'none'
+            )}
             style={{ marginTop: 12 }}
           />
         </div>
@@ -2244,35 +2375,40 @@ const DiscordSetupFields: React.FC<{
         <div style={sectionStyle(3)}>
           <CompactAlert
             type="info"
-            heading="Token & test"
-            description="Copy the bot token from Developer Portal → Bot. Store it here only; it is encrypted and never returned. A passing probe is advisory and does not replace live Discord QA."
+            heading={uiText('Token & test')}
+            description={uiText(
+              'Copy the bot token from Developer Portal → Bot. Store it here only; it is encrypted and never returned. A passing probe is advisory and does not replace live Discord QA.'
+            )}
             style={{ marginBottom: 16 }}
           />
           <Form.Item
-            label="Discord bot token"
+            label={uiText('Discord bot token')}
             name="discord_bot_token"
             rules={
               mode === 'create' && draftCreated === true && enabled !== false
-                ? [{ required: true, message: 'Bot token is required' }]
+                ? [{ required: true, message: uiText('Bot token is required') }]
                 : []
             }
-            tooltip="Discord Developer Portal → Bot. Stored encrypted; never paste it into chat."
+            tooltip={uiText(
+              'Discord Developer Portal → Bot. Stored encrypted; never paste it into chat.'
+            )}
           >
             <Input.Password
               disabled={mode === 'create' && draftCreated !== true}
               placeholder={
                 mode === 'edit' && isSecretStored(config, 'bot_token')
                   ? '••••••••'
-                  : 'Discord bot token'
+                  : uiText('Discord bot token')
               }
             />
           </Form.Item>
           <Typography.Text type="secondary" style={{ display: 'block', marginBottom: 12 }}>
-            Proactive sends target an allowlisted text channel and create a durable seed. The first
-            human reply consumes that seed; it does not create a summon thread.
+            {uiText(
+              'Proactive sends target an allowlisted text channel and create a durable seed. The first human reply consumes that seed; it does not create a summon thread.'
+            )}
           </Typography.Text>
           <Form.Item
-            label="Enable proactive outbound"
+            label={uiText('Enable proactive outbound')}
             name="discord_outbound_enabled"
             valuePropName="checked"
             initialValue={false}
@@ -2280,14 +2416,16 @@ const DiscordSetupFields: React.FC<{
             <Switch />
           </Form.Item>
           <Form.Item
-            label="Default outbound target"
+            label={uiText('Default outbound target')}
             name="discord_default_outbound_target"
-            tooltip="Optional. Must be channel:<snowflake> and match one allowed text channel. Forum channels and Discord thread targets are rejected."
+            tooltip={uiText(
+              'Optional. Must be channel:<snowflake> and match one allowed text channel. Forum channels and Discord thread targets are rejected.'
+            )}
           >
             <Input placeholder="channel:123456789012345678" />
           </Form.Item>
           <Button loading={testLoading} onClick={onTest} block>
-            Test Discord connection
+            {uiText('Test Discord connection')}
           </Button>
           {testResult && <ConnectionTestResultView result={testResult} />}
         </div>
@@ -2550,7 +2688,7 @@ const ChannelFormFields: React.FC<{
   );
   const slackInputsSubtitle =
     [ingestFiles && 'files', inboundReactions && 'reactions'].filter(Boolean).join(', ') ||
-    'message text only';
+    uiText('message text only');
   const slackAgentActionCount = [
     agentThreadHistory,
     agentChannelHistory,
@@ -2642,61 +2780,66 @@ const ChannelFormFields: React.FC<{
       label: (
         <SectionLabel
           icon={<KeyOutlined />}
-          title="Azure Bot Credentials"
-          subtitle={mode === 'edit' ? 'leave blank to keep current' : undefined}
+          title={uiText('Azure Bot Credentials')}
+          subtitle={mode === 'edit' ? uiText('leave blank to keep current') : undefined}
         />
       ),
       children: (
         <>
           <Form.Item
-            label="App ID"
+            label={uiText('App ID')}
             name="teams_app_id"
             rules={
-              mode === 'create' ? [{ required: true, message: 'Azure Bot App ID is required' }] : []
+              mode === 'create'
+                ? [{ required: true, message: uiText('Azure Bot App ID is required') }]
+                : []
             }
-            tooltip="Azure Bot Registration Application (client) ID"
+            tooltip={uiText('Azure Bot Registration Application (client) ID')}
           >
             <Input placeholder="00000000-0000-0000-0000-000000000000" />
           </Form.Item>
 
           <Form.Item
-            label="App Password"
+            label={uiText('App Password')}
             name="teams_app_password"
             rules={
               mode === 'create'
-                ? [{ required: true, message: 'Azure Bot App Password is required' }]
+                ? [{ required: true, message: uiText('Azure Bot App Password is required') }]
                 : []
             }
-            tooltip="Azure Bot Registration client secret (value, not the secret ID)"
+            tooltip={uiText('Azure Bot Registration client secret (value, not the secret ID)')}
           >
-            <Input.Password placeholder={mode === 'edit' ? '••••••••' : 'Client secret value'} />
+            <Input.Password
+              placeholder={mode === 'edit' ? '••••••••' : uiText('Client secret value')}
+            />
           </Form.Item>
 
           <Form.Item
-            label="Tenant ID"
+            label={uiText('Tenant ID')}
             name="teams_tenant_id"
-            rules={[{ required: true, message: 'Tenant ID is required for Teams bots' }]}
-            tooltip="Microsoft Entra tenant ID of the single-tenant app registration."
+            rules={[{ required: true, message: uiText('Tenant ID is required for Teams bots') }]}
+            tooltip={uiText('Microsoft Entra tenant ID of the single-tenant app registration.')}
           >
             <Input placeholder="00000000-0000-0000-0000-000000000000" />
           </Form.Item>
 
           <CompactAlert
             type="info"
-            heading="Azure Bot Setup · Experimental"
+            heading={uiText('Azure Bot Setup · Experimental')}
             expandable
             description={
               <span>
-                Create a single-tenant Azure Bot in the{' '}
+                {uiText('Create a single-tenant Azure Bot in the')}{' '}
                 <Typography.Link
                   href="https://portal.azure.com/#create/Microsoft.AzureBotService"
                   target="_blank"
                   rel="noopener noreferrer"
                 >
-                  Azure Portal
+                  {uiText('Azure Portal')}
                 </Typography.Link>
-                , add the Microsoft Teams channel, and set its messaging endpoint to this channel's
-                callback URL. The channel is enabled only after Agor verifies these credentials.
+                {uiText(
+                  ", add the Microsoft Teams channel, and set its messaging endpoint to this channel's callback URL. The channel is enabled only after Agor verifies these credentials."
+                )}
               </span>
             }
           />
@@ -2731,7 +2874,7 @@ const ChannelFormFields: React.FC<{
             }}
             style={{ marginTop: 12 }}
           >
-            Test connection
+            {uiText('Test connection')}
           </Button>
 
           {connectionTestResult && (
@@ -2749,7 +2892,7 @@ const ChannelFormFields: React.FC<{
       label: (
         <SectionLabel
           icon={<UserOutlined />}
-          title="Identity"
+          title={uiText('Identity')}
           subtitle={getIdentitySubtitle(alignTeamsUsers)}
         />
       ),
@@ -2757,17 +2900,21 @@ const ChannelFormFields: React.FC<{
         <>
           <PlatformIdentityFields
             alignFieldName="teams_align_users"
-            alignLabel="Align Teams users"
-            alignDescription="Match each sender's Teams email to an Agor user. Unmatched senders are rejected."
+            alignLabel={uiText('Align Teams users')}
+            alignDescription={uiText(
+              "Match each sender's Teams email to an Agor user. Unmatched senders are rejected."
+            )}
             alignUsers={alignTeamsUsers}
             defaultAligned
             userById={userById}
             alignedContent={
               <Form.Item
-                label="User map override (optional)"
+                label={uiText('User map override (optional)')}
                 name="teams_user_map"
                 rules={[{ validator: validateTeamsUserMapField }]}
-                tooltip="JSON object mapping Teams AAD object IDs to Agor User IDs, for people whose Teams email differs from their Agor email."
+                tooltip={uiText(
+                  'JSON object mapping Teams AAD object IDs to Agor User IDs, for people whose Teams email differs from their Agor email.'
+                )}
               >
                 <Input.TextArea
                   rows={3}
@@ -2779,8 +2926,10 @@ const ChannelFormFields: React.FC<{
           {!alignTeamsUsers && (
             <CompactAlert
               type="warning"
-              heading="Every sender runs as this user"
-              description="Anyone in your Microsoft tenant who can message the bot runs sessions with this user's branch access and credentials. Allowlists narrow who can reach the bot; aligning users is safer."
+              heading={uiText('Every sender runs as this user')}
+              description={uiText(
+                "Anyone in your Microsoft tenant who can message the bot runs sessions with this user's branch access and credentials. Allowlists narrow who can reach the bot; aligning users is safer."
+              )}
               style={{ marginBottom: 16 }}
             />
           )}
@@ -2790,7 +2939,11 @@ const ChannelFormFields: React.FC<{
     {
       key: 'teams-message-sources',
       label: (
-        <SectionLabel icon={<MessageOutlined />} title="Message Sources" subtitle="optional" />
+        <SectionLabel
+          icon={<MessageOutlined />}
+          title={uiText('Message Sources')}
+          subtitle={uiText('optional')}
+        />
       ),
       children: (
         <>
@@ -2798,33 +2951,33 @@ const ChannelFormFields: React.FC<{
             type="secondary"
             style={{ fontSize: token.fontSizeSM, display: 'block', marginBottom: token.margin }}
           >
-            Personal chats are accepted without a mention. Group chats and channels require an
-            @mention of this bot. Leave the allowlists blank to accept every team, channel, and user
-            in your Microsoft tenant.
+            {uiText(
+              'Personal chats are accepted without a mention. Group chats and channels require an @mention of this bot. Leave the allowlists blank to accept every team, channel, and user in your Microsoft tenant.'
+            )}
           </Typography.Text>
 
           <Form.Item
-            label="Allowed team IDs"
+            label={uiText('Allowed team IDs')}
             name="teams_allowed_team_ids"
-            tooltip="Optional. Separate IDs with commas or new lines."
+            tooltip={uiText('Optional. Separate IDs with commas or new lines.')}
           >
-            <Input.TextArea rows={2} placeholder="team-id-1, team-id-2" />
+            <Input.TextArea rows={2} placeholder={uiText('team-id-1, team-id-2')} />
           </Form.Item>
 
           <Form.Item
-            label="Allowed channel IDs"
+            label={uiText('Allowed channel IDs')}
             name="teams_allowed_channel_ids"
-            tooltip="Optional. Separate IDs with commas or new lines."
+            tooltip={uiText('Optional. Separate IDs with commas or new lines.')}
           >
             <Input.TextArea rows={2} placeholder="19:...@thread.tacv2" />
           </Form.Item>
 
           <Form.Item
-            label="Allowed user AAD object IDs"
+            label={uiText('Allowed user AAD object IDs')}
             name="teams_allowed_user_aad_object_ids"
-            tooltip="Optional. Separate IDs with commas or new lines."
+            tooltip={uiText('Optional. Separate IDs with commas or new lines.')}
           >
-            <Input.TextArea rows={2} placeholder="aad-object-id-1, aad-object-id-2" />
+            <Input.TextArea rows={2} placeholder={uiText('aad-object-id-1, aad-object-id-2')} />
           </Form.Item>
         </>
       ),
@@ -2832,26 +2985,30 @@ const ChannelFormFields: React.FC<{
     {
       key: 'teams-delivery',
       label: (
-        <SectionLabel icon={<ToolOutlined />} title="Delivery and catch-up" subtitle="optional" />
+        <SectionLabel
+          icon={<ToolOutlined />}
+          title={uiText('Delivery and catch-up')}
+          subtitle={uiText('optional')}
+        />
       ),
       children: (
         <>
           <Form.Item
-            label="Catch-up mode"
+            label={uiText('Catch-up mode')}
             name="teams_catch_up_mode"
             initialValue={DEFAULT_TEAMS_CATCH_UP.mode}
           >
             <Select
               options={[
-                { value: 'best_effort', label: 'Best effort (bounded)' },
-                { value: 'off', label: 'Off' },
+                { value: 'best_effort', label: uiText('Best effort (bounded)') },
+                { value: 'off', label: uiText('Off') },
               ]}
             />
           </Form.Item>
 
           <Space.Compact block>
             <Form.Item
-              label="Max catch-up messages"
+              label={uiText('Max catch-up messages')}
               name="teams_catch_up_max_messages"
               initialValue={50}
               style={{ flex: 1 }}
@@ -2859,7 +3016,7 @@ const ChannelFormFields: React.FC<{
               <InputNumber min={1} max={100} style={{ width: '100%' }} />
             </Form.Item>
             <Form.Item
-              label="Max prompt bytes"
+              label={uiText('Max prompt bytes')}
               name="teams_catch_up_max_prompt_bytes"
               initialValue={16384}
               style={{ flex: 1 }}
@@ -2870,46 +3027,53 @@ const ChannelFormFields: React.FC<{
 
           <Form.Item name="teams_files" valuePropName="checked" initialValue={false}>
             <Checkbox>
-              Enable inbound images and files (<code>files:true</code>)
+              {uiText('Enable inbound images and files (')}
+              <code>files:true</code>)
             </Checkbox>
           </Form.Item>
           <Typography.Text type="secondary" style={{ display: 'block', marginBottom: 12 }}>
-            Images (PNG, JPEG, GIF, WebP) and text files (.txt, .log, .md, .csv, .json) are passed
-            to the agent in personal chats, and in channels once an Entra admin grants the app file
-            access (<code>Sites.Selected</code> on the team site, or <code>Files.Read.All</code>).
-            Group chat files are not read; the agent tells the user which ones it skipped. Turning
-            this on changes the app manifest, so upload the app again.
+            {uiText(
+              'Images (PNG, JPEG, GIF, WebP) and text files (.txt, .log, .md, .csv, .json) are passed to the agent in personal chats, and in channels once an Entra admin grants the app file access ('
+            )}
+            <code>Sites.Selected</code> {uiText('on the team site, or')} <code>Files.Read.All</code>
+            {uiText(
+              '). Group chat files are not read; the agent tells the user which ones it skipped. Turning this on changes the app manifest, so upload the app again.'
+            )}
           </Typography.Text>
           <Form.Item name="teams_channel_history" valuePropName="checked" initialValue={false}>
             <Checkbox>
-              Let session agents read channel history (<code>agent_tools.channel_history</code>)
+              {uiText('Let session agents read channel history (')}
+              <code>agent_tools.channel_history</code>)
             </Checkbox>
           </Form.Item>
           <Typography.Text type="secondary" style={{ display: 'block', marginBottom: 12 }}>
-            Agents on this channel's branch can read threads and list posts in standard channels
-            this bot has been mentioned in, through tools that never expose a token. It uses the
-            same resource-specific consent as catch-up. This content is untrusted and is kept only
-            in the reading session's transcript.
+            {uiText(
+              "Agents on this channel's branch can read threads and list posts in standard channels this bot has been mentioned in, through tools that never expose a token. It uses the same resource-specific consent as catch-up. This content is untrusted and is kept only in the reading session's transcript."
+            )}
           </Typography.Text>
           <Form.Item name="teams_inbound_reactions" valuePropName="checked" initialValue={false}>
             <Checkbox>
-              Deliver reactions to sessions (<code>inbound_reactions</code>)
+              {uiText('Deliver reactions to sessions (')}
+              <code>inbound_reactions</code>)
             </Checkbox>
           </Form.Item>
           <Typography.Text type="secondary" style={{ display: 'block', marginBottom: 12 }}>
-            When someone reacts to the bot's message in a conversation that already has a session,
-            the reaction reaches that session as a short prompt. It never starts a session and is
-            rate limited per conversation. Teams reports reactions only on the bot's own messages.
+            {uiText(
+              "When someone reacts to the bot's message in a conversation that already has a session, the reaction reaches that session as a short prompt. It never starts a session and is rate limited per conversation. Teams reports reactions only on the bot's own messages."
+            )}
           </Typography.Text>
 
           <Typography.Text type="secondary" style={{ display: 'block', marginBottom: 12 }}>
-            Proactive sends post a new thread in a standard channel the bot can reach, or DM a
-            member of a team the bot is in (<code>user:&lt;work email&gt;</code>). Channel replies
-            that @mention the bot start a session, and a DM reply goes to that person's chat
-            session; answers to people who mention the bot are always on.
+            {uiText(
+              'Proactive sends post a new thread in a standard channel the bot can reach, or DM a member of a team the bot is in ('
+            )}
+            <code>user:&lt;work email&gt;</code>
+            {uiText(
+              "). Channel replies that @mention the bot start a session, and a DM reply goes to that person's chat session; answers to people who mention the bot are always on."
+            )}
           </Typography.Text>
           <Form.Item
-            label="Enable proactive outbound"
+            label={uiText('Enable proactive outbound')}
             name="teams_outbound_enabled"
             valuePropName="checked"
             initialValue={false}
@@ -2917,9 +3081,11 @@ const ChannelFormFields: React.FC<{
             <Switch />
           </Form.Item>
           <Form.Item
-            label="Default outbound target"
+            label={uiText('Default outbound target')}
             name="teams_default_outbound_target"
-            tooltip="Optional. Must be channel:<19:…@thread.tacv2> for a standard channel, and in the allowed channel IDs when that list is set."
+            tooltip={uiText(
+              'Optional. Must be channel:<19:…@thread.tacv2> for a standard channel, and in the allowed channel IDs when that list is set.'
+            )}
           >
             <Input placeholder="channel:19:…@thread.tacv2" />
           </Form.Item>
@@ -2931,8 +3097,8 @@ const ChannelFormFields: React.FC<{
       label: (
         <SectionLabel
           icon={<ThunderboltOutlined />}
-          title="Agent Configuration"
-          subtitle={selectedAgent ?? 'Choose a supported tool'}
+          title={uiText('Agent Configuration')}
+          subtitle={selectedAgent ?? uiText('Choose a supported tool')}
         />
       ),
       children: (
@@ -2952,8 +3118,8 @@ const ChannelFormFields: React.FC<{
       label: (
         <SectionLabel
           icon={<LockOutlined />}
-          title="Environment Variables"
-          subtitle="channel-level secrets"
+          title={uiText('Environment Variables')}
+          subtitle={uiText('channel-level secrets')}
         />
       ),
       children: (
@@ -2962,8 +3128,9 @@ const ChannelFormFields: React.FC<{
             type="secondary"
             style={{ fontSize: token.fontSizeSM, display: 'block', marginBottom: token.marginSM }}
           >
-            Define environment variables for sessions created from this channel. Useful for service
-            account tokens or API keys for MCP servers.
+            {uiText(
+              'Define environment variables for sessions created from this channel. Useful for service account tokens or API keys for MCP servers.'
+            )}
           </Typography.Text>
           <Form.Item name="envVars" noStyle>
             <GatewayEnvVarsEditor />
@@ -3007,7 +3174,7 @@ const ChannelFormFields: React.FC<{
             required fields stay registered for the final validateFields(). ── */}
         <div style={{ display: mode === 'create' && createStep !== 0 ? 'none' : undefined }}>
           <Form.Item
-            label="Channel Type"
+            label={uiText('Channel Type')}
             name="channel_type"
             initialValue={mode === 'create' ? 'slack' : undefined}
             rules={[{ required: true }]}
@@ -3018,7 +3185,9 @@ const ChannelFormFields: React.FC<{
                   <Space>
                     {opt.icon}
                     {opt.label}
-                    {opt.comingSoon && <Tag style={{ marginInlineStart: 4 }}>Coming soon</Tag>}
+                    {opt.comingSoon && (
+                      <Tag style={{ marginInlineStart: 4 }}>{uiText('Coming soon')}</Tag>
+                    )}
                   </Space>
                 </Select.Option>
               ))}
@@ -3027,11 +3196,11 @@ const ChannelFormFields: React.FC<{
 
           {mode === 'edit' && (
             <Form.Item
-              label="Name"
+              label={uiText('Name')}
               name="name"
-              rules={[{ required: true, message: 'Please enter a channel name' }]}
+              rules={[{ required: true, message: uiText('Please enter a channel name') }]}
             >
-              <Input placeholder="e.g., Team Slack, Personal Discord" />
+              <Input placeholder={uiText('e.g., Team Slack, Personal Discord')} />
             </Form.Item>
           )}
 
@@ -3045,9 +3214,9 @@ const ChannelFormFields: React.FC<{
             />
           ) : (
             <Form.Item
-              label="Target Branch"
+              label={uiText('Target Branch')}
               name="target_branch_id"
-              rules={[{ required: true, message: 'Please select a target branch' }]}
+              rules={[{ required: true, message: uiText('Please select a target branch') }]}
             >
               <BranchSelect client={client} />
             </Form.Item>
@@ -3060,17 +3229,17 @@ const ChannelFormFields: React.FC<{
             channelType !== 'discord' &&
             channelType !== 'teams' && (
               <Form.Item
-                label="Post messages as"
+                label={uiText('Post messages as')}
                 name="agor_user_id"
-                rules={[{ required: true, message: 'Please select a user' }]}
-                tooltip="Sessions from this channel will run as this Agor user"
+                rules={[{ required: true, message: uiText('Please select a user') }]}
+                tooltip={uiText('Sessions from this channel will run as this Agor user')}
               >
                 <UserSelect userById={userById} />
               </Form.Item>
             )}
 
           <Form.Item
-            label="Enabled"
+            label={uiText('Enabled')}
             name="enabled"
             valuePropName="checked"
             initialValue={mode === 'create' ? true : undefined}
@@ -3085,8 +3254,13 @@ const ChannelFormFields: React.FC<{
             channelType !== 'discord' && (
               <CompactAlert
                 type="info"
-                heading={`${channelType.charAt(0).toUpperCase() + channelType.slice(1)} support coming soon`}
-                description="Not yet available. Slack, Discord, GitHub, and Microsoft Teams are currently supported."
+                heading={uiText(
+                  '{0} support coming soon',
+                  channelType.charAt(0).toUpperCase() + channelType.slice(1)
+                )}
+                description={uiText(
+                  'Not yet available. Slack, Discord, GitHub, and Microsoft Teams are currently supported.'
+                )}
                 style={{ marginBottom: 16 }}
               />
             )}
@@ -3112,7 +3286,7 @@ const ChannelFormFields: React.FC<{
               <div style={{ textAlign: 'center', padding: '24px 0' }}>
                 <Spin indicator={<LoadingOutlined spin />} />
                 <Typography.Text type="secondary" style={{ display: 'block', marginTop: 8 }}>
-                  Loading GitHub App data...
+                  {uiText('Loading GitHub App data...')}
                 </Typography.Text>
               </div>
             )}
@@ -3120,7 +3294,7 @@ const ChannelFormFields: React.FC<{
             {githubError && (
               <CompactAlert
                 type="error"
-                heading="GitHub Setup Error"
+                heading={uiText('GitHub Setup Error')}
                 description={githubError}
                 style={{ marginBottom: 16 }}
               />
@@ -3130,21 +3304,23 @@ const ChannelFormFields: React.FC<{
             {mode === 'create' && createStep === 1 && !githubLoading && (
               <div style={{ marginBottom: 16 }}>
                 <Typography.Paragraph type="secondary" style={{ fontSize: 13 }}>
-                  Create a GitHub App to connect Agor to your repositories. This uses GitHub&apos;s
-                  URL-parameters registration flow; you&apos;ll be redirected to GitHub with the
-                  form pre-filled, then brought back here to complete setup.
+                  {uiText(
+                    "Create a GitHub App to connect Agor to your repositories. This uses GitHub's URL-parameters registration flow; you'll be redirected to GitHub with the form pre-filled, then brought back here to complete setup."
+                  )}
                 </Typography.Paragraph>
 
-                <Form.Item label="App Name" name="github_app_name">
-                  <Input placeholder="Agor (optional, defaults to 'Agor')" />
+                <Form.Item label={uiText('App Name')} name="github_app_name">
+                  <Input placeholder={uiText("Agor (optional, defaults to 'Agor')")} />
                 </Form.Item>
 
                 <Form.Item
-                  label="Target Organization"
+                  label={uiText('Target Organization')}
                   name="github_org"
-                  tooltip="Leave empty to create the app under your personal GitHub account"
+                  tooltip={uiText(
+                    'Leave empty to create the app under your personal GitHub account'
+                  )}
                 >
-                  <Input placeholder="my-org (optional)" />
+                  <Input placeholder={uiText('my-org (optional)')} />
                 </Form.Item>
 
                 <Button
@@ -3167,7 +3343,9 @@ const ChannelFormFields: React.FC<{
                     try {
                       const accessToken = localStorage.getItem(ACCESS_TOKEN_KEY);
                       if (!accessToken) {
-                        showError("Couldn't start the GitHub App install. Sign in again first.");
+                        showError(
+                          uiText("Couldn't start the GitHub App install. Sign in again first.")
+                        );
                         return;
                       }
                       const stateRes = await fetch(`${daemonUrl}/api/github/setup/state`, {
@@ -3190,7 +3368,7 @@ const ChannelFormFields: React.FC<{
                           { code: stateRes.status }
                         );
                         showError(
-                          formatActionError('start the GitHub App install', err, {
+                          formatActionError(uiText('start the GitHub App install'), err, {
                             idempotent: true,
                           })
                         );
@@ -3200,7 +3378,9 @@ const ChannelFormFields: React.FC<{
                       if (!operation.isCurrent()) return;
                       if (!state) {
                         showError(
-                          "Couldn't start the GitHub App install. (No install token returned.)"
+                          uiText(
+                            "Couldn't start the GitHub App install. (No install token returned.)"
+                          )
                         );
                         return;
                       }
@@ -3212,19 +3392,19 @@ const ChannelFormFields: React.FC<{
                     } catch (err) {
                       if (!operation.isCurrent()) return;
                       showError(
-                        formatActionError('start the GitHub App install', err, {
+                        formatActionError(uiText('start the GitHub App install'), err, {
                           idempotent: true,
                         })
                       );
                     }
                   }}
                 >
-                  Create GitHub App on GitHub
+                  {uiText('Create GitHub App on GitHub')}
                 </Button>
 
                 <Typography.Paragraph type="secondary" style={{ fontSize: 12, margin: '12px 0 0' }}>
-                  Already created the app? Click <strong>Continue</strong> below to enter its
-                  credentials.
+                  {uiText('Already created the app? Click')} <strong>{uiText('Continue')}</strong>{' '}
+                  {uiText('below to enter its credentials.')}
                 </Typography.Paragraph>
               </div>
             )}
@@ -3234,37 +3414,40 @@ const ChannelFormFields: React.FC<{
               <div style={{ marginBottom: 16 }}>
                 <CompactAlert
                   type="info"
-                  heading="Enter your GitHub App credentials"
+                  heading={uiText('Enter your GitHub App credentials')}
                   expandable
                   description={
                     <span>
-                      On your GitHub App&apos;s settings page:
+                      {uiText("On your GitHub App's settings page:")}
                       <br />
-                      1. Copy the <strong>App ID</strong> (shown at the top under &quot;About&quot;)
+                      {uiText('1. Copy the')} <strong>{uiText('App ID')}</strong>{' '}
+                      {uiText('(shown at the top under "About")')}
                       <br />
-                      2. Scroll to &quot;Private keys&quot; and click{' '}
-                      <strong>&quot;Generate a private key&quot;</strong>
+                      {uiText('2. Scroll to "Private keys" and click')}{' '}
+                      <strong>{uiText('"Generate a private key"')}</strong>
                       <br />
-                      3. Paste the downloaded .pem file contents below
+                      {uiText('3. Paste the downloaded .pem file contents below')}
                     </span>
                   }
                   style={{ marginBottom: 16 }}
                 />
 
                 <Form.Item
-                  label="App ID"
+                  label={uiText('App ID')}
                   name="github_app_id"
-                  rules={[{ required: true, message: 'Enter your GitHub App ID' }]}
-                  tooltip="Found on your GitHub App's settings page (General → About)"
+                  rules={[{ required: true, message: uiText('Enter your GitHub App ID') }]}
+                  tooltip={uiText("Found on your GitHub App's settings page (General → About)")}
                 >
                   <Input placeholder="123456" />
                 </Form.Item>
 
                 <Form.Item
-                  label="Private Key (PEM)"
+                  label={uiText('Private Key (PEM)')}
                   name="github_private_key"
-                  rules={[{ required: true, message: 'Paste your GitHub App private key' }]}
-                  tooltip="Generate a private key on your GitHub App's settings page, then paste the .pem file contents"
+                  rules={[{ required: true, message: uiText('Paste your GitHub App private key') }]}
+                  tooltip={uiText(
+                    "Generate a private key on your GitHub App's settings page, then paste the .pem file contents"
+                  )}
                 >
                   <Input.TextArea
                     rows={4}
@@ -3274,9 +3457,11 @@ const ChannelFormFields: React.FC<{
                 </Form.Item>
 
                 <Form.Item
-                  label="Installation ID"
+                  label={uiText('Installation ID')}
                   name="github_installation_id"
-                  tooltip="Shown by the setup callback, or available in your GitHub App's installation URL"
+                  tooltip={uiText(
+                    "Shown by the setup callback, or available in your GitHub App's installation URL"
+                  )}
                 >
                   <Input placeholder="123456789" />
                 </Form.Item>
@@ -3303,44 +3488,50 @@ const ChannelFormFields: React.FC<{
                           label: (
                             <SectionLabel
                               icon={<GithubOutlined />}
-                              title="App Credentials"
+                              title={uiText('App Credentials')}
                               subtitle={
                                 editingChannel?.config &&
                                 (editingChannel.config as Record<string, unknown>).private_key
-                                  ? 'configured'
-                                  : 'not set'
+                                  ? uiText('configured')
+                                  : uiText('not set')
                               }
                             />
                           ),
                           children: (
                             <>
                               <Form.Item
-                                label="App ID"
+                                label={uiText('App ID')}
                                 name="github_app_id"
-                                tooltip="Found on your GitHub App's settings page (General → About)"
+                                tooltip={uiText(
+                                  "Found on your GitHub App's settings page (General → About)"
+                                )}
                               >
                                 <Input placeholder="123456" />
                               </Form.Item>
                               <Form.Item
-                                label="Private Key (PEM)"
+                                label={uiText('Private Key (PEM)')}
                                 name="github_private_key"
-                                tooltip="Leave empty to keep the existing key. Paste a new .pem to replace it."
+                                tooltip={uiText(
+                                  'Leave empty to keep the existing key. Paste a new .pem to replace it.'
+                                )}
                               >
                                 <Input.TextArea
                                   rows={3}
                                   placeholder={
                                     editingChannel?.config &&
                                     (editingChannel.config as Record<string, unknown>).private_key
-                                      ? '(private key is set; paste new key to replace)'
+                                      ? uiText('(private key is set; paste new key to replace)')
                                       : '-----BEGIN RSA PRIVATE KEY-----\n...'
                                   }
                                   style={{ fontFamily: 'monospace', fontSize: 11 }}
                                 />
                               </Form.Item>
                               <Form.Item
-                                label="Installation ID"
+                                label={uiText('Installation ID')}
                                 name="github_installation_id"
-                                tooltip="Shown by the setup callback, or available in your GitHub App's installation URL"
+                                tooltip={uiText(
+                                  "Shown by the setup callback, or available in your GitHub App's installation URL"
+                                )}
                               >
                                 <Input placeholder="123456789" />
                               </Form.Item>
@@ -3354,17 +3545,19 @@ const ChannelFormFields: React.FC<{
                     label: (
                       <SectionLabel
                         icon={<GithubOutlined />}
-                        title="GitHub Settings"
-                        subtitle="polling & mentions"
+                        title={uiText('GitHub Settings')}
+                        subtitle={uiText('polling & mentions')}
                       />
                     ),
                     children: (
                       <>
                         <Form.Item
-                          label="Watch Repos"
+                          label={uiText('Watch Repos')}
                           name="github_watch_repos"
-                          rules={[{ required: true, message: 'At least one repo is required' }]}
-                          tooltip="Repos to watch for @mentions, in owner/repo format"
+                          rules={[
+                            { required: true, message: uiText('At least one repo is required') },
+                          ]}
+                          tooltip={uiText('Repos to watch for @mentions, in owner/repo format')}
                         >
                           <Select
                             mode="tags"
@@ -3374,29 +3567,33 @@ const ChannelFormFields: React.FC<{
                         </Form.Item>
 
                         <Form.Item
-                          label="Require @mention"
+                          label={uiText('Require @mention')}
                           name="github_require_mention"
                           valuePropName="checked"
                           initialValue={true}
-                          tooltip="Only respond to PR/issue comments that @mention the bot"
+                          tooltip={uiText(
+                            'Only respond to PR/issue comments that @mention the bot'
+                          )}
                         >
                           <Switch />
                         </Form.Item>
 
                         <Form.Item
-                          label="Mention Name"
+                          label={uiText('Mention Name')}
                           name="github_mention_name"
-                          tooltip="The name users type to trigger the bot (e.g., 'agor' for @agor)"
+                          tooltip={uiText(
+                            "The name users type to trigger the bot (e.g., 'agor' for @agor)"
+                          )}
                           initialValue="agor"
                         >
                           <Input prefix="@" placeholder="agor" />
                         </Form.Item>
 
                         <Form.Item
-                          label="Poll Interval (seconds)"
+                          label={uiText('Poll Interval (seconds)')}
                           name="github_poll_interval_s"
                           initialValue={30}
-                          tooltip="How frequently to poll the GitHub API for new mentions"
+                          tooltip={uiText('How frequently to poll the GitHub API for new mentions')}
                         >
                           <InputNumber
                             min={10}
@@ -3413,22 +3610,26 @@ const ChannelFormFields: React.FC<{
                     label: (
                       <SectionLabel
                         icon={<UserOutlined />}
-                        title="Identity"
+                        title={uiText('Identity')}
                         subtitle={getIdentitySubtitle(alignGithubUsers)}
                       />
                     ),
                     children: (
                       <PlatformIdentityFields
                         alignFieldName="github_align_users"
-                        alignLabel="Align GitHub users"
-                        alignDescription="Map GitHub logins to Agor users. Unmapped users are rejected."
+                        alignLabel={uiText('Align GitHub users')}
+                        alignDescription={uiText(
+                          'Map GitHub logins to Agor users. Unmapped users are rejected.'
+                        )}
                         alignUsers={alignGithubUsers}
                         userById={userById}
                         alignedContent={
                           <Form.Item
-                            label="User Map"
+                            label={uiText('User Map')}
                             name="github_user_map"
-                            tooltip="JSON object mapping GitHub logins to Agor email addresses"
+                            tooltip={uiText(
+                              'JSON object mapping GitHub logins to Agor email addresses'
+                            )}
                             rules={[{ validator: validateJSON }]}
                           >
                             <JSONEditor
@@ -3446,8 +3647,8 @@ const ChannelFormFields: React.FC<{
                     label: (
                       <SectionLabel
                         icon={<ThunderboltOutlined />}
-                        title="Agent Configuration"
-                        subtitle={selectedAgent ?? 'Choose a supported tool'}
+                        title={uiText('Agent Configuration')}
+                        subtitle={selectedAgent ?? uiText('Choose a supported tool')}
                       />
                     ),
                     children: (
@@ -3468,8 +3669,8 @@ const ChannelFormFields: React.FC<{
                     label: (
                       <SectionLabel
                         icon={<LockOutlined />}
-                        title="Environment Variables"
-                        subtitle="channel-level secrets"
+                        title={uiText('Environment Variables')}
+                        subtitle={uiText('channel-level secrets')}
                       />
                     ),
                     children: (
@@ -3478,8 +3679,9 @@ const ChannelFormFields: React.FC<{
                           type="secondary"
                           style={{ fontSize: 12, display: 'block', marginBottom: 12 }}
                         >
-                          Define environment variables for sessions created from this channel.
-                          Useful for service account tokens or API keys for MCP servers.
+                          {uiText(
+                            'Define environment variables for sessions created from this channel. Useful for service account tokens or API keys for MCP servers.'
+                          )}
                         </Typography.Text>
                         <Form.Item name="envVars" noStyle>
                           <GatewayEnvVarsEditor />
@@ -3540,51 +3742,56 @@ const ChannelFormFields: React.FC<{
                 label: (
                   <SectionLabel
                     icon={<KeyOutlined />}
-                    title="Shortcut Credentials"
-                    subtitle={mode === 'edit' ? 'leave blank to keep current' : undefined}
+                    title={uiText('Shortcut Credentials')}
+                    subtitle={mode === 'edit' ? uiText('leave blank to keep current') : undefined}
                   />
                 ),
                 children: (
                   <>
                     <Form.Item
-                      label="API Token"
+                      label={uiText('API Token')}
                       name="shortcut_api_token"
                       rules={
                         mode === 'create'
-                          ? [{ required: true, message: 'Shortcut API token is required' }]
+                          ? [{ required: true, message: uiText('Shortcut API token is required') }]
                           : []
                       }
-                      tooltip="Shortcut API token (Settings → API Tokens). Sent in the Shortcut-Token header."
+                      tooltip={uiText(
+                        'Shortcut API token (Settings → API Tokens). Sent in the Shortcut-Token header.'
+                      )}
                     >
                       <Input.Password
-                        placeholder={mode === 'edit' ? '••••••••' : 'Shortcut API token'}
+                        placeholder={mode === 'edit' ? '••••••••' : uiText('Shortcut API token')}
                       />
                     </Form.Item>
 
                     <Form.Item
-                      label="Agent Member ID (optional)"
+                      label={uiText('Agent Member ID (optional)')}
                       name="shortcut_agent_member_id"
-                      tooltip="Override the mention target. Leave blank to auto-resolve from the API token's own member; comments that @mention that member trigger the agent."
+                      tooltip={uiText(
+                        "Override the mention target. Leave blank to auto-resolve from the API token's own member; comments that @mention that member trigger the agent."
+                      )}
                     >
-                      <Input placeholder="(auto-resolved from token)" />
+                      <Input placeholder={uiText('(auto-resolved from token)')} />
                     </Form.Item>
 
                     <Alert
                       type="info"
                       showIcon
-                      message="Shortcut Setup"
+                      message={uiText('Shortcut Setup')}
                       description={
                         <span>
-                          Create an API token under{' '}
+                          {uiText('Create an API token under')}{' '}
                           <Typography.Link
                             href="https://app.shortcut.com/settings/account/api-tokens"
                             target="_blank"
                             rel="noopener noreferrer"
                           >
-                            Shortcut → Settings → API Tokens
+                            {uiText('Shortcut → Settings → API Tokens')}
                           </Typography.Link>
-                          . The agent member ID is the Shortcut member the agent is mentioned as;
-                          @mentioning it on a story comment triggers the agent.
+                          {uiText(
+                            '. The agent member ID is the Shortcut member the agent is mentioned as; @mentioning it on a story comment triggers the agent.'
+                          )}
                         </span>
                       }
                       style={{ fontSize: 12 }}
@@ -3610,7 +3817,7 @@ const ChannelFormFields: React.FC<{
                       }}
                       style={{ marginTop: 12 }}
                     >
-                      Test connection
+                      {uiText('Test connection')}
                     </Button>
 
                     {connectionTestResult && (
@@ -3628,45 +3835,47 @@ const ChannelFormFields: React.FC<{
                 label: (
                   <SectionLabel
                     icon={<MessageOutlined />}
-                    title="Discovery"
-                    subtitle="mentions & polling"
+                    title={uiText('Discovery')}
+                    subtitle={uiText('mentions & polling')}
                   />
                 ),
                 children: (
                   <>
                     <Form.Item
-                      label="Require @mention"
+                      label={uiText('Require @mention')}
                       name="shortcut_require_mention"
                       valuePropName="checked"
                       initialValue={true}
-                      tooltip="Only respond to comments that @mention the agent member"
+                      tooltip={uiText('Only respond to comments that @mention the agent member')}
                     >
                       <Switch />
                     </Form.Item>
 
                     <Form.Item
-                      label="Mention Name"
+                      label={uiText('Mention Name')}
                       name="shortcut_mention_name"
-                      tooltip="Handle used in the comment-discovery search. Auto-resolved from the agent member if left blank."
+                      tooltip={uiText(
+                        'Handle used in the comment-discovery search. Auto-resolved from the agent member if left blank.'
+                      )}
                     >
-                      <Input prefix="@" placeholder="(auto-resolved)" />
+                      <Input prefix="@" placeholder={uiText('(auto-resolved)')} />
                     </Form.Item>
 
                     <Form.Item
-                      label="Search Scope (optional)"
+                      label={uiText('Search Scope (optional)')}
                       name="shortcut_search_query_extra"
-                      tooltip={
+                      tooltip={uiText(
                         'Appended to the discovery search for scoping, e.g. team:"Backend". Use one channel per repo/team and scope each so a mention maps to exactly one channel.'
-                      }
+                      )}
                     >
                       <Input placeholder={'team:"Backend"'} />
                     </Form.Item>
 
                     <Form.Item
-                      label="Poll Interval (seconds)"
+                      label={uiText('Poll Interval (seconds)')}
                       name="shortcut_poll_interval_s"
                       initialValue={15}
-                      tooltip="How frequently to poll the Shortcut API for new mentions"
+                      tooltip={uiText('How frequently to poll the Shortcut API for new mentions')}
                     >
                       <InputNumber
                         min={5}
@@ -3684,22 +3893,26 @@ const ChannelFormFields: React.FC<{
                 label: (
                   <SectionLabel
                     icon={<UserOutlined />}
-                    title="Identity"
+                    title={uiText('Identity')}
                     subtitle={getIdentitySubtitle(alignShortcutUsers)}
                   />
                 ),
                 children: (
                   <PlatformIdentityFields
                     alignFieldName="shortcut_align_users"
-                    alignLabel="Align Shortcut users"
-                    alignDescription="Map Shortcut members to Agor users by email. Unmapped users are rejected."
+                    alignLabel={uiText('Align Shortcut users')}
+                    alignDescription={uiText(
+                      'Map Shortcut members to Agor users by email. Unmapped users are rejected.'
+                    )}
                     alignUsers={alignShortcutUsers}
                     userById={userById}
                     alignedContent={
                       <Form.Item
-                        label="User Map"
+                        label={uiText('User Map')}
                         name="shortcut_user_map"
-                        tooltip="JSON object mapping Shortcut member IDs to Agor email addresses (for members whose Shortcut email differs from their Agor email)"
+                        tooltip={uiText(
+                          'JSON object mapping Shortcut member IDs to Agor email addresses (for members whose Shortcut email differs from their Agor email)'
+                        )}
                         rules={[{ validator: validateJSON }]}
                       >
                         <JSONEditor
@@ -3718,8 +3931,8 @@ const ChannelFormFields: React.FC<{
                 label: (
                   <SectionLabel
                     icon={<ThunderboltOutlined />}
-                    title="Agent Configuration"
-                    subtitle={selectedAgent ?? 'Choose a supported tool'}
+                    title={uiText('Agent Configuration')}
+                    subtitle={selectedAgent ?? uiText('Choose a supported tool')}
                   />
                 ),
                 children: (
@@ -3741,8 +3954,8 @@ const ChannelFormFields: React.FC<{
                 label: (
                   <SectionLabel
                     icon={<LockOutlined />}
-                    title="Environment Variables"
-                    subtitle="channel-level secrets"
+                    title={uiText('Environment Variables')}
+                    subtitle={uiText('channel-level secrets')}
                   />
                 ),
                 children: (
@@ -3751,8 +3964,9 @@ const ChannelFormFields: React.FC<{
                       type="secondary"
                       style={{ fontSize: 12, display: 'block', marginBottom: 12 }}
                     >
-                      Define environment variables for sessions created from this channel. Useful
-                      for service account tokens or API keys for MCP servers.
+                      {uiText(
+                        'Define environment variables for sessions created from this channel. Useful for service account tokens or API keys for MCP servers.'
+                      )}
                     </Typography.Text>
                     <Form.Item name="envVars" noStyle>
                       <GatewayEnvVarsEditor />
@@ -3815,7 +4029,7 @@ const ChannelFormFields: React.FC<{
                 label: (
                   <SectionLabel
                     icon={<TeamOutlined />}
-                    title="Identity"
+                    title={uiText('Identity')}
                     subtitle={getIdentitySubtitle(alignSlackUsers)}
                   />
                 ),
@@ -3823,18 +4037,22 @@ const ChannelFormFields: React.FC<{
                   <>
                     <PlatformIdentityFields
                       alignFieldName="align_slack_users"
-                      alignLabel="Align Slack users"
-                      alignDescription="Match Slack profile email to an Agor user. Unmatched users are rejected."
+                      alignLabel={uiText('Align Slack users')}
+                      alignDescription={uiText(
+                        'Match Slack profile email to an Agor user. Unmatched users are rejected.'
+                      )}
                       alignUsers={alignSlackUsers}
                       userById={userById}
                       alignedContent={
                         <CompactAlert
                           type="info"
-                          heading="Requires users:read.email scope"
+                          heading={uiText('Requires users:read.email scope')}
                           description={
                             <span>
-                              Add <code>users:read.email</code> to your Slack app so Agor can match
-                              Slack profiles by email.
+                              {uiText('Add')} <code>users:read.email</code>{' '}
+                              {uiText(
+                                'to your Slack app so Agor can match Slack profiles by email.'
+                              )}
                             </span>
                           }
                         />
@@ -3862,7 +4080,7 @@ const ChannelFormFields: React.FC<{
                   <SectionLabel
                     icon={<ToolOutlined />}
                     title={SLACK_SECTION_TITLES.agentActions}
-                    subtitle={`${slackAgentActionCount} of 6 on`}
+                    subtitle={uiText('{0} of 6 on', slackAgentActionCount)}
                   />
                 ),
                 children: <SlackAgentActionFields />,
@@ -3873,8 +4091,8 @@ const ChannelFormFields: React.FC<{
                 label: (
                   <SectionLabel
                     icon={<KeyOutlined />}
-                    title="Credentials"
-                    subtitle="blank keeps stored values"
+                    title={uiText('Credentials')}
+                    subtitle={uiText('blank keeps stored values')}
                   />
                 ),
                 children: (
@@ -3882,15 +4100,17 @@ const ChannelFormFields: React.FC<{
                     <Form.Item
                       label={
                         <span>
-                          Bot Token <SecretStatusTag stored={botTokenStored} />
+                          {uiText('Bot Token')} <SecretStatusTag stored={botTokenStored} />
                         </span>
                       }
                       name="bot_token"
-                      tooltip="Slack Bot User OAuth Token (xoxb-...)"
+                      tooltip={uiText('Slack Bot User OAuth Token (xoxb-...)')}
                       extra={
                         botTokenStored
-                          ? 'A token is stored. Leave blank to keep it; enter a value to overwrite it.'
-                          : 'No token stored yet. Enter the bot token (xoxb-...).'
+                          ? uiText(
+                              'A token is stored. Leave blank to keep it; enter a value to overwrite it.'
+                            )
+                          : uiText('No token stored yet. Enter the bot token (xoxb-...).')
                       }
                     >
                       <Input.Password placeholder={botTokenStored ? '••••••••' : 'xoxb-...'} />
@@ -3899,15 +4119,17 @@ const ChannelFormFields: React.FC<{
                     <Form.Item
                       label={
                         <span>
-                          App Token <SecretStatusTag stored={appTokenStored} />
+                          {uiText('App Token')} <SecretStatusTag stored={appTokenStored} />
                         </span>
                       }
                       name="app_token"
-                      tooltip="Slack App-Level Token for Socket Mode (xapp-...)"
+                      tooltip={uiText('Slack App-Level Token for Socket Mode (xapp-...)')}
                       extra={
                         appTokenStored
-                          ? 'A token is stored. Leave blank to keep it; enter a value to overwrite it.'
-                          : 'No token stored yet. Enter the app token (xapp-...).'
+                          ? uiText(
+                              'A token is stored. Leave blank to keep it; enter a value to overwrite it.'
+                            )
+                          : uiText('No token stored yet. Enter the app token (xapp-...).')
                       }
                     >
                       <Input.Password placeholder={appTokenStored ? '••••••••' : 'xapp-...'} />
@@ -3915,8 +4137,10 @@ const ChannelFormFields: React.FC<{
 
                     <CompactAlert
                       type="info"
-                      heading="Socket Mode Required"
-                      description="Enable Socket Mode and generate an app-level token with connections:write scope."
+                      heading={uiText('Socket Mode Required')}
+                      description={uiText(
+                        'Enable Socket Mode and generate an app-level token with connections:write scope.'
+                      )}
                       style={{ marginBottom: 12 }}
                     />
 
@@ -3926,10 +4150,10 @@ const ChannelFormFields: React.FC<{
                       onClick={onSlackTest}
                       style={{ marginBottom: 12 }}
                     >
-                      Test connection
+                      {uiText('Test connection')}
                     </Button>
                     <Typography.Text type="secondary" style={{ fontSize: 12, marginLeft: 8 }}>
-                      Tests the stored credentials against your Slack workspace.
+                      {uiText('Tests the stored credentials against your Slack workspace.')}
                     </Typography.Text>
 
                     {connectionTestResult && (
@@ -3945,8 +4169,8 @@ const ChannelFormFields: React.FC<{
                 label: (
                   <SectionLabel
                     icon={<SlackOutlined />}
-                    title="App Manifest"
-                    subtitle="recommended scopes & events"
+                    title={uiText('App Manifest')}
+                    subtitle={uiText('recommended scopes & events')}
                   />
                 ),
                 children: (
@@ -3971,8 +4195,8 @@ const ChannelFormFields: React.FC<{
                 label: (
                   <SectionLabel
                     icon={<ThunderboltOutlined />}
-                    title="Agent Configuration"
-                    subtitle={selectedAgent ?? 'Choose a supported tool'}
+                    title={uiText('Agent Configuration')}
+                    subtitle={selectedAgent ?? uiText('Choose a supported tool')}
                   />
                 ),
                 children: (
@@ -3993,8 +4217,8 @@ const ChannelFormFields: React.FC<{
                 label: (
                   <SectionLabel
                     icon={<LockOutlined />}
-                    title="Environment Variables"
-                    subtitle="channel-level secrets"
+                    title={uiText('Environment Variables')}
+                    subtitle={uiText('channel-level secrets')}
                   />
                 ),
                 children: (
@@ -4003,8 +4227,9 @@ const ChannelFormFields: React.FC<{
                       type="secondary"
                       style={{ fontSize: 12, display: 'block', marginBottom: 12 }}
                     >
-                      Define environment variables for sessions created from this channel. Useful
-                      for service account tokens or API keys for MCP servers.
+                      {uiText(
+                        'Define environment variables for sessions created from this channel. Useful for service account tokens or API keys for MCP servers.'
+                      )}
                     </Typography.Text>
                     <Form.Item name="envVars" noStyle>
                       <GatewayEnvVarsEditor />
@@ -4214,7 +4439,7 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
       const operation = operationGuard.begin();
       if (!operation.isCurrent()) return null;
       if (!client) {
-        showError(notConnectedMessage('test the connection'));
+        showError(notConnectedMessage(uiText('test the connection')));
         return null;
       }
       setConnectionTestLoading(true);
@@ -4602,7 +4827,9 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
     const operation = operationGuard.begin();
     if (!operation.isCurrent()) return;
     if (!selectedAgent) {
-      setAgentWarning("Choose an agent that's still available before you create this channel.");
+      setAgentWarning(
+        uiText("Choose an agent that's still available before you create this channel.")
+      );
       return;
     }
     setCreating(true);
@@ -4620,7 +4847,11 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
           const validation = validateDiscordConfig(discordConfig, { requireBotToken: false });
           if (!validation.ok) {
             setSaveError(
-              discordConfigError('create the channel', 'Invalid Discord draft', validation.errors)
+              discordConfigError(
+                uiText('create the channel'),
+                uiText('Invalid Discord draft'),
+                validation.errors
+              )
             );
             return;
           }
@@ -4628,23 +4859,25 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
           delete draftData.config.bot_token;
           draftData.enabled = false;
           if (!client) {
-            setSaveError({ message: notConnectedMessage('create the channel'), raw: null });
+            setSaveError({ message: notConnectedMessage(uiText('create the channel')), raw: null });
             return;
           }
           sentCreate = true;
           const created = (await client
             .service('gateway-channels')
             .create(draftData)) as GatewayChannel;
-          if (!created?.id) throw new Error('Discord draft did not return a channel id');
+          if (!created?.id) throw new Error(uiText('Discord draft did not return a channel id'));
           setDiscordDraftId(created.id);
-          showSuccess('Discord draft created. Enter the bot token in the secure field, then test.');
+          showSuccess(
+            uiText('Discord draft created. Enter the bot token in the secure field, then test.')
+          );
           return;
         }
         if (!values.discord_bot_token) {
-          throw new Error('Discord bot token is required after the draft is created');
+          throw new Error(uiText('Discord bot token is required after the draft is created'));
         }
         if (!client) {
-          setSaveError({ message: notConnectedMessage('create the channel'), raw: null });
+          setSaveError({ message: notConnectedMessage(uiText('create the channel')), raw: null });
           return;
         }
         // Persist the exact form configuration in the encrypted, disabled
@@ -4661,11 +4894,14 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
         );
         if (!verification.verified) {
           throw new Error(
-            `${verification.failure.warnings.join('; ') || verification.failure.reason}; the draft remains disabled`
+            uiText(
+              '{0}; the draft remains disabled',
+              verification.failure.warnings.join('; ') || verification.failure.reason
+            )
           );
         }
         await client.service('gateway-channels').patch(discordDraftId, { enabled: true });
-        showSuccess('Discord channel verified and turned on.');
+        showSuccess(uiText('Discord channel verified and turned on.'));
         createForm.resetFields();
         closeDrill();
         setChannelType('slack');
@@ -4675,7 +4911,7 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
       const data = extractFormData(values, undefined, selectedAgent);
 
       if (!client) {
-        setSaveError({ message: notConnectedMessage('create the channel'), raw: null });
+        setSaveError({ message: notConnectedMessage(uiText('create the channel')), raw: null });
         return;
       }
 
@@ -4683,7 +4919,7 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
       sentCreate = true;
       await client.service('gateway-channels').create(data);
       if (!operation.isCurrent()) return;
-      showSuccess('Channel created.');
+      showSuccess(uiText('Channel created.'));
       createForm.resetFields();
       closeDrill();
       setChannelType('slack');
@@ -4692,9 +4928,11 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
       if (!operation.isCurrent()) return;
       const err = error as { errorFields?: { errors: string[] }[]; message?: string };
       if (err.errorFields?.length) {
-        showError(err.errorFields[0].errors[0] || 'Fill in the required fields.');
+        showError(err.errorFields[0].errors[0] || uiText('Fill in the required fields.'));
       } else {
-        setSaveError(describeActionError('create the channel', error, { idempotent: false }));
+        setSaveError(
+          describeActionError(uiText('create the channel'), error, { idempotent: false })
+        );
         if (sentCreate && isInFlightConnectionLossError(error)) {
           setCreateUnconfirmed(true);
         }
@@ -4937,7 +5175,9 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
     if (!operation.isCurrent()) return;
     if (!editingChannel) return;
     if (!selectedAgent) {
-      setAgentWarning("Choose an agent that's still available before you save this channel.");
+      setAgentWarning(
+        uiText("Choose an agent that's still available before you save this channel.")
+      );
       return;
     }
     setSaveError(null);
@@ -4954,8 +5194,8 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
         if (!validation.ok) {
           setSaveError(
             discordConfigError(
-              'save the channel',
-              'Invalid Discord configuration',
+              uiText('save the channel'),
+              uiText('Invalid Discord configuration'),
               validation.errors
             )
           );
@@ -4978,9 +5218,9 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
       if (!operation.isCurrent()) return;
       const validation = error as { errorFields?: { errors?: string[] }[] };
       if (validation.errorFields?.length) {
-        showError(validation.errorFields[0]?.errors?.[0] || 'Fill in the required fields.');
+        showError(validation.errorFields[0]?.errors?.[0] || uiText('Fill in the required fields.'));
       } else {
-        setSaveError(describeActionError('save the channel', error, { idempotent: true }));
+        setSaveError(describeActionError(uiText('save the channel'), error, { idempotent: true }));
       }
     }
   };
@@ -4994,7 +5234,7 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
 
   const columns = [
     {
-      title: 'Channel',
+      title: uiText('Channel'),
       key: 'name',
       render: (_: unknown, channel: GatewayChannel) => (
         <SettingsIdentity
@@ -5006,12 +5246,12 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
       ),
     },
     {
-      title: 'Created by',
+      title: uiText('Created by'),
       key: 'creator',
       width: 150,
       render: (_: unknown, channel: GatewayChannel) => {
         const creator = userById.get(channel.created_by);
-        const name = creator?.name || creator?.email || 'Unknown user';
+        const name = creator?.name || creator?.email || uiText('Unknown user');
         return (
           <Typography.Text ellipsis={{ tooltip: name }} style={{ display: 'block' }}>
             {name}
@@ -5020,18 +5260,18 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
       },
     },
     {
-      title: 'Enabled',
+      title: uiText('Enabled'),
       key: 'enabled',
       width: 94,
       render: (_: unknown, channel: GatewayChannel) => (
         <Badge
           status={channel.enabled ? 'success' : 'default'}
-          text={channel.enabled ? 'Enabled' : 'Disabled'}
+          text={channel.enabled ? uiText('Enabled') : uiText('Disabled')}
         />
       ),
     },
     {
-      title: 'Actions',
+      title: uiText('Actions'),
       key: 'actions',
       width: 80,
       render: (_: unknown, channel: GatewayChannel) => (
@@ -5041,17 +5281,20 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
             size="small"
             icon={<EditOutlined />}
             onClick={() => handleEdit(channel)}
-            title="Edit"
-            aria-label="Edit"
+            title={uiText('Edit')}
+            aria-label={uiText('Edit')}
             disabled={!canManage}
           />
           <Popconfirm
             disabled={!canManage}
-            title="Delete gateway channel?"
-            description={`Are you sure you want to delete "${channel.name}"? All thread mappings will be lost.`}
+            title={uiText('Delete gateway channel?')}
+            description={uiText(
+              'Are you sure you want to delete "{0}"? All thread mappings will be lost.',
+              channel.name
+            )}
             onConfirm={() => handleDelete(channel.id)}
-            okText="Delete"
-            cancelText="Cancel"
+            okText={uiText('Delete')}
+            cancelText={uiText('Cancel')}
             okButtonProps={{ danger: true }}
           >
             <Button
@@ -5059,9 +5302,9 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
               size="small"
               icon={<DeleteOutlined />}
               danger
-              title="Delete"
+              title={uiText('Delete')}
               disabled={!canManage}
-              aria-label="Delete"
+              aria-label={uiText('Delete')}
             />
           </Popconfirm>
         </SettingsActionGroup>
@@ -5099,7 +5342,7 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
     // The wizard keeps its own footer; the frame supplies the breadcrumb and guard.
     return (
       <DrillInFrame
-        title="Add Gateway Channel"
+        title={uiText('Add Gateway Channel')}
         dirty={isCreateDirty}
         onBack={closeCreateModal}
         ownsFooter
@@ -5151,10 +5394,12 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
             onClick={() => setCreateStep((step) => Math.max(0, step - 1))}
             style={{ paddingLeft: 0 }}
           >
-            Back
+            {uiText('Back')}
           </Button>
           <Space style={{ marginLeft: 'auto' }}>
-            <Button onClick={() => confirmLeaveIfDirty(closeCreateModal)}>Cancel</Button>
+            <Button onClick={() => confirmLeaveIfDirty(closeCreateModal)}>
+              {uiText('Cancel')}
+            </Button>
             <Button
               type="primary"
               loading={creating}
@@ -5164,10 +5409,10 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
               {isFinalCreateStep
                 ? channelType === 'discord'
                   ? discordDraftId
-                    ? 'Verify and enable'
-                    : 'Create secure draft'
-                  : 'Create channel'
-                : 'Continue'}
+                    ? uiText('Verify and enable')
+                    : uiText('Create secure draft')
+                  : uiText('Create channel')
+                : uiText('Continue')}
             </Button>
           </Space>
         </div>
@@ -5178,7 +5423,7 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
   if (editModalOpen) {
     return (
       <DrillInFrame
-        title="Edit Gateway Channel"
+        title={uiText('Edit Gateway Channel')}
         dirty={isEditDirty}
         onSave={handleUpdate}
         saveDisabled={requiresSupportedToolSelection}
@@ -5196,7 +5441,9 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
           <Alert
             type="warning"
             showIcon
-            title="This channel's agent is no longer available. Choose another agent before you save."
+            title={uiText(
+              "This channel's agent is no longer available. Choose another agent before you save."
+            )}
             style={{ marginTop: 16 }}
           />
         )}
@@ -5204,10 +5451,10 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
         {saveError && <ActionErrorNotice error={saveError} />}
         {editingChannel && (
           <Typography.Paragraph type="secondary">
-            Last message:{' '}
+            {uiText('Last message:')}{' '}
             {editingChannel.last_message_at
-              ? new Date(editingChannel.last_message_at).toLocaleString()
-              : 'Never'}
+              ? new Date(editingChannel.last_message_at).toLocaleString(uiLocale)
+              : uiText('Never')}
           </Typography.Paragraph>
         )}
         <Form
@@ -5251,12 +5498,14 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
   return (
     <div>
       <ResponsiveSettingsHeader
-        title="Gateway Channels"
-        description="Route messages from Slack, Discord, GitHub, Microsoft Teams, and other platforms to Agor sessions."
+        title={uiText('Gateway Channels')}
+        description={uiText(
+          'Route messages from Slack, Discord, GitHub, Microsoft Teams, and other platforms to Agor sessions.'
+        )}
         search={
           <Input
             allowClear
-            placeholder="Search name, type, target branch, or person"
+            placeholder={uiText('Search name, type, target branch, or person')}
             value={searchTerm}
             onChange={(event) => setSearchTerm(event.target.value)}
           />
@@ -5273,7 +5522,7 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
               openDrill({ mode: 'create' });
             }}
           >
-            Add Channel
+            {uiText('Add Channel')}
           </Button>
         }
       />
@@ -5288,11 +5537,12 @@ export const GatewayChannelsTable: React.FC<GatewayChannelsTableProps> = ({
         >
           <MessageOutlined style={{ fontSize: 48, marginBottom: 16, display: 'block' }} />
           <Typography.Text type="secondary" style={{ display: 'block', marginBottom: 8 }}>
-            {searchTerm ? 'No matching channels.' : 'No channels configured.'}
+            {searchTerm ? uiText('No matching channels.') : uiText('No channels configured.')}
           </Typography.Text>
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            Add a channel to route messages from Slack, Discord, Teams, or other platforms to Agor
-            sessions.
+            {uiText(
+              'Add a channel to route messages from Slack, Discord, Teams, or other platforms to Agor sessions.'
+            )}
           </Typography.Text>
         </div>
       ) : (

@@ -4,15 +4,18 @@ import { CheckCircleOutlined, ExportOutlined, LoadingOutlined } from '@ant-desig
 import { Alert, Button, Flex, Input, Space, Typography, theme } from 'antd';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useIdentityGuardedAsync } from '../../hooks/useIdentityGuardedAsync';
+import { uiText } from '../../i18n';
 
 const { Text } = Typography;
 const { useToken } = theme;
 
-export const CLAUDE_OAUTH_STORAGE_DESCRIPTION =
-  'Sign in with your Claude subscription. Agor stores the resulting refreshable login in your private per-user execution home on this server. It is not shared with other Agor users, and signing in replaces only your existing Claude subscription login in that home.';
+export const CLAUDE_OAUTH_STORAGE_DESCRIPTION = uiText(
+  'Sign in with your Claude subscription. Agor stores the resulting refreshable login in your private per-user execution home on this server. It is not shared with other Agor users, and signing in replaces only your existing Claude subscription login in that home.'
+);
 
-export const CLAUDE_BACKEND_OAUTH_STORAGE_DESCRIPTION =
-  'Agor encrypts your personal Claude login in the backend. Refresh credentials never reach agent runtimes. Each new task receives only an access token. Long tasks can outlive that token; use Continue in a new task after an expiry failure. Disconnect prevents new token delivery but cannot recall tokens already delivered.';
+export const CLAUDE_BACKEND_OAUTH_STORAGE_DESCRIPTION = uiText(
+  'Agor encrypts your personal Claude login in the backend. Refresh credentials never reach agent runtimes. Each new task receives only an access token. Long tasks can outlive that token; use Continue in a new task after an expiry failure. Disconnect prevents new token delivery but cannot recall tokens already delivered.'
+);
 
 export interface ClaudeOAuthSignInProps {
   storage?: 'backend' | 'local_file';
@@ -117,7 +120,7 @@ export const ClaudeOAuthSignIn = memo(function ClaudeOAuthSignIn({
         hint:
           err instanceof Error && err.message
             ? err.message
-            : 'Could not start the Claude sign-in — try again.',
+            : uiText('Could not start the Claude sign-in — try again.'),
       });
     } finally {
       setStarting(false);
@@ -198,7 +201,7 @@ export const ClaudeOAuthSignIn = memo(function ClaudeOAuthSignIn({
       const message =
         err instanceof Error && err.message
           ? err.message
-          : 'That code could not be completed — start over and try again.';
+          : uiText('That code could not be completed — start over and try again.');
       // Malformed/wrong-state pastes remain retryable daemon-side. Once an
       // exchange began, however, rejection/ambiguity/persistence failures are
       // terminal because the code may be spent. Reconcile the daemon phase so
@@ -242,7 +245,7 @@ export const ClaudeOAuthSignIn = memo(function ClaudeOAuthSignIn({
           setStatus({
             phase: 'error',
             attemptId: status.attemptId,
-            hint: 'The current Claude login could not be confirmed. Reconnect to continue.',
+            hint: uiText('The current Claude login could not be confirmed. Reconnect to continue.'),
           });
         }
       })
@@ -252,7 +255,9 @@ export const ClaudeOAuthSignIn = memo(function ClaudeOAuthSignIn({
           setStatus({
             phase: 'error',
             attemptId: status.attemptId,
-            hint: 'Could not confirm the saved Claude login. Recheck Settings or start over.',
+            hint: uiText(
+              'Could not confirm the saved Claude login. Recheck Settings or start over.'
+            ),
           });
         }
       });
@@ -266,7 +271,9 @@ export const ClaudeOAuthSignIn = memo(function ClaudeOAuthSignIn({
       <Flex align="center" gap={8} style={{ padding: '12px 0' }}>
         <LoadingOutlined style={{ color: token.colorTextTertiary, fontSize: token.fontSizeSM }} />
         <Text type="secondary">
-          {client ? 'Preparing your Claude sign-in…' : 'Waiting for the server connection…'}
+          {client
+            ? uiText('Preparing your Claude sign-in…')
+            : uiText('Waiting for the server connection…')}
         </Text>
       </Flex>
     );
@@ -276,9 +283,9 @@ export const ClaudeOAuthSignIn = memo(function ClaudeOAuthSignIn({
     return (
       <Flex align="center" gap={8} style={{ padding: '4px 0' }}>
         <Button type="primary" disabled={!client || !operationAvailable} onClick={requestLink}>
-          Sign in with Claude
+          {uiText('Sign in with Claude')}
         </Button>
-        {!client && <Text type="secondary">Waiting for the server connection…</Text>}
+        {!client && <Text type="secondary">{uiText('Waiting for the server connection…')}</Text>}
       </Flex>
     );
   }
@@ -288,7 +295,9 @@ export const ClaudeOAuthSignIn = memo(function ClaudeOAuthSignIn({
     return (
       <Space orientation="vertical" size={10} style={{ display: 'flex', padding: '4px 0' }}>
         <Text type="secondary">
-          Open the Claude sign-in page, approve access, then paste the code it shows back here:
+          {uiText(
+            'Open the Claude sign-in page, approve access, then paste the code it shows back here:'
+          )}
         </Text>
         {status.verificationUrl && (
           <Button
@@ -298,33 +307,35 @@ export const ClaudeOAuthSignIn = memo(function ClaudeOAuthSignIn({
             rel="noopener noreferrer"
             icon={<ExportOutlined />}
           >
-            Open the Claude sign-in page
+            {uiText('Open the Claude sign-in page')}
           </Button>
         )}
         {!status.verificationUrl && (
           <Alert
             type="warning"
             showIcon
-            message="This browser no longer has the original sign-in link. Start over to get a fresh one."
+            message={uiText(
+              'This browser no longer has the original sign-in link. Start over to get a fresh one.'
+            )}
           />
         )}
         <Space.Compact style={{ width: '100%' }}>
           <Input
-            aria-label="Claude authorization code"
-            placeholder="Paste the code (looks like CODE#STATE)"
+            aria-label={uiText('Claude authorization code')}
+            placeholder={uiText('Paste the code (looks like CODE#STATE)')}
             value={code}
             disabled={busy}
             onChange={(event) => setCode(event.target.value)}
             onPressEnter={() => void submitCode()}
           />
           <Button type="primary" loading={busy} disabled={!code.trim()} onClick={submitCode}>
-            Complete sign-in
+            {uiText('Complete sign-in')}
           </Button>
         </Space.Compact>
         {submitError && <Alert type="error" showIcon message={submitError} />}
         {!busy && !status.verificationUrl && (
           <div>
-            <Button onClick={requestLink}>Start over</Button>
+            <Button onClick={requestLink}>{uiText('Start over')}</Button>
           </div>
         )}
       </Space>
@@ -337,7 +348,9 @@ export const ClaudeOAuthSignIn = memo(function ClaudeOAuthSignIn({
         <Alert
           type="info"
           showIcon
-          message="Sign-in was saved. Confirming the current personal grant; if it is unavailable, recheck Settings or reconnect."
+          message={uiText(
+            'Sign-in was saved. Confirming the current personal grant; if it is unavailable, recheck Settings or reconnect.'
+          )}
         />
       );
     return (
@@ -345,8 +358,8 @@ export const ClaudeOAuthSignIn = memo(function ClaudeOAuthSignIn({
         <CheckCircleOutlined style={{ color: token.colorSuccess, fontSize: token.fontSizeSM }} />
         <Text style={{ color: token.colorSuccess }}>
           {storage === 'backend'
-            ? 'Claude login saved.'
-            : (status.hint ?? 'Signed in with Claude.')}
+            ? uiText('Claude login saved.')
+            : (status.hint ?? uiText('Signed in with Claude.'))}
         </Text>
       </Flex>
     );
@@ -360,7 +373,9 @@ export const ClaudeOAuthSignIn = memo(function ClaudeOAuthSignIn({
         showIcon
         message={
           status.hint ??
-          (status.phase === 'expired' ? 'The sign-in link expired.' : 'The Claude sign-in failed.')
+          (status.phase === 'expired'
+            ? uiText('The sign-in link expired.')
+            : uiText('The Claude sign-in failed.'))
         }
       />
       <Space>
@@ -371,10 +386,10 @@ export const ClaudeOAuthSignIn = memo(function ClaudeOAuthSignIn({
               setStatus({ phase: 'success', attemptId: status.attemptId });
             }}
           >
-            Retry confirmation
+            {uiText('Retry confirmation')}
           </Button>
         )}
-        <Button onClick={requestLink}>Start over</Button>
+        <Button onClick={requestLink}>{uiText('Start over')}</Button>
       </Space>
     </Space>
   );

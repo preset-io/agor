@@ -15,6 +15,7 @@ import {
   Typography,
   theme,
 } from 'antd';
+import { uiText } from '../../i18n';
 import { MARKETPLACE_ACTION_COLUMN_WIDTH } from './marketplaceLayout';
 import {
   formatMarketplaceDate,
@@ -56,8 +57,13 @@ export const CredentialsTab: React.FC<{
         block={compact}
         disabled={!canManageCredentials || !onOpenServerSettings}
         onClick={() => onOpenServerSettings?.(row.mcp_server_id)}
-        aria-label={`${action} ${marketplaceCredentialMethodLabel(row.method)} connection for ${title}`}
-        title={`${action} or manage ${title}`}
+        aria-label={uiText(
+          '{0} {1} connection for {2}',
+          action,
+          marketplaceCredentialMethodLabel(row.method),
+          title
+        )}
+        title={uiText('{0} or manage {1}', action, title)}
       >
         {action}
       </Button>
@@ -65,10 +71,10 @@ export const CredentialsTab: React.FC<{
   };
   if (!loading && overview.credentials.length === 0 && !error)
     return (
-      <Empty description="No saved Catalog credentials">
+      <Empty description={uiText('No saved Catalog credentials')}>
         {onBrowseCatalog && (
           <Button type="primary" onClick={onBrowseCatalog}>
-            Browse catalog
+            {uiText('Browse catalog')}
           </Button>
         )}
       </Empty>
@@ -79,23 +85,23 @@ export const CredentialsTab: React.FC<{
         <Alert
           type="error"
           showIcon
-          title="Could not load credential metadata"
+          title={uiText('Could not load credential metadata')}
           description={error}
-          action={<Button onClick={() => void refresh()}>Retry</Button>}
+          action={<Button onClick={() => void refresh()}>{uiText('Retry')}</Button>}
         />
       )}
       <Space size={token.marginXS} align="start">
         <LockOutlined style={{ color: token.colorTextSecondary, marginTop: token.marginXXS }} />
         <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
-          Connection methods and status only. Secret values, identifiers, endpoints, and token
-          fragments are never shown. Manage opens this server's Catalog drawer, where policy and
-          secure recovery flows are enforced.
+          {uiText(
+            "Connection methods and status only. Secret values, identifiers, endpoints, and token fragments are never shown. Manage opens this server's Catalog drawer, where policy and secure recovery flows are enforced."
+          )}
         </Typography.Paragraph>
       </Space>
       {compact ? (
         <Spin spinning={loading}>
           <ul
-            aria-label="Saved MCP credential metadata"
+            aria-label={uiText('Saved MCP credential metadata')}
             aria-busy={loading}
             style={{
               display: 'flex',
@@ -123,7 +129,7 @@ export const CredentialsTab: React.FC<{
                         <Badge status={status.badge} text={status.label} />
                       </Space>
                       <Flex justify="space-between" gap={token.marginSM} wrap>
-                        <Typography.Text type="secondary">Last changed</Typography.Text>
+                        <Typography.Text type="secondary">{uiText('Last changed')}</Typography.Text>
                         <Typography.Text>
                           {formatMarketplaceDate(row.updated_at ?? row.created_at, true)}
                         </Typography.Text>
@@ -138,24 +144,24 @@ export const CredentialsTab: React.FC<{
         </Spin>
       ) : (
         <Table<MCPMarketplaceCredential>
-          aria-label="Saved MCP credential metadata"
+          aria-label={uiText('Saved MCP credential metadata')}
           loading={loading}
           rowKey={(row) => `${row.mcp_server_id}:${row.method}`}
           dataSource={overview.credentials}
           pagination={false}
           columns={[
             {
-              title: 'Server',
+              title: uiText('Server'),
               render: (_, row) => (
                 <Typography.Text strong>{marketplaceCredentialServerTitle(row)}</Typography.Text>
               ),
             },
             {
-              title: 'Method',
+              title: uiText('Method'),
               render: (_, row) => <Tag>{marketplaceCredentialMethodLabel(row.method)}</Tag>,
             },
             {
-              title: 'Status',
+              title: uiText('Status'),
               render: (_, row) => {
                 const status = marketplaceCredentialPresentation(
                   row,
@@ -165,12 +171,12 @@ export const CredentialsTab: React.FC<{
               },
             },
             {
-              title: 'Expires',
+              title: uiText('Expires'),
               render: (_, row) =>
                 row.method === 'oauth' ? formatMarketplaceDate(row.expires_at, true) : '—',
             },
             {
-              title: 'Last changed',
+              title: uiText('Last changed'),
               render: (_, row) => formatMarketplaceDate(row.updated_at ?? row.created_at, true),
             },
             {

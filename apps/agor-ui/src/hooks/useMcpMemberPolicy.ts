@@ -11,6 +11,7 @@
 import type { AgorClient, MCPMemberPolicy, User } from '@agor-live/client';
 import { DEFAULT_MCP_MEMBER_POLICY, MCP_MEMBER_POLICY_CHANGED_EVENT } from '@agor-live/client';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { uiText } from '../i18n';
 
 export interface McpMemberPolicyState {
   policy: MCPMemberPolicy;
@@ -139,7 +140,7 @@ export function useMcpMemberPolicy(
         if (!active) return;
         setSnapshot({
           ...restrictiveSnapshot(client, scopeKey, false),
-          error: describeError(loadError, 'Failed to load the MCP member policy'),
+          error: describeError(loadError, uiText('Failed to load the MCP member policy')),
         });
       });
 
@@ -160,7 +161,7 @@ export function useMcpMemberPolicy(
     if (!client || !connectionReady) {
       return {
         ...restrictiveSnapshot(client, null, false),
-        error: 'Not connected to the Agor daemon',
+        error: uiText('Not connected to the Agor daemon'),
       };
     }
     if (!identityKey || !scopeKey || !currentSnapshot) {
@@ -200,7 +201,7 @@ export function useMcpMemberPolicy(
                 ...current,
                 canConfigure: false,
                 saving: false,
-                error: describeError(saveError, 'Failed to change the MCP member policy'),
+                error: describeError(saveError, uiText('Failed to change the MCP member policy')),
               }
             : current
         );

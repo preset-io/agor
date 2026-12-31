@@ -18,6 +18,7 @@ import { CheckOutlined, ClockCircleOutlined, CloseOutlined, LockOutlined } from 
 import { Button, Card, Descriptions, Radio, Select, Space, Typography, theme } from 'antd';
 import type React from 'react';
 import { useState } from 'react';
+import { uiLocale, uiText } from '../../i18n';
 import { getToolDisplayName } from '../../utils/toolDisplayName';
 import { Tag } from '../Tag';
 
@@ -107,22 +108,22 @@ export const PermissionRequestBlock: React.FC<PermissionRequestBlockProps> = ({
   };
 
   const getTitle = () => {
-    if (isTimedOut) return 'Permission Timed Out';
-    if (isWaiting) return 'Waiting for Previous Permission';
-    if (isActive) return 'Permission Required';
-    if (isApproved) return 'Permission Approved';
-    if (isDenied) return 'Permission Denied';
-    return 'Permission Request';
+    if (isTimedOut) return uiText('Permission Timed Out');
+    if (isWaiting) return uiText('Waiting for Previous Permission');
+    if (isActive) return uiText('Permission Required');
+    if (isApproved) return uiText('Permission Approved');
+    if (isDenied) return uiText('Permission Denied');
+    return uiText('Permission Request');
   };
 
   const getSubtitle = () => {
-    if (isTimedOut) return 'Prompt the agent to retry';
-    if (isActive) return 'The agent needs your approval to continue';
+    if (isTimedOut) return uiText('Prompt the agent to retry');
+    if (isActive) return uiText('The agent needs your approval to continue');
     if (isApproved && approved_at) {
-      return `Approved ${new Date(approved_at).toLocaleString()}`;
+      return uiText('Approved {0}', new Date(approved_at).toLocaleString(uiLocale));
     }
     if (isDenied && approved_at) {
-      return `Denied ${new Date(approved_at).toLocaleString()}`;
+      return uiText('Denied {0}', new Date(approved_at).toLocaleString(uiLocale));
     }
     return '';
   };
@@ -158,7 +159,7 @@ export const PermissionRequestBlock: React.FC<PermissionRequestBlockProps> = ({
         {/* Tool Details */}
         <div>
           <Space size={token.sizeUnit / 2}>
-            <Typography.Text strong>Tool:</Typography.Text>
+            <Typography.Text strong>{uiText('Tool:')}</Typography.Text>
             <Tag color="blue">{getToolDisplayName(tool_name, tool_input)}</Tag>
           </Space>
         </div>
@@ -167,7 +168,7 @@ export const PermissionRequestBlock: React.FC<PermissionRequestBlockProps> = ({
         {isActive && Object.keys(tool_input).length > 0 && (
           <div>
             <Typography.Text strong style={{ fontSize: 13 }}>
-              Parameters:
+              {uiText('Parameters:')}
             </Typography.Text>
             <Descriptions
               size="small"
@@ -207,7 +208,7 @@ export const PermissionRequestBlock: React.FC<PermissionRequestBlockProps> = ({
         {/* Timestamp - show only for active requests */}
         {isActive && message.timestamp && (
           <Typography.Text type="secondary" style={{ fontSize: 11 }}>
-            Requested at {new Date(message.timestamp).toLocaleString()}
+            {uiText('Requested at')} {new Date(message.timestamp).toLocaleString(uiLocale)}
           </Typography.Text>
         )}
 
@@ -222,9 +223,9 @@ export const PermissionRequestBlock: React.FC<PermissionRequestBlockProps> = ({
                 style={{ width: '100%' }}
               >
                 <Space orientation="vertical" size={token.sizeUnit / 2} style={{ width: '100%' }}>
-                  <Radio value={false}>Allow once</Radio>
+                  <Radio value={false}>{uiText('Allow once')}</Radio>
                   <Space size={token.sizeUnit / 2} style={{ width: '100%', alignItems: 'center' }}>
-                    <Radio value={true}>Remember for this</Radio>
+                    <Radio value={true}>{uiText('Remember for this')}</Radio>
                     <Select
                       value={rememberScope}
                       onChange={setRememberScope}
@@ -232,9 +233,9 @@ export const PermissionRequestBlock: React.FC<PermissionRequestBlockProps> = ({
                       style={{ width: 200 }}
                       size="small"
                       options={[
-                        { value: PermissionScope.PROJECT, label: 'Project (.claude/)' },
-                        { value: PermissionScope.USER, label: 'User (~/.claude/)' },
-                        { value: PermissionScope.LOCAL, label: 'Local (gitignored)' },
+                        { value: PermissionScope.PROJECT, label: uiText('Project (.claude/)') },
+                        { value: PermissionScope.USER, label: uiText('User (~/.claude/)') },
+                        { value: PermissionScope.LOCAL, label: uiText('Local (gitignored)') },
                       ]}
                     />
                   </Space>
@@ -252,10 +253,10 @@ export const PermissionRequestBlock: React.FC<PermissionRequestBlockProps> = ({
                 }
                 style={{ backgroundColor: token.colorSuccess }}
               >
-                Approve
+                {uiText('Approve')}
               </Button>
               <Button danger icon={<CloseOutlined />} onClick={() => onDeny?.(message.message_id)}>
-                Deny
+                {uiText('Deny')}
               </Button>
             </Space>
           </Space>

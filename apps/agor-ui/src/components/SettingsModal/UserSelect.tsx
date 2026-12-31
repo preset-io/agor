@@ -1,10 +1,11 @@
 import type { DirectoryUser } from '@agor-live/client';
 import { Select, type SelectProps } from 'antd';
+import { uiText } from '../../i18n';
 
 /** Searchable Agor-user picker used by the gateway channel forms. */
 export const UserSelect: React.FC<
   SelectProps<string> & { userById: Map<string, DirectoryUser> }
-> = ({ userById, placeholder = 'Select a user', ...selectProps }) => (
+> = ({ userById, placeholder = uiText('Select a user'), ...selectProps }) => (
   <Select {...selectProps} placeholder={placeholder} showSearch optionFilterProp="children">
     {Array.from(userById.values())
       .sort((a, b) =>

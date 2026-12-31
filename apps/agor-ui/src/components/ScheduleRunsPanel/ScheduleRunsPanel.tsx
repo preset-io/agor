@@ -7,6 +7,7 @@
 import type { AgorClient, Schedule, Session } from '@agor-live/client';
 import { Button, Drawer, Empty, Spin, Table, Tag } from 'antd';
 import { useCallback, useEffect, useState } from 'react';
+import { uiLocale, uiText } from '../../i18n';
 
 const RUNS_LIMIT = 20;
 
@@ -37,7 +38,7 @@ const statusTagColor = (status: Session['status']) => {
 };
 
 const formatScheduled = (ms: number | null | undefined) =>
-  ms ? new Date(ms).toLocaleString() : '—';
+  ms ? new Date(ms).toLocaleString(uiLocale) : '—';
 
 const formatDuration = (session: Session) => {
   const start = session.scheduled_run_at;
@@ -89,17 +90,17 @@ export const ScheduleRunsPanel: React.FC<ScheduleRunsPanelProps> = ({
 
   const columns = [
     {
-      title: 'Scheduled',
+      title: uiText('Scheduled'),
       key: 'scheduled_run_at',
       render: (s: Session) => formatScheduled(s.scheduled_run_at),
     },
     {
-      title: 'Status',
+      title: uiText('Status'),
       key: 'status',
       render: (s: Session) => <Tag color={statusTagColor(s.status)}>{s.status}</Tag>,
     },
     {
-      title: 'Duration',
+      title: uiText('Duration'),
       key: 'duration',
       render: (s: Session) => formatDuration(s),
     },
@@ -109,7 +110,7 @@ export const ScheduleRunsPanel: React.FC<ScheduleRunsPanelProps> = ({
       render: (s: Session) =>
         onOpenSession ? (
           <Button type="link" size="small" onClick={() => onOpenSession(s.session_id)}>
-            Open
+            {uiText('Open')}
           </Button>
         ) : null,
     },
@@ -117,7 +118,7 @@ export const ScheduleRunsPanel: React.FC<ScheduleRunsPanelProps> = ({
 
   return (
     <Drawer
-      title={schedule ? `Runs — ${schedule.name}` : 'Runs'}
+      title={schedule ? uiText('Runs — {0}', schedule.name) : uiText('Runs')}
       open={open}
       onClose={onClose}
       width={640}
@@ -126,7 +127,7 @@ export const ScheduleRunsPanel: React.FC<ScheduleRunsPanelProps> = ({
       {loading ? (
         <Spin />
       ) : runs.length === 0 ? (
-        <Empty description="No runs yet." />
+        <Empty description={uiText('No runs yet.')} />
       ) : (
         <Table
           rowKey="session_id"

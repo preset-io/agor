@@ -1,3 +1,5 @@
+import { uiText } from '../i18n';
+
 const HEADING_TAG_RE = /^h[1-6]$/;
 
 interface HeadingSluggerState {
@@ -73,7 +75,7 @@ export function rehypeHeadingAnchors() {
           properties: {
             className: ['markdown-heading-anchor'],
             href: `#${id}`,
-            ariaLabel: `Link to ${text || 'heading'}`,
+            ariaLabel: uiText('Link to {0}', text || 'heading'),
           },
           children: [{ type: 'text', value: '#' }],
         },

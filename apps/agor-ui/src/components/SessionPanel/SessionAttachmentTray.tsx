@@ -8,6 +8,7 @@ import {
 } from '@ant-design/icons';
 import { Alert, Button, Modal, Space, Tooltip, Typography, theme } from 'antd';
 import React from 'react';
+import { failedUploadsMessage, uiText } from '../../i18n';
 import {
   type ComposerAttachment,
   getComposerAttachmentFailureMessage,
@@ -49,7 +50,7 @@ export const SessionAttachmentTray: React.FC<SessionAttachmentTrayProps> = ({
       <Space orientation="vertical" style={{ width: '100%' }} size={6}>
         {disabled && (
           <Typography.Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
-            Files are uploading. Attachment changes are locked until upload finishes.
+            {uiText('Files are uploading. Attachment changes are locked until upload finishes.')}
           </Typography.Text>
         )}
         <div style={{ display: 'flex', alignItems: 'flex-start', gap: token.paddingSM }}>
@@ -74,7 +75,7 @@ export const SessionAttachmentTray: React.FC<SessionAttachmentTrayProps> = ({
                 >
                   <button
                     type="button"
-                    aria-label={`Preview ${attachment.file.name}`}
+                    aria-label={uiText('Preview {0}', attachment.file.name)}
                     onClick={() => setPreviewAttachmentId(attachment.id)}
                     style={{
                       width: '100%',
@@ -148,13 +149,15 @@ export const SessionAttachmentTray: React.FC<SessionAttachmentTrayProps> = ({
                         ) : (
                           <ExclamationOutlined />
                         )}
-                        <span>{isUploading ? 'Uploading' : 'Failed'}</span>
+                        <span>{isUploading ? uiText('Uploading') : uiText('Failed')}</span>
                       </div>
                     )}
                   </button>
-                  <Tooltip title={disabled ? 'Files are uploading…' : 'Remove file'}>
+                  <Tooltip
+                    title={disabled ? uiText('Files are uploading…') : uiText('Remove file')}
+                  >
                     <Button
-                      aria-label={`Remove ${attachment.file.name}`}
+                      aria-label={uiText('Remove {0}', attachment.file.name)}
                       icon={<CloseOutlined />}
                       shape="circle"
                       size="small"
@@ -178,7 +181,7 @@ export const SessionAttachmentTray: React.FC<SessionAttachmentTrayProps> = ({
           <Alert
             type="error"
             showIcon
-            message={`${failedCount} file${failedCount === 1 ? '' : 's'} failed or cannot be uploaded. Remove failed files before sending.`}
+            message={failedUploadsMessage(failedCount)}
             description={
               <Space orientation="vertical" size={token.paddingXXS}>
                 {failedAttachments.map((attachment) => (
@@ -195,7 +198,7 @@ export const SessionAttachmentTray: React.FC<SessionAttachmentTrayProps> = ({
       {previewAttachment && (
         <Modal
           open
-          title={`Preview ${previewAttachment.file.name}`}
+          title={uiText('Preview {0}', previewAttachment.file.name)}
           footer={null}
           centered
           width={720}
@@ -204,7 +207,7 @@ export const SessionAttachmentTray: React.FC<SessionAttachmentTrayProps> = ({
           {previewAttachment.previewUrl ? (
             <img
               src={previewAttachment.previewUrl}
-              alt={`Preview of ${previewAttachment.file.name}`}
+              alt={uiText('Preview of {0}', previewAttachment.file.name)}
               style={{
                 display: 'block',
                 maxWidth: '100%',
@@ -220,7 +223,7 @@ export const SessionAttachmentTray: React.FC<SessionAttachmentTrayProps> = ({
               })}
               <Typography.Text strong>{previewAttachment.file.name}</Typography.Text>
               <Typography.Text type="secondary">
-                {previewAttachment.file.type || 'Unknown file type'}
+                {previewAttachment.file.type || uiText('Unknown file type')}
               </Typography.Text>
             </Space>
           )}

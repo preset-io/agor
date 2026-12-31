@@ -16,6 +16,7 @@ import {
   WORKSPACE_DEFAULT_AGENTIC_CONFIGURATION,
 } from '@agor-live/client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { uiText } from '../../i18n';
 import { useAgorStore } from '../../store/agorStore';
 import { getModelDisplayName } from '../ModelSelector';
 import { getPermissionModeLabel } from '../PermissionModeSelector';
@@ -253,7 +254,9 @@ export function useAgenticConfigurationSources({
       return summary ? `${preset.name} · ${summary}` : preset.name;
     }
     if (userSelection?.source === 'workspace_default') {
-      return workspacePreset ? `Workspace default · ${workspacePreset.name}` : 'Workspace default';
+      return workspacePreset
+        ? uiText('Workspace default · {0}', workspacePreset.name)
+        : uiText('Workspace default');
     }
     return summarizeAgenticConfiguration(canonicalTool, userConfigBlob);
   }, [canonicalTool, presets, userConfigBlob, userSelection, workspacePreset]);
@@ -298,7 +301,7 @@ export function useAgenticConfigurationSources({
         ? [
             {
               value: USER_DEFAULT_AGENTIC_CONFIGURATION,
-              title: 'My default',
+              title: uiText('My default'),
               summary: myDefaultSummary,
             },
           ]
@@ -306,11 +309,11 @@ export function useAgenticConfigurationSources({
       {
         value: WORKSPACE_DEFAULT_AGENTIC_CONFIGURATION,
         title: workspacePreset
-          ? `Workspace default · ${workspacePreset.name}`
-          : 'Workspace default',
+          ? uiText('Workspace default · {0}', workspacePreset.name)
+          : uiText('Workspace default'),
         summary: workspacePreset
           ? summarizeAgenticConfiguration(canonicalTool, workspacePreset.configuration)
-          : 'not configured',
+          : uiText('not configured'),
         disabled:
           !workspacePreset ||
           (agenticToolRequiresModelSelection(tool) &&
@@ -328,7 +331,7 @@ export function useAgenticConfigurationSources({
         ? [
             {
               value: INLINE_AGENTIC_CONFIGURATION,
-              title: 'Customize for this session…',
+              title: uiText('Customize for this session…'),
               summary: '',
             },
           ]
@@ -336,7 +339,7 @@ export function useAgenticConfigurationSources({
           ? [
               {
                 value: INLINE_AGENTIC_CONFIGURATION,
-                title: 'Stored configuration',
+                title: uiText('Stored configuration'),
                 summary: 'read-only',
                 disabled: true,
               },
@@ -358,12 +361,14 @@ export function useAgenticConfigurationSources({
 
   const getSourceError = useCallback(
     (source: string | undefined): string | undefined => {
-      if (loading) return 'Loading configuration';
+      if (loading) return uiText('Loading configuration');
       if (!source) {
-        return loadError ? 'Unable to load configuration presets' : 'Choose a configuration';
+        return loadError
+          ? uiText('Unable to load configuration presets')
+          : uiText('Choose a configuration');
       }
       if (!isSourceAllowedByPolicy(source)) {
-        return 'This configuration is not allowed by workspace policy';
+        return uiText('This configuration is not allowed by workspace policy');
       }
       // A transient request failure cannot prove that an existing preset
       // disappeared. Preserve it until a successful retry.
@@ -371,7 +376,7 @@ export function useAgenticConfigurationSources({
       if (isValidSource(source)) return undefined;
       return agenticToolRequiresModelSelection(tool)
         ? getAgenticToolModelConfiguration(tool)?.missingSelectionError
-        : 'This configuration is no longer available';
+        : uiText('This configuration is no longer available');
     },
     [isSourceAllowedByPolicy, isValidSource, loadError, loading, tool]
   );

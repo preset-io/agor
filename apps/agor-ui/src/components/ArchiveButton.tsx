@@ -2,6 +2,7 @@ import { InboxOutlined } from '@ant-design/icons';
 import type { ButtonProps } from 'antd';
 import { Button, Tooltip } from 'antd';
 import type React from 'react';
+import { uiText } from '../i18n';
 
 type IconProps = React.ComponentProps<typeof InboxOutlined>;
 
@@ -35,7 +36,7 @@ export const ArchiveToggleButton: React.FC<ArchiveToggleButtonProps> = ({
   type = 'text',
   ...buttonProps
 }) => {
-  const title = tooltip ?? (archived ? 'Archived • Click to unarchive' : 'Archive');
+  const title = tooltip ?? (archived ? uiText('Archived • Click to unarchive') : uiText('Archive'));
   const accessibleLabel = labelFromTooltip(title);
   const explicitAriaLabel = ariaLabelProp ?? ariaLabel;
 
@@ -74,7 +75,7 @@ export const ArchiveActionButton: React.FC<ArchiveButtonBaseProps> = ({
   ...buttonProps
 }) => {
   const isIconOnly = children === undefined || children === null;
-  const title = tooltip ?? (isIconOnly ? 'Archive' : undefined);
+  const title = tooltip ?? (isIconOnly ? uiText('Archive') : undefined);
   const accessibleLabel = labelFromTooltip(title);
   const explicitAriaLabel = ariaLabelProp ?? ariaLabel;
 

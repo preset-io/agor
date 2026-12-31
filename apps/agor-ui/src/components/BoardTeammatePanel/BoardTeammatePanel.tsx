@@ -26,6 +26,7 @@ import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { getSignedInUserRow } from '@/utils/currentUserAuthority';
 import { useBoardPartition } from '../../hooks/useBoardPartition';
 import { useCanManageBoard } from '../../hooks/useCanManageBoard';
+import { uiText } from '../../i18n';
 import { type AgorState, useAgorStore } from '../../store/agorStore';
 import { makeBoardPartitionSelector } from '../../store/boardPartitions';
 import {
@@ -361,9 +362,9 @@ const BoardTeammatePanelComponent: React.FC<BoardTeammatePanelProps> = ({
         boardId: board.board_id,
         branchId: selectedTeammateId,
       });
-      showSuccess('Teammate assigned');
+      showSuccess(uiText('Teammate assigned'));
     } catch (error) {
-      showError(formatActionError('assign the teammate', error, { idempotent: true }));
+      showError(formatActionError(uiText('assign the teammate'), error, { idempotent: true }));
     } finally {
       setAssigningTeammate(false);
     }
@@ -415,7 +416,7 @@ const BoardTeammatePanelComponent: React.FC<BoardTeammatePanelProps> = ({
     <div style={{ padding: 16 }} data-testid="board-partition-skeleton">
       <Space orientation="vertical" size={8} style={{ width: '100%' }}>
         <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-          Loading board…
+          {uiText('Loading board…')}
         </Typography.Text>
         <Skeleton active paragraph={{ rows: 4 }} title={false} />
       </Space>
@@ -491,7 +492,7 @@ const BoardTeammatePanelComponent: React.FC<BoardTeammatePanelProps> = ({
                   {teammateConfig?.displayName ?? primaryTeammateBranch.name}
                 </Typography.Title>
                 <Typography.Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
-                  Primary teammate
+                  {uiText('Primary teammate')}
                 </Typography.Text>
               </div>
             </div>
@@ -545,7 +546,7 @@ const BoardTeammatePanelComponent: React.FC<BoardTeammatePanelProps> = ({
             <div style={{ paddingTop: 8 }}>
               <Space direction="vertical" size={8} style={{ width: '100%' }}>
                 <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                  Loading sessions…
+                  {uiText('Loading sessions…')}
                 </Typography.Text>
                 <Skeleton active paragraph={{ rows: 3 }} title={false} />
                 <Button
@@ -554,7 +555,7 @@ const BoardTeammatePanelComponent: React.FC<BoardTeammatePanelProps> = ({
                   onClick={hydrateDeferredDetails}
                   style={{ padding: 0 }}
                 >
-                  Show now
+                  {uiText('Show now')}
                 </Button>
               </Space>
             </div>
@@ -576,9 +577,9 @@ const BoardTeammatePanelComponent: React.FC<BoardTeammatePanelProps> = ({
             <CompactNotice
               type="error"
               role="alert"
-              message="Couldn't load this board's teammate."
-              actions={[{ label: 'Try again', onClick: retryTeammateLookup }]}
-              details={[{ label: 'Error', value: teammateLookup.error, code: true }]}
+              message={uiText("Couldn't load this board's teammate.")}
+              actions={[{ label: uiText('Try again'), onClick: retryTeammateLookup }]}
+              details={[{ label: uiText('Error'), value: teammateLookup.error, code: true }]}
             />
           ) : (
             <CompactNotice
@@ -586,8 +587,10 @@ const BoardTeammatePanelComponent: React.FC<BoardTeammatePanelProps> = ({
               role="status"
               message={
                 teammateLookup.status === 'archived'
-                  ? "This board's teammate is archived."
-                  : "This board's teammate isn't available. It may have been deleted, or you may not have access."
+                  ? uiText("This board's teammate is archived.")
+                  : uiText(
+                      "This board's teammate isn't available. It may have been deleted, or you may not have access."
+                    )
               }
             />
           )}
@@ -601,26 +604,28 @@ const BoardTeammatePanelComponent: React.FC<BoardTeammatePanelProps> = ({
           image={Empty.PRESENTED_IMAGE_SIMPLE}
           description={
             <Typography.Text type="secondary">
-              This board doesn't have a primary teammate yet.
+              {uiText("This board doesn't have a primary teammate yet.")}
             </Typography.Text>
           }
           style={{ padding: '24px 0 16px' }}
         >
           {canCreateTeammate && (
             <Button type="primary" icon={<PlusOutlined />} onClick={onCreateTeammate}>
-              Create AI teammate
+              {uiText('Create AI teammate')}
             </Button>
           )}
         </Empty>
         {canEditBoard && (!canCreateTeammate || teammateOptions.length > 0) && (
           <Space orientation="vertical" size={12} style={{ width: '100%' }}>
             <Typography.Text strong>
-              {canCreateTeammate ? 'Or assign an existing teammate' : 'Assign an existing teammate'}
+              {canCreateTeammate
+                ? uiText('Or assign an existing teammate')
+                : uiText('Assign an existing teammate')}
             </Typography.Text>
             <Select
               showSearch
-              aria-label="Select a teammate"
-              placeholder="Select a teammate"
+              aria-label={uiText('Select a teammate')}
+              placeholder={uiText('Select a teammate')}
               value={selectedTeammateId}
               onChange={setSelectedTeammateId}
               options={teammateOptions}
@@ -631,7 +636,7 @@ const BoardTeammatePanelComponent: React.FC<BoardTeammatePanelProps> = ({
             />
             {teammateOptions.length === 0 && teammatesLoaded && (
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                No existing teammates are available to assign.
+                {uiText('No existing teammates are available to assign.')}
               </Typography.Text>
             )}
             <Button
@@ -640,7 +645,7 @@ const BoardTeammatePanelComponent: React.FC<BoardTeammatePanelProps> = ({
               loading={assigningTeammate}
               disabled={!selectedTeammateId || !board || !client}
             >
-              Assign
+              {uiText('Assign')}
             </Button>
           </Space>
         )}
@@ -663,13 +668,13 @@ const BoardTeammatePanelComponent: React.FC<BoardTeammatePanelProps> = ({
         items={[
           {
             key: 'teammate',
-            label: 'Teammate',
+            label: uiText('Teammate'),
             children: <div style={{ height: '100%', overflow: 'auto' }}>{teammateContent}</div>,
           },
-          ...(boardTab ? [{ key: 'board', label: 'Board', children: boardTab }] : []),
+          ...(boardTab ? [{ key: 'board', label: uiText('Board'), children: boardTab }] : []),
           {
             key: 'all-sessions',
-            label: 'Sessions',
+            label: uiText('Sessions'),
             children: board ? (
               <div style={{ height: '100%', overflow: 'auto' }}>
                 {!boardReady ? (
@@ -690,12 +695,15 @@ const BoardTeammatePanelComponent: React.FC<BoardTeammatePanelProps> = ({
                 )}
               </div>
             ) : (
-              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No board selected" />
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description={uiText('No board selected')}
+              />
             ),
           },
           {
             key: 'all-branches',
-            label: 'Branches',
+            label: uiText('Branches'),
             children: board ? (
               <div style={{ height: '100%', overflow: 'auto' }}>
                 {sessionDetailsHydrated ? (
@@ -712,14 +720,17 @@ const BoardTeammatePanelComponent: React.FC<BoardTeammatePanelProps> = ({
                 )}
               </div>
             ) : (
-              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No board selected" />
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description={uiText('No board selected')}
+              />
             ),
           },
           {
             key: 'comments',
             label: (
               <span style={{ display: 'inline-flex', alignItems: 'flex-start' }}>
-                Comments
+                {uiText('Comments')}
                 {/* In-flow (so the tab measures it and the scrolling list never clips it),
                     raised into the tab's top padding and tucked over the label's end. */}
                 <Badge
@@ -765,7 +776,10 @@ const BoardTeammatePanelComponent: React.FC<BoardTeammatePanelProps> = ({
                 />
               </div>
             ) : (
-              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No board selected" />
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description={uiText('No board selected')}
+              />
             ),
           },
         ].filter((item) => showBranchesTab || item.key !== 'all-branches')}
@@ -787,11 +801,11 @@ const BoardTeammatePanelComponent: React.FC<BoardTeammatePanelProps> = ({
           right: (
             <div style={{ paddingInlineEnd: token.paddingXXS }}>
               {onCollapse && (
-                <Tooltip title="Collapse panel" placement="bottom">
+                <Tooltip title={uiText('Collapse panel')} placement="bottom">
                   <Button
                     type="text"
                     size="small"
-                    aria-label="Collapse panel"
+                    aria-label={uiText('Collapse panel')}
                     icon={<LeftOutlined style={{ fontSize: 11 }} />}
                     onClick={onCollapse}
                   />

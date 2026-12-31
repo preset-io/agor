@@ -7,6 +7,7 @@ import type {
   UserID,
 } from '@agor/core/types';
 import { capabilityPolicyPrincipalKey, resolveCapabilityPolicyAccess } from '@agor/core/types';
+import { uiText } from '../../../i18n';
 
 /** Hydrated subject used by the read-only, on-demand access explanation. */
 export interface EffectiveAccessSubject {
@@ -32,7 +33,7 @@ export interface EffectiveAccessPreviewResult {
 }
 
 function descriptorLabel(descriptor: CapabilityPolicyPrincipalDescriptor | undefined): string {
-  return descriptor?.display_name ?? 'Unavailable principal';
+  return descriptor?.display_name ?? uiText('Unavailable principal');
 }
 
 /**
@@ -58,8 +59,8 @@ export function resolveEffectiveAccessPreview(options: {
       usedOthers: false,
       deniedReason:
         subject.user.status === 'inactive'
-          ? 'Inactive people do not receive effective access.'
-          : 'Deleted principals do not receive effective access.',
+          ? uiText('Inactive people do not receive effective access.')
+          : uiText('Deleted principals do not receive effective access.'),
     };
   }
 
@@ -74,7 +75,7 @@ export function resolveEffectiveAccessPreview(options: {
     return {
       capabilities: access.capabilities,
       fsAccess: access.fs_access,
-      sources: [{ key: `owner:${subjectId}`, label: 'Primary owner', kind: 'owner' }],
+      sources: [{ key: `owner:${subjectId}`, label: uiText('Primary owner'), kind: 'owner' }],
       isOwner: true,
       usedOthers: false,
     };
@@ -105,7 +106,7 @@ export function resolveEffectiveAccessPreview(options: {
       sources: [],
       isOwner: false,
       usedOthers: false,
-      deniedReason: 'This resource is private.',
+      deniedReason: uiText('This resource is private.'),
     };
   }
 
@@ -124,7 +125,7 @@ export function resolveEffectiveAccessPreview(options: {
             label: descriptorLabel(descriptorByKey.get(`group:${groupId}`)),
             kind: 'group' as const,
           }))
-        : [{ key: 'others', label: 'Others fallback', kind: 'others' as const }];
+        : [{ key: 'others', label: uiText('Others fallback'), kind: 'others' as const }];
   const usedOthers = access.source === 'others';
 
   return {

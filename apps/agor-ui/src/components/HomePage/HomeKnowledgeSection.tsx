@@ -2,6 +2,7 @@ import type { AgorClient, KnowledgeNamespace } from '@agor-live/client';
 import { Button, Flex, Input, theme } from 'antd';
 import { memo, useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { uiText } from '../../i18n';
 import { getTimeMs } from '../../utils/entityTime';
 import { buildKnowledgeRoutePath } from '../../utils/knowledgeRoutes';
 import { HomeCard, HomeLink, HomeSection, HomeSectionError } from './HomeSection';
@@ -56,21 +57,23 @@ export const HomeKnowledgeSection = memo(function HomeKnowledgeSection({
   return (
     <HomeSection
       id="knowledge"
-      title="Knowledge"
-      extra={<HomeLink onClick={() => navigate('/knowledge')}>Browse knowledge</HomeLink>}
+      title={uiText('Knowledge')}
+      extra={
+        <HomeLink onClick={() => navigate('/knowledge')}>{uiText('Browse knowledge')}</HomeLink>
+      }
     >
       <HomeCard padded>
         <Flex vertical gap={token.marginSM}>
           <Input.Search
             allowClear
-            placeholder="Search docs and specs"
-            aria-label="Search knowledge"
+            placeholder={uiText('Search docs and specs')}
+            aria-label={uiText('Search knowledge')}
             onSearch={(q) =>
               q.trim() && navigate(`/knowledge?${new URLSearchParams({ q: q.trim() })}`)
             }
           />
           {failed ? (
-            <HomeSectionError message="Couldn’t load knowledge spaces." onRetry={retry} />
+            <HomeSectionError message={uiText('Couldn’t load knowledge spaces.')} onRetry={retry} />
           ) : (
             spaces.length > 0 && (
               <Flex gap={token.marginXS} wrap>

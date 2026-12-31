@@ -13,6 +13,7 @@ import type {
 import { hasMinimumRole, ROLES, resolveCapabilityPolicyAccess } from '@agor-live/client';
 import { Alert, Flex, theme } from 'antd';
 import { useEffect, useMemo, useState } from 'react';
+import { uiText } from '../../../i18n';
 import { BoardCapabilityPolicyForm } from './BoardCapabilityPolicyForm';
 import { BranchCapabilityPolicyForm } from './BranchCapabilityPolicyForm';
 import { buildCapabilityPolicyDirectory } from './principalDirectory';
@@ -53,7 +54,11 @@ const Frame: React.FC<{ children: React.ReactNode; membershipPreviewAvailable: b
   return (
     <Flex vertical gap={token.paddingMD}>
       {!membershipPreviewAvailable && (
-        <Alert type="info" showIcon description="Group membership preview is unavailable." />
+        <Alert
+          type="info"
+          showIcon
+          description={uiText('Group membership preview is unavailable.')}
+        />
       )}
       {children}
     </Flex>

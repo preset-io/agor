@@ -1,5 +1,6 @@
 import type { BranchEnvironmentInstance } from '@agor-live/client';
 import { Space, Typography } from 'antd';
+import { uiText } from '../../../i18n';
 import { getEnvironmentAccessUrls } from '../../../utils/environmentAccessUrls';
 
 export function EnvironmentAccessLinks({
@@ -14,10 +15,10 @@ export function EnvironmentAccessLinks({
   return (
     <Space
       orientation="vertical"
-      aria-label="Environment access links"
+      aria-label={uiText('Environment access links')}
       style={{ minWidth: 0, overflowWrap: 'anywhere' }}
     >
-      <Typography.Text strong>Environment access links</Typography.Text>
+      <Typography.Text strong>{uiText('Environment access links')}</Typography.Text>
       {links.map(({ name, url }) => (
         <Typography.Link
           key={`${name}:${url}`}

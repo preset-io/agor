@@ -2,6 +2,7 @@ import { theme } from 'antd';
 import type React from 'react';
 import { useState } from 'react';
 import { TEXT_TRUNCATION } from '../../constants/ui';
+import { uiText } from '../../i18n';
 import { Ansi } from '../AnsiText';
 
 interface CollapsibleAnsiTextProps {
@@ -68,7 +69,7 @@ export const CollapsibleAnsiText: React.FC<CollapsibleAnsiTextProps> = ({
               color: token.colorTextTertiary,
             }}
           >
-            ... ({lineCount - maxLines} more lines)
+            ... ({lineCount - maxLines} {uiText('more lines)')}
           </div>
         )}
         <button
@@ -84,7 +85,7 @@ export const CollapsibleAnsiText: React.FC<CollapsibleAnsiTextProps> = ({
             padding: 0,
           }}
         >
-          {expanded ? 'show less' : 'show more'}
+          {expanded ? uiText('show less') : uiText('show more')}
         </button>
       </div>
     </div>

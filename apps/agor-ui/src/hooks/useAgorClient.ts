@@ -8,6 +8,7 @@ import type { AgorClient } from '@agor-live/client';
 import { createClient, createRestClient } from '@agor-live/client';
 import { useEffect, useRef, useState } from 'react';
 import { getDaemonUrl } from '../config/daemon';
+import { uiText } from '../i18n';
 import { isDefiniteAuthFailure, isTransientConnectionError } from '../utils/authErrors';
 import {
   markAuthenticationUnrecoverable,
@@ -279,7 +280,9 @@ export function useAgorClient(options: UseAgorClientOptions): UseAgorClientResul
           clearDisconnectGrace();
           setConnected(false);
           setError(
-            'Lost connection to daemon after multiple attempts. Please retry the connection.'
+            uiText(
+              'Lost connection to daemon after multiple attempts. Please retry the connection.'
+            )
           );
           return;
         }
@@ -430,10 +433,10 @@ export function useAgorClient(options: UseAgorClientOptions): UseAgorClientResul
                 return;
               }
               if (recoveryError instanceof RefreshUnrecoverableError) {
-                setError('Authentication could not be restored. Please sign in again.');
+                setError(uiText('Authentication could not be restored. Please sign in again.'));
               } else {
                 console.error('Failed to recover rejected socket handshake:', recoveryError);
-                setError('Unable to reconnect to the daemon. Please try again.');
+                setError(uiText('Unable to reconnect to the daemon. Please try again.'));
               }
               setConnecting(false);
               clearDisconnectGrace();
@@ -444,7 +447,7 @@ export function useAgorClient(options: UseAgorClientOptions): UseAgorClientResul
           // Only show error on initial connection failure, not during reconnection attempts
           // If we've connected before, keep showing "reconnecting" state instead of error
           if (!hasConnectedOnce) {
-            setError('Failed to connect to Agor daemon');
+            setError(uiText('Failed to connect to Agor daemon'));
             setConnecting(false);
             setConnected(false);
           } else {

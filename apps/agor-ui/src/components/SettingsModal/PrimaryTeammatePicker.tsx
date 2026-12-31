@@ -5,6 +5,7 @@ import { Select, Space, Spin, Typography } from 'antd';
 import type React from 'react';
 import { useEffect, useMemo, useState } from 'react';
 import { useIdentityGuardedAsync } from '../../hooks/useIdentityGuardedAsync';
+import { uiText } from '../../i18n';
 import { useAgorStore } from '../../store/agorStore';
 import { selectBoardById, selectRepoById } from '../../store/selectors';
 import { formatActionError } from '../../utils/connectionErrors';
@@ -115,11 +116,13 @@ export const PrimaryTeammatePicker: React.FC<PrimaryTeammatePickerProps> = ({
       );
       setCurrent(branch);
       if (branch) {
-        showSuccess(`Primary assistant set to ${teammateLabel(branch)}.`);
+        showSuccess(uiText('Primary assistant set to {0}.', teammateLabel(branch)));
         onPicked?.(branch);
       }
     } catch (error) {
-      showError(formatActionError('change your primary assistant', error, { idempotent: true }));
+      showError(
+        formatActionError(uiText('change your primary assistant'), error, { idempotent: true })
+      );
     } finally {
       setSaving(false);
     }
@@ -129,7 +132,7 @@ export const PrimaryTeammatePicker: React.FC<PrimaryTeammatePickerProps> = ({
     <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
       {!compact && (
         <Typography.Text type="secondary">
-          Your default teammate for personal, ambient work. Change it anytime.
+          {uiText('Your default teammate for personal, ambient work. Change it anytime.')}
         </Typography.Text>
       )}
 
@@ -137,17 +140,19 @@ export const PrimaryTeammatePicker: React.FC<PrimaryTeammatePickerProps> = ({
         <Spin />
       ) : loadFailed ? (
         <Typography.Text type="danger">
-          Couldn't load your primary assistant. Check the connection and try again.
+          {uiText("Couldn't load your primary assistant. Check the connection and try again.")}
         </Typography.Text>
       ) : currentOption ? (
         <Typography.Text>
-          Currently <Typography.Text strong>{currentOption.label}</Typography.Text>
-          {currentOption.context && ` on ${currentOption.context}`}
+          {uiText('Currently')} <Typography.Text strong>{currentOption.label}</Typography.Text>
+          {currentOption.context && uiText(' on {0}', currentOption.context)}
           {!currentEndsSentence && '.'}
         </Typography.Text>
       ) : compact ? null : (
         <Typography.Text type="secondary">
-          No primary assistant set — pick one below to use as your default for personal work.
+          {uiText(
+            'No primary assistant set — pick one below to use as your default for personal work.'
+          )}
         </Typography.Text>
       )}
 
@@ -155,12 +160,12 @@ export const PrimaryTeammatePicker: React.FC<PrimaryTeammatePickerProps> = ({
         showSearch
         loading={saving}
         disabled={disabled || saving || !client || !currentUserId || loadFailed}
-        placeholder="Select a primary assistant"
+        placeholder={uiText('Select a primary assistant')}
         value={current?.branch_id}
         onChange={handleChange}
         options={options}
         optionFilterProp="searchText"
-        notFoundContent={options.length === 0 ? 'No teammates available' : undefined}
+        notFoundContent={options.length === 0 ? uiText('No teammates available') : undefined}
         suffixIcon={<RobotOutlined />}
         style={{ width: '100%', maxWidth: 420 }}
         optionRender={(option) => <TeammateOptionLabel option={option.data} />}

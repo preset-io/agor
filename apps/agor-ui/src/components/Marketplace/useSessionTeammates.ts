@@ -9,6 +9,7 @@
 import type { Branch, BranchID } from '@agor/core/types';
 import { type AgorClient, isTeammate } from '@agor-live/client';
 import { useEffect, useState } from 'react';
+import { uiText } from '../../i18n';
 
 export interface SessionTeammates {
   teammates: Branch[];
@@ -56,7 +57,9 @@ export function useSessionTeammates(
       })
       .catch((cause: unknown) => {
         if (cancelled) return;
-        setError(cause instanceof Error ? cause.message : 'Could not load eligible teammates');
+        setError(
+          cause instanceof Error ? cause.message : uiText('Could not load eligible teammates')
+        );
       })
       .finally(() => {
         if (!cancelled) setLoading(false);

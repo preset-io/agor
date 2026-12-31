@@ -8,6 +8,7 @@ import type { NewSessionConfig, SessionCreationResult } from '../../domain/sessi
 import { useIsTouchInput } from '../../hooks/useCanHover';
 import { useSessionAccess } from '../../hooks/useSessionAccess';
 import { useSharedTeammates } from '../../hooks/useSharedTeammates';
+import { uiText } from '../../i18n';
 import { agorStore, shallow, useAgorStore, useStoreWithEqualityFn } from '../../store/agorStore';
 import { makeLatestOwnSessionSelector, makeTeammatesSelector } from '../../store/selectors';
 import { isComposerSendKey } from '../../utils/composerKeys';
@@ -29,9 +30,9 @@ import { HOME_ASK_TARGET_MAX_WIDTH } from './homeLayout';
 
 // Starters for new users only; returning users get the placeholder.
 const NEW_USER_PROMPTS = [
-  { label: 'What can you help me with?', short: 'What can you do?' },
-  { label: 'Help me set up my first board', short: 'Set up a board' },
-  { label: 'How do I talk to you from Slack?', short: 'Use Slack' },
+  { label: uiText('What can you help me with?'), short: uiText('What can you do?') },
+  { label: uiText('Help me set up my first board'), short: uiText('Set up a board') },
+  { label: uiText('How do I talk to you from Slack?'), short: uiText('Use Slack') },
 ];
 
 const NO_TEAMMATES: Branch[] = [];
@@ -92,10 +93,10 @@ function AskTargetSelect({
       accessRetrying ||
       shared.some((b) => !(b.branch_id in access) && !failedIds.has(b.branch_id)));
   const emptyText = checking
-    ? 'Checking which teammates you can ask…'
+    ? uiText('Checking which teammates you can ask…')
     : sharingFailed + accessFailed > 0
-      ? "Couldn't check access for some teammates. Reopen to try again"
-      : 'No teammates you can ask';
+      ? uiText("Couldn't check access for some teammates. Reopen to try again")
+      : uiText('No teammates you can ask');
   // Reads start on the first open; a later open retries the ones that failed.
   const openList = () => {
     setListed(true);
@@ -120,7 +121,11 @@ function AskTargetSelect({
     return (
       <>
         <Button
-          aria-label={value ? `Teammate to ask: ${teammateLabel(value)}` : 'Pick an assistant'}
+          aria-label={
+            value
+              ? uiText('Teammate to ask: {0}', teammateLabel(value))
+              : uiText('Pick an assistant')
+          }
           icon={
             <DownOutlined style={{ fontSize: token.fontSizeSM, color: token.colorTextTertiary }} />
           }
@@ -132,9 +137,9 @@ function AskTargetSelect({
           styles={{ content: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' } }}
           style={{ flex: '0 1 auto', minWidth: 0, maxWidth: HOME_ASK_TARGET_MAX_WIDTH }}
         >
-          {label ?? 'Pick an assistant'}
+          {label ?? uiText('Pick an assistant')}
         </Button>
-        <HomeSheet open={sheetOpen} title="Ask" onClose={() => setSheetOpen(false)}>
+        <HomeSheet open={sheetOpen} title={uiText('Ask')} onClose={() => setSheetOpen(false)}>
           <HomeList
             items={options}
             itemKey={(option) => option.value}
@@ -160,8 +165,8 @@ function AskTargetSelect({
     <Select
       showSearch
       value={value?.branch_id}
-      placeholder="Pick an assistant"
-      aria-label="Teammate to ask"
+      placeholder={uiText('Pick an assistant')}
+      aria-label={uiText('Teammate to ask')}
       options={options}
       optionFilterProp="searchText"
       popupMatchSelectWidth={false}
@@ -241,7 +246,7 @@ export const HomeAskBox = memo(function HomeAskBox({
   });
   const primary = compose.primaryBranch;
   const assistant = target ?? primary;
-  const name = assistant ? teammateLabel(assistant) : 'your primary assistant';
+  const name = assistant ? teammateLabel(assistant) : uiText('your primary assistant');
   const latest = useStoreWithEqualityFn(
     agorStore,
     useMemo(
@@ -281,7 +286,8 @@ export const HomeAskBox = memo(function HomeAskBox({
         justifyContent: 'space-between',
       }}
     >
-      Continue “{latest.title}”
+      {uiText('Continue “')}
+      {latest.title}”
     </HomeLink>
   );
 
@@ -302,14 +308,14 @@ export const HomeAskBox = memo(function HomeAskBox({
             send(e.metaKey || e.ctrlKey ? 'open' : 'background');
           }}
           // The chip names the teammate, so the placeholder stays short enough for one line.
-          placeholder="Ask anything…"
-          aria-label={`Ask ${name}`}
+          placeholder={uiText('Ask anything…')}
+          aria-label={uiText('Ask {0}', name)}
           // Default input inline padding keeps typed text and the placeholder off the focus ring.
           style={{ fontSize: token.fontSizeLG }}
         />
         {!settingsHydrated && (
           <Typography.Text role="status" type="secondary" style={{ fontSize: token.fontSizeSM }}>
-            Loading agentic tool availability
+            {uiText('Loading agentic tool availability')}
           </Typography.Text>
         )}
         <Flex align="center" gap={token.marginXS} data-home-ask-toolbar>
@@ -336,15 +342,16 @@ export const HomeAskBox = memo(function HomeAskBox({
         {continueLink}
         {!target && compose.resolveFailed && (
           <HomeSectionError
-            message="Couldn’t load your primary assistant."
+            message={uiText('Couldn’t load your primary assistant.')}
             onRetry={() => void compose.retryResolve()}
           />
         )}
         {!assistant && compose.pendingSend && !compose.resolving && (
           <Flex vertical gap={token.marginXS}>
             <Typography.Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
-              You don't have a primary assistant yet. Pick one to send; you can change it anytime in
-              Settings.
+              {uiText(
+                "You don't have a primary assistant yet. Pick one to send; you can change it anytime in Settings."
+              )}
             </Typography.Text>
             <PrimaryTeammatePicker
               key={`${currentUser?.user_id ?? 'anonymous'}:${authGeneration}`}

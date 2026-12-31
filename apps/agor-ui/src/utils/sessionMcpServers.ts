@@ -1,10 +1,11 @@
 import type { AgorClient } from '@agor-live/client';
+import { uiText } from '../i18n';
 import { agorStore } from '../store/agorStore';
 import { sessionMcpCreated, sessionMcpRemoved } from '../store/sessionMcpActions';
 
 export class SessionMcpNotLoadedError extends Error {
   constructor() {
-    super('Attached MCP servers are still loading; try again');
+    super(uiText('Attached MCP servers are still loading; try again'));
     this.name = 'SessionMcpNotLoadedError';
   }
 }

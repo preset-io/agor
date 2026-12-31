@@ -29,6 +29,7 @@ import { useAuthConfig } from '@/hooks/useAuthConfig';
 import { getAuthHeaders } from '@/utils/authHeaders';
 import { getLanguageFromPath } from '@/utils/language';
 import { useThemedMessage } from '@/utils/message';
+import { uiText } from '../../i18n';
 import { FileCollection, type FileItem } from '../FileCollection/FileCollection';
 
 interface ArtifactConsentModalProps {
@@ -94,13 +95,15 @@ export function ArtifactConsentModal({
       });
       if (!res.ok) {
         const detail = await res.text().catch(() => '');
-        showError(`Failed to grant trust: ${res.statusText} ${detail}`);
+        showError(uiText('Failed to grant trust: {0} {1}', res.statusText, detail));
         return;
       }
-      showSuccess('Trust granted');
+      showSuccess(uiText('Trust granted'));
       onGranted();
     } catch (err) {
-      showError(`Failed to grant trust: ${err instanceof Error ? err.message : String(err)}`);
+      showError(
+        uiText('Failed to grant trust: {0}', err instanceof Error ? err.message : String(err))
+      );
     } finally {
       setSubmitting(false);
     }
@@ -111,7 +114,9 @@ export function ArtifactConsentModal({
       title={
         <span>
           <SafetyCertificateOutlined style={{ marginRight: 8 }} />
-          Trust “{name}” to render with secrets
+          {uiText('Trust “')}
+          {name}
+          {uiText('” to render with secrets')}
         </span>
       }
       open={open}
@@ -125,8 +130,10 @@ export function ArtifactConsentModal({
         showIcon
         icon={<WarningOutlined />}
         style={{ marginBottom: 16 }}
-        title="Read the source before granting trust"
-        description="Granting trust injects your env-var values and any requested daemon capabilities into this artifact's runtime. The artifact's JS can read those values. Secrets never enter LLM context — but the artifact iframe can still exfiltrate them via fetch()."
+        title={uiText('Read the source before granting trust')}
+        description={uiText(
+          "Granting trust injects your env-var values and any requested daemon capabilities into this artifact's runtime. The artifact's JS can read those values. Secrets never enter LLM context — but the artifact iframe can still exfiltrate them via fetch()."
+        )}
       />
 
       <div
@@ -136,19 +143,23 @@ export function ArtifactConsentModal({
           gap: 16,
         }}
       >
-        <Card size="small" title="Files in this artifact" styles={{ body: { padding: 0 } }}>
+        <Card
+          size="small"
+          title={uiText('Files in this artifact')}
+          styles={{ body: { padding: 0 } }}
+        >
           <div style={{ maxHeight: 360, overflow: 'auto' }}>
             <FileCollection
               files={fileItems}
               onFileClick={(file) => setActiveFile(`/${file.path}`)}
-              emptyMessage="No files in this artifact"
+              emptyMessage={uiText('No files in this artifact')}
             />
           </div>
         </Card>
 
         <Card
           size="small"
-          title={activeFile ? `Preview: ${activeFile}` : 'Pick a file to preview'}
+          title={activeFile ? uiText('Preview: {0}', activeFile) : uiText('Pick a file to preview')}
           // The Card is in a 1fr-2fr grid, so it claims its share of the
           // 920px modal even when the file's longest line is wider; the
           // `minmax(0, …)` columns above + the inner `minWidth: 0` here
@@ -169,11 +180,11 @@ export function ArtifactConsentModal({
                   maxHeight: 'none',
                 }}
               >
-                {files[activeFile] ?? '(file is empty)'}
+                {files[activeFile] ?? uiText('(file is empty)')}
               </ThemedSyntaxHighlighter>
             ) : (
               <div style={{ padding: 12, fontSize: 12, opacity: 0.6 }}>
-                Click a file on the left to preview it.
+                {uiText('Click a file on the left to preview it.')}
               </div>
             )}
           </div>
@@ -182,11 +193,11 @@ export function ArtifactConsentModal({
 
       <div style={{ marginTop: 16 }}>
         <Typography.Title level={5} style={{ marginBottom: 8 }}>
-          Requested env vars
+          {uiText('Requested env vars')}
         </Typography.Title>
         <Space size={[4, 4]} wrap>
           {requiredEnvVars.length === 0 && (
-            <Typography.Text type="secondary">(none)</Typography.Text>
+            <Typography.Text type="secondary">{uiText('(none)')}</Typography.Text>
           )}
           {requiredEnvVars.map((v) => (
             <Tag key={v} icon={<LockOutlined />} color="gold">
@@ -198,34 +209,38 @@ export function ArtifactConsentModal({
 
       <div style={{ marginTop: 16 }}>
         <Typography.Title level={5} style={{ marginBottom: 8 }}>
-          Daemon capabilities
+          {uiText('Daemon capabilities')}
         </Typography.Title>
         <Space size={[4, 4]} wrap>
-          {grantBadges.length === 0 && <Typography.Text type="secondary">(none)</Typography.Text>}
+          {grantBadges.length === 0 && (
+            <Typography.Text type="secondary">{uiText('(none)')}</Typography.Text>
+          )}
           {grantBadges}
         </Space>
       </div>
 
       <div style={{ marginTop: 16 }}>
         <Typography.Title level={5} style={{ marginBottom: 8 }}>
-          Trust scope
+          {uiText('Trust scope')}
         </Typography.Title>
         <Radio.Group value={scope} onChange={(e) => setScope(e.target.value)}>
           <Space orientation="vertical">
-            <Radio value="session">Just once (in-memory; cleared when daemon restarts)</Radio>
-            <Radio value="artifact">This artifact only</Radio>
-            <Radio value="author">Anything published by this author</Radio>
+            <Radio value="session">
+              {uiText('Just once (in-memory; cleared when daemon restarts)')}
+            </Radio>
+            <Radio value="artifact">{uiText('This artifact only')}</Radio>
+            <Radio value="author">{uiText('Anything published by this author')}</Radio>
             {!effectivelyHideInstanceScope && (
-              <Radio value="instance">Anything on this Agor instance</Radio>
+              <Radio value="instance">{uiText('Anything on this Agor instance')}</Radio>
             )}
           </Space>
         </Radio.Group>
       </div>
 
       <div style={{ marginTop: 24, display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-        <Button onClick={onClose}>Render without secrets</Button>
+        <Button onClick={onClose}>{uiText('Render without secrets')}</Button>
         <Button type="primary" loading={submitting} onClick={submit}>
-          Render with secrets
+          {uiText('Render with secrets')}
         </Button>
       </div>
     </Modal>

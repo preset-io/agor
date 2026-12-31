@@ -10,6 +10,7 @@ import { useLayoutEffect, useState } from 'react';
 import { useAuthorityOperationGuard } from '@/hooks/useAuthorityOperationGuard';
 import { describeActionError } from '@/utils/connectionErrors';
 import { sanitizeSecretValue } from '@/utils/sanitizeSecret';
+import { uiText } from '../i18n';
 import { ClaudeSubscriptionTokenInstructions } from './ClaudeSubscriptionTokenInstructions';
 import { FIELD_WIDTHS } from './SettingsModal/panelPrimitives';
 import { Tag } from './Tag';
@@ -50,33 +51,35 @@ export const TOOL_FIELD_CONFIGS: Record<AgenticToolName, AgenticToolFieldConfig[
   'claude-code': [
     {
       field: 'ANTHROPIC_API_KEY',
-      label: 'Anthropic API Key',
-      description: '(pay-as-you-go / Console)',
+      label: uiText('Anthropic API Key'),
+      description: uiText('(pay-as-you-go / Console)'),
       placeholder: 'sk-ant-api03-...',
       docUrl: 'https://platform.claude.com/settings/keys',
       helper: (
         <Text type="secondary" style={{ fontSize: 12 }}>
-          If you use a Claude subscription, use the Claude Subscription Token below instead.
+          {uiText(
+            'If you use a Claude subscription, use the Claude Subscription Token below instead.'
+          )}
         </Text>
       ),
     },
     {
       field: 'CLAUDE_CODE_OAUTH_TOKEN',
-      label: 'Claude Subscription Token',
-      description: '(Pro / Max plan)',
+      label: uiText('Claude Subscription Token'),
+      description: uiText('(Pro / Max plan)'),
       placeholder: 'sk-ant-oat01-...',
       docUrl: 'https://docs.claude.com/en/docs/claude-code/setup',
     },
     {
       field: 'ANTHROPIC_AUTH_TOKEN',
-      label: 'Anthropic Auth Token',
-      description: '(optional — proxy / enterprise)',
+      label: uiText('Anthropic Auth Token'),
+      description: uiText('(optional — proxy / enterprise)'),
       placeholder: 'token...',
     },
     {
       field: 'ANTHROPIC_BASE_URL',
-      label: 'Anthropic Base URL',
-      description: '(optional — gateway / proxy)',
+      label: uiText('Anthropic Base URL'),
+      description: uiText('(optional — gateway / proxy)'),
       placeholder: 'https://api.anthropic.com',
       type: 'text',
     },
@@ -84,27 +87,27 @@ export const TOOL_FIELD_CONFIGS: Record<AgenticToolName, AgenticToolFieldConfig[
   codex: [
     {
       field: 'OPENAI_API_KEY',
-      label: 'OpenAI API Key',
-      description: '(Codex)',
+      label: uiText('OpenAI API Key'),
+      description: uiText('(Codex)'),
       placeholder: 'sk-proj-...',
       docUrl: 'https://platform.openai.com/api-keys',
       helper: (
         <Text type="secondary" style={{ fontSize: 12 }}>
-          Alternative: on the machine Agor runs sessions on, run{' '}
+          {uiText('Alternative: on the machine Agor runs sessions on, run')}{' '}
           <Text code style={{ fontSize: 12 }}>
             codex login --device-auth
           </Text>{' '}
-          to use Codex CLI account auth without storing an OpenAI key in Agor.{' '}
+          {uiText('to use Codex CLI account auth without storing an OpenAI key in Agor.')}{' '}
           <Link href="https://agor.live/guide/extended-install#authentication" target="_blank">
-            Learn more →
+            {uiText('Learn more →')}
           </Link>
         </Text>
       ),
     },
     {
       field: 'OPENAI_BASE_URL',
-      label: 'OpenAI Base URL',
-      description: '(optional — gateway / proxy / self-hosted)',
+      label: uiText('OpenAI Base URL'),
+      description: uiText('(optional — gateway / proxy / self-hosted)'),
       placeholder: 'https://api.openai.com/v1',
       type: 'text',
     },
@@ -112,7 +115,7 @@ export const TOOL_FIELD_CONFIGS: Record<AgenticToolName, AgenticToolFieldConfig[
   gemini: [
     {
       field: 'GEMINI_API_KEY',
-      label: 'Gemini API Key',
+      label: uiText('Gemini API Key'),
       placeholder: 'AIza...',
       docUrl: 'https://aistudio.google.com/app/apikey',
     },
@@ -120,8 +123,8 @@ export const TOOL_FIELD_CONFIGS: Record<AgenticToolName, AgenticToolFieldConfig[
   copilot: [
     {
       field: 'COPILOT_GITHUB_TOKEN',
-      label: 'GitHub Token',
-      description: '(Copilot)',
+      label: uiText('GitHub Token'),
+      description: uiText('(Copilot)'),
       placeholder: 'ghp_...',
       docUrl: 'https://github.com/settings/tokens',
     },
@@ -129,8 +132,8 @@ export const TOOL_FIELD_CONFIGS: Record<AgenticToolName, AgenticToolFieldConfig[
   cursor: [
     {
       field: 'CURSOR_API_KEY',
-      label: 'Cursor API Key',
-      description: '(experimental SDK)',
+      label: uiText('Cursor API Key'),
+      description: uiText('(experimental SDK)'),
       placeholder: 'key_...',
       docUrl: 'https://cursor.com/dashboard/integrations',
     },
@@ -229,7 +232,9 @@ export const ApiKeyFields: React.FC<ApiKeyFieldsProps> = ({
     } catch (error) {
       if (!operation.isCurrent()) return;
       // Only the formatted message, never the raw error: it can contain credential values.
-      const { message } = describeActionError('save this field', error, { idempotent: true });
+      const { message } = describeActionError(uiText('save this field'), error, {
+        idempotent: true,
+      });
       setFieldErrors((previous) => ({ ...previous, [field]: message }));
     }
   };
@@ -242,7 +247,9 @@ export const ApiKeyFields: React.FC<ApiKeyFieldsProps> = ({
       await onClear(field);
     } catch (error) {
       if (!operation.isCurrent()) return;
-      const { message } = describeActionError('clear this field', error, { idempotent: true });
+      const { message } = describeActionError(uiText('clear this field'), error, {
+        idempotent: true,
+      });
       setFieldErrors((previous) => ({ ...previous, [field]: message }));
     }
   };
@@ -275,7 +282,7 @@ export const ApiKeyFields: React.FC<ApiKeyFieldsProps> = ({
             <Tooltip
               title={
                 <span>
-                  Passed to the {tool} SDK as <code>{field}</code>
+                  {uiText('Passed to the')} {tool} {uiText('SDK as')} <code>{field}</code>
                 </span>
               }
             >
@@ -283,11 +290,11 @@ export const ApiKeyFields: React.FC<ApiKeyFieldsProps> = ({
             </Tooltip>
             {isSet ? (
               <Tag icon={<CheckCircleOutlined />} color="success">
-                Set
+                {uiText('Set')}
               </Tag>
             ) : (
               <Tag icon={<CloseCircleOutlined />} color="default">
-                Not Set
+                {uiText('Not Set')}
               </Tag>
             )}
           </Space>
@@ -306,7 +313,7 @@ export const ApiKeyFields: React.FC<ApiKeyFieldsProps> = ({
                 loading={saving[field]}
                 disabled={disabled || saving[field]}
               >
-                Clear
+                {uiText('Clear')}
               </Button>
             </Space>
           ) : (
@@ -325,7 +332,7 @@ export const ApiKeyFields: React.FC<ApiKeyFieldsProps> = ({
                 loading={saving[field]}
                 disabled={disabled || saving[field] || !inputValues[field]?.trim()}
               >
-                Save
+                {uiText('Save')}
               </Button>
             </Space.Compact>
           )}
@@ -333,7 +340,7 @@ export const ApiKeyFields: React.FC<ApiKeyFieldsProps> = ({
           {fieldErrors[field] && <Alert type="error" showIcon title={fieldErrors[field]} />}
           {docUrl && (
             <Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
-              Get your key at:{' '}
+              {uiText('Get your key at:')}{' '}
               <Link href={docUrl} target="_blank">
                 {docUrl}
               </Link>
@@ -348,26 +355,28 @@ export const ApiKeyFields: React.FC<ApiKeyFieldsProps> = ({
           )}
           {field === 'ANTHROPIC_AUTH_TOKEN' && (
             <Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
-              Alternative to the API key for token-based auth (AWS Bedrock, OAuth proxies, custom
-              auth flows). Leave empty unless your gateway requires it.
+              {uiText(
+                'Alternative to the API key for token-based auth (AWS Bedrock, OAuth proxies, custom auth flows). Leave empty unless your gateway requires it.'
+              )}
             </Text>
           )}
           {field === 'ANTHROPIC_BASE_URL' && (
             <Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
-              Override only when routing Claude Code through an internal gateway, proxy, or regional
-              endpoint. Leave empty to use Anthropic's default API.
+              {uiText(
+                "Override only when routing Claude Code through an internal gateway, proxy, or regional endpoint. Leave empty to use Anthropic's default API."
+              )}
             </Text>
           )}
           {field === 'OPENAI_BASE_URL' && (
             <Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
-              Point Codex at any OpenAI-compatible endpoint (internal gateway, corporate proxy, or a
-              localhost server like vLLM / Ollama / LM Studio). Leave empty to use OpenAI's default
-              API. The OpenAI API Key above is sent as the bearer token.
+              {uiText(
+                "Point Codex at any OpenAI-compatible endpoint (internal gateway, corporate proxy, or a localhost server like vLLM / Ollama / LM Studio). Leave empty to use OpenAI's default API. The OpenAI API Key above is sent as the bearer token."
+              )}
             </Text>
           )}
           {field === 'COPILOT_GITHUB_TOKEN' && (
             <Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
-              Falls back to{' '}
+              {uiText('Falls back to')}{' '}
               <Text code style={{ fontSize: token.fontSizeSM }}>
                 GH_TOKEN
               </Text>{' '}
@@ -375,9 +384,9 @@ export const ApiKeyFields: React.FC<ApiKeyFieldsProps> = ({
               <Text code style={{ fontSize: token.fontSizeSM }}>
                 GITHUB_TOKEN
               </Text>{' '}
-              if unset. Set this explicitly to point Copilot at a different account (e.g. one with
-              an active Copilot subscription) or to limit blast radius — the global git token often
-              has broader scopes than Copilot needs.
+              {uiText(
+                'if unset. Set this explicitly to point Copilot at a different account (e.g. one with an active Copilot subscription) or to limit blast radius — the global git token often has broader scopes than Copilot needs.'
+              )}
             </Text>
           )}
         </Space>

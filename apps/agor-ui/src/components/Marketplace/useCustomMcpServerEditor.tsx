@@ -5,6 +5,7 @@ import { Button, Tooltip } from 'antd';
 import { useMemo, useRef, useState } from 'react';
 import { LOST_CONNECTION_TOOLTIP } from '@/utils/connectionErrors';
 import { useMcpMemberPolicy } from '../../hooks/useMcpMemberPolicy';
+import { uiText } from '../../i18n';
 import { MCPServerEditModal } from '../MCPServer/MCPServerEditModal';
 import {
   allowedMcpScopes,
@@ -17,7 +18,7 @@ import {
   policyPendingState,
 } from '../MCPServer/memberPolicy';
 
-const LABEL = 'Add custom server';
+const LABEL = uiText('Add custom server');
 
 export type CustomServerEditPurpose = 'configuration' | 'credential';
 
@@ -136,12 +137,12 @@ export function useCustomMcpServerEditor({
       : null;
 
   const view = editing && {
-    trail: server ? ['My Servers', server.display_name || server.name] : [],
+    trail: server ? [uiText('My Servers'), server.display_name || server.name] : [],
     current: !server
       ? LABEL
       : editing.mode === 'edit' && editing.purpose === 'credential'
-        ? 'Edit credential'
-        : 'Edit configuration',
+        ? uiText('Edit credential')
+        : uiText('Edit configuration'),
     editor: (
       <MCPServerEditModal
         embedded

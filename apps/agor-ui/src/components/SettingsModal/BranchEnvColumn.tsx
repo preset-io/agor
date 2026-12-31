@@ -17,6 +17,7 @@ import {
 } from '@ant-design/icons';
 import type { GlobalToken } from 'antd';
 import { Button, Space, Tooltip } from 'antd';
+import { uiText } from '../../i18n';
 import { getEffectiveEnv } from '../../utils/environmentConfig';
 import { getEnvironmentHealthUrl } from '../../utils/environmentHealthUrl';
 
@@ -27,7 +28,7 @@ export function renderEnvStatusIcon(branch: Branch, token: GlobalToken) {
 
   if (!status || status === 'stopped') {
     return (
-      <Tooltip title="Environment stopped">
+      <Tooltip title={uiText('Environment stopped')}>
         <MinusCircleOutlined style={{ color: token.colorTextDisabled }} />
       </Tooltip>
     );
@@ -35,7 +36,9 @@ export function renderEnvStatusIcon(branch: Branch, token: GlobalToken) {
 
   if (status === 'starting' || status === 'stopping') {
     return (
-      <Tooltip title={`Environment ${status}`}>
+      <Tooltip
+        title={uiText(status === 'starting' ? 'Environment starting' : 'Environment stopping')}
+      >
         <LoadingOutlined style={{ color: token.colorPrimary }} />
       </Tooltip>
     );
@@ -44,7 +47,10 @@ export function renderEnvStatusIcon(branch: Branch, token: GlobalToken) {
   if (status === 'error') {
     return (
       <Tooltip
-        title={`Error: ${branch.environment_instance?.last_health_check?.message || 'Unknown'}`}
+        title={uiText(
+          'Error: {0}',
+          branch.environment_instance?.last_health_check?.message || uiText('Unknown')
+        )}
       >
         <CloseCircleOutlined style={{ color: token.colorError }} />
       </Tooltip>
@@ -54,7 +60,7 @@ export function renderEnvStatusIcon(branch: Branch, token: GlobalToken) {
   if (status === 'running') {
     if (healthStatus === 'healthy') {
       return (
-        <Tooltip title="Running (healthy)">
+        <Tooltip title={uiText('Running (healthy)')}>
           <CheckCircleOutlined style={{ color: token.colorSuccess }} />
         </Tooltip>
       );
@@ -62,14 +68,17 @@ export function renderEnvStatusIcon(branch: Branch, token: GlobalToken) {
     if (healthStatus === 'unhealthy') {
       return (
         <Tooltip
-          title={`Running (unhealthy): ${branch.environment_instance?.last_health_check?.message || ''}`}
+          title={uiText(
+            'Running (unhealthy): {0}',
+            branch.environment_instance?.last_health_check?.message || ''
+          )}
         >
           <WarningOutlined style={{ color: token.colorWarning }} />
         </Tooltip>
       );
     }
     return (
-      <Tooltip title="Started; health unavailable">
+      <Tooltip title={uiText('Started; health unavailable')}>
         <QuestionCircleOutlined style={{ color: token.colorInfo }} />
       </Tooltip>
     );

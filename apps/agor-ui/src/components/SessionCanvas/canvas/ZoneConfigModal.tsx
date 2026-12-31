@@ -24,6 +24,7 @@ import type { Color } from 'antd/es/color-picker';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useMutationGate } from '../../../contexts/ConnectionContext';
 import type { BoardWriteResult } from '../../../hooks/useBoardMutationGuard';
+import { uiText } from '../../../i18n';
 import { AgentSelectionGrid, AVAILABLE_AGENTS } from '../../AgentSelectionGrid';
 import { ExpandableAlert } from '../../ExpandableAlert';
 import { STALE_DRAFT_TITLE, useCopyDraft } from './staleDraft';
@@ -288,17 +289,17 @@ export const ZoneConfigModal = ({
 
   const generalContent = (
     <>
-      <Form.Item name="name" label="Name">
-        <Input placeholder="Enter zone name..." autoComplete="off" />
+      <Form.Item name="name" label={uiText('Name')}>
+        <Input placeholder={uiText('Enter zone name...')} autoComplete="off" />
       </Form.Item>
 
-      <Typography.Title level={5}>Appearance</Typography.Title>
+      <Typography.Title level={5}>{uiText('Appearance')}</Typography.Title>
       <Space orientation="vertical" size="middle" style={{ display: 'flex' }}>
         <Flex justify="space-between" align="center" gap="middle" wrap>
           <div>
-            <Typography.Text>Border color</Typography.Text>
+            <Typography.Text>{uiText('Border color')}</Typography.Text>
             <Typography.Text type="secondary" style={{ display: 'block' }}>
-              The zone outline and resize handles.
+              {uiText('The zone outline and resize handles.')}
             </Typography.Text>
           </div>
           <Space>
@@ -308,9 +309,11 @@ export const ZoneConfigModal = ({
               onChange={handleBorderColorChange}
               showText
               format="hex"
-              presets={[{ label: 'Presets', colors: palette }]}
+              presets={[{ label: uiText('Presets'), colors: palette }]}
             >
-              <Button aria-label="Zone border color">{effectiveBorderColor.toUpperCase()}</Button>
+              <Button aria-label={uiText('Zone border color')}>
+                {effectiveBorderColor.toUpperCase()}
+              </Button>
             </ColorPicker>
             <Button
               size="small"
@@ -325,16 +328,16 @@ export const ZoneConfigModal = ({
                 setClearLegacyColor(true);
               }}
             >
-              Use default
+              {uiText('Use default')}
             </Button>
           </Space>
         </Flex>
 
         <Flex justify="space-between" align="center" gap="middle" wrap>
           <div>
-            <Typography.Text>Fill color</Typography.Text>
+            <Typography.Text>{uiText('Fill color')}</Typography.Text>
             <Typography.Text type="secondary" style={{ display: 'block' }}>
-              Supports transparency so cards remain readable.
+              {uiText('Supports transparency so cards remain readable.')}
             </Typography.Text>
           </div>
           <Space>
@@ -346,7 +349,7 @@ export const ZoneConfigModal = ({
               format="hex"
               presets={[
                 {
-                  label: 'Presets',
+                  label: uiText('Presets'),
                   colors: palette.map(
                     (color) =>
                       `${color}${Math.round(ZONE_CONTENT_OPACITY * 255)
@@ -356,7 +359,9 @@ export const ZoneConfigModal = ({
                 },
               ]}
             >
-              <Button aria-label="Zone fill color">{effectiveBackgroundColor.toUpperCase()}</Button>
+              <Button aria-label={uiText('Zone fill color')}>
+                {effectiveBackgroundColor.toUpperCase()}
+              </Button>
             </ColorPicker>
             <Button
               size="small"
@@ -367,21 +372,21 @@ export const ZoneConfigModal = ({
                 setClearLegacyColor(true);
               }}
             >
-              Use default
+              {uiText('Use default')}
             </Button>
           </Space>
         </Flex>
 
         <Flex justify="space-between" align="center" gap="middle" wrap>
           <div>
-            <Typography.Text>Label size</Typography.Text>
+            <Typography.Text>{uiText('Label size')}</Typography.Text>
             <Typography.Text type="secondary" style={{ display: 'block' }}>
-              Uses the theme default when no custom size is set.
+              {uiText('Uses the theme default when no custom size is set.')}
             </Typography.Text>
           </div>
           <Space.Compact>
             <InputNumber
-              aria-label="Zone label size"
+              aria-label={uiText('Zone label size')}
               min={ZONE_FONT_SIZE_MIN}
               max={ZONE_FONT_SIZE_MAX}
               step={ZONE_FONT_SIZE_STEP}
@@ -393,20 +398,22 @@ export const ZoneConfigModal = ({
               disabled={isSaving || fontSize === undefined}
               onClick={() => setFontSize(undefined)}
             >
-              Use default
+              {uiText('Use default')}
             </Button>
           </Space.Compact>
         </Flex>
       </Space>
 
       <Typography.Title level={5} style={{ marginTop: token.marginLG }}>
-        Placement
+        {uiText('Placement')}
       </Typography.Title>
       <Form.Item
         name="locked"
-        label="Lock position and size"
+        label={uiText('Lock position and size')}
         valuePropName="checked"
-        extra="Prevents accidental moving and resizing. Other zone settings remain editable."
+        extra={uiText(
+          'Prevents accidental moving and resizing. Other zone settings remain editable.'
+        )}
       >
         <Switch />
       </Form.Item>
@@ -416,17 +423,19 @@ export const ZoneConfigModal = ({
   const automationContent = (
     <>
       <Typography.Paragraph>
-        Configure the prompt that runs when a branch enters this zone and how Agor starts it.
+        {uiText(
+          'Configure the prompt that runs when a branch enters this zone and how Agor starts it.'
+        )}
       </Typography.Paragraph>
 
       <Alert
         type={automationActive ? 'success' : 'info'}
         showIcon
-        title={automationActive ? 'Automation active' : 'No prompt configured'}
+        title={automationActive ? uiText('Automation active') : uiText('No prompt configured')}
         description={
           automationActive
-            ? 'Dropping a branch into this zone will use the prompt below.'
-            : 'This zone is organizational only until you add a prompt.'
+            ? uiText('Dropping a branch into this zone will use the prompt below.')
+            : uiText('This zone is organizational only until you add a prompt.')
         }
         style={{ marginBottom: token.margin }}
       />
@@ -435,85 +444,91 @@ export const ZoneConfigModal = ({
         <Alert
           type="warning"
           showIcon
-          title="This zone's agent is no longer available. Its trigger is kept, so choose another agent to use it again."
+          title={uiText(
+            "This zone's agent is no longer available. Its trigger is kept, so choose another agent to use it again."
+          )}
           style={{ marginBottom: token.margin }}
         />
       )}
 
       <Form.Item
         name="triggerTemplate"
-        label="Prompt template"
-        help="Leave empty to keep this as an organizational-only zone."
+        label={uiText('Prompt template')}
+        help={uiText('Leave empty to keep this as an organizational-only zone.')}
         extra={
           <ExpandableAlert
             key={`${objectId}:${open}`}
-            title="Handlebars template support"
-            summary="Reference branch, session, and board data with {{ ... }} syntax."
+            title={uiText('Handlebars template support')}
+            summary={uiText('Reference branch, session, and board data with {{ ... }} syntax.')}
           >
             <p style={{ marginBottom: token.marginXS }}>
-              Use Handlebars syntax to reference session and board data in your trigger:
+              {uiText('Use Handlebars syntax to reference session and board data in your trigger:')}
             </p>
             <ul style={{ marginLeft: token.margin, marginBottom: token.marginXS }}>
               <li>
-                <code>{'{{ branch.issue_url }}'}</code> — GitHub issue URL
+                <code>{'{{ branch.issue_url }}'}</code> {uiText('— GitHub issue URL')}
               </li>
               <li>
-                <code>{'{{ branch.pull_request_url }}'}</code> — Pull request URL
+                <code>{'{{ branch.pull_request_url }}'}</code> {uiText('— Pull request URL')}
               </li>
               <li>
-                <code>{'{{ branch.notes }}'}</code> — Branch notes
+                <code>{'{{ branch.notes }}'}</code> {uiText('— Branch notes')}
               </li>
               <li>
-                <code>{'{{ session.description }}'}</code> — Session description
+                <code>{'{{ session.description }}'}</code> {uiText('— Session description')}
               </li>
               <li>
-                <code>{'{{ session.context.* }}'}</code> — Custom session context
+                <code>{'{{ session.context.* }}'}</code> {uiText('— Custom session context')}
               </li>
               <li>
-                <code>{'{{ board.name }}'}</code> — Board name
+                <code>{'{{ board.name }}'}</code> {uiText('— Board name')}
               </li>
               <li>
-                <code>{'{{ board.description }}'}</code> — Board description
+                <code>{'{{ board.description }}'}</code> {uiText('— Board description')}
               </li>
               <li>
-                <code>{'{{ board.context.* }}'}</code> — Custom board context
+                <code>{'{{ board.context.* }}'}</code> {uiText('— Custom board context')}
               </li>
             </ul>
             <p style={{ marginTop: token.marginXS, marginBottom: 0 }}>
-              Example:{' '}
+              {uiText('Example:')}{' '}
               <code>
-                {
+                {uiText(
                   'Review {{ branch.issue_url }} for {{ board.context.team }} sprint {{ board.context.sprint }}'
-                }
+                )}
               </code>
             </p>
           </ExpandableAlert>
         }
       >
         <Input.TextArea
-          placeholder="Enter the prompt template that runs when a branch is dropped here..."
+          placeholder={uiText(
+            'Enter the prompt template that runs when a branch is dropped here...'
+          )}
           rows={6}
         />
       </Form.Item>
 
-      <Form.Item name="triggerBehavior" label="When a branch enters this zone">
+      <Form.Item name="triggerBehavior" label={uiText('When a branch enters this zone')}>
         <Select
-          aria-label="Trigger behavior"
+          aria-label={uiText('Trigger behavior')}
           style={{ width: '100%' }}
           options={[
             {
               value: 'show_picker',
-              label: 'Show picker — choose session and action when dropped',
+              label: uiText('Show picker — choose session and action when dropped'),
             },
-            { value: 'always_new', label: 'Always new — auto-create a new root session' },
+            { value: 'always_new', label: uiText('Always new — auto-create a new root session') },
           ]}
         />
       </Form.Item>
 
       {(triggerBehavior === 'always_new' || requiresSupportedToolSelection) && (
         <Form.Item
-          label="Agent"
-          help="New sessions will use the dropping user's default configuration for this agent."
+          label={uiText('Agent')}
+          help={uiText(
+            "New sessions will use the dropping user's default configuration for this agent."
+          )}
         >
           <AgentSelectionGrid
             agents={AVAILABLE_AGENTS}
@@ -530,7 +545,7 @@ export const ZoneConfigModal = ({
 
   return (
     <Modal
-      title="Zone settings"
+      title={uiText('Zone settings')}
       open={open}
       onCancel={() => {
         if (!savingRef.current) onCancel();
@@ -541,7 +556,7 @@ export const ZoneConfigModal = ({
       mask={{ closable: !isSaving }}
       keyboard={!isSaving}
       onOk={handleSave}
-      okText="Save"
+      okText={uiText('Save')}
       okButtonProps={{
         disabled:
           stale ||
@@ -550,7 +565,7 @@ export const ZoneConfigModal = ({
           !canEdit ||
           requiresSupportedToolSelection,
       }}
-      cancelText="Cancel"
+      cancelText={uiText('Cancel')}
       width={640}
     >
       {stale && (
@@ -558,7 +573,9 @@ export const ZoneConfigModal = ({
           type="warning"
           showIcon
           title={STALE_DRAFT_TITLE}
-          description="This board reloaded while the dialog was open, so your changes were not saved over it. Copy your draft to keep it, then reopen Zone settings to edit the reloaded zone."
+          description={uiText(
+            'This board reloaded while the dialog was open, so your changes were not saved over it. Copy your draft to keep it, then reopen Zone settings to edit the reloaded zone.'
+          )}
           action={
             <Space orientation="vertical" size="small">
               <Button
@@ -568,10 +585,10 @@ export const ZoneConfigModal = ({
                   if (draft) void copyDraft(formatZoneConfigDraft(draft));
                 }}
               >
-                Copy draft
+                {uiText('Copy draft')}
               </Button>
               <Button size="small" type="text" disabled={isSaving} onClick={onCancel}>
-                Discard
+                {uiText('Discard')}
               </Button>
             </Space>
           }
@@ -585,12 +602,14 @@ export const ZoneConfigModal = ({
           items={[
             {
               key: 'automation',
-              label: requiresSupportedToolSelection ? 'Automation (action required)' : 'Automation',
+              label: requiresSupportedToolSelection
+                ? uiText('Automation (action required)')
+                : uiText('Automation'),
               children: automationContent,
             },
             {
               key: 'appearance',
-              label: 'Appearance & placement',
+              label: uiText('Appearance & placement'),
               children: generalContent,
               // Force-render so Form.Item name="name" registers with the Form
               // instance even if the user saves without ever visiting this tab

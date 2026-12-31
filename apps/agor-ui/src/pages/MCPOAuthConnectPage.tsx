@@ -19,6 +19,7 @@
 
 import type { AgorClient } from '@agor-live/client';
 import { Alert, Button, Spin, Typography } from 'antd';
+import { uiText } from '../i18n';
 import {
   SlackOAuthActionShell,
   type SlackOAuthActionState,
@@ -129,7 +130,11 @@ export function MCPOAuthConnectPage({ client }: Props) {
     if (state === 'checking' || state === 'starting') {
       return (
         <Spin
-          description={state === 'checking' ? 'Checking this connect action…' : 'Opening sign-in…'}
+          description={
+            state === 'checking'
+              ? uiText('Checking this connect action…')
+              : uiText('Opening sign-in…')
+          }
         />
       );
     }
@@ -138,8 +143,10 @@ export function MCPOAuthConnectPage({ client }: Props) {
         <Alert
           type="warning"
           showIcon
-          title="This connect action is unavailable"
-          description="It may have expired, been used already, been replaced by a newer request, or no longer match your Agor account. Ask again in Slack if you still want to connect."
+          title={uiText('This connect action is unavailable')}
+          description={uiText(
+            'It may have expired, been used already, been replaced by a newer request, or no longer match your Agor account. Ask again in Slack if you still want to connect.'
+          )}
         />
       );
     }
@@ -151,8 +158,10 @@ export function MCPOAuthConnectPage({ client }: Props) {
         <Alert
           type="warning"
           showIcon
-          title="Your browser blocked the sign-in window"
-          description="Allow pop-ups for Agor and tap Continue to sign-in again. If you opened this link inside Slack, opening it in your usual browser also works."
+          title={uiText('Your browser blocked the sign-in window')}
+          description={uiText(
+            'Allow pop-ups for Agor and tap Continue to sign-in again. If you opened this link inside Slack, opening it in your usual browser also works.'
+          )}
         />
       );
     }
@@ -161,8 +170,10 @@ export function MCPOAuthConnectPage({ client }: Props) {
         <Alert
           type="error"
           showIcon
-          title="The sign-in was not completed"
-          description="Agor has no usable connection for this request. Return to Slack and ask again, or connect from the Agor canvas instead."
+          title={uiText('The sign-in was not completed')}
+          description={uiText(
+            'Agor has no usable connection for this request. Return to Slack and ask again, or connect from the Agor canvas instead.'
+          )}
         />
       );
     }
@@ -171,13 +182,15 @@ export function MCPOAuthConnectPage({ client }: Props) {
         <Alert
           type="info"
           showIcon
-          title="This request was replaced or cancelled"
-          description="Nothing was connected. Ask again in the Slack thread if you still want to."
+          title={uiText('This request was replaced or cancelled')}
+          description={uiText(
+            'Nothing was connected. Ask again in the Slack thread if you still want to.'
+          )}
         />
       );
     }
     if (state === 'finalizing') {
-      return <Spin description="Finishing the connection…" />;
+      return <Spin description={uiText('Finishing the connection…')} />;
     }
     if (state === 'finalize_failed') {
       // The one piece of copy this page most needed to get right. The sign-in
@@ -189,8 +202,11 @@ export function MCPOAuthConnectPage({ client }: Props) {
         <Alert
           type="warning"
           showIcon
-          title="You are signed in — Agor could not finish"
-          description={`Your ${serverName ?? 'account'} sign-in is saved: you will not have to do it again. Agor still has to attach it to the conversation and wake the assistant. Use Finish connecting to try that again, or ask in the Slack thread and Agor will finish it there.`}
+          title={uiText('You are signed in — Agor could not finish')}
+          description={uiText(
+            'Your {0} sign-in is saved: you will not have to do it again. Agor still has to attach it to the conversation and wake the assistant. Use Finish connecting to try that again, or ask in the Slack thread and Agor will finish it there.',
+            serverName ?? 'account'
+          )}
         />
       );
     }
@@ -199,8 +215,11 @@ export function MCPOAuthConnectPage({ client }: Props) {
         <Alert
           type="info"
           showIcon
-          title="Finishing up"
-          description={`You are signed in to ${serverName ?? 'the provider'}. Agor is attaching it to the conversation and waking the assistant.`}
+          title={uiText('Finishing up')}
+          description={uiText(
+            'You are signed in to {0}. Agor is attaching it to the conversation and waking the assistant.',
+            serverName ?? uiText('the provider')
+          )}
         />
       );
     }
@@ -210,11 +229,16 @@ export function MCPOAuthConnectPage({ client }: Props) {
         <Alert
           type={attachPending ? 'warning' : 'success'}
           showIcon
-          title={serverName ? `${serverName} is connected` : 'Connected'}
+          title={serverName ? uiText('{0} is connected', serverName) : uiText('Connected')}
           description={
             attachPending
-              ? `Your account is connected. Attaching it to this session needs the session owner or an Agor admin — ask one of them to attach ${serverName ?? 'it'}, then continue in Slack.`
-              : "Agor is continuing the conversation in Slack. The tools become available on the agent's next turn."
+              ? uiText(
+                  'Your account is connected. Attaching it to this session needs the session owner or an Agor admin — ask one of them to attach {0}, then continue in Slack.',
+                  serverName ?? 'it'
+                )
+              : uiText(
+                  "Agor is continuing the conversation in Slack. The tools become available on the agent's next turn."
+                )
           }
         />
       );
@@ -225,10 +249,10 @@ export function MCPOAuthConnectPage({ client }: Props) {
         showIcon
         title={
           state === 'pending'
-            ? 'Sign-in is pending'
+            ? uiText('Sign-in is pending')
             : serverName
-              ? `Connect ${serverName}`
-              : 'Sign-in is required'
+              ? uiText('Connect {0}', serverName)
+              : uiText('Sign-in is required')
         }
         description={
           <>
@@ -244,8 +268,9 @@ export function MCPOAuthConnectPage({ client }: Props) {
             )}
             {shared && (
               <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
-                This is a shared workspace connection: everyone in this Agor workspace uses the
-                account you sign in with.
+                {uiText(
+                  'This is a shared workspace connection: everyone in this Agor workspace uses the account you sign in with.'
+                )}
               </Typography.Paragraph>
             )}
           </>
@@ -257,13 +282,15 @@ export function MCPOAuthConnectPage({ client }: Props) {
   return (
     <SlackOAuthActionShell
       titleId="mcp-connect-title"
-      title={serverName ? `Connect ${serverName}` : 'Connect an account'}
-      subtitle="Sign in with your current Agor account, then return to the originating Slack thread."
+      title={serverName ? uiText('Connect {0}', serverName) : uiText('Connect an account')}
+      subtitle={uiText(
+        'Sign in with your current Agor account, then return to the originating Slack thread.'
+      )}
       status={status}
       primaryAction={
         slackOAuthActionIsStartable(state) ? (
           <Button type="primary" size="large" onClick={start}>
-            Continue to sign-in
+            {uiText('Continue to sign-in')}
           </Button>
         ) : slackOAuthActionIsFinishable(state) ? (
           // Deliberately not "Connect": this button asks the daemon to finish
@@ -271,12 +298,14 @@ export function MCPOAuthConnectPage({ client }: Props) {
           // window. It is idempotent — pressing it after it worked answers
           // that it is done.
           <Button type="primary" size="large" onClick={finish}>
-            Finish connecting
+            {uiText('Finish connecting')}
           </Button>
         ) : undefined
       }
       returnToSlackUrl={preflight?.return_to_slack_url}
-      footnote="Agor never sees the account password, and the access token never reaches this page. Slack app tokens and MCP authorization are separate — Agor will never ask you to paste a broad Slack token here."
+      footnote={uiText(
+        'Agor never sees the account password, and the access token never reaches this page. Slack app tokens and MCP authorization are separate — Agor will never ask you to paste a broad Slack token here.'
+      )}
     />
   );
 }

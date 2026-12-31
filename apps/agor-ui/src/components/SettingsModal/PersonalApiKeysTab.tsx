@@ -19,6 +19,7 @@ import {
   type AuthorityOperation,
   useAuthorityOperationGuard,
 } from '../../hooks/useAuthorityOperationGuard';
+import { uiLocale, uiText } from '../../i18n';
 import { copyToClipboard } from '../../utils/clipboard';
 import {
   type ActionErrorCopy,
@@ -32,8 +33,9 @@ import { ActionErrorNotice } from '../CompactNotice';
 import { HighlightMatch } from '../HighlightMatch';
 import { ResponsiveSettingsHeader } from './ResponsiveSettingsHeader';
 
-const API_KEY_CREATE_UNCONFIRMED =
-  "The connection to Agor dropped before this was confirmed. If a new key appears in the list, revoke it and create another. Its secret can't be shown again.";
+const API_KEY_CREATE_UNCONFIRMED = uiText(
+  "The connection to Agor dropped before this was confirmed. If a new key appears in the list, revoke it and create another. Its secret can't be shown again."
+);
 
 interface ApiKeyEntry {
   id: string;
@@ -105,7 +107,7 @@ export const PersonalApiKeysTab: React.FC<PersonalApiKeysTabProps> = ({
         setLoadError(null);
       } catch (err) {
         if (!request.isCurrent()) return;
-        setLoadError(describeActionError('load your API keys', err, { idempotent: true }));
+        setLoadError(describeActionError(uiText('load your API keys'), err, { idempotent: true }));
       } finally {
         if (request.isCurrent()) setLoading(false);
       }
@@ -140,7 +142,7 @@ export const PersonalApiKeysTab: React.FC<PersonalApiKeysTabProps> = ({
         setCreateUnconfirmed(true);
         return;
       }
-      setCreateError(describeActionError('create the API key', err, { idempotent: false }));
+      setCreateError(describeActionError(uiText('create the API key'), err, { idempotent: false }));
     } finally {
       if (operation.isCurrent()) setCreating(false);
     }
@@ -153,11 +155,11 @@ export const PersonalApiKeysTab: React.FC<PersonalApiKeysTabProps> = ({
     try {
       await client.service(USER_API_KEYS_SERVICE_PATH).remove(id);
       if (!operation.isCurrent()) return;
-      showSuccess('API key revoked.');
+      showSuccess(uiText('API key revoked.'));
       await fetchKeys(operation);
     } catch (err: unknown) {
       if (!operation.isCurrent()) return;
-      showError(formatActionError('revoke the API key', err, { idempotent: true }));
+      showError(formatActionError(uiText('revoke the API key'), err, { idempotent: true }));
     } finally {
       if (operation.isCurrent()) setDeletingId(null);
     }
@@ -169,22 +171,26 @@ export const PersonalApiKeysTab: React.FC<PersonalApiKeysTabProps> = ({
     const ok = await copyToClipboard(text);
     if (!operation.isCurrent()) return;
     if (ok) {
-      showSuccess('API key copied.');
+      showSuccess(uiText('API key copied.'));
     } else {
-      showError("Couldn't copy. Select the key and copy it manually.");
+      showError(uiText("Couldn't copy. Select the key and copy it manually."));
     }
   };
 
   const columns = [
     {
-      title: 'Name',
+      title: uiText('Name'),
       dataIndex: 'name',
       key: 'name',
       render: (name: string, record: ApiKeyEntry) => (
         <Space size={6} wrap>
           <HighlightMatch text={name} query={searchTerm} />
           {record.source === 'cli_login' && (
-            <Tooltip title="Created by agor login for one machine. Delete it to sign that machine's CLI out.">
+            <Tooltip
+              title={uiText(
+                "Created by agor login for one machine. Delete it to sign that machine's CLI out."
+              )}
+            >
               <Tag style={{ marginInlineEnd: 0 }}>CLI</Tag>
             </Tooltip>
           )}
@@ -192,7 +198,7 @@ export const PersonalApiKeysTab: React.FC<PersonalApiKeysTabProps> = ({
       ),
     },
     {
-      title: 'Key',
+      title: uiText('Key'),
       dataIndex: 'prefix',
       key: 'prefix',
       render: (prefix: string) => (
@@ -203,16 +209,17 @@ export const PersonalApiKeysTab: React.FC<PersonalApiKeysTabProps> = ({
       ),
     },
     {
-      title: 'Created',
+      title: uiText('Created'),
       dataIndex: 'created_at',
       key: 'created_at',
-      render: (date: string) => new Date(date).toLocaleDateString(),
+      render: (date: string) => new Date(date).toLocaleDateString(uiLocale),
     },
     {
-      title: 'Last Used',
+      title: uiText('Last Used'),
       dataIndex: 'last_used_at',
       key: 'last_used_at',
-      render: (date?: string) => (date ? new Date(date).toLocaleDateString() : 'Never'),
+      render: (date?: string) =>
+        date ? new Date(date).toLocaleDateString(uiLocale) : uiText('Never'),
     },
     {
       title: '',
@@ -220,10 +227,10 @@ export const PersonalApiKeysTab: React.FC<PersonalApiKeysTabProps> = ({
       width: 80,
       render: (_: unknown, record: ApiKeyEntry) => (
         <Popconfirm
-          title="Revoke this API key?"
-          description="Any applications using this key will lose access."
+          title={uiText('Revoke this API key?')}
+          description={uiText('Any applications using this key will lose access.')}
           onConfirm={() => handleDelete(record.id)}
-          okText="Revoke"
+          okText={uiText('Revoke')}
           okType="danger"
         >
           <Button
@@ -256,14 +263,14 @@ export const PersonalApiKeysTab: React.FC<PersonalApiKeysTabProps> = ({
     return (
       <div>
         <Typography.Title level={5} style={{ marginTop: 0 }}>
-          Create API Key
+          {uiText('Create API Key')}
         </Typography.Title>
         {createError && <ActionErrorNotice error={createError} style={{ marginBottom: 8 }} />}
         <Typography.Paragraph type="secondary">
-          Give your key a descriptive name so you can identify it later.
+          {uiText('Give your key a descriptive name so you can identify it later.')}
         </Typography.Paragraph>
         <Input
-          placeholder="e.g., CI Pipeline, Local Development"
+          placeholder={uiText('e.g., CI Pipeline, Local Development')}
           value={newKeyName}
           onChange={(e) => {
             setNewKeyName(e.target.value);
@@ -282,7 +289,7 @@ export const PersonalApiKeysTab: React.FC<PersonalApiKeysTabProps> = ({
               setCreateUnconfirmed(false);
             }}
           >
-            Cancel
+            {uiText('Cancel')}
           </Button>
           <Button
             type="primary"
@@ -290,7 +297,7 @@ export const PersonalApiKeysTab: React.FC<PersonalApiKeysTabProps> = ({
             disabled={!newKeyName.trim() || createUnconfirmed}
             loading={creating}
           >
-            Create
+            {uiText('Create')}
           </Button>
         </Space>
       </div>
@@ -303,14 +310,16 @@ export const PersonalApiKeysTab: React.FC<PersonalApiKeysTabProps> = ({
         <Typography.Title level={5} style={{ marginTop: 0 }}>
           <Space>
             <KeyOutlined />
-            API Key Created
+            {uiText('API Key Created')}
           </Space>
         </Typography.Title>
         <Alert
           type="warning"
           showIcon
-          title="Copy your API key now"
-          description="This is the only time the full key will be shown. Store it securely."
+          title={uiText('Copy your API key now')}
+          description={uiText(
+            'This is the only time the full key will be shown. Store it securely.'
+          )}
           style={{ marginBottom: 16 }}
         />
         <Input.TextArea
@@ -329,10 +338,10 @@ export const PersonalApiKeysTab: React.FC<PersonalApiKeysTabProps> = ({
           onClick={() => newlyCreatedKey && handleCopy(newlyCreatedKey)}
           block
         >
-          Copy to Clipboard
+          {uiText('Copy to Clipboard')}
         </Button>
         <Typography.Paragraph type="secondary" style={{ marginTop: 16, marginBottom: 0 }}>
-          To use it with the Agor CLI, run this and paste the key when prompted:
+          {uiText('To use it with the Agor CLI, run this and paste the key when prompted:')}
         </Typography.Paragraph>
         <Typography.Text code copyable style={{ fontSize: 12 }}>
           {`agor login --url ${getDaemonUrl()} --api-key`}
@@ -345,7 +354,7 @@ export const PersonalApiKeysTab: React.FC<PersonalApiKeysTabProps> = ({
               setShowCreateModal(false);
             }}
           >
-            Done
+            {uiText('Done')}
           </Button>
         </Space>
       </div>
@@ -355,11 +364,11 @@ export const PersonalApiKeysTab: React.FC<PersonalApiKeysTabProps> = ({
   return (
     <div>
       <ResponsiveSettingsHeader
-        description="Manage personal API keys."
+        description={uiText('Manage personal API keys.')}
         search={
           <Input
             allowClear
-            placeholder="Search name, prefix, or dates"
+            placeholder={uiText('Search name, prefix, or dates')}
             value={searchTerm}
             onChange={(event) => setSearchTerm(event.target.value)}
           />
@@ -367,7 +376,7 @@ export const PersonalApiKeysTab: React.FC<PersonalApiKeysTabProps> = ({
         count={`${filteredKeys.length} ${filteredKeys.length === 1 ? 'key' : 'keys'}`}
         primaryActions={
           <Button type="primary" icon={<PlusOutlined />} onClick={() => setShowCreateModal(true)}>
-            Create New Key
+            {uiText('Create New Key')}
           </Button>
         }
       />
@@ -375,7 +384,7 @@ export const PersonalApiKeysTab: React.FC<PersonalApiKeysTabProps> = ({
       {loadError && (
         <ActionErrorNotice
           error={loadError}
-          action={{ label: 'Try again', onClick: () => void fetchKeys() }}
+          action={{ label: uiText('Try again'), onClick: () => void fetchKeys() }}
           style={{ marginBottom: 8 }}
         />
       )}
@@ -388,7 +397,7 @@ export const PersonalApiKeysTab: React.FC<PersonalApiKeysTabProps> = ({
         loading={loading}
         pagination={false}
         size="small"
-        locale={{ emptyText: loadError ? ' ' : 'No API keys yet' }}
+        locale={{ emptyText: loadError ? ' ' : uiText('No API keys yet') }}
       />
     </div>
   );

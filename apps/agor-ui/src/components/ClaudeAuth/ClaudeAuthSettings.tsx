@@ -8,6 +8,7 @@ import type {
 import { Alert, Button, Form, Popconfirm, Radio, Space, Typography, theme } from 'antd';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useIdentityGuardedAsync } from '../../hooks/useIdentityGuardedAsync';
+import { uiText } from '../../i18n';
 import { type AgenticToolFieldConfig, ApiKeyFields, type FieldStatus } from '../ApiKeyFields';
 import { FieldRow } from '../SettingsModal/panelPrimitives';
 import {
@@ -190,8 +191,10 @@ export function ClaudeAuthSettings({
       authenticated: !backendStorage,
       method: 'oauth',
       hint: backendStorage
-        ? 'Claude login saved securely in the backend; provider validation has not been performed.'
-        : 'Claude subscription login connected.',
+        ? uiText(
+            'Claude login saved securely in the backend; provider validation has not been performed.'
+          )
+        : uiText('Claude subscription login connected.'),
     });
   }, [backendStorage]);
 
@@ -209,7 +212,7 @@ export function ClaudeAuthSettings({
       setRemoveError(
         err instanceof Error && err.message
           ? err.message
-          : 'Could not remove the Claude login — try again.'
+          : uiText('Could not remove the Claude login — try again.')
       );
     } finally {
       setRemoving(false);
@@ -233,8 +236,8 @@ export function ClaudeAuthSettings({
           <Alert
             type="success"
             showIcon
-            message="Claude is connected"
-            description="A Claude subscription login is active on this server."
+            message={uiText('Claude is connected')}
+            description={uiText('A Claude subscription login is active on this server.')}
           />
         );
       }
@@ -243,10 +246,10 @@ export function ClaudeAuthSettings({
           <Alert
             type="error"
             showIcon
-            message="Login not found"
+            message={uiText('Login not found')}
             description={
               probe.hint ??
-              'Claude login no longer found on this server — sign in with Claude again.'
+              uiText('Claude login no longer found on this server — sign in with Claude again.')
             }
           />
         );
@@ -255,7 +258,7 @@ export function ClaudeAuthSettings({
         <Alert
           type="info"
           showIcon
-          message={probe.hint ?? 'Claude login has not been validated.'}
+          message={probe.hint ?? uiText('Claude login has not been validated.')}
         />
       );
     }
@@ -264,8 +267,8 @@ export function ClaudeAuthSettings({
         <Alert
           type="success"
           showIcon
-          message="Claude is connected"
-          description="Your Anthropic API key is working."
+          message={uiText('Claude is connected')}
+          description={uiText('Your Anthropic API key is working.')}
         />
       );
     }
@@ -274,8 +277,8 @@ export function ClaudeAuthSettings({
         <Alert
           type="error"
           showIcon
-          message="Key not working"
-          description={probe.hint ?? 'Key stored but not working — enter a new one.'}
+          message={uiText('Key not working')}
+          description={probe.hint ?? uiText('Key stored but not working — enter a new one.')}
         />
       );
     }
@@ -288,7 +291,9 @@ export function ClaudeAuthSettings({
         <Text type="secondary">
           {backendStorage
             ? CLAUDE_BACKEND_OAUTH_STORAGE_DESCRIPTION
-            : 'API keys and pasted tokens are encrypted at rest. Claude sign-in uses a private credential file in the execution home.'}
+            : uiText(
+                'API keys and pasted tokens are encrypted at rest. Claude sign-in uses a private credential file in the execution home.'
+              )}
         </Text>
 
         {oauthCapability?.reason && (
@@ -297,8 +302,12 @@ export function ClaudeAuthSettings({
             showIcon
             message={
               oauthCapability.reason === 'operator_disabled'
-                ? 'Claude sign-in is disabled by the operator. Existing logins can still be disconnected.'
-                : 'Claude sign-in is unavailable in this execution mode. Use an API key or pasted subscription token; saved logins can still be disconnected.'
+                ? uiText(
+                    'Claude sign-in is disabled by the operator. Existing logins can still be disconnected.'
+                  )
+                : uiText(
+                    'Claude sign-in is unavailable in this execution mode. Use an API key or pasted subscription token; saved logins can still be disconnected.'
+                  )
             }
           />
         )}
@@ -313,30 +322,31 @@ export function ClaudeAuthSettings({
                 onClick={() => void runProbe()}
                 style={{ paddingInline: 0 }}
               >
-                Recheck connection
+                {uiText('Recheck connection')}
               </Button>
               {/* Disconnect applies only to a subscription login; API keys use ApiKeyFields' Clear. */}
               {authMethod === 'subscription' && (
                 <Popconfirm
-                  title="Disconnect Claude login?"
+                  title={uiText('Disconnect Claude login?')}
                   description={
                     <div style={{ maxWidth: 340 }}>
                       {backendStorage ? (
-                        'Removes your saved backend login and prevents new token delivery. Already-running tasks may continue until their token expires. Other devices stay signed in.'
+                        uiText(
+                          'Removes your saved backend login and prevents new token delivery. Already-running tasks may continue until their token expires. Other devices stay signed in.'
+                        )
                       ) : (
                         <>
-                          Signs Claude out on this server only — your other devices stay signed in.
-                          In shared-identity setups this is one login for the whole server, so
-                          removing it disconnects Claude for everyone on it. To revoke this login
-                          everywhere, use your Claude account settings or run{' '}
-                          <Text code>/logout</Text> on a machine where you're signed in.
+                          {uiText(
+                            'Signs Claude out on this server only — your other devices stay signed in. In shared-identity setups this is one login for the whole server, so removing it disconnects Claude for everyone on it. To revoke this login everywhere, use your Claude account settings or run'
+                          )}{' '}
+                          <Text code>/logout</Text> {uiText("on a machine where you're signed in.")}
                         </>
                       )}
                     </div>
                   }
-                  okText="Disconnect"
+                  okText={uiText('Disconnect')}
                   okButtonProps={{ danger: true, loading: removing }}
-                  cancelText="Keep login"
+                  cancelText={uiText('Keep login')}
                   onConfirm={handleRemoveLogin}
                 >
                   <Button
@@ -346,7 +356,7 @@ export function ClaudeAuthSettings({
                     loading={removing}
                     style={{ paddingInline: 0 }}
                   >
-                    Disconnect
+                    {uiText('Disconnect')}
                   </Button>
                 </Popconfirm>
               )}
@@ -362,17 +372,17 @@ export function ClaudeAuthSettings({
           </Space>
         )}
 
-        <FieldRow label="Sign-in method" style={{ marginBottom: 0 }}>
+        <FieldRow label={uiText('Sign-in method')} style={{ marginBottom: 0 }}>
           <Radio.Group
             buttonStyle="solid"
             value={visibleView}
             onChange={(event) => handleSelect(event.target.value as ClaudeMethodView)}
           >
-            <Radio.Button value="api_key">API key</Radio.Button>
+            <Radio.Button value="api_key">{uiText('API key')}</Radio.Button>
             {allowSubscriptionLogin && allowOAuthSignIn && (
-              <Radio.Button value="oauth">Sign in with Claude</Radio.Button>
+              <Radio.Button value="oauth">{uiText('Sign in with Claude')}</Radio.Button>
             )}
-            <Radio.Button value="token">Subscription token</Radio.Button>
+            <Radio.Button value="token">{uiText('Subscription token')}</Radio.Button>
           </Radio.Group>
         </FieldRow>
 

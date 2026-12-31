@@ -19,6 +19,7 @@ import { getAgenticToolUIIntegration } from '@agor/agentic-tools/ui';
 import type { AgenticToolName, AgorClient } from '@agor-live/client';
 import { DEFAULT_CLAUDE_MODEL } from '@agor-live/client';
 import { Form, Select } from 'antd';
+import { formatMessage, uiLanguage, uiText } from '../../i18n';
 import { CodexNetworkAccessToggle } from '../CodexNetworkAccessToggle';
 import { CodexPluginsField } from '../CodexSettingsForm/CodexPluginsField';
 import { EffortSelector } from '../EffortSelector';
@@ -59,15 +60,17 @@ export interface AgenticToolConfigFormProps {
 }
 
 const MODEL_LABELS: Record<string, string> = {
-  codex: 'Codex Model',
-  gemini: 'Gemini Model',
-  copilot: 'Copilot Model',
-  cursor: 'Cursor Model',
+  codex: uiText('Codex Model'),
+  gemini: uiText('Gemini Model'),
+  copilot: uiText('Copilot Model'),
+  cursor: uiText('Cursor Model'),
 };
 
 /** The rendered label of a tool's model/provider selector (defaults to Claude). */
-export const modelLabelForTool = (tool: AgenticToolName): string =>
-  getAgenticToolUIIntegration(tool)?.modelLabel ?? MODEL_LABELS[tool] ?? 'Claude Model';
+export const modelLabelForTool = (tool: AgenticToolName): string => {
+  const label = getAgenticToolUIIntegration(tool)?.modelLabel;
+  return label ? formatMessage(uiLanguage, label) : (MODEL_LABELS[tool] ?? uiText('Claude Model'));
+};
 
 export const AgenticToolConfigForm: React.FC<AgenticToolConfigFormProps> = ({
   agenticTool,
@@ -94,13 +97,15 @@ export const AgenticToolConfigForm: React.FC<AgenticToolConfigFormProps> = ({
           {
             validator: (_, value) => {
               const error = getAgenticToolModelSelectionError(agenticTool, value);
-              return error ? Promise.reject(new Error(error)) : Promise.resolve();
+              return error
+                ? Promise.reject(new Error(formatMessage(uiLanguage, error)))
+                : Promise.resolve();
             },
           },
         ]}
         help={
           showHelpText && agenticTool === 'claude-code'
-            ? `Choose which Claude model to use (defaults to ${DEFAULT_CLAUDE_MODEL})`
+            ? uiText('Choose which Claude model to use (defaults to {0})', DEFAULT_CLAUDE_MODEL)
             : undefined
         }
       >
@@ -114,9 +119,13 @@ export const AgenticToolConfigForm: React.FC<AgenticToolConfigFormProps> = ({
 
       <Form.Item
         name="permissionMode"
-        label="Permission Mode"
+        label={uiText('Permission Mode')}
         style={FIELD_WIDTHS.short}
-        help={showHelpText ? 'Control how the agent handles tool execution approvals' : undefined}
+        help={
+          showHelpText
+            ? uiText('Control how the agent handles tool execution approvals')
+            : undefined
+        }
       >
         <PermissionModeSelector agentic_tool={agenticTool} compact={compact} fullWidth />
       </Form.Item>
@@ -124,12 +133,14 @@ export const AgenticToolConfigForm: React.FC<AgenticToolConfigFormProps> = ({
       {effortLevels && (
         <Form.Item
           name="effort"
-          label="Reasoning Effort"
+          label={uiText('Reasoning Effort')}
           help={
             showHelpText
               ? toolCapabilities.defaultReasoningEffort
-                ? 'Control how much reasoning the agent applies'
-                : 'Control how much reasoning the agent applies; inherited uses the runtime configuration'
+                ? uiText('Control how much reasoning the agent applies')
+                : uiText(
+                    'Control how much reasoning the agent applies; inherited uses the runtime configuration'
+                  )
               : undefined
           }
         >
@@ -144,16 +155,16 @@ export const AgenticToolConfigForm: React.FC<AgenticToolConfigFormProps> = ({
       {showCodexFields && (
         <Form.Item
           name="codexSandboxMode"
-          label="Sandbox Mode"
+          label={uiText('Sandbox Mode')}
           style={FIELD_WIDTHS.medium}
           help={
             showHelpText
-              ? 'Controls where Codex can write files (workspace vs. full access)'
+              ? uiText('Controls where Codex can write files (workspace vs. full access)')
               : undefined
           }
         >
           <Select
-            placeholder="Select sandbox mode"
+            placeholder={uiText('Select sandbox mode')}
             options={CODEX_SANDBOX_MODES.map(({ value, label, description }) => ({
               value,
               label: `${label} · ${description}`,
@@ -165,14 +176,16 @@ export const AgenticToolConfigForm: React.FC<AgenticToolConfigFormProps> = ({
       {showCodexFields && (
         <Form.Item
           name="codexApprovalPolicy"
-          label="Approval Policy"
+          label={uiText('Approval Policy')}
           style={FIELD_WIDTHS.medium}
           help={
-            showHelpText ? 'Controls whether Codex must ask before executing commands' : undefined
+            showHelpText
+              ? uiText('Controls whether Codex must ask before executing commands')
+              : undefined
           }
         >
           <Select
-            placeholder="Select approval policy"
+            placeholder={uiText('Select approval policy')}
             options={CODEX_APPROVAL_POLICIES.map(({ value, label, description }) => ({
               value,
               label: `${label} · ${description}`,
@@ -184,10 +197,10 @@ export const AgenticToolConfigForm: React.FC<AgenticToolConfigFormProps> = ({
       {showCodexFields && (
         <Form.Item
           name="codexNetworkAccess"
-          label="Network Access"
+          label={uiText('Network Access')}
           help={
             showHelpText
-              ? 'Allow outbound HTTP/HTTPS requests (workspace-write sandbox only)'
+              ? uiText('Allow outbound HTTP/HTTPS requests (workspace-write sandbox only)')
               : undefined
           }
           valuePropName="checked"

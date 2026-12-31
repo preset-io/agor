@@ -1,4 +1,5 @@
 // @ts-nocheck - Complex WebSocket event handling with dynamic types
+import { uiText } from '../i18n';
 /**
  * React hook for fetching and subscribing to Agor data
  *
@@ -116,13 +117,13 @@ import { recentBoardsStorageKey } from './useRecentBoards';
 // them is here, so the gate never waits on them. Their realtime subscriptions are still attached immediately in the
 // subscribe effect, so live updates land even before their fetch resolves.
 const INITIAL_LOAD_ITEMS = [
-  { key: 'sessions', label: 'Sessions' },
-  { key: 'boards', label: 'Boards' },
-  { key: 'board', label: 'Board' },
-  { key: 'board-comments', label: 'Board comments' },
-  { key: 'repos', label: 'Repos' },
-  { key: 'users', label: 'Users' },
-  { key: 'card-types', label: 'Card types' },
+  { key: 'sessions', label: uiText('Sessions') },
+  { key: 'boards', label: uiText('Boards') },
+  { key: 'board', label: uiText('Board') },
+  { key: 'board-comments', label: uiText('Board comments') },
+  { key: 'repos', label: uiText('Repos') },
+  { key: 'users', label: uiText('Users') },
+  { key: 'card-types', label: uiText('Card types') },
 ] as const;
 
 export type InitialLoadItemKey = (typeof INITIAL_LOAD_ITEMS)[number]['key'];

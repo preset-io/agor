@@ -16,6 +16,7 @@ import {
 } from '@ant-design/icons';
 import type { GlobalToken } from 'antd';
 import { Flex, Select, Space, Tooltip, Typography, theme } from 'antd';
+import { formatMessage, uiLanguage, uiText } from '../../i18n';
 
 interface ModeOption {
   mode: PermissionMode;
@@ -61,36 +62,36 @@ export interface PermissionModeSelectorProps {
 const CLAUDE_CODE_MODES: ModeOption[] = [
   {
     mode: 'default',
-    label: 'Manual',
-    description: 'Asks before every tool use · for high-stakes changes',
+    label: uiText('Manual'),
+    description: uiText('Asks before every tool use · for high-stakes changes'),
     icon: <LockOutlined />,
     tone: 'danger',
   },
   {
     mode: 'plan',
-    label: 'Plan',
-    description: 'Explores and plans, runs nothing · for scoping work first',
+    label: uiText('Plan'),
+    description: uiText('Explores and plans, runs nothing · for scoping work first'),
     icon: <ExperimentOutlined />,
     tone: 'info',
   },
   {
     mode: 'acceptEdits',
-    label: 'Accept edits',
-    description: 'Auto-approves file edits · for code you review in the diff',
+    label: uiText('Accept edits'),
+    description: uiText('Auto-approves file edits · for code you review in the diff'),
     icon: <EditOutlined />,
     tone: 'success',
   },
   {
     mode: 'auto',
-    label: 'Auto',
-    description: 'Approves routine steps, asks when unsure · for trusted work',
+    label: uiText('Auto'),
+    description: uiText('Approves routine steps, asks when unsure · for trusted work'),
     icon: <SafetyOutlined />,
     tone: 'info',
   },
   {
     mode: 'bypassPermissions',
-    label: 'Bypass permissions',
-    description: 'Runs everything without asking · isolated environments only',
+    label: uiText('Bypass permissions'),
+    description: uiText('Runs everything without asking · isolated environments only'),
     icon: <UnlockOutlined />,
     tone: 'warning',
   },
@@ -100,29 +101,29 @@ const CLAUDE_CODE_MODES: ModeOption[] = [
 const CODEX_MODES: ModeOption[] = [
   {
     mode: 'ask',
-    label: 'Untrusted',
-    description: 'Only runs trusted read commands · for maximum caution',
+    label: uiText('Untrusted'),
+    description: uiText('Only runs trusted read commands · for maximum caution'),
     icon: <LockOutlined />,
     tone: 'danger',
   },
   {
     mode: 'auto',
-    label: 'On request',
-    description: 'Asks before risky commands · for trusted everyday work',
+    label: uiText('On request'),
+    description: uiText('Asks before risky commands · for trusted everyday work'),
     icon: <SafetyOutlined />,
     tone: 'success',
   },
   {
     mode: 'on-failure',
-    label: 'On failure',
-    description: 'Runs commands, asks only when they fail · for fast iteration',
+    label: uiText('On failure'),
+    description: uiText('Runs commands, asks only when they fail · for fast iteration'),
     icon: <EditOutlined />,
     tone: 'warning',
   },
   {
     mode: 'allow-all',
-    label: 'Never ask',
-    description: 'Runs everything without asking · isolated environments only',
+    label: uiText('Never ask'),
+    description: uiText('Runs everything without asking · isolated environments only'),
     icon: <UnlockOutlined />,
     tone: 'warning',
   },
@@ -132,15 +133,15 @@ const CODEX_MODES: ModeOption[] = [
 const GEMINI_MODES: ModeOption[] = [
   {
     mode: 'autoEdit',
-    label: 'Accept edits',
-    description: 'Auto-approves reads, edits and MCP; shell and web need Bypass',
+    label: uiText('Accept edits'),
+    description: uiText('Auto-approves reads, edits and MCP; shell and web need Bypass'),
     icon: <EditOutlined />,
     tone: 'success',
   },
   {
     mode: 'yolo',
-    label: 'Bypass permissions',
-    description: 'Runs everything without asking · isolated environments only',
+    label: uiText('Bypass permissions'),
+    description: uiText('Runs everything without asking · isolated environments only'),
     icon: <UnlockOutlined />,
     tone: 'warning',
   },
@@ -150,22 +151,22 @@ const GEMINI_MODES: ModeOption[] = [
 const COPILOT_MODES: ModeOption[] = [
   {
     mode: 'default',
-    label: 'Manual',
-    description: 'Proxies every approval to Agor · for high-stakes changes',
+    label: uiText('Manual'),
+    description: uiText('Proxies every approval to Agor · for high-stakes changes'),
     icon: <LockOutlined />,
     tone: 'danger',
   },
   {
     mode: 'acceptEdits',
-    label: 'Accept edits',
-    description: 'Auto-approves read/write, asks for shell/MCP · for reviewed code',
+    label: uiText('Accept edits'),
+    description: uiText('Auto-approves read/write, asks for shell/MCP · for reviewed code'),
     icon: <EditOutlined />,
     tone: 'success',
   },
   {
     mode: 'bypassPermissions',
-    label: 'Bypass permissions',
-    description: 'Runs everything without asking · isolated environments only',
+    label: uiText('Bypass permissions'),
+    description: uiText('Runs everything without asking · isolated environments only'),
     icon: <UnlockOutlined />,
     tone: 'warning',
   },
@@ -177,8 +178,8 @@ const COPILOT_MODES: ModeOption[] = [
 const CURSOR_MODES: ModeOption[] = [
   {
     mode: 'bypassPermissions',
-    label: 'Autonomous',
-    description: "Cursor SDK runs on its own · Agor can't intercept approvals yet",
+    label: uiText('Autonomous'),
+    description: uiText("Cursor SDK runs on its own · Agor can't intercept approvals yet"),
     icon: <UnlockOutlined />,
     tone: 'warning',
   },
@@ -189,17 +190,17 @@ export const CODEX_SANDBOX_MODES = [
   {
     value: 'read-only',
     label: 'read-only',
-    description: 'No filesystem writes',
+    description: uiText('No filesystem writes'),
   },
   {
     value: 'workspace-write',
     label: 'workspace-write',
-    description: 'Workspace files only (blocks .git/)',
+    description: uiText('Workspace files only (blocks .git/)'),
   },
   {
     value: 'danger-full-access',
     label: 'full-access',
-    description: 'Full filesystem (including .git/)',
+    description: uiText('Full filesystem (including .git/)'),
   },
 ];
 
@@ -208,22 +209,22 @@ export const CODEX_APPROVAL_POLICIES = [
   {
     value: 'untrusted',
     label: 'untrusted',
-    description: 'Ask for every operation',
+    description: uiText('Ask for every operation'),
   },
   {
     value: 'on-request',
     label: 'on-request',
-    description: 'Model decides when to ask',
+    description: uiText('Model decides when to ask'),
   },
   {
     value: 'on-failure',
     label: 'on-failure',
-    description: 'Ask only on failures',
+    description: uiText('Ask only on failures'),
   },
   {
     value: 'never',
     label: 'never',
-    description: 'Auto-approve everything',
+    description: uiText('Auto-approve everything'),
   },
 ];
 
@@ -236,7 +237,12 @@ const getModesForTool = (tool: PermissionModeSelectorProps['agentic_tool']): Mod
       edit: <EditOutlined />,
       unlock: <UnlockOutlined />,
     };
-    return contributedModes.map((option) => ({ ...option, icon: icons[option.icon] }));
+    return contributedModes.map((option) => ({
+      ...option,
+      label: formatMessage(uiLanguage, option.label),
+      description: formatMessage(uiLanguage, option.description),
+      icon: icons[option.icon],
+    }));
   }
   switch (tool) {
     case 'codex':
@@ -258,7 +264,7 @@ export const getPermissionModeLabel = (
   mode: PermissionMode
 ): string =>
   tool === 'gemini' && isGeminiManualMode(mode)
-    ? 'Manual (unavailable)'
+    ? uiText('Manual (unavailable)')
     : (getModesForTool(tool).find((option) => option.mode === mode)?.label ?? mode);
 
 /** Full option metadata (label/icon/tone) for a mode, for chip-style rendering. */
@@ -320,7 +326,7 @@ export const PermissionModeSelector: React.FC<PermissionModeSelectorProps> = ({
           value={effectiveCodexSandboxMode}
           onChange={(val) => onCodexChange(val, effectiveCodexApprovalPolicy)}
           size={size}
-          placeholder="Sandbox"
+          placeholder={uiText('Sandbox')}
           popupMatchSelectWidth={false}
           style={{
             minWidth: 70,
@@ -346,7 +352,7 @@ export const PermissionModeSelector: React.FC<PermissionModeSelectorProps> = ({
           value={effectiveCodexApprovalPolicy}
           onChange={(val) => onCodexChange(effectiveCodexSandboxMode, val)}
           size={size}
-          placeholder="Approval"
+          placeholder={uiText('Approval')}
           popupMatchSelectWidth={false}
           style={{
             minWidth: 70,
@@ -382,18 +388,20 @@ export const PermissionModeSelector: React.FC<PermissionModeSelectorProps> = ({
     <Flex vertical gap={4}>
       {manualUnavailable && (
         <Typography.Text type="warning">
-          {GEMINI_MANUAL_MESSAGE} If your settings are managed, ask a workspace admin to update the
-          preset.
+          {GEMINI_MANUAL_MESSAGE}{' '}
+          {uiText('If your settings are managed, ask a workspace admin to update the preset.')}
         </Typography.Text>
       )}
       <Tooltip
         title={
-          currentMode ? `${currentMode.label} — ${currentMode.description}` : 'Permission mode'
+          currentMode
+            ? `${currentMode.label} — ${currentMode.description}`
+            : uiText('Permission mode')
         }
       >
         <Select
           value={effectiveValue}
-          labelRender={manualUnavailable ? () => 'Manual (unavailable)' : undefined}
+          labelRender={manualUnavailable ? () => uiText('Manual (unavailable)') : undefined}
           onChange={onChange}
           style={{ fontSize: token.fontSizeSM, width: effectiveFullWidth ? '100%' : undefined }}
           size={size}

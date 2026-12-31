@@ -12,6 +12,7 @@ import type { Message } from '@agor-live/client';
 import { ClockCircleOutlined, InfoCircleOutlined, WarningOutlined } from '@ant-design/icons';
 import { Space, Typography, theme } from 'antd';
 import type React from 'react';
+import { uiFixed, uiLocale, uiText } from '../../i18n';
 import { SystemMessage } from '../SystemMessage';
 
 const { Text } = Typography;
@@ -65,7 +66,7 @@ export const RateLimitBlock: React.FC<RateLimitBlockProps> = ({
   const rawText = ('text' in block ? block.text : '') as string;
   const text =
     isRateLimit && settled
-      ? `${status === 'rejected' ? 'Rate limited' : 'Approaching rate limit'} (${rateLimitType ?? 'unknown'}).`
+      ? `${status === 'rejected' ? uiText('Rate limited') : uiText('Approaching rate limit')} (${rateLimitType ?? 'unknown'}).`
       : rawText;
   const isWarning = isRateLimit && status !== 'allowed';
   const iconColor = isWarning ? token.colorWarning : token.colorTextTertiary;
@@ -93,12 +94,24 @@ export const RateLimitBlock: React.FC<RateLimitBlockProps> = ({
             paddingLeft: 22,
           }}
         >
-          {rateLimitType && <div>Type: {rateLimitType}</div>}
-          {resetsAt && <div>Resets: {new Date(resetsAt * 1000).toLocaleString()}</div>}
-          {waitMs && <div>Wait time: {(waitMs / 1000).toFixed(1)}s</div>}
+          {rateLimitType && (
+            <div>
+              {uiText('Type:')} {rateLimitType}
+            </div>
+          )}
+          {resetsAt && (
+            <div>
+              {uiText('Resets:')} {new Date(resetsAt * 1000).toLocaleString(uiLocale)}
+            </div>
+          )}
+          {waitMs && (
+            <div>
+              {uiText('Wait time:')} {uiFixed(waitMs / 1000, 1)}s
+            </div>
+          )}
           {sdkType && (
             <div>
-              Source: {sdkType}
+              {uiText('Source:')} {sdkType}
               {sdkSubtype ? `/${sdkSubtype}` : ''}
             </div>
           )}

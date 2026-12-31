@@ -14,14 +14,15 @@ import type {
   MCPCatalogSort,
 } from '@agor/core/types';
 import { catalogDisplayName, MCP_CATALOG_CATEGORIES } from '@agor/core/types';
+import { uiText } from '../../i18n';
 
 export const CATEGORY_LABELS: Record<MCPCatalogCategory, string> = {
-  'dev-tools': 'Dev tools',
-  'data-storage': 'Data & storage',
-  productivity: 'Productivity',
-  messaging: 'Messaging',
-  observability: 'Observability',
-  search: 'Search',
+  'dev-tools': uiText('Dev tools'),
+  'data-storage': uiText('Data & storage'),
+  productivity: uiText('Productivity'),
+  messaging: uiText('Messaging'),
+  observability: uiText('Observability'),
+  search: uiText('Search'),
 };
 
 export const ALL_CATEGORIES = 'all' as const;
@@ -31,7 +32,7 @@ export type CategoryFilter = MCPCatalogCategory | typeof ALL_CATEGORIES;
 export const ANY_CAPABILITY = 'any' as const;
 
 export const CATEGORY_OPTIONS: Array<{ label: string; value: CategoryFilter }> = [
-  { label: 'All', value: ALL_CATEGORIES },
+  { label: uiText('All'), value: ALL_CATEGORIES },
   ...MCP_CATALOG_CATEGORIES.map((category) => ({
     label: CATEGORY_LABELS[category],
     value: category as CategoryFilter,
@@ -45,7 +46,7 @@ export const CATEGORY_OPTIONS: Array<{ label: string; value: CategoryFilter }> =
  */
 export const CAPABILITY_GROUPS: Array<{ label: string; capabilities: string[] }> = [
   {
-    label: 'Building software',
+    label: uiText('Building software'),
     capabilities: [
       'code-repos',
       'issues',
@@ -59,19 +60,19 @@ export const CAPABILITY_GROUPS: Array<{ label: string; capabilities: string[] }>
     ],
   },
   {
-    label: 'Data',
+    label: uiText('Data'),
     capabilities: ['databases', 'sql', 'schema', 'files', 'datasets'],
   },
   {
-    label: 'Getting work done',
+    label: uiText('Getting work done'),
     capabilities: ['tasks', 'projects', 'notes', 'crm', 'payments', 'content-cms', 'automations'],
   },
   {
-    label: 'Talking to people',
+    label: uiText('Talking to people'),
     capabilities: ['messages', 'channels', 'email'],
   },
   {
-    label: 'Knowing what is happening',
+    label: uiText('Knowing what is happening'),
     capabilities: [
       'metrics',
       'logs',
@@ -83,7 +84,7 @@ export const CAPABILITY_GROUPS: Array<{ label: string; capabilities: string[] }>
     ],
   },
   {
-    label: 'Finding things out',
+    label: uiText('Finding things out'),
     capabilities: ['web-search', 'web-scrape', 'network-checks'],
   },
 ];
@@ -102,7 +103,7 @@ export function capabilityLabel(capability: string): string {
  * the default and is labelled for what it actually is.
  */
 export const SORT_OPTIONS: Array<{ label: string; value: MCPCatalogSort }> = [
-  { label: 'Curated', value: 'popularity' },
+  { label: uiText('Curated'), value: 'popularity' },
   { label: 'A–Z', value: 'name' },
 ];
 
@@ -154,23 +155,23 @@ export function catalogAuthenticationDetail(
 ): string {
   switch (liveRequirement) {
     case 'required':
-      return 'Bearer credential · Live endpoint check';
+      return uiText('Bearer credential · Live endpoint check');
     case 'oauth':
-      return 'OAuth · Live endpoint check';
+      return uiText('OAuth · Live endpoint check');
     case 'not_accepted':
-      return 'No credential accepted · Live endpoint check';
+      return uiText('No credential accepted · Live endpoint check');
     case 'unsupported':
-      return 'Unsupported credential scheme · Live endpoint check';
+      return uiText('Unsupported credential scheme · Live endpoint check');
     default:
       switch (catalogAuthType) {
         case 'none':
-          return 'Catalog metadata: no account stated · Live endpoint not checked yet';
+          return uiText('Catalog metadata: no account stated · Live endpoint not checked yet');
         case 'oauth':
-          return 'Catalog metadata: OAuth · Live endpoint not checked yet';
+          return uiText('Catalog metadata: OAuth · Live endpoint not checked yet');
         case 'credentials':
-          return 'Catalog metadata: bearer credential · Live endpoint not checked yet';
+          return uiText('Catalog metadata: bearer credential · Live endpoint not checked yet');
         default:
-          return 'Unknown · Checked live when you connect';
+          return uiText('Unknown · Checked live when you connect');
       }
   }
 }
@@ -231,32 +232,36 @@ const CONNECT_STATUSES = {
    */
   unavailable: {
     readiness: 'blocked',
-    label: 'Not installable',
-    detail: 'This entry names no endpoint to connect to, so it cannot be installed.',
+    label: uiText('Not installable'),
+    detail: uiText('This entry names no endpoint to connect to, so it cannot be installed.'),
   },
   signIn: {
     readiness: 'sign-in',
-    label: 'Connect with your account',
-    detail:
-      'This server uses your own account. Connecting opens the provider sign-in in a secure popup and creates the new session; the starter prompt appears only after sign-in succeeds.',
+    label: uiText('Connect with your account'),
+    detail: uiText(
+      'This server uses your own account. Connecting opens the provider sign-in in a secure popup and creates the new session; the starter prompt appears only after sign-in succeeds.'
+    ),
   },
   needsKey: {
     readiness: 'api-key',
-    label: 'Needs a bearer access token',
-    detail:
-      'This server needs a bearer access token from your own account. Paste one when you connect. Agor stores it for you alone, and never shows it again.',
+    label: uiText('Needs a bearer access token'),
+    detail: uiText(
+      'This server needs a bearer access token from your own account. Paste one when you connect. Agor stores it for you alone, and never shows it again.'
+    ),
   },
   unchecked: {
     readiness: 'unchecked',
-    label: 'Not checked yet',
-    detail:
-      'Agor has not checked this endpoint, so it may ask for an account. Connecting checks it, and stops there if it does.',
+    label: uiText('Not checked yet'),
+    detail: uiText(
+      'Agor has not checked this endpoint, so it may ask for an account. Connecting checks it, and stops there if it does.'
+    ),
   },
   declaredOpen: {
     readiness: 'unchecked',
-    label: 'Catalog says no account',
-    detail:
-      'Catalog metadata says this server needs no account. Agor checks the live endpoint before connecting.',
+    label: uiText('Catalog says no account'),
+    detail: uiText(
+      'Catalog metadata says this server needs no account. Agor checks the live endpoint before connecting.'
+    ),
   },
 } as const satisfies Record<string, ConnectStatus>;
 

@@ -24,6 +24,7 @@ import { Button, Popover, Typography, theme } from 'antd';
 import React from 'react';
 import { useBranchSessions } from '../../hooks/useBranchSessions';
 import type { SocketEvent } from '../../hooks/useEventStream';
+import { uiLocale, uiText } from '../../i18n';
 import BranchCard from '../BranchCard/BranchCard';
 import { ENTITY_PILL_COLORS, EventStreamPill, SessionMetadataCard, UserPill } from '../Pill';
 import { Tag } from '../Tag';
@@ -116,7 +117,7 @@ const EventItemComponent = ({
 
   // Format timestamp
   const formatTime = (date: Date) => {
-    return date.toLocaleTimeString('en-US', {
+    return date.toLocaleTimeString(uiLocale, {
       hour12: false,
       hour: '2-digit',
       minute: '2-digit',
@@ -199,7 +200,7 @@ const EventItemComponent = ({
       </pre>
     </div>
   ) : (
-    <Text type="secondary">No data</Text>
+    <Text type="secondary">{uiText('No data')}</Text>
   );
 
   return (
@@ -286,7 +287,7 @@ const EventItemComponent = ({
           id={sessionId}
           icon={CodeOutlined}
           color={ENTITY_PILL_COLORS.session}
-          copyLabel="Session ID"
+          copyLabel={uiText('Session ID')}
           metadataCard={
             session ? (
               <SessionMetadataCard
@@ -309,7 +310,7 @@ const EventItemComponent = ({
           label={branch.name}
           icon={FolderOutlined}
           color={ENTITY_PILL_COLORS.branch}
-          copyLabel="Branch ID"
+          copyLabel={uiText('Branch ID')}
           metadataCard={
             <EventBranchCard
               branch={branch}
@@ -329,7 +330,12 @@ const EventItemComponent = ({
       {user && <UserPill user={user} compact style={{ margin: 0, fontSize: 11 }} />}
 
       {event.data ? (
-        <Popover content={detailsContent} title="Event Data" trigger="click" placement="left">
+        <Popover
+          content={detailsContent}
+          title={uiText('Event Data')}
+          trigger="click"
+          placement="left"
+        >
           <Button
             type="text"
             size="small"

@@ -6,6 +6,7 @@ import type {
   PermissionMode,
   Session,
 } from '@agor-live/client';
+import { uiText } from '../i18n';
 
 export interface NewSessionConfig {
   branch_id: string;
@@ -95,6 +96,11 @@ export function getSessionCreationWarning(session: Session): string | undefined 
   const skipped = session.mcp_defaults_skipped;
   if (!skipped) return undefined;
   return skipped === 1
-    ? "Session started without 1 default MCP server because it isn't available. Check MCP servers in branch settings."
-    : `Session started without ${skipped} default MCP servers because they aren't available. Check MCP servers in branch settings.`;
+    ? uiText(
+        "Session started without 1 default MCP server because it isn't available. Check MCP servers in branch settings."
+      )
+    : uiText(
+        "Session started without {0} default MCP servers because they aren't available. Check MCP servers in branch settings.",
+        skipped
+      );
 }

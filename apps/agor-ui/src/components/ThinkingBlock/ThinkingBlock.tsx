@@ -14,6 +14,7 @@ import type React from 'react';
 import { useState } from 'react';
 import { TEXT_TRUNCATION } from '../../constants/ui';
 import { useRetainTaskDetailsWhile } from '../../hooks/useTaskDetailRetention';
+import { uiText } from '../../i18n';
 import { CollapsibleText } from '../CollapsibleText';
 
 const { Text } = Typography;
@@ -55,8 +56,8 @@ export const ThinkingBlock: React.FC<ThinkingBlockProps> = ({
     <div style={{ display: 'flex', alignItems: 'center', gap: token.sizeUnit }}>
       <BulbOutlined style={{ color: token.colorTextSecondary, fontSize: 14 }} />
       <Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
-        Extended Thinking
-        {isStreaming && ' (streaming...)'}
+        {uiText('Extended Thinking')}
+        {isStreaming && uiText(' (streaming...)')}
       </Text>
     </div>
   );
@@ -102,7 +103,7 @@ export const ThinkingBlock: React.FC<ThinkingBlockProps> = ({
               {content}
             </CollapsibleText>
           ) : (
-            <Text type="secondary">Thinking...</Text>
+            <Text type="secondary">{uiText('Thinking...')}</Text>
           ),
         },
       ]}

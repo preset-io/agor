@@ -8,6 +8,7 @@
 
 import { Tooltip, Typography, theme } from 'antd';
 import type React from 'react';
+import { uiText } from '../../../i18n';
 import { DiffBlock } from './DiffBlock';
 import { extractErrorMessage, type ToolRendererProps } from './index';
 
@@ -30,11 +31,11 @@ const kindToOperationType = (kind: string): 'edit' | 'create' | 'delete' => {
 const kindLabel = (kind: string): string => {
   switch (kind) {
     case 'add':
-      return 'Create';
+      return uiText('Create');
     case 'delete':
-      return 'Delete';
+      return uiText('Delete');
     default:
-      return 'Update';
+      return uiText('Update');
   }
 };
 

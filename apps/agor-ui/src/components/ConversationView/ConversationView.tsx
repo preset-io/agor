@@ -27,6 +27,7 @@ import { useStickToBottom } from 'use-stick-to-bottom';
 import { useSharedReactiveSession } from '../../hooks/useSharedReactiveSession';
 import { useStreamingMessagesByTask } from '../../hooks/useStreamingMessagesByTask';
 import { useRetainEngagedTurns } from '../../hooks/useTaskDetailRetention';
+import { uiText } from '../../i18n';
 import { useCopyToClipboard } from '../../utils/clipboard';
 import { BrandMark } from '../BrandMark';
 import { HistoryTextChoices, historyTextKeyTurn } from '../MessageBlock/HistoryMarkdown';
@@ -162,7 +163,7 @@ const ConversationViewInner = React.memo<ConversationViewProps>(
     branchName,
     scheduledFromBranch,
     scheduledRunAt,
-    emptyStateMessage = 'No messages yet. Send a prompt to start the conversation.',
+    emptyStateMessage = uiText('No messages yet. Send a prompt to start the conversation.'),
     isActive = true,
     genealogy,
     teammateEmoji,
@@ -515,7 +516,7 @@ const ConversationViewInner = React.memo<ConversationViewProps>(
       return (
         <Alert
           type="error"
-          title="Failed to load conversation"
+          title={uiText('Failed to load conversation')}
           description={error}
           showIcon
           action={
@@ -532,7 +533,7 @@ const ConversationViewInner = React.memo<ConversationViewProps>(
                   }
                 }}
               >
-                Reload
+                {uiText('Reload')}
               </Button>
             ) : undefined
           }
@@ -587,7 +588,7 @@ const ConversationViewInner = React.memo<ConversationViewProps>(
         ? genealogy?.fork_point_message_index
         : genealogy?.spawn_point_message_index;
       const icon = isForked ? <ForkOutlined /> : <BranchesOutlined />;
-      const actionText = isForked ? 'Forked' : 'Spawned';
+      const actionText = isForked ? uiText('Forked') : uiText('Spawned');
       const idShort = sessionId ? shortId(sessionId) : undefined;
 
       return (
@@ -606,14 +607,14 @@ const ConversationViewInner = React.memo<ConversationViewProps>(
           <span style={{ fontSize: 20, color: token.colorTextSecondary }}>{icon}</span>
           <div style={{ flex: 1 }}>
             <Text style={{ fontSize: token.fontSizeLG }}>
-              {actionText} from session{' '}
+              {actionText} {uiText('from session')}{' '}
               <Text code strong style={{ fontSize: token.fontSizeLG }}>
                 {idShort}
               </Text>
               {messageIndex !== undefined && (
                 <>
                   {' '}
-                  as of message{' '}
+                  {uiText('as of message')}{' '}
                   <Text code strong style={{ fontSize: token.fontSizeLG }}>
                     {messageIndex}
                   </Text>
@@ -628,7 +629,7 @@ const ConversationViewInner = React.memo<ConversationViewProps>(
               fontSize: 16,
               color: copied ? token.colorSuccess : token.colorTextSecondary,
             }}
-            title={copied ? 'Copied!' : 'Copy session ID'}
+            title={copied ? uiText('Copied!') : uiText('Copy session ID')}
           />
         </div>
       );
@@ -700,7 +701,7 @@ const ConversationViewInner = React.memo<ConversationViewProps>(
             {error && <Alert type="error" title={error} />}
             {currentReactiveState?.hasOlderTasks && (
               <Button loading={loadingOlder} onClick={() => void loadOlder()}>
-                Load older history
+                {uiText('Load older history')}
               </Button>
             )}
             {/* Task-organized conversation */}

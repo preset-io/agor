@@ -1,4 +1,5 @@
 import { Flex, Typography, theme } from 'antd';
+import { uiText } from '../../../i18n';
 
 /**
  * Neutral fill placeholder shown while a lazily-loaded React Flow node (e.g.
@@ -38,7 +39,7 @@ export const NodeLoadingPlaceholder = ({
       }}
     >
       <Typography.Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
-        {title ? `Loading ${title}…` : 'Loading…'}
+        {title ? uiText('Loading {0}…', title) : uiText('Loading…')}
       </Typography.Text>
     </Flex>
   );

@@ -1,5 +1,6 @@
 import { Button, Flex, Input, type InputProps, Typography, theme } from 'antd';
 import { useEffect, useState } from 'react';
+import { uiText } from '../../i18n';
 
 interface GatewayNameInputProps
   extends Pick<InputProps, 'id' | 'aria-describedby' | 'aria-invalid' | 'aria-required'> {
@@ -34,7 +35,7 @@ export function GatewayNameInput({
     return (
       <Input
         {...accessibilityProps}
-        aria-label="Channel name"
+        aria-label={uiText('Channel name')}
         aria-required
         value={value}
         autoFocus
@@ -50,7 +51,7 @@ export function GatewayNameInput({
     <Flex
       {...accessibilityProps}
       role="group"
-      aria-label="Channel name"
+      aria-label={uiText('Channel name')}
       align="center"
       gap={token.marginXS}
       style={{ minWidth: 0 }}
@@ -61,11 +62,11 @@ export function GatewayNameInput({
       <Button
         type="text"
         size="small"
-        aria-label="Rename gateway"
+        aria-label={uiText('Rename gateway')}
         onClick={() => setEditing(true)}
         style={{ flexShrink: 0 }}
       >
-        Rename
+        {uiText('Rename')}
       </Button>
     </Flex>
   );

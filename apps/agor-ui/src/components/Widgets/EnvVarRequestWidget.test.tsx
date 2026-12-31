@@ -15,8 +15,9 @@ import type { AgorClient, Message, WidgetMessageMetadata } from '@agor-live/clie
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { App as AntApp } from 'antd';
 import type { ReactElement } from 'react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
+import * as i18n from '../../i18n';
 import { EnvVarRequestWidget } from './EnvVarRequestWidget';
 
 /** Wrap with Ant Design's App so `useThemedMessage` finds a message instance. */
@@ -106,6 +107,28 @@ function makeWidget(
 }
 
 describe('EnvVarRequestWidget — pending state', () => {
+  it.each([
+    ['pl', ['TEST_ALPHA'], 'Wprowadź wartość dla TEST_ALPHA, aby zapisać.'],
+    ['pl', ['TEST_ALPHA', 'TEST_BETA'], 'Wprowadź wszystkie wymagane wartości, aby zapisać.'],
+    ['en', ['TEST_ALPHA'], 'Enter TEST_ALPHA to save.'],
+    ['en', ['TEST_ALPHA', 'TEST_BETA'], 'Enter all requested values to save.'],
+  ] as const)('shows the full %s save hint for %j', (language, names, expected) => {
+    const translate = vi
+      .spyOn(i18n, 'uiText')
+      .mockImplementation((source, ...values) => i18n.formatMessage(language, source, ...values));
+    try {
+      const widget = makeWidget({ params: { names: [...names], reason: 'Test' } });
+      const { client, calls } = makeStubClient();
+      renderWithApp(
+        <EnvVarRequestWidget message={makeMessage(widget)} widget={widget} client={client} />
+      );
+      expect(screen.getByText(expected)).toBeTruthy();
+      expect(calls).toEqual([]);
+    } finally {
+      translate.mockRestore();
+    }
+  });
+
   it('renders one password input per requested name', () => {
     const widget = makeWidget({
       params: {

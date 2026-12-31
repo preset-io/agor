@@ -11,6 +11,7 @@ import {
   type BoardWriteResult,
   useBoardMutationGuard,
 } from '../../../hooks/useBoardMutationGuard';
+import { uiText } from '../../../i18n';
 import type { BoardWriteTicket } from '../../../store/boardMutationGuard';
 import { formatActionError } from '../../../utils/connectionErrors';
 import { useThemedMessage } from '../../../utils/message';
@@ -133,7 +134,7 @@ export const useBoardObjects = ({
         } as unknown as Partial<Board>);
         return true;
       } catch (error) {
-        showError(formatActionError('save your change', error, { idempotent: true }));
+        showError(formatActionError(uiText('save your change'), error, { idempotent: true }));
         return false;
       }
     },
@@ -204,7 +205,7 @@ export const useBoardObjects = ({
           } as unknown as Partial<Board>)
         );
       } catch (error) {
-        showError(formatActionError('reorder the zone', error, { idempotent: true }));
+        showError(formatActionError(uiText('reorder the zone'), error, { idempotent: true }));
       }
     },
     [client, showError]
@@ -258,7 +259,7 @@ export const useBoardObjects = ({
         }, 1000);
       } catch (error) {
         deletedObjectsRef.current.delete(objectId);
-        showError(formatActionError('delete the zone', error, { idempotent: true }));
+        showError(formatActionError(uiText('delete the zone'), error, { idempotent: true }));
         onWriteFailedRef.current?.(error);
       }
     },
@@ -280,10 +281,10 @@ export const useBoardObjects = ({
       const type = boardRef.current?.objects?.[objectId]?.type;
       const action =
         type === 'zone'
-          ? 'delete the zone'
+          ? uiText('delete the zone')
           : type === 'markdown'
-            ? 'delete the note'
-            : 'delete the artifact';
+            ? uiText('delete the note')
+            : uiText('delete the artifact');
       if (type === 'zone' && !(await keepZoneCardsInPlace(objectId, ticket))) return;
       // Mark as deleted to prevent re-appearance during WebSocket updates
       deletedObjectsRef.current.add(objectId);
@@ -340,7 +341,7 @@ export const useBoardObjects = ({
         }, 1000);
       } catch (error) {
         deletedObjectsRef.current.delete(objectId);
-        showError(formatActionError('delete the artifact', error, { idempotent: true }));
+        showError(formatActionError(uiText('delete the artifact'), error, { idempotent: true }));
         onWriteFailedRef.current?.(error);
       }
     },
@@ -594,7 +595,7 @@ export const useBoardObjects = ({
         y,
         width: 400,
         height: 600,
-        label: 'New Zone',
+        label: uiText('New Zone'),
         // No color specified - will use theme default
       };
 
@@ -609,7 +610,7 @@ export const useBoardObjects = ({
           objectData,
         } as unknown as Partial<Board>);
       } catch (error) {
-        showError(formatActionError('add the zone', error, { idempotent: false }));
+        showError(formatActionError(uiText('add the zone'), error, { idempotent: false }));
         // A lost reply may still have created it: the redraw shows what the store has.
         onWriteFailedRef.current?.(error);
       }
@@ -662,7 +663,7 @@ export const useBoardObjects = ({
           objects,
         } as unknown as Partial<Board>);
       } catch (error) {
-        showError(formatActionError('save the new layout', error, { idempotent: true }));
+        showError(formatActionError(uiText('save the new layout'), error, { idempotent: true }));
         onWriteFailedRef.current?.(error);
       }
       return true;

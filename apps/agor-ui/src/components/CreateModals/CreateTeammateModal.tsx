@@ -1,5 +1,6 @@
 import type { AgorClient, CreateRepoRequest, User } from '@agor-live/client';
 import { useEffect, useRef, useState } from 'react';
+import { uiText } from '../../i18n';
 import { useAgorStore } from '../../store/agorStore';
 import { selectMcpServerById, selectRepoById } from '../../store/selectors';
 import type { AgenticToolOption } from '../../types';
@@ -7,8 +8,9 @@ import type { TeammateTabResult } from '../CreateDialog/tabs/TeammateTab';
 import { TeammateTab } from '../CreateDialog/tabs/TeammateTab';
 import { CreateModalShell } from './CreateModalShell';
 
-const PURPOSE =
-  'AI teammates are long-lived agents with an identity, purpose, and goals. They have memory, can build their own skills, coordinate multiple coding agents, typically operate on their own Agor board, and can act proactively.';
+const PURPOSE = uiText(
+  'AI teammates are long-lived agents with an identity, purpose, and goals. They have memory, can build their own skills, coordinate multiple coding agents, typically operate on their own Agor board, and can act proactively.'
+);
 
 export interface TeammateProgress {
   onStatusChange?: (status: string) => void;
@@ -69,7 +71,7 @@ export const CreateTeammateModal: React.FC<CreateTeammateModalProps> = ({
     try {
       const result = await formRef.current?.();
       if (result) {
-        setSubmitStatus('Creating AI teammate…');
+        setSubmitStatus(uiText('Creating AI teammate…'));
         await onCreateTeammate?.(result, { onStatusChange: setSubmitStatus });
         onClose();
       }
@@ -83,9 +85,9 @@ export const CreateTeammateModal: React.FC<CreateTeammateModalProps> = ({
   return (
     <CreateModalShell
       open={open}
-      title="New AI teammate"
+      title={uiText('New AI teammate')}
       description={PURPOSE}
-      submitLabel="Create AI teammate"
+      submitLabel={uiText('Create AI teammate')}
       onCancel={onClose}
       onSubmit={handleSubmit}
       submitDisabled={!isValid}

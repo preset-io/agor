@@ -5,6 +5,7 @@ import {
   RobotOutlined,
 } from '@ant-design/icons';
 import { Dropdown } from 'antd';
+import { uiText } from '../../i18n';
 
 /** The four focused creation flows, reached from one shared menu. */
 export type CreateModalKind = 'teammate' | 'branch' | 'board' | 'repository';
@@ -21,10 +22,10 @@ export interface CreateMenuItem {
  * drift. Repository is admin-only; use `createMenuItems` to apply that rule.
  */
 export const CREATE_MENU_ITEMS: CreateMenuItem[] = [
-  { key: 'teammate', label: 'Teammate', icon: <RobotOutlined /> },
-  { key: 'branch', label: 'Branch', icon: <BranchesOutlined /> },
-  { key: 'board', label: 'Board', icon: <AppstoreOutlined /> },
-  { key: 'repository', label: 'Repository', icon: <FolderOutlined /> },
+  { key: 'teammate', label: uiText('Teammate'), icon: <RobotOutlined /> },
+  { key: 'branch', label: uiText('Branch'), icon: <BranchesOutlined /> },
+  { key: 'board', label: uiText('Board'), icon: <AppstoreOutlined /> },
+  { key: 'repository', label: uiText('Repository'), icon: <FolderOutlined /> },
 ];
 
 export const createMenuItems = (isAdmin: boolean): CreateMenuItem[] =>

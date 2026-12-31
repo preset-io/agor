@@ -1,6 +1,7 @@
 import type { ModalProps } from 'antd';
 import { Button, Drawer, Flex, Grid, Modal } from 'antd';
 import type { ReactNode } from 'react';
+import { uiText } from '../../i18n';
 
 export type AdaptiveSettingsModalProps = Omit<ModalProps, 'footer'> & {
   footer?: ReactNode;
@@ -16,7 +17,7 @@ export function AdaptiveSettingsModal({
   onCancel,
   onOk,
   okText = 'OK',
-  cancelText = 'Cancel',
+  cancelText = uiText('Cancel'),
   okButtonProps,
   cancelButtonProps,
   confirmLoading,

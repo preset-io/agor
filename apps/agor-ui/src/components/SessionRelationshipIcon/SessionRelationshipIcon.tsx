@@ -3,6 +3,7 @@ import { shortId } from '@agor-live/client';
 import { ForkOutlined, SubnodeOutlined } from '@ant-design/icons';
 import { Tooltip, Typography, theme } from 'antd';
 import type React from 'react';
+import { uiText } from '../../i18n';
 
 interface SessionRelationshipIconProps {
   session: Pick<Session, 'genealogy' | 'fork_origin'>;
@@ -28,7 +29,7 @@ export const SessionRelationshipIcon: React.FC<SessionRelationshipIconProps> = (
 
   if (forkedFromId && session.fork_origin === 'btw') {
     return (
-      <Tooltip title={`Forked (btw) from ${shortId(forkedFromId)}`}>
+      <Tooltip title={uiText('Forked (btw) from {0}', shortId(forkedFromId))}>
         <Typography.Text
           style={{
             fontSize: Math.round(size * 0.85),
@@ -45,14 +46,14 @@ export const SessionRelationshipIcon: React.FC<SessionRelationshipIconProps> = (
   }
   if (parentId) {
     return (
-      <Tooltip title={`Spawned from ${shortId(parentId)}`}>
+      <Tooltip title={uiText('Spawned from {0}', shortId(parentId))}>
         <SubnodeOutlined style={{ fontSize: size, color: token.colorInfo, flexShrink: 0 }} />
       </Tooltip>
     );
   }
   if (forkedFromId) {
     return (
-      <Tooltip title={`Forked from ${shortId(forkedFromId)}`}>
+      <Tooltip title={uiText('Forked from {0}', shortId(forkedFromId))}>
         <ForkOutlined style={{ fontSize: size, color: token.colorWarning, flexShrink: 0 }} />
       </Tooltip>
     );

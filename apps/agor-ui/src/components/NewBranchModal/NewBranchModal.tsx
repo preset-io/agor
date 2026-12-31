@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { BranchStorageConfig } from '@/utils/branchStorage';
 import { normalizeBranchStorageMode } from '@/utils/branchStorage';
 import { mapToArray } from '@/utils/mapHelpers';
+import { uiText } from '../../i18n';
 import { BranchFormFields } from '../BranchFormFields';
 import type { BranchTabConfig } from '../CreateDialog/tabs/BranchTab';
 
@@ -152,16 +153,16 @@ export const NewBranchModal: React.FC<NewBranchModalProps> = ({
 
   return (
     <Modal
-      title="Create New Branch"
+      title={uiText('Create New Branch')}
       open={open}
       onCancel={handleCancel}
       width={700}
       footer={[
         <Button key="cancel" onClick={handleCancel}>
-          Cancel
+          {uiText('Cancel')}
         </Button>,
         <Button key="create" type="primary" onClick={handleCreate} disabled={!isFormValid}>
-          Create Branch
+          {uiText('Create Branch')}
         </Button>,
       ]}
     >

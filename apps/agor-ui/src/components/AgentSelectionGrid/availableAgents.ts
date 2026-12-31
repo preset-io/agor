@@ -14,6 +14,7 @@ import type {
   User,
 } from '@agor-live/client';
 import { resolveUserPrimaryAgenticTool } from '@agor-live/client';
+import { uiText } from '../../i18n';
 import type { AgenticToolOption } from './AgentSelectionGrid';
 
 const openCodeOption = getAgenticToolUIIntegration('opencode').agentSelectionOption;
@@ -23,19 +24,19 @@ export const AVAILABLE_AGENTS: AgenticToolOption[] = [
     id: 'claude-code',
     name: 'Claude Code',
     icon: '🤖',
-    description: 'Anthropic Claude coding agent',
+    description: uiText('Anthropic Claude coding agent'),
   },
   {
     id: 'codex',
     name: 'Codex',
     icon: '💻',
-    description: 'OpenAI Codex coding agent',
+    description: uiText('OpenAI Codex coding agent'),
   },
   {
     id: 'gemini',
     name: 'Gemini',
     icon: '💎',
-    description: 'Google Gemini coding agent',
+    description: uiText('Google Gemini coding agent'),
   },
   {
     id: 'opencode',
@@ -47,13 +48,13 @@ export const AVAILABLE_AGENTS: AgenticToolOption[] = [
     id: 'cursor',
     name: 'Cursor SDK',
     icon: '⌘',
-    description: 'Cursor agentic runtime via the Cursor SDK',
+    description: uiText('Cursor agentic runtime via the Cursor SDK'),
   },
   {
     id: 'copilot',
     name: 'GitHub Copilot',
     icon: '✈️',
-    description: 'GitHub Copilot agentic runtime',
+    description: uiText('GitHub Copilot agentic runtime'),
   },
 ].map((agent) => ({ ...agent, beta: AGENTIC_TOOL_INTEGRATIONS[agent.id as AgenticToolName].beta }));
 

@@ -9,6 +9,7 @@ import { getDaemonUrl } from '../../config/daemon';
 import { resolveUiRuntime } from '../../config/urlRuntime';
 import { useConnectionState } from '../../contexts/ConnectionContext';
 import { isOutOfSync } from '../../hooks/useServerVersion';
+import { uiText } from '../../i18n';
 import { GradientBackdrop } from '../GradientBackdrop/GradientBackdrop';
 
 export interface AboutTabProps {
@@ -106,15 +107,15 @@ export const AboutTab: React.FC<AboutTabProps> = ({
   useEffect(() => {
     // Determine which detection method was used
     if ((window as WindowWithAgorConfig).AGOR_DAEMON_URL) {
-      setDetectionMethod('Runtime injection (window.AGOR_DAEMON_URL)');
+      setDetectionMethod(uiText('Runtime injection (window.AGOR_DAEMON_URL)'));
     } else if (import.meta.env.VITE_DAEMON_URL) {
-      setDetectionMethod('Build-time env var (VITE_DAEMON_URL)');
+      setDetectionMethod(uiText('Build-time env var (VITE_DAEMON_URL)'));
     } else if (uiRuntime.mode === 'bundled-daemon-ui') {
-      setDetectionMethod('Bundled UI (same-origin daemon)');
+      setDetectionMethod(uiText('Bundled UI (same-origin daemon)'));
     } else if (uiRuntime.mode === 'canonical-dev-deeplink') {
-      setDetectionMethod('Dev canonical /ui deep link (daemon port)');
+      setDetectionMethod(uiText('Dev canonical /ui deep link (daemon port)'));
     } else {
-      setDetectionMethod('Dev mode (explicit port)');
+      setDetectionMethod(uiText('Dev mode (explicit port)'));
     }
 
     // Fetch health info using FeathersJS client
@@ -147,51 +148,54 @@ export const AboutTab: React.FC<AboutTabProps> = ({
       <div style={{ position: 'relative', zIndex: 1 }}>
         <Space orientation="vertical" size="large" style={{ width: '100%' }}>
           {/* Connection Info */}
-          <Card title="Connection Info" style={cardStyle}>
+          <Card title={uiText('Connection Info')} style={cardStyle}>
             <Descriptions column={1} bordered size="small">
-              <Descriptions.Item label="Status">
+              <Descriptions.Item label={uiText('Status')}>
                 {connected ? (
-                  <Typography.Text type="success">✓ Connected</Typography.Text>
+                  <Typography.Text type="success">{uiText('✓ Connected')}</Typography.Text>
                 ) : (
-                  <Typography.Text type="danger">✗ Disconnected</Typography.Text>
+                  <Typography.Text type="danger">{uiText('✗ Disconnected')}</Typography.Text>
                 )}
               </Descriptions.Item>
               {connectionError && (
-                <Descriptions.Item label="Error">
+                <Descriptions.Item label={uiText('Error')}>
                   <Typography.Text type="danger">{connectionError}</Typography.Text>
                 </Descriptions.Item>
               )}
               {healthInfo?.version && (
-                <Descriptions.Item label="Version">{healthInfo.version}</Descriptions.Item>
+                <Descriptions.Item label={uiText('Version')}>
+                  {healthInfo.version}
+                </Descriptions.Item>
               )}
               {healthInfo?.buildSha && (
-                <Descriptions.Item label="Daemon Build">
+                <Descriptions.Item label={uiText('Daemon Build')}>
                   <code>{healthInfo.buildSha}</code>
                   {healthInfo.builtAt && (
                     <Typography.Text type="secondary" style={{ marginLeft: 8 }}>
-                      built {healthInfo.builtAt}
+                      {uiText('built')} {healthInfo.builtAt}
                     </Typography.Text>
                   )}
                 </Descriptions.Item>
               )}
               {capturedSha && (
-                <Descriptions.Item label="Tab Captured">
+                <Descriptions.Item label={uiText('Tab Captured')}>
                   <code>{capturedSha}</code>
                   {isOutOfSync(capturedSha, healthInfo?.buildSha) && (
                     <Typography.Text type="warning" style={{ marginLeft: 8 }}>
-                      ⚠️ out of sync — refresh to load the latest UI
+                      {uiText('⚠️ out of sync — refresh to load the latest UI')}
                     </Typography.Text>
                   )}
                 </Descriptions.Item>
               )}
               {healthInfo?.encryption && (
-                <Descriptions.Item label="Encryption">
+                <Descriptions.Item label={uiText('Encryption')}>
                   {healthInfo.encryption.enabled ? (
                     <Typography.Text type="success">
-                      🔐 Enabled ({healthInfo.encryption.method})
+                      {uiText('🔐 Enabled (')}
+                      {healthInfo.encryption.method})
                     </Typography.Text>
                   ) : (
-                    <Typography.Text type="warning">🔓 Disabled</Typography.Text>
+                    <Typography.Text type="warning">{uiText('🔓 Disabled')}</Typography.Text>
                   )}
                 </Descriptions.Item>
               )}
@@ -202,62 +206,68 @@ export const AboutTab: React.FC<AboutTabProps> = ({
           {isAdmin && (
             <>
               {/* Daemon Config */}
-              <Card title="Daemon Config (Admin Only)" style={cardStyle}>
+              <Card title={uiText('Daemon Config (Admin Only)')} style={cardStyle}>
                 <Descriptions column={1} bordered size="small">
-                  <Descriptions.Item label="Daemon URL">
+                  <Descriptions.Item label={uiText('Daemon URL')}>
                     <code>{daemonUrl}</code>
                   </Descriptions.Item>
-                  <Descriptions.Item label="Detection Method">{detectionMethod}</Descriptions.Item>
+                  <Descriptions.Item label={uiText('Detection Method')}>
+                    {detectionMethod}
+                  </Descriptions.Item>
                   {healthInfo?.database &&
                     (typeof healthInfo.database === 'string' ? (
-                      <Descriptions.Item label="Database">
+                      <Descriptions.Item label={uiText('Database')}>
                         <code>{healthInfo.database}</code>
                       </Descriptions.Item>
                     ) : (
                       <>
-                        <Descriptions.Item label="Database Type">
+                        <Descriptions.Item label={uiText('Database Type')}>
                           {healthInfo.database.dialect === 'postgresql' ? (
-                            <span>🐘 PostgreSQL</span>
+                            <span>{uiText('🐘 PostgreSQL')}</span>
                           ) : (
-                            <span>💾 SQLite</span>
+                            <span>{uiText('💾 SQLite')}</span>
                           )}
                         </Descriptions.Item>
                         {healthInfo.database.dialect === 'postgresql' &&
                           healthInfo.database.url && (
-                            <Descriptions.Item label="Database URL">
+                            <Descriptions.Item label={uiText('Database URL')}>
                               <code>{healthInfo.database.url}</code>
                             </Descriptions.Item>
                           )}
                         {healthInfo.database.dialect === 'sqlite' && healthInfo.database.path && (
-                          <Descriptions.Item label="Database Path">
+                          <Descriptions.Item label={uiText('Database Path')}>
                             <code>{healthInfo.database.path}</code>
                           </Descriptions.Item>
                         )}
                       </>
                     ))}
                   {healthInfo?.auth && (
-                    <Descriptions.Item label="Authentication">🔐 Required</Descriptions.Item>
+                    <Descriptions.Item label={uiText('Authentication')}>
+                      {uiText('🔐 Required')}
+                    </Descriptions.Item>
                   )}
                   {healthInfo?.execution && (
                     <>
-                      <Descriptions.Item label="Branch RBAC">
-                        <Typography.Text type="success">🛡️ Always enabled</Typography.Text>
+                      <Descriptions.Item label={uiText('Branch RBAC')}>
+                        <Typography.Text type="success">
+                          {uiText('🛡️ Always enabled')}
+                        </Typography.Text>
                       </Descriptions.Item>
-                      <Descriptions.Item label="Execution Mode">
+                      <Descriptions.Item label={uiText('Execution Mode')}>
                         <code>{healthInfo.execution.unixUserMode}</code>
                         {healthInfo.execution.unixUserMode === 'simple' && (
                           <Typography.Text type="secondary" style={{ marginLeft: 8 }}>
-                            (trusted daemon-user execution)
+                            {uiText('(trusted daemon-user execution)')}
                           </Typography.Text>
                         )}
                         {healthInfo.execution.unixUserMode === 'delegated' && (
                           <Typography.Text type="secondary" style={{ marginLeft: 8 }}>
-                            (per-user identity, enforced by substrate)
+                            {uiText('(per-user identity, enforced by substrate)')}
                           </Typography.Text>
                         )}
                         {healthInfo.execution.unixUserMode === 'sandbox' && (
                           <Typography.Text type="secondary" style={{ marginLeft: 8 }}>
-                            (local filesystem sandbox)
+                            {uiText('(local filesystem sandbox)')}
                           </Typography.Text>
                         )}
                       </Descriptions.Item>
@@ -268,26 +278,30 @@ export const AboutTab: React.FC<AboutTabProps> = ({
 
               {/* Security Headers (CSP + CORS posture) */}
               {healthInfo?.security && (
-                <Card title="Security Headers (Admin Only)" style={cardStyle}>
+                <Card title={uiText('Security Headers (Admin Only)')} style={cardStyle}>
                   <Descriptions column={1} bordered size="small">
                     <Descriptions.Item label="CSP">
                       {healthInfo.security.csp.enabled ? (
                         healthInfo.security.csp.reportOnly ? (
                           <Tag color="warning">Report-Only</Tag>
                         ) : (
-                          <Tag color="success">Enforced</Tag>
+                          <Tag color="success">{uiText('Enforced')}</Tag>
                         )
                       ) : (
-                        <Tag color="error">Disabled</Tag>
+                        <Tag color="error">{uiText('Disabled')}</Tag>
                       )}
                       {healthInfo.security.csp.reportUri && (
                         <Typography.Text type="secondary" style={{ marginLeft: 8 }}>
-                          Reports → <code>{healthInfo.security.csp.reportUri}</code>
+                          {uiText('Reports →')} <code>{healthInfo.security.csp.reportUri}</code>
                         </Typography.Text>
                       )}
                     </Descriptions.Item>
-                    <Descriptions.Item label="CSP Header">
-                      <Tooltip title="Full Content-Security-Policy header the daemon is emitting. If a resource is blocked, check which directive matches.">
+                    <Descriptions.Item label={uiText('CSP Header')}>
+                      <Tooltip
+                        title={uiText(
+                          'Full Content-Security-Policy header the daemon is emitting. If a resource is blocked, check which directive matches.'
+                        )}
+                      >
                         <Typography.Paragraph
                           copyable={{ text: healthInfo.security.csp.header }}
                           style={{
@@ -302,31 +316,31 @@ export const AboutTab: React.FC<AboutTabProps> = ({
                         </Typography.Paragraph>
                       </Tooltip>
                     </Descriptions.Item>
-                    <Descriptions.Item label="CORS Mode">
+                    <Descriptions.Item label={uiText('CORS Mode')}>
                       <code>{healthInfo.security.cors.mode}</code>
                       {healthInfo.security.cors.mode === 'wildcard' && (
                         <Typography.Text type="danger" style={{ marginLeft: 8 }}>
-                          ⚠️ Any origin accepted
+                          {uiText('⚠️ Any origin accepted')}
                         </Typography.Text>
                       )}
                       {healthInfo.security.cors.mode === 'reflect' && (
                         <Typography.Text type="warning" style={{ marginLeft: 8 }}>
-                          ⚠️ Origin header echoed
+                          {uiText('⚠️ Origin header echoed')}
                         </Typography.Text>
                       )}
                     </Descriptions.Item>
-                    <Descriptions.Item label="CORS Credentials">
+                    <Descriptions.Item label={uiText('CORS Credentials')}>
                       {healthInfo.security.cors.credentials ? (
-                        <Tag color="success">Enabled</Tag>
+                        <Tag color="success">{uiText('Enabled')}</Tag>
                       ) : (
-                        <Tag color="default">Disabled</Tag>
+                        <Tag color="default">{uiText('Disabled')}</Tag>
                       )}
                     </Descriptions.Item>
-                    <Descriptions.Item label="Allowed Origins">
-                      {healthInfo.security.cors.originCount} configured{' '}
+                    <Descriptions.Item label={uiText('Allowed Origins')}>
+                      {healthInfo.security.cors.originCount} {uiText('configured')}{' '}
                       <Typography.Text type="secondary">
-                        (+ localhost dev ports
-                        {healthInfo.security.cors.allowSandpack && ', + Sandpack'})
+                        {uiText('(+ localhost dev ports')}
+                        {healthInfo.security.cors.allowSandpack && uiText(', + Sandpack')})
                       </Typography.Text>
                     </Descriptions.Item>
                   </Descriptions>
@@ -334,8 +348,9 @@ export const AboutTab: React.FC<AboutTabProps> = ({
                     type="secondary"
                     style={{ marginTop: 12, marginBottom: 0, fontSize: 12 }}
                   >
-                    Configure via <code>security.csp</code> and <code>security.cors</code> in{' '}
-                    <code>~/.agor/config.yaml</code>. See{' '}
+                    {uiText('Configure via')} <code>security.csp</code> {uiText('and')}{' '}
+                    <code>security.cors</code> {uiText('in')} <code>~/.agor/config.yaml</code>
+                    {uiText('. See')}{' '}
                     <a
                       href="https://github.com/preset-io/agor/blob/main/context/concepts/security.md"
                       target="_blank"
@@ -349,34 +364,36 @@ export const AboutTab: React.FC<AboutTabProps> = ({
               )}
 
               {/* System Debug Info */}
-              <Card title="System Debug Info (Admin Only)" style={cardStyle}>
+              <Card title={uiText('System Debug Info (Admin Only)')} style={cardStyle}>
                 <Descriptions column={1} bordered size="small">
-                  <Descriptions.Item label="Mode">
+                  <Descriptions.Item label={uiText('Mode')}>
                     {uiRuntime.mode === 'bundled-daemon-ui' ? (
-                      <span>npm package (agor-live)</span>
+                      <span>{uiText('npm package (agor-live)')}</span>
                     ) : (
-                      <span>Source code (dev)</span>
+                      <span>{uiText('Source code (dev)')}</span>
                     )}
                   </Descriptions.Item>
-                  <Descriptions.Item label="URL Runtime">
+                  <Descriptions.Item label={uiText('URL Runtime')}>
                     <code>{uiRuntime.mode}</code>
                   </Descriptions.Item>
-                  <Descriptions.Item label="UI Location">
+                  <Descriptions.Item label={uiText('UI Location')}>
                     <code>{window.location.href}</code>
                   </Descriptions.Item>
-                  <Descriptions.Item label="Origin">
+                  <Descriptions.Item label={uiText('Origin')}>
                     <code>{window.location.origin}</code>
                   </Descriptions.Item>
-                  <Descriptions.Item label="Path">
+                  <Descriptions.Item label={uiText('Path')}>
                     <code>{window.location.pathname}</code>
                   </Descriptions.Item>
-                  <Descriptions.Item label="Crash Test">
+                  <Descriptions.Item label={uiText('Crash Test')}>
                     <Space>
                       <Button danger size="small" onClick={() => setCrashTest(true)}>
-                        Trigger render crash
+                        {uiText('Trigger render crash')}
                       </Button>
                       <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                        Throws during render to verify the global error boundary. Reload to recover.
+                        {uiText(
+                          'Throws during render to verify the global error boundary. Reload to recover.'
+                        )}
                       </Typography.Text>
                     </Space>
                     {crashTest && <CrashTestBomb />}
@@ -393,7 +410,7 @@ export const AboutTab: React.FC<AboutTabProps> = ({
                 GitHub
               </a>
               <a href="https://agor.live" target="_blank" rel="noopener noreferrer">
-                Documentation
+                {uiText('Documentation')}
               </a>
             </Space>
           </Card>

@@ -2,6 +2,7 @@ import { extractSlugFromUrl } from '@agor-live/client';
 import type { FormInstance, RadioChangeEvent } from 'antd';
 import { Form, Input, Radio, Typography } from 'antd';
 import { extractSlugFromPath } from '@/utils/repoSlug';
+import { uiText } from '../../i18n';
 import { FIELD_WIDTHS } from '../SettingsModal/panelPrimitives';
 import { RepoCleanupPolicyFields } from './RepoCleanupPolicyFields';
 
@@ -51,31 +52,31 @@ export const RepoFormFields: React.FC<RepoFormFieldsProps> = ({
 
   return (
     <>
-      <Form.Item label="Repository Type">
+      <Form.Item label={uiText('Repository Type')}>
         <Radio.Group
           value={repoMode}
           onChange={onRepoModeChange}
           disabled={isEditing}
           buttonStyle="solid"
         >
-          <Radio.Button value="remote">Remote (clone)</Radio.Button>
-          <Radio.Button value="local">Local (existing)</Radio.Button>
+          <Radio.Button value="remote">{uiText('Remote (clone)')}</Radio.Button>
+          <Radio.Button value="local">{uiText('Local (existing)')}</Radio.Button>
         </Radio.Group>
       </Form.Item>
 
       {!isEditing && !isLocal && (
         <Form.Item
-          label="Repository URL"
+          label={uiText('Repository URL')}
           name="url"
           rules={[
-            { required: true, message: 'Please enter a git repository URL' },
+            { required: true, message: uiText('Please enter a git repository URL') },
             {
               pattern:
                 /^((ssh:\/\/)?git@[\w.-]+(:\d+)?[:/][\w./-]+|https?:\/\/[\w.-]+(:\d+)?\/[\w./-]+)$/,
-              message: 'Please enter a valid git URL',
+              message: uiText('Please enter a valid git URL'),
             },
           ]}
-          tooltip="HTTPS or SSH URL (e.g., git@github.com:org/repo.git)"
+          tooltip={uiText('HTTPS or SSH URL (e.g., git@github.com:org/repo.git)')}
           style={FIELD_WIDTHS.medium}
         >
           <Input
@@ -88,10 +89,10 @@ export const RepoFormFields: React.FC<RepoFormFieldsProps> = ({
 
       {!isEditing && isLocal && (
         <Form.Item
-          label="Local Repository Path"
+          label={uiText('Local Repository Path')}
           name="path"
-          rules={[{ required: true, message: 'Please enter an absolute path' }]}
-          tooltip="Absolute path on this machine (supports ~/ expansion)"
+          rules={[{ required: true, message: uiText('Please enter an absolute path') }]}
+          tooltip={uiText('Absolute path on this machine (supports ~/ expansion)')}
           style={FIELD_WIDTHS.medium}
         >
           <Input placeholder="~/code/my-app" onChange={handlePathChange} autoFocus />
@@ -99,19 +100,19 @@ export const RepoFormFields: React.FC<RepoFormFieldsProps> = ({
       )}
 
       <Form.Item
-        label="Repository Slug"
+        label={uiText('Repository Slug')}
         name="slug"
         rules={[
-          { required: !isLocal || isEditing, message: 'Please enter a slug' },
+          { required: !isLocal || isEditing, message: uiText('Please enter a slug') },
           {
             pattern: /^[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+$/,
-            message: 'Slug must be in org/repo format',
+            message: uiText('Slug must be in org/repo format'),
           },
         ]}
         tooltip={
           isLocal
-            ? 'Provide org/repo format (e.g., local/myapp)'
-            : 'Auto-detected from URL (editable)'
+            ? uiText('Provide org/repo format (e.g., local/myapp)')
+            : uiText('Auto-detected from URL (editable)')
         }
         style={FIELD_WIDTHS.short}
       >
@@ -120,10 +121,10 @@ export const RepoFormFields: React.FC<RepoFormFieldsProps> = ({
 
       {!isLocal && (
         <Form.Item
-          label="Default Branch"
+          label={uiText('Default Branch')}
           name="default_branch"
-          rules={[{ required: true, message: 'Please enter the default branch' }]}
-          tooltip="The main branch to base new branches on"
+          rules={[{ required: true, message: uiText('Please enter the default branch') }]}
+          tooltip={uiText('The main branch to base new branches on')}
           style={FIELD_WIDTHS.short}
         >
           <Input placeholder="main" />
@@ -135,8 +136,8 @@ export const RepoFormFields: React.FC<RepoFormFieldsProps> = ({
       {!isEditing && (
         <Typography.Text type="secondary" style={{ fontSize: 12 }}>
           {isLocal
-            ? 'Link an existing git clone on this machine.'
-            : 'The repository will be cloned to the server.'}
+            ? uiText('Link an existing git clone on this machine.')
+            : uiText('The repository will be cloned to the server.')}
         </Typography.Text>
       )}
     </>

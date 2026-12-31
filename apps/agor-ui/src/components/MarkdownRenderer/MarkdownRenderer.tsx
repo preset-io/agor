@@ -17,6 +17,7 @@ import { Button, Tooltip, Typography, theme } from 'antd';
 import React, { useMemo } from 'react';
 import { defaultRehypePlugins, type LinkSafetyConfig, Streamdown } from 'streamdown';
 import { getDaemonUrl } from '../../config/daemon';
+import { uiText } from '../../i18n';
 import { getAuthHeaders } from '../../utils/authHeaders';
 import { formatActionError } from '../../utils/connectionErrors';
 import { rehypeHeadingAnchors } from '../../utils/headingAnchors';
@@ -318,7 +319,7 @@ function UploadAttachmentLink({
       if (!response.ok) throw uploadHttpError(response);
       openUploadBlob(await response.blob(), filename, download);
     } catch (error) {
-      showError(formatActionError('open the upload', error, { idempotent: true }));
+      showError(formatActionError(uiText('open the upload'), error, { idempotent: true }));
     }
   };
 
@@ -334,11 +335,11 @@ function UploadAttachmentLink({
       >
         {children}
       </Button>
-      <Tooltip title={`Download ${filename}`}>
+      <Tooltip title={uiText('Download {0}', filename)}>
         <Button
           type="text"
           size="small"
-          aria-label={`Download ${filename}`}
+          aria-label={uiText('Download {0}', filename)}
           icon={<DownloadOutlined />}
           onClick={() => void openUpload(true)}
         />

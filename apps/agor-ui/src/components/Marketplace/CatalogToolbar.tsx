@@ -18,6 +18,7 @@ import type { RefSelectProps } from 'antd/es/select';
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useElementWidth } from '../../hooks/useElementWidth';
 import { reducedMotionSurface, usePrefersReducedMotion } from '../../hooks/usePrefersReducedMotion';
+import { uiCount, uiText } from '../../i18n';
 import { glassSurfaceStyle } from '../GlassSurface/glassStyles';
 import {
   ALL_CATEGORIES,
@@ -38,7 +39,7 @@ const FILTER_MIN = 180;
 const SORT_WIDTH = 150;
 
 const CAPABILITY_OPTIONS = [
-  { label: 'Any', value: ANY_CAPABILITY },
+  { label: uiText('Any'), value: ANY_CAPABILITY },
   ...CAPABILITY_GROUPS.map((group) => ({
     label: group.label,
     options: group.capabilities.map((capability) => ({
@@ -121,8 +122,8 @@ const CatalogToolbarInner: React.FC<CatalogToolbarProps> = ({
       ref={searchRef}
       allowClear
       prefix={<SearchOutlined />}
-      placeholder="Search MCP servers…"
-      aria-label="Search MCP servers"
+      placeholder={uiText('Search MCP servers…')}
+      aria-label={uiText('Search MCP servers')}
       value={search}
       onChange={(event) => onSearchChange(event.target.value)}
       style={compact ? { flex: 1, minWidth: 0 } : { flex: `1 1 ${SEARCH_MIN}px`, maxWidth: 360 }}
@@ -133,8 +134,8 @@ const CatalogToolbarInner: React.FC<CatalogToolbarProps> = ({
       <Select<CategoryFilter | undefined>
         ref={compact ? categoryRef : undefined}
         allowClear={!!category}
-        prefix="Category"
-        aria-label="Filter by category"
+        prefix={uiText('Category')}
+        aria-label={uiText('Filter by category')}
         value={category ?? ALL_CATEGORIES}
         onChange={(value) => onCategoryChange(value === ALL_CATEGORIES ? undefined : value)}
         options={CATEGORY_OPTIONS}
@@ -145,8 +146,8 @@ const CatalogToolbarInner: React.FC<CatalogToolbarProps> = ({
         allowClear={!!capability}
         showSearch
         optionFilterProp="label"
-        prefix="Capability"
-        aria-label="Filter by capability"
+        prefix={uiText('Capability')}
+        aria-label={uiText('Filter by capability')}
         value={capability ?? ANY_CAPABILITY}
         onChange={(value: string | undefined) =>
           onCapabilityChange(value === ANY_CAPABILITY ? undefined : value)
@@ -157,10 +158,10 @@ const CatalogToolbarInner: React.FC<CatalogToolbarProps> = ({
         style={filterStyle}
       />
       <Select<MCPCatalogSort>
-        prefix="Sort"
+        prefix={uiText('Sort')}
         value={sort}
         onChange={onSortChange}
-        aria-label="Sort servers"
+        aria-label={uiText('Sort servers')}
         options={SORT_OPTIONS}
         styles={selectStyles}
         style={compact ? full : { width: SORT_WIDTH, marginInlineStart: 'auto' }}
@@ -176,13 +177,15 @@ const CatalogToolbarInner: React.FC<CatalogToolbarProps> = ({
           <Badge count={activeFilters} size="small" color={token.colorPrimary}>
             <Button
               icon={<FilterOutlined />}
-              aria-label={activeFilters ? `Filters, ${activeFilters} active` : 'Filters'}
+              aria-label={
+                activeFilters ? uiText('Filters, {0} active', activeFilters) : uiText('Filters')
+              }
               onClick={() => {
                 setFiltersMounted(true);
                 setFiltersOpen(true);
               }}
             >
-              Filters
+              {uiText('Filters')}
             </Button>
           </Badge>
         </Flex>
@@ -203,7 +206,7 @@ const CatalogToolbarInner: React.FC<CatalogToolbarProps> = ({
           }}
           placement="bottom"
           size="auto"
-          title="Filters"
+          title={uiText('Filters')}
           {...reducedMotionSurface(reducedMotion)}
           styles={{
             content: glassSurfaceStyle(token, 0.85),
@@ -220,12 +223,12 @@ const CatalogToolbarInner: React.FC<CatalogToolbarProps> = ({
                   onSortChange(DEFAULT_SORT);
                 }}
               >
-                Reset
+                {uiText('Reset')}
               </Button>
               <Button type="primary" onClick={() => setFiltersOpen(false)}>
                 {resultCount === null
-                  ? 'Show servers'
-                  : `Show ${resultCount} ${resultCount === 1 ? 'server' : 'servers'}`}
+                  ? uiText('Show servers')
+                  : uiText('Show {0}', uiCount('server', resultCount))}
               </Button>
             </Flex>
           }
@@ -238,7 +241,7 @@ const CatalogToolbarInner: React.FC<CatalogToolbarProps> = ({
       {/* REQ-CAT-3: the count is a filtering aid, so it shows only while filtering. */}
       {matchSummary && isFilterActive({ search, category, capability, sort }) && (
         <Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
-          {matchSummary.matched} of {matchSummary.total} servers match
+          {matchSummary.matched} {uiText('of')} {matchSummary.total} {uiText('servers match')}
         </Text>
       )}
     </Flex>

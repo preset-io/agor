@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useConnectionState, useMutationGate } from '../../contexts/ConnectionContext';
 import type { NewSessionConfig, SessionCreationResult } from '../../domain/sessionCreation';
 import { useLocalStorage } from '../../hooks/useLocalStorage';
+import { uiText } from '../../i18n';
 import { agorStore, useAgorStore } from '../../store/agorStore';
 import { selectMcpServerById, selectUserById } from '../../store/selectors';
 import { useThemedMessage } from '../../utils/message';
@@ -192,16 +193,17 @@ export const NavbarComposeButton: React.FC<NavbarComposeButtonProps> = ({
       <Typography.Text strong style={{ display: 'block', marginBottom: token.marginSM }}>
         {primaryBranch ? (
           <>
-            Ask{' '}
+            {uiText('Ask')}{' '}
             {teammateEmoji(primaryBranch) ? (
               `${teammateEmoji(primaryBranch)} `
             ) : (
               <RobotOutlined style={{ marginInlineEnd: token.marginXXS }} />
             )}
-            {teammateLabel(primaryBranch)}, your primary assistant
+            {teammateLabel(primaryBranch)}
+            {uiText(', your primary assistant')}
           </>
         ) : (
-          'Ask your primary assistant'
+          uiText('Ask your primary assistant')
         )}
       </Typography.Text>
 
@@ -213,13 +215,14 @@ export const NavbarComposeButton: React.FC<NavbarComposeButtonProps> = ({
         >
           <BulbOutlined style={{ color: token.colorTextTertiary, marginTop: 3 }} />
           <Typography.Text type="secondary" style={{ flex: 1, fontSize: token.fontSizeSM }}>
-            Ask for anything — setup help, finding a feature, fixing something. Your assistant
-            handles it for you.
+            {uiText(
+              'Ask for anything — setup help, finding a feature, fixing something. Your assistant handles it for you.'
+            )}
           </Typography.Text>
           <Button
             type="text"
             size="small"
-            aria-label="Dismiss tip"
+            aria-label={uiText('Dismiss tip')}
             icon={<CloseOutlined style={{ fontSize: token.fontSizeSM }} />}
             onClick={() => setHintDismissed(true)}
           />
@@ -242,9 +245,9 @@ export const NavbarComposeButton: React.FC<NavbarComposeButtonProps> = ({
             <div style={{ marginBottom: token.marginSM }}>
               <div style={{ ...bannerBox, marginBottom: token.marginSM }}>
                 <Typography.Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
-                  You don't have a primary assistant yet. Your primary assistant is your default
-                  teammate for personal, ambient work — pick one below to continue. You can change
-                  it anytime in Settings.
+                  {uiText(
+                    "You don't have a primary assistant yet. Your primary assistant is your default teammate for personal, ambient work — pick one below to continue. You can change it anytime in Settings."
+                  )}
                 </Typography.Text>
               </div>
               <PrimaryTeammatePicker
@@ -274,7 +277,7 @@ export const NavbarComposeButton: React.FC<NavbarComposeButtonProps> = ({
             collapsibleChips
             onConfigValidityChange={handleConfigValidity}
             leadingField={
-              <Form.Item label="Coding agent" style={{ marginBottom: token.marginSM }}>
+              <Form.Item label={uiText('Coding agent')} style={{ marginBottom: token.marginSM }}>
                 <AgentSelectionGrid
                   agents={AVAILABLE_AGENTS}
                   selectedAgentId={selectedAgent}
@@ -300,9 +303,9 @@ export const NavbarComposeButton: React.FC<NavbarComposeButtonProps> = ({
               <AutocompleteTextarea
                 value={prompt}
                 onChange={setPrompt}
-                placeholder={
+                placeholder={uiText(
                   'Ask your primary assistant… e.g. “connect Slack”, “find the API docs”, “fix this bug”'
-                }
+                )}
                 autoSize={{ minRows: 2, maxRows: 6 }}
                 client={client}
                 sessionId={null}
@@ -321,7 +324,7 @@ export const NavbarComposeButton: React.FC<NavbarComposeButtonProps> = ({
               type="secondary"
               style={{ fontSize: token.fontSizeSM, display: 'block', marginBottom: token.marginXS }}
             >
-              Pick a primary assistant above to send.
+              {uiText('Pick a primary assistant above to send.')}
             </Typography.Text>
           )}
           <Flex justify="flex-end" gap={token.marginXS}>
@@ -351,12 +354,12 @@ export const NavbarComposeButton: React.FC<NavbarComposeButtonProps> = ({
       destroyTooltipOnHide
       content={content}
     >
-      <Tooltip title={(disabled && mutationGate.message) || 'Start quick session'}>
+      <Tooltip title={(disabled && mutationGate.message) || uiText('Start quick session')}>
         {/* A disabled button fires no hover events, so the wrapper carries the tooltip. */}
         <span style={{ display: 'inline-flex' }}>
           <Button
             type="default"
-            aria-label="Compose — ask your primary assistant"
+            aria-label={uiText('Compose — ask your primary assistant')}
             disabled={disabled}
             style={{
               display: 'flex',

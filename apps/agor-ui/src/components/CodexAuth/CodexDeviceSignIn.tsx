@@ -9,6 +9,7 @@ import { Alert, Button, Flex, Tooltip, Typography, theme } from 'antd';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuthorityOperationGuard } from '../../hooks/useAuthorityOperationGuard';
 import { useIdentityGuardedAsync } from '../../hooks/useIdentityGuardedAsync';
+import { uiText } from '../../i18n';
 import { copyToClipboard } from '../../utils/clipboard';
 
 const { Text } = Typography;
@@ -146,7 +147,7 @@ export const CodexDeviceSignIn = memo(function CodexDeviceSignIn({
         hint:
           err instanceof Error && err.message
             ? err.message
-            : 'Could not start the ChatGPT sign-in — try again.',
+            : uiText('Could not start the ChatGPT sign-in — try again.'),
       });
     } finally {
       setStarting(false);
@@ -160,7 +161,9 @@ export const CodexDeviceSignIn = memo(function CodexDeviceSignIn({
         deviceService.remove(status.attemptId!)
       )) as CodexDeviceAuthStatus;
       setStatus(
-        next.phase === 'idle' ? { phase: 'error', hint: 'ChatGPT sign-in was cancelled.' } : next
+        next.phase === 'idle'
+          ? { phase: 'error', hint: uiText('ChatGPT sign-in was cancelled.') }
+          : next
       );
       setRemainingMs(null);
     } catch {
@@ -252,7 +255,9 @@ export const CodexDeviceSignIn = memo(function CodexDeviceSignIn({
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '12px 0' }}>
         <LoadingOutlined style={{ color: token.colorTextTertiary, fontSize: 14 }} />
         <Text style={{ color: token.colorTextTertiary, fontSize: 13 }}>
-          {client ? 'Getting your sign-in code…' : 'Waiting for the server connection…'}
+          {client
+            ? uiText('Getting your sign-in code…')
+            : uiText('Waiting for the server connection…')}
         </Text>
       </div>
     );
@@ -264,11 +269,11 @@ export const CodexDeviceSignIn = memo(function CodexDeviceSignIn({
     return (
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '4px 0' }}>
         <Button type="primary" disabled={!client || !operationAvailable} onClick={requestCode}>
-          Get a sign-in code
+          {uiText('Get a sign-in code')}
         </Button>
         {!client && (
           <Text style={{ color: token.colorTextTertiary, fontSize: 13 }}>
-            Waiting for the server connection…
+            {uiText('Waiting for the server connection…')}
           </Text>
         )}
       </div>
@@ -279,11 +284,11 @@ export const CodexDeviceSignIn = memo(function CodexDeviceSignIn({
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: '4px 0' }}>
         <Text style={{ color: token.colorTextSecondary, fontSize: 13 }}>
-          Open the link below, sign in to ChatGPT, and enter this one-time code:
+          {uiText('Open the link below, sign in to ChatGPT, and enter this one-time code:')}
         </Text>
         <Flex align="center" gap={8}>
           <Text
-            aria-label="ChatGPT sign-in code"
+            aria-label={uiText('ChatGPT sign-in code')}
             style={{
               color: token.colorText,
               fontFamily: 'monospace',
@@ -294,10 +299,10 @@ export const CodexDeviceSignIn = memo(function CodexDeviceSignIn({
           >
             {status.userCode}
           </Text>
-          <Tooltip title={codeCopied ? 'Copied' : 'Copy code'}>
+          <Tooltip title={codeCopied ? uiText('Copied') : uiText('Copy code')}>
             <Button
               type="text"
-              aria-label="Copy sign-in code"
+              aria-label={uiText('Copy sign-in code')}
               icon={codeCopied ? <CheckOutlined /> : <CopyOutlined />}
               onClick={() => {
                 if (status.userCode) void copyCode(status.userCode);
@@ -312,20 +317,20 @@ export const CodexDeviceSignIn = memo(function CodexDeviceSignIn({
             rel="noopener noreferrer"
             style={{ fontSize: 13 }}
           >
-            Open {status.verificationUrl} →
+            {uiText('Open')} {status.verificationUrl} →
           </Typography.Link>
         )}
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <LoadingOutlined style={{ color: token.colorTextTertiary, fontSize: 13 }} />
           <Text style={{ color: token.colorTextTertiary, fontSize: 12 }}>
-            Waiting for approval — we finish automatically once you approve.
-            {remainingMs !== null && ` Code expires in ${formatCountdown(remainingMs)}.`}
+            {uiText('Waiting for approval — we finish automatically once you approve.')}
+            {remainingMs !== null && uiText(' Code expires in {0}.', formatCountdown(remainingMs))}
           </Text>
           <Button size="small" type="text" onClick={cancelAttempt}>
-            Cancel
+            {uiText('Cancel')}
           </Button>
           <Button size="small" type="text" onClick={requestCode}>
-            Start over
+            {uiText('Start over')}
           </Button>
         </div>
       </div>
@@ -337,7 +342,7 @@ export const CodexDeviceSignIn = memo(function CodexDeviceSignIn({
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '12px 0' }}>
         <CheckCircleOutlined style={{ color: token.colorSuccess, fontSize: 14 }} />
         <Text style={{ color: token.colorSuccess, fontSize: 13 }}>
-          {status.hint ?? 'Signed in with ChatGPT.'}
+          {status.hint ?? uiText('Signed in with ChatGPT.')}
         </Text>
       </div>
     );
@@ -349,23 +354,23 @@ export const CodexDeviceSignIn = memo(function CodexDeviceSignIn({
         type="warning"
         showIcon
         style={{ fontSize: 12 }}
-        message="Device sign-in is turned off for this ChatGPT account"
+        message={uiText('Device sign-in is turned off for this ChatGPT account')}
         description={
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <span>
-              Personal accounts: enable it under ChatGPT Settings → Security → “Device code
-              authorization for Codex”, then try again. Workspace accounts: a workspace admin has to
-              enable it. Either way, the two options below work right now.
+              {uiText(
+                'Personal accounts: enable it under ChatGPT Settings → Security → “Device code authorization for Codex”, then try again. Workspace accounts: a workspace admin has to enable it. Either way, the two options below work right now.'
+              )}
             </span>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
               <Button size="small" onClick={() => onUseFallback('import')}>
-                Paste a login file
+                {uiText('Paste a login file')}
               </Button>
               <Button size="small" onClick={() => onUseFallback('api-key')}>
-                Use an API key
+                {uiText('Use an API key')}
               </Button>
               <Button size="small" type="text" onClick={requestCode}>
-                Try again
+                {uiText('Try again')}
               </Button>
             </div>
           </div>
@@ -383,12 +388,14 @@ export const CodexDeviceSignIn = memo(function CodexDeviceSignIn({
         style={{ fontSize: 12 }}
         message={
           status.hint ??
-          (status.phase === 'expired' ? 'The sign-in code expired.' : 'The ChatGPT sign-in failed.')
+          (status.phase === 'expired'
+            ? uiText('The sign-in code expired.')
+            : uiText('The ChatGPT sign-in failed.'))
         }
       />
       <div>
         <Button size="small" onClick={requestCode}>
-          Get a new code
+          {uiText('Get a new code')}
         </Button>
       </div>
     </div>

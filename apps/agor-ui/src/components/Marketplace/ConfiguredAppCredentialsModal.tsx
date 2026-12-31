@@ -3,6 +3,7 @@ import { Alert, Form, Input, Modal, Typography } from 'antd';
 import { useEffect, useState } from 'react';
 import { type ActionErrorCopy, describeActionError } from '@/utils/connectionErrors';
 import { sanitizeSecretValue } from '@/utils/sanitizeSecret';
+import { uiText } from '../../i18n';
 import { ActionErrorNotice } from '../CompactNotice';
 
 const { Text } = Typography;
@@ -73,7 +74,7 @@ export const ConfiguredAppCredentialsModal: React.FC<ConfiguredAppCredentialsMod
       setSecret('');
       onClose(true);
     } catch (cause) {
-      setError(describeActionError('update the OAuth app', cause, { idempotent: true }));
+      setError(describeActionError(uiText('update the OAuth app'), cause, { idempotent: true }));
     } finally {
       setSaving(false);
     }
@@ -82,8 +83,8 @@ export const ConfiguredAppCredentialsModal: React.FC<ConfiguredAppCredentialsMod
   return (
     <Modal
       open={server !== null}
-      title="Edit OAuth app credentials"
-      okText="Save credentials"
+      title={uiText('Edit OAuth app credentials')}
+      okText={uiText('Save credentials')}
       okButtonProps={{ disabled: !canSave, loading: saving }}
       onOk={() => void save()}
       onCancel={() => {
@@ -96,12 +97,14 @@ export const ConfiguredAppCredentialsModal: React.FC<ConfiguredAppCredentialsMod
         <Alert
           type="warning"
           showIcon
-          title="Saving replaces the app credentials. Everyone using this installation must reconnect."
+          title={uiText(
+            'Saving replaces the app credentials. Everyone using this installation must reconnect.'
+          )}
           style={{ marginBottom: 16 }}
         />
-        <Form.Item label="OAuth app Client ID" required>
+        <Form.Item label={uiText('OAuth app Client ID')} required>
           <Input
-            aria-label="OAuth app Client ID"
+            aria-label={uiText('OAuth app Client ID')}
             value={clientId}
             autoComplete="off"
             spellCheck={false}
@@ -109,26 +112,28 @@ export const ConfiguredAppCredentialsModal: React.FC<ConfiguredAppCredentialsMod
           />
         </Form.Item>
         <Form.Item
-          label="OAuth app Client secret"
+          label={uiText('OAuth app Client secret')}
           required={secretRequired && (idChanged || !secretSaved)}
           extra={
             <Text type="secondary">
               {secretSaved
                 ? idChanged
                   ? secretRequired
-                    ? 'A new Client ID needs its own Client secret.'
-                    : 'Changing the Client ID clears the saved secret unless you enter a new one.'
-                  : 'A secret is saved and never shown. Leave blank to keep it.'
-                : 'No secret is saved.'}
+                    ? uiText('A new Client ID needs its own Client secret.')
+                    : uiText(
+                        'Changing the Client ID clears the saved secret unless you enter a new one.'
+                      )
+                  : uiText('A secret is saved and never shown. Leave blank to keep it.')
+                : uiText('No secret is saved.')}
             </Text>
           }
         >
           <Input.Password
-            aria-label="OAuth app Client secret"
+            aria-label={uiText('OAuth app Client secret')}
             value={secret}
             autoComplete="new-password"
             spellCheck={false}
-            placeholder={secretSaved ? 'Saved secret (hidden)' : undefined}
+            placeholder={secretSaved ? uiText('Saved secret (hidden)') : undefined}
             onChange={(event) => setSecret(event.target.value)}
           />
         </Form.Item>

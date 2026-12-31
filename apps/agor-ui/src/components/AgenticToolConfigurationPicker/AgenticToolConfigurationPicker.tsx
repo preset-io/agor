@@ -8,6 +8,7 @@ import type {
 import { InfoCircleOutlined } from '@ant-design/icons';
 import { Alert, Button, Checkbox, Form, Select, Space, Spin, Tooltip, Typography } from 'antd';
 import { useEffect } from 'react';
+import { uiText } from '../../i18n';
 import type { AgenticFormValues, AgenticToolConfigFormProps } from '../AgenticToolConfigForm';
 import { AgenticToolConfigForm, buildConfigFromFormValues } from '../AgenticToolConfigForm';
 import { SessionMcpServersField } from '../MCPServerSelect';
@@ -137,8 +138,12 @@ export const AgenticToolConfigurationPicker: React.FC<Props> = ({
 
   const configurationLabel = (
     <Space size={4}>
-      <span>Configuration</span>
-      <Tooltip title="Presets are admin-managed configs. “My default” is your personal setup applied to new sessions.">
+      <span>{uiText('Configuration')}</span>
+      <Tooltip
+        title={uiText(
+          'Presets are admin-managed configs. “My default” is your personal setup applied to new sessions.'
+        )}
+      >
         <InfoCircleOutlined />
       </Tooltip>
     </Space>
@@ -160,7 +165,7 @@ export const AgenticToolConfigurationPicker: React.FC<Props> = ({
       >
         <Select
           loading={loading}
-          notFoundContent={loading ? <Spin size="small" /> : 'No presets'}
+          notFoundContent={loading ? <Spin size="small" /> : uiText('No presets')}
           optionLabelProp="labelText"
           options={sourceOptions.map((option) => ({
             value: option.value,
@@ -187,10 +192,10 @@ export const AgenticToolConfigurationPicker: React.FC<Props> = ({
         <Alert
           type="error"
           showIcon
-          title="Unable to load configuration presets"
+          title={uiText('Unable to load configuration presets')}
           action={
             <Button size="small" onClick={retry}>
-              Retry
+              {uiText('Retry')}
             </Button>
           }
         />
@@ -200,10 +205,13 @@ export const AgenticToolConfigurationPicker: React.FC<Props> = ({
         <Alert
           type="warning"
           showIcon
-          title="OpenCode model selection is unavailable for this execution owner"
+          title={uiText('OpenCode model selection is unavailable for this execution owner')}
           description={
             selected === INLINE_AGENTIC_CONFIGURATION && inlineSelectionAllowed
-              ? `Stored configuration: ${storedInlineSummary || 'exact provider/model pair'}. It is read-only and will be preserved.`
+              ? uiText(
+                  'Stored configuration: {0}. It is read-only and will be preserved.',
+                  storedInlineSummary || uiText('exact provider/model pair')
+                )
               : undefined
           }
         />
@@ -221,7 +229,11 @@ export const AgenticToolConfigurationPicker: React.FC<Props> = ({
       )}
 
       {!inlineAllowed && !inlineSelectionAllowed && presets.length === 0 && loaded && (
-        <Alert type="error" showIcon title="No administrator-managed preset is available" />
+        <Alert
+          type="error"
+          showIcon
+          title={uiText('No administrator-managed preset is available')}
+        />
       )}
 
       {/* Schedules resolve reserved defaults/presets at each run — keep #1963's
@@ -235,17 +247,23 @@ export const AgenticToolConfigurationPicker: React.FC<Props> = ({
             showIcon
             title={
               selected === USER_DEFAULT_AGENTIC_CONFIGURATION
-                ? 'Using your default'
+                ? uiText('Using your default')
                 : selected === WORKSPACE_DEFAULT_AGENTIC_CONFIGURATION
-                  ? 'Using the workspace default'
-                  : 'Managed by preset'
+                  ? uiText('Using the workspace default')
+                  : uiText('Managed by preset')
             }
             description={
               selected === USER_DEFAULT_AGENTIC_CONFIGURATION
-                ? "Resolved from the schedule creator's current default each time this schedule runs."
+                ? uiText(
+                    "Resolved from the schedule creator's current default each time this schedule runs."
+                  )
                 : selected === WORKSPACE_DEFAULT_AGENTIC_CONFIGURATION
-                  ? 'Resolved from the current workspace default each time this schedule runs.'
-                  : 'The latest version of this preset is used each time this schedule runs.'
+                  ? uiText(
+                      'Resolved from the current workspace default each time this schedule runs.'
+                    )
+                  : uiText(
+                      'The latest version of this preset is used each time this schedule runs.'
+                    )
             }
           />
         )}
@@ -263,7 +281,9 @@ export const AgenticToolConfigurationPicker: React.FC<Props> = ({
               valuePropName="checked"
               style={{ marginBottom: 8 }}
             >
-              <Checkbox>Save as my default for {tool}</Checkbox>
+              <Checkbox>
+                {uiText('Save as my default for')} {tool}
+              </Checkbox>
             </Form.Item>
           )}
         </>

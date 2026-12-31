@@ -12,6 +12,7 @@ import type { FlexProps, MenuProps } from 'antd';
 import { Button, Dropdown, Flex, Tooltip, Typography, theme } from 'antd';
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { useCanHover } from '../../hooks/useCanHover';
+import { uiText } from '../../i18n';
 import { useAgorStore } from '../../store/agorStore';
 import {
   type HomeCommentNeed,
@@ -215,7 +216,9 @@ function sessionOrigin(session: Session): [React.ReactNode, string] | null {
     ];
   }
   if (session.scheduled_from_branch) return [<ClockCircleOutlined key="icon" />, 'Scheduled'];
-  return isSessionStartedByUser(session) ? null : [<RobotOutlined key="icon" />, 'By agent'];
+  return isSessionStartedByUser(session)
+    ? null
+    : [<RobotOutlined key="icon" />, uiText('By agent')];
 }
 
 /** Branch or teammate chip plus board chip for a session's or comment's home. */
@@ -250,17 +253,12 @@ export const HomeContext: React.FC<{
   );
 };
 
-const waited = (at: string) => {
-  const relative = formatRelativeTime(at);
-  return relative === 'just now' ? 'waiting now' : `waiting ${relative.replace(/ ago$/, '')}`;
-};
-
 function describeTask(task: Task, reason: HomeSessionNeed['reason']) {
   if (reason === 'permission') {
     const request = task.permission_request;
     const command = request?.tool_input?.command;
-    if (typeof command === 'string') return `Wants to run ${command}`;
-    return request ? `Wants to use ${request.tool_name}` : undefined;
+    if (typeof command === 'string') return uiText('Wants to run {0}', command);
+    return request ? uiText('Wants to use {0}', request.tool_name) : undefined;
   }
   const error = task.error_message?.split('\n')[0];
   if (error && parsePermissionTimeoutMs(error)) return APPROVAL_TIMEOUT_MESSAGE;
@@ -293,9 +291,9 @@ function useNeedDetail(
 }
 
 const SESSION_REASONS = {
-  permission: 'Waiting for your permission',
-  failed: 'Failed',
-  finished: 'Finished, not opened yet',
+  permission: uiText('Waiting for your permission'),
+  failed: uiText('Failed'),
+  finished: uiText('Finished, not opened yet'),
 } as const;
 
 /** Needs you's quiet dot; only failures keep their red mark. */
@@ -359,7 +357,7 @@ export const HomeSessionRow = memo(function HomeSessionRow({
   const detail = sharedDetail ?? readDetail;
   const reasonLabel =
     reason === 'failed' && session.status === 'timed_out'
-      ? 'Timed out'
+      ? uiText('Timed out')
       : reason && SESSION_REASONS[reason];
   const origin = compact ? null : sessionOrigin(session);
   const id = session.session_id;
@@ -368,7 +366,9 @@ export const HomeSessionRow = memo(function HomeSessionRow({
       ? [
           {
             key: 'expand',
-            label: expand.expanded ? 'Hide earlier runs' : `Show all ${expand.count}`,
+            label: expand.expanded
+              ? uiText('Hide earlier runs')
+              : uiText('Show all {0}', expand.count),
             onClick: expand.onToggle,
           },
         ]
@@ -377,7 +377,7 @@ export const HomeSessionRow = memo(function HomeSessionRow({
       ? [
           {
             key: 'read',
-            label: 'Mark as read',
+            label: uiText('Mark as read'),
             icon: <CheckOutlined />,
             onClick: () => onMarkRead(id),
           },
@@ -387,7 +387,7 @@ export const HomeSessionRow = memo(function HomeSessionRow({
       ? [
           {
             key: 'archive',
-            label: 'Archive',
+            label: uiText('Archive'),
             icon: <InboxOutlined />,
             onClick: () => onArchive(id),
           },
@@ -409,8 +409,10 @@ export const HomeSessionRow = memo(function HomeSessionRow({
       title={title}
       time={
         reason === 'permission'
-          ? waited(session.last_updated)
-          : `${reason === 'failed' ? 'failed ' : ''}${formatRelativeTime(session.last_updated)}`
+          ? formatRelativeTime(session.last_updated, 'waiting')
+          : reason === 'failed'
+            ? uiText('failed {0}', formatRelativeTime(session.last_updated))
+            : formatRelativeTime(session.last_updated)
       }
       ariaLabel={[title, reasonLabel, detail].filter(Boolean).join(', ')}
       onOpen={() => onOpen(id)}
@@ -423,7 +425,7 @@ export const HomeSessionRow = memo(function HomeSessionRow({
                   type="text"
                   size="small"
                   icon={<MoreOutlined />}
-                  aria-label="More actions"
+                  aria-label={uiText('More actions')}
                   style={{ marginBlock: (HOME_ROW_LINE - token.controlHeightSM) / 2 }}
                 />
               </Dropdown>
@@ -432,7 +434,7 @@ export const HomeSessionRow = memo(function HomeSessionRow({
               <Flex align="center" className="agor-home-actions">
                 {expand && (
                   <HomeLink aria-expanded={expand.expanded} onClick={expand.onToggle}>
-                    {expand.expanded ? 'Hide' : `Show ${expand.count}`}
+                    {expand.expanded ? uiText('Hide') : uiText('Show {0}', expand.count)}
                   </HomeLink>
                 )}
                 {onMarkRead && (
@@ -442,7 +444,7 @@ export const HomeSessionRow = memo(function HomeSessionRow({
                     icon={<CheckOutlined />}
                     onClick={() => onMarkRead(id)}
                   >
-                    Mark as read
+                    {uiText('Mark as read')}
                   </Button>
                 )}
                 {onArchive && (
@@ -452,7 +454,7 @@ export const HomeSessionRow = memo(function HomeSessionRow({
                     icon={<InboxOutlined />}
                     onClick={() => onArchive(id)}
                   >
-                    Archive
+                    {uiText('Archive')}
                   </Button>
                 )}
               </Flex>
@@ -498,13 +500,16 @@ export const HomeCommentRow = memo(function HomeCommentRow({
   const sessionBranchId = useAgorStore((s) =>
     thread.session_id ? s.sessionById.get(thread.session_id)?.branch_id : undefined
   );
-  const name = author?.name || author?.email || 'Someone';
+  const name = author?.name || author?.email || uiText('Someone');
   const reasonLabel =
     reason === 'mention'
-      ? `${name} mentioned you`
+      ? uiText('{0} mentioned you', name)
       : reason === 'reply'
-        ? `${name} replied`
-        : `${name} commented on your ${thread.session_id ? 'session' : 'branch'}`;
+        ? uiText('{0} replied', name)
+        : uiText(
+            thread.session_id ? '{0} commented on your session' : '{0} commented on your branch',
+            name
+          );
   const quote = `“${(comment.content_preview || comment.content).trim()}”`;
   return (
     <HomeRow
@@ -521,7 +526,7 @@ export const HomeCommentRow = memo(function HomeCommentRow({
           <HomeContext branchId={thread.branch_id ?? sessionBranchId} boardId={thread.board_id} />
           {threadSize > 1 && (
             <Typography.Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
-              {threadSize} in thread
+              {threadSize} {uiText('in thread')}
             </Typography.Text>
           )}
         </>
@@ -601,7 +606,9 @@ function HomeNeedGroupRow({
   const branch = useAgorStore(
     useMemo(() => makeBranchSelector(session.branch_id), [session.branch_id])
   );
-  const name = branch ? (getTeammateConfig(branch)?.displayName ?? branch.name) : 'this branch';
+  const name = branch
+    ? (getTeammateConfig(branch)?.displayName ?? branch.name)
+    : uiText('this branch');
   // Each run as its own need, so opening one expanded failure records only that one.
   const runs = useMemo(
     () =>
@@ -625,7 +632,7 @@ function HomeNeedGroupRow({
         session={session}
         reason={reason}
         detail={detail}
-        title={`${runs.length} ${failed ? 'failed' : 'finished'} on ${name}`}
+        title={uiText(failed ? '{0} failed on {1}' : '{0} finished on {1}', runs.length, name)}
         onOpen={failed ? openGroup : onOpenSession}
         onMarkRead={
           failed

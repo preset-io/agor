@@ -1,5 +1,6 @@
 import type { DirectoryUser } from '@agor-live/client';
 import type { CSSProperties } from 'react';
+import { uiText } from '../../i18n';
 import { Tag } from '../Tag';
 import { UserAvatar } from './UserAvatar';
 
@@ -22,7 +23,7 @@ export const CreatedByTag: React.FC<CreatedByTagProps> = ({
   createdBy,
   currentUserId,
   userById,
-  prefix = 'Created by',
+  prefix = uiText('Created by'),
   style,
 }) => {
   // Don't show tag if current user created it
@@ -37,7 +38,7 @@ export const CreatedByTag: React.FC<CreatedByTagProps> = ({
   if (!user || createdBy === 'anonymous') {
     return (
       <Tag color="default" style={{ fontSize: 11, ...style }}>
-        {createdBy === 'anonymous' ? 'Anonymous' : 'Unknown User'}
+        {createdBy === 'anonymous' ? uiText('Anonymous') : uiText('Unknown User')}
       </Tag>
     );
   }

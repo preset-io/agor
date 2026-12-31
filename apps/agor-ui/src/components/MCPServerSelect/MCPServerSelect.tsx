@@ -2,6 +2,7 @@ import { type MCPServer, shortId } from '@agor-live/client';
 import { Button, Select, type SelectProps, theme } from 'antd';
 import type { RefSelectProps } from 'antd/es/select';
 import { type Ref, useImperativeHandle, useRef } from 'react';
+import { uiText } from '../../i18n';
 import { useAgorStore } from '../../store/agorStore';
 import { selectUserAuthenticatedMcpServerIds } from '../../store/selectors';
 import { mcpServerNeedsAuth } from '../../utils/mcpAuth';
@@ -27,7 +28,7 @@ export interface MCPServerSelectProps extends Omit<SelectProps, 'options'> {
  * in the label — rather than in a suffix only the renderer sees — keeps it in
  * whatever `optionFilterProp="label"` searches.
  */
-export const NEEDS_AUTH_OPTION_SUFFIX = ' · Not signed in';
+export const NEEDS_AUTH_OPTION_SUFFIX = uiText(' · Not signed in');
 
 export function buildMcpServerOptions(
   mcpServers: MCPServer[],
@@ -54,7 +55,9 @@ export function buildMcpServerOptions(
     .filter((server) => server.enabled || selected.has(server.mcp_server_id))
     .map((server) => {
       const name =
-        server.display_name || server.name || `MCP server ${shortId(server.mcp_server_id)}`;
+        server.display_name ||
+        server.name ||
+        uiText('MCP server {0}', shortId(server.mcp_server_id));
       const authSuffix =
         server.auth?.type === 'oauth'
           ? ` · OAuth ${server.auth.oauth_mode === 'shared' ? '(shared)' : '(per-user)'}`
@@ -66,7 +69,7 @@ export function buildMcpServerOptions(
         : '';
       return {
         // Put status first so native tag ellipsis cannot hide it on phones.
-        label: `${server.enabled ? '' : 'Disabled · '}${name} (${server.transport})${authSuffix}${needsAuthSuffix}`,
+        label: `${server.enabled ? '' : uiText('Disabled · ')}${name} (${server.transport})${authSuffix}${needsAuthSuffix}`,
         value: server.mcp_server_id,
         // Disabled servers reach here only while selected. Let AntD remove
         // them (including with Backspace); after removal the filter above
@@ -80,7 +83,7 @@ export function buildMcpServerOptions(
   for (const id of selectedIds) {
     if (!knownIds.has(id)) {
       options.push({
-        label: `Unavailable MCP server (${shortId(id)})`,
+        label: uiText('Unavailable MCP server ({0})', shortId(id)),
         value: id,
         // This option exists only while selected. Keep it enabled so AntD
         // renders the tag's remove affordance; once detached it disappears
@@ -108,7 +111,7 @@ export const MCPServerSelect: React.FC<MCPServerSelectProps> = ({
   selectedServers,
   value,
   onChange,
-  placeholder = 'Select MCP servers...',
+  placeholder = uiText('Select MCP servers...'),
   filterByScope,
   onOpenChange,
   onDropdownVisibleChange,
@@ -160,7 +163,9 @@ export const MCPServerSelect: React.FC<MCPServerSelectProps> = ({
       optionFilterProp="label"
       // One muted line (Select's own empty-item style), so the popup stays as
       // short as its content; the browse action follows it in popupRender.
-      notFoundContent={mcpServers.length === 0 ? 'No MCP servers available' : 'No matching servers'}
+      notFoundContent={
+        mcpServers.length === 0 ? uiText('No MCP servers available') : uiText('No matching servers')
+      }
       value={value}
       onChange={onChange}
       options={options}
@@ -199,7 +204,7 @@ export const MCPServerSelect: React.FC<MCPServerSelectProps> = ({
                 }
               }}
             >
-              Browse the MCP Catalog for all available MCPs
+              {uiText('Browse the MCP Catalog for all available MCPs')}
             </Button>
           )}
         </>

@@ -19,6 +19,7 @@ import {
   useAuthenticatedAuthorityScope,
   useAuthorityOperationGuard,
 } from '../hooks/useAuthorityOperationGuard';
+import { uiText } from '../i18n';
 import { copyToClipboard } from '../utils/clipboard';
 import { useThemedMessage } from '../utils/message';
 import { ActionPageShell } from './ActionPageShell';
@@ -86,14 +87,14 @@ export function CLILoginPage({ client, currentUserId, currentUserEmail }: CLILog
       if (!operation.isCurrent()) return;
       setState({
         kind: 'failed',
-        message: error instanceof Error ? error.message : 'Could not create a CLI key',
+        message: error instanceof Error ? error.message : uiText('Could not create a CLI key'),
       });
     }
   };
 
   const copy = async (text: string) => {
-    if (await copyToClipboard(text)) showSuccess('Copied. Paste it into your terminal.');
-    else showError('Copy failed. Select the key and copy it manually.');
+    if (await copyToClipboard(text)) showSuccess(uiText('Copied. Paste it into your terminal.'));
+    else showError(uiText('Copy failed. Select the key and copy it manually.'));
   };
 
   const status = (() => {
@@ -103,8 +104,8 @@ export function CLILoginPage({ client, currentUserId, currentUserEmail }: CLILog
         <Alert
           type="error"
           showIcon
-          title="This link is incomplete"
-          description="Run agor login again and open the link it prints."
+          title={uiText('This link is incomplete')}
+          description={uiText('Run agor login again and open the link it prints.')}
         />
       );
     }
@@ -114,15 +115,15 @@ export function CLILoginPage({ client, currentUserId, currentUserEmail }: CLILog
           <Alert
             type="success"
             showIcon
-            title="Paste this key into your terminal"
+            title={uiText('Paste this key into your terminal')}
             description={
               state.replaced > 0
-                ? "It replaces this machine's previous CLI key. It will not be shown again."
-                : 'It will not be shown again.'
+                ? uiText("It replaces this machine's previous CLI key. It will not be shown again.")
+                : uiText('It will not be shown again.')
             }
           />
           <Input.TextArea
-            aria-label="CLI key"
+            aria-label={uiText('CLI key')}
             value={state.rawKey}
             readOnly
             autoSize={{ minRows: 2 }}
@@ -135,9 +136,9 @@ export function CLILoginPage({ client, currentUserId, currentUserEmail }: CLILog
       <>
         {state.kind === 'failed' && <Alert type="error" showIcon title={state.message} />}
         <Typography.Paragraph style={{ margin: 0 }}>
-          A command-line session on <Typography.Text code>{keyName}</Typography.Text> is asking to
-          act as you in this workspace. Only continue if you just ran{' '}
-          <Typography.Text code>agor login</Typography.Text> yourself.
+          {uiText('A command-line session on')} <Typography.Text code>{keyName}</Typography.Text>{' '}
+          {uiText('is asking to act as you in this workspace. Only continue if you just ran')}{' '}
+          <Typography.Text code>agor login</Typography.Text> {uiText('yourself.')}
         </Typography.Paragraph>
       </>
     );
@@ -152,7 +153,7 @@ export function CLILoginPage({ client, currentUserId, currentUserEmail }: CLILog
           icon={<CopyOutlined />}
           onClick={() => copy(state.rawKey)}
         >
-          Copy key
+          {uiText('Copy key')}
         </Button>
       ) : (
         <Button
@@ -162,7 +163,7 @@ export function CLILoginPage({ client, currentUserId, currentUserEmail }: CLILog
           disabled={!canCreate}
           onClick={create}
         >
-          Create CLI key
+          {uiText('Create CLI key')}
         </Button>
       )
     ) : undefined;
@@ -170,11 +171,17 @@ export function CLILoginPage({ client, currentUserId, currentUserEmail }: CLILog
   return (
     <ActionPageShell
       titleId="cli-login-title"
-      title="Sign in to the Agor CLI"
-      subtitle={currentUserEmail ? `Signed in as ${currentUserEmail}` : 'Agor command-line access'}
+      title={uiText('Sign in to the Agor CLI')}
+      subtitle={
+        currentUserEmail
+          ? uiText('Signed in as {0}', currentUserEmail)
+          : uiText('Agor command-line access')
+      }
       status={status}
       primaryAction={primaryAction}
-      footnote="The key acts as you in this workspace only. Revoke it any time in User settings → API tokens, or run agor logout on that machine."
+      footnote={uiText(
+        'The key acts as you in this workspace only. Revoke it any time in User settings → API tokens, or run agor logout on that machine.'
+      )}
     />
   );
 }

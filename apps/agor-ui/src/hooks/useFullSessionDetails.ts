@@ -22,6 +22,7 @@ import type { AgorClient, Session } from '@agor-live/client';
 import { hasFullSessionDetails } from '@agor-live/client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useOptionalConnectionState } from '../contexts/ConnectionContext';
+import { uiText } from '../i18n';
 
 export type FullSessionDetailsState =
   | { status: 'idle' }
@@ -37,7 +38,7 @@ export const FULL_SESSION_DETAILS_TIMEOUT_MS = 15_000;
 /** The full-record request did not answer in time. */
 export class FullSessionDetailsTimeoutError extends Error {
   constructor(timeoutMs: number) {
-    super(`the request timed out after ${Math.round(timeoutMs / 1000)} s`);
+    super(uiText('the request timed out after {0} s', Math.round(timeoutMs / 1000)));
     this.name = 'FullSessionDetailsTimeoutError';
   }
 }
@@ -129,6 +130,6 @@ export function useFullSessionDetails(
 export function fullSessionDetailsErrorMessage(error: unknown): string {
   const message = error instanceof Error ? error.message : undefined;
   return message
-    ? `Couldn't load this session's details. (${message})`
-    : "Couldn't load this session's details.";
+    ? uiText("Couldn't load this session's details. ({0})", message)
+    : uiText("Couldn't load this session's details.");
 }

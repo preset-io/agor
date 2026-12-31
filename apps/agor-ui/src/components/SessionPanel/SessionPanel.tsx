@@ -64,6 +64,7 @@ import { useIsMobileViewport } from '../../hooks/useIsMobileViewport';
 import { useSessionGenealogyTargets } from '../../hooks/useSessionGenealogyTargets';
 import { useSessionSearch } from '../../hooks/useSessionSearch';
 import { useSharedReactiveSession } from '../../hooks/useSharedReactiveSession';
+import { uiText } from '../../i18n';
 import { useAgorStore } from '../../store/agorStore';
 import {
   selectMcpServerById,
@@ -906,11 +907,11 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
           placeholder={
             isMobileShell
               ? isRunning
-                ? 'Queue here…'
-                : 'Prompt here…'
+                ? uiText('Queue here…')
+                : uiText('Prompt here…')
               : isRunning
-                ? 'Queue here… @ for mentions, : for emoji'
-                : 'Prompt here… @ for mentions, : for emoji'
+                ? uiText('Queue here… @ for mentions, : for emoji')
+                : uiText('Prompt here… @ for mentions, : for emoji')
           }
           autoSize={{ minRows: 1, maxRows: isMobileShell ? 5 : 10 }}
           client={client}
@@ -978,7 +979,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
 
   const handleArchive = () => {
     if (!client || connectionDisabled) {
-      showError(notConnectedMessage('archive the session'));
+      showError(notConnectedMessage(uiText('archive the session')));
       return;
     }
 
@@ -1006,7 +1007,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
           {
             key: 'center-map',
             icon: <AimOutlined />,
-            label: 'Center map on branch',
+            label: uiText('Center map on branch'),
             onClick: () => recenterMap(branch.branch_id, { boardId: branch.board_id ?? undefined }),
           },
         ]
@@ -1016,7 +1017,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
           {
             key: 'terminal',
             icon: <CodeOutlined />,
-            label: 'Open terminal',
+            label: uiText('Open terminal'),
             onClick: () => onOpenTerminal([], branch.branch_id),
           },
         ]
@@ -1027,7 +1028,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
           {
             key: 'settings',
             icon: <SettingOutlined />,
-            label: 'Session settings',
+            label: uiText('Session settings'),
             onClick: () => onOpenSettings(session.session_id),
           },
         ]
@@ -1037,7 +1038,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
           {
             key: 'switch-tool',
             icon: <RobotOutlined />,
-            label: 'Switch tool…',
+            label: uiText('Switch tool…'),
             onClick: () => setSwitchToolOpen(true),
           },
         ]
@@ -1045,7 +1046,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
     {
       key: 'archive',
       icon: <InboxOutlined />,
-      label: connectionDisabled ? 'Archive (disconnected)' : 'Archive session',
+      label: connectionDisabled ? uiText('Archive (disconnected)') : uiText('Archive session'),
       disabled: connectionDisabled || !client,
       onClick: handleArchive,
     },
@@ -1083,7 +1084,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
       }
 
       if (!onSendPrompt) {
-        showError("You can't send messages from this view.");
+        showError(uiText("You can't send messages from this view."));
         return;
       }
 
@@ -1162,7 +1163,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
           ? error.message
           : uploadingFiles
             ? formatComposerUploadError(uploadingFiles, error)
-            : formatActionError('send your message', error, { idempotent: false })
+            : formatActionError(uiText('send your message'), error, { idempotent: false })
       );
     } finally {
       if (composerSendInFlightRef.current === sendStartComposerIdentity) {
@@ -1203,19 +1204,25 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
       );
       if (result.outcome === 'condition_changed')
         setRecoveryError(
-          'Recovery has already changed. Check the latest status before trying again.'
+          uiText('Recovery has already changed. Check the latest status before trying again.')
         );
     } catch (error) {
       const code =
         typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
       setRecoveryError(
         isStopTransportAmbiguous(error)
-          ? 'We could not confirm the cleanup request. Reconnect and check the status before retrying.'
+          ? uiText(
+              'We could not confirm the cleanup request. Reconnect and check the status before retrying.'
+            )
           : code === 401
-            ? 'Sign in again before retrying cleanup.'
+            ? uiText('Sign in again before retrying cleanup.')
             : code === 403
-              ? 'You do not have permission to retry cleanup. Ask the session owner or a branch manager for help.'
-              : 'The cleanup request was not accepted. Check the latest status before trying again.'
+              ? uiText(
+                  'You do not have permission to retry cleanup. Ask the session owner or a branch manager for help.'
+                )
+              : uiText(
+                  'The cleanup request was not accepted. Check the latest status before trying again.'
+                )
       );
     } finally {
       setStopRequestInFlight(false);
@@ -1245,7 +1252,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
 
     // Show feedback immediately if this is a retry
     if (isStopping) {
-      showInfo('Retrying stop request...');
+      showInfo(uiText('Retrying stop request...'));
     }
 
     const stopSessionId = session.session_id;
@@ -1260,7 +1267,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
           task.status === TaskStatus.AWAITING_INPUT
       );
     if (!stopTarget) {
-      showInfo("Couldn't find running work to stop. Refresh to see the latest state.");
+      showInfo(uiText("Couldn't find running work to stop. Refresh to see the latest state."));
       return;
     }
 
@@ -1272,7 +1279,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
         stopTarget.task_id
       );
       if (result.success === false) {
-        showInfo(result.reason ?? 'Stop requested; waiting for executor termination.');
+        showInfo(result.reason ?? uiText('Stop requested; waiting for executor termination.'));
       }
     } catch (error) {
       const reconciliation = isStopTransportAmbiguous(error)
@@ -1285,9 +1292,11 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
       if (reconciliation.outcome === 'accepted' || reconciliation.outcome === 'ended') {
         showInfo(reconciliation.reason);
       } else if (isStopTransportAmbiguous(error)) {
-        showError(withRawDetail(unconfirmedMessage('stop the agent', { idempotent: true }), error));
+        showError(
+          withRawDetail(unconfirmedMessage(uiText('stop the agent'), { idempotent: true }), error)
+        );
       } else {
-        showError(formatActionError('stop the agent', error, { idempotent: true }));
+        showError(formatActionError(uiText('stop the agent'), error, { idempotent: true }));
       }
     } finally {
       setStopRequestInFlight(false);
@@ -1318,7 +1327,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
     } catch (error) {
       setRecoveryError(
         withRawDetail(
-          "Couldn't reopen this session. Ask a branch owner or administrator to help.",
+          uiText("Couldn't reopen this session. Ask a branch owner or administrator to help."),
           error
         )
       );
@@ -1330,7 +1339,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
   const handleFork = async () => {
     if (!session) return;
     if (composerAttachmentsRef.current.length > 0) {
-      showWarning('Remove attachments to fork. Attachments only work with Send.');
+      showWarning(uiText('Remove attachments to fork. Attachments only work with Send.'));
       return;
     }
     const value = promptRef.current?.getValue() ?? '';
@@ -1358,7 +1367,9 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
 
   const handleBtwSend = async () => {
     if (composerAttachmentsRef.current.length > 0) {
-      showWarning('Remove attachments to ask a side question. Attachments only work with Send.');
+      showWarning(
+        uiText('Remove attachments to ask a side question. Attachments only work with Send.')
+      );
       return;
     }
     const value = promptRef.current?.getValue() ?? '';
@@ -1374,7 +1385,9 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
 
   const handleSpawnOpen = () => {
     if (composerAttachmentsRef.current.length > 0) {
-      showWarning('Remove attachments to start a subsession. Attachments only work with Send.');
+      showWarning(
+        uiText('Remove attachments to start a subsession. Attachments only work with Send.')
+      );
       return;
     }
     setSpawnModalOpen(true);
@@ -1478,8 +1491,8 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
   const creatorName = creator
     ? creator.name || creator.email.split('@')[0]
     : session.created_by === 'anonymous'
-      ? 'Anonymous'
-      : 'Unknown user';
+      ? uiText('Anonymous')
+      : uiText('Unknown user');
 
   const getStatusColor = () => {
     switch (session.status) {
@@ -1599,10 +1612,10 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
                 leading Close (X) is the right metaphor. Desktop keeps its
                 trailing Close on the right (below). */}
             {isMobileShell && (
-              <Tooltip title="Close">
+              <Tooltip title={uiText('Close')}>
                 <Button
                   type="text"
-                  aria-label="Close"
+                  aria-label={uiText('Close')}
                   icon={<CloseOutlined />}
                   onClick={onClose}
                   style={{ ...mobileHeaderButtonStyle, marginLeft: -token.sizeUnit }}
@@ -1628,7 +1641,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
                       setEditingTitle(false);
                     }
                   }}
-                  placeholder="Untitled session"
+                  placeholder={uiText('Untitled session')}
                   variant="borderless"
                   style={{
                     fontSize: token.fontSizeLG,
@@ -1637,7 +1650,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
                   }}
                 />
               ) : (
-                <Tooltip title="Click to rename">
+                <Tooltip title={uiText('Click to rename')}>
                   <button
                     type="button"
                     onClick={startEditingTitle}
@@ -1669,7 +1682,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
                     >
                       {session.title || session.description
                         ? getSessionDisplayTitle(session, { includeAgentFallback: false })
-                        : 'Untitled session'}
+                        : uiText('Untitled session')}
                     </Typography.Text>
                     <EditOutlined
                       style={{
@@ -1693,7 +1706,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
                     <Typography.Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
                       ·
                     </Typography.Text>
-                    <Tooltip title={`Created by ${creatorName}`}>
+                    <Tooltip title={uiText('Created by {0}', creatorName)}>
                       <Flex align="center" gap={token.marginXXS}>
                         <UserIdentityAvatar user={creator} size={16} style={{ flexShrink: 0 }} />
                         <Typography.Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
@@ -1709,19 +1722,19 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
           <Space size={4}>
             <SessionAttachmentsDropdown items={attachmentItems} />
             <Dropdown menu={{ items: moreMenuItems }} trigger={['click']} placement="bottomRight">
-              <Tooltip title="More actions">
+              <Tooltip title={uiText('More actions')}>
                 <Button
                   type="text"
-                  aria-label="More actions"
+                  aria-label={uiText('More actions')}
                   icon={<EllipsisOutlined />}
                   style={mobileHeaderButtonStyle}
                 />
               </Tooltip>
             </Dropdown>
-            <Tooltip title="Search session">
+            <Tooltip title={uiText('Search session')}>
               <Button
                 type="text"
-                aria-label="Search session"
+                aria-label={uiText('Search session')}
                 icon={<SearchOutlined />}
                 onClick={openSearch}
                 style={mobileHeaderButtonStyle}
@@ -1729,10 +1742,10 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
             </Tooltip>
             {/* Desktop closes from the right; mobile closes from the leading X above. */}
             {!isMobileShell && (
-              <Tooltip title="Close Panel">
+              <Tooltip title={uiText('Close Panel')}>
                 <Button
                   type="text"
-                  aria-label="Close panel"
+                  aria-label={uiText('Close panel')}
                   icon={<CloseOutlined />}
                   onClick={onClose}
                   style={{ marginLeft: token.sizeUnit }}
@@ -1765,7 +1778,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
                 if (e.key === 'Enter') e.shiftKey ? goPrev() : goNext();
                 if (e.key === 'Escape') closeSearch();
               }}
-              placeholder="Search session..."
+              placeholder={uiText('Search session...')}
               variant="borderless"
               style={{ flex: 1, padding: 0 }}
               size="small"
@@ -1786,36 +1799,36 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
             )}
             {!query && !isMobileShell && (
               <Typography.Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
-                Esc to close
+                {uiText('Esc to close')}
               </Typography.Text>
             )}
             {totalMatches > 1 && (
               <Space size={2}>
-                <Tooltip title="Previous (Shift+Enter)">
+                <Tooltip title={uiText('Previous (Shift+Enter)')}>
                   <Button
                     type="text"
                     size="small"
-                    aria-label="Previous match"
+                    aria-label={uiText('Previous match')}
                     icon={<UpOutlined />}
                     onClick={goPrev}
                   />
                 </Tooltip>
-                <Tooltip title="Next (Enter)">
+                <Tooltip title={uiText('Next (Enter)')}>
                   <Button
                     type="text"
                     size="small"
-                    aria-label="Next match"
+                    aria-label={uiText('Next match')}
                     icon={<DownOutlined />}
                     onClick={goNext}
                   />
                 </Tooltip>
               </Space>
             )}
-            <Tooltip title="Close search (Esc)">
+            <Tooltip title={uiText('Close search (Esc)')}>
               <Button
                 type="text"
                 size="small"
-                aria-label="Close search"
+                aria-label={uiText('Close search')}
                 icon={<CloseOutlined />}
                 onClick={closeSearch}
               />
@@ -1873,12 +1886,12 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
               >
                 <SearchOutlined style={{ fontSize: 16, color: token.colorTextTertiary }} />
               </div>
-              <Typography.Text strong>No results</Typography.Text>
+              <Typography.Text strong>{uiText('No results')}</Typography.Text>
               <Typography.Text
                 type="secondary"
                 style={{ fontSize: 12, textAlign: 'center', lineHeight: 1.5, maxWidth: 200 }}
               >
-                Nothing matched <Typography.Text code>{query}</Typography.Text>
+                {uiText('Nothing matched')} <Typography.Text code>{query}</Typography.Text>
               </Typography.Text>
             </div>
           </div>
@@ -1899,8 +1912,10 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
             <Alert
               type="warning"
               showIcon
-              message="Historical session — runtime removed"
-              description="This session used the removed experimental Claude Code CLI integration. Its stored conversation remains readable, but it cannot be prompted, resumed, forked, spawned from, or restarted."
+              message={uiText('Historical session — runtime removed')}
+              description={uiText(
+                'This session used the removed experimental Claude Code CLI integration. Its stored conversation remains readable, but it cannot be prompted, resumed, forked, spawned from, or restarted.'
+              )}
               style={{ marginBottom: token.marginSM }}
             />
           )}
@@ -1927,10 +1942,10 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
         {sessionFooter}
 
         <Modal
-          title="Reopen without confirmed cleanup?"
+          title={uiText('Reopen without confirmed cleanup?')}
           open={forceFailTarget !== null}
-          okText="Reopen anyway"
-          cancelText="Cancel"
+          okText={uiText('Reopen anyway')}
+          cancelText={uiText('Cancel')}
           keyboard
           mask={{ closable: false }}
           confirmLoading={stopRequestInFlight}
@@ -1952,17 +1967,20 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
           <Alert
             type="warning"
             showIcon
-            title="The previous work may still be running"
-            description="This reopens the conversation without stopping the previous work. It may still change files or run commands, and queued prompts may start. Try cleanup first. If it keeps failing, ask for support before overriding this protection."
+            title={uiText('The previous work may still be running')}
+            description={uiText(
+              'This reopens the conversation without stopping the previous work. It may still change files or run commands, and queued prompts may start. Try cleanup first. If it keeps failing, ask for support before overriding this protection.'
+            )}
             style={{ marginBottom: token.marginMD }}
           />
           <Typography.Paragraph>
-            Type <Typography.Text code>STOP</Typography.Text> to acknowledge the risk and reopen.
+            {uiText('Type the word')} <Typography.Text code>STOP</Typography.Text>
+            {uiText(' to acknowledge the risk and reopen.')}
           </Typography.Paragraph>
           {recoveryError && <Alert type="error" title={recoveryError} />}
           <Input
             ref={forceFailInputRef}
-            aria-label="Type STOP to reopen without confirmed cleanup"
+            aria-label={uiText('Type STOP to reopen without confirmed cleanup')}
             value={forceFailConfirmation}
             onChange={(event) => setForceFailConfirmation(event.target.value)}
             onPressEnter={() => {
@@ -2005,14 +2023,15 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
             just replacing this (never-prompted) session instead of creating
             the first one. Only reachable via moreMenuItems when canSwitchTool. */}
         <Modal
-          title="Switch tool"
+          title={uiText('Switch tool')}
           open={switchToolOpen}
           onCancel={() => setSwitchToolOpen(false)}
           footer={null}
         >
           <Typography.Paragraph type="secondary">
-            Choose a different tool for this session. Since nothing has been sent yet, this replaces
-            the session in place.
+            {uiText(
+              'Choose a different tool for this session. Since nothing has been sent yet, this replaces the session in place.'
+            )}
           </Typography.Paragraph>
           <div style={{ position: 'relative' }}>
             <AgentSelectionGrid

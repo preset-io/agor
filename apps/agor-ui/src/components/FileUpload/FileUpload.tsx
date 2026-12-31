@@ -4,6 +4,7 @@ import { Button, Checkbox, Input, Modal, Space, Typography, Upload } from 'antd'
 import type { RcFile, UploadFile } from 'antd/es/upload/interface';
 import type React from 'react';
 import { forwardRef, useCallback, useEffect, useRef, useState } from 'react';
+import { uiText } from '../../i18n';
 import {
   type ActionErrorCopy,
   describeActionError,
@@ -128,9 +129,9 @@ export const FileUpload: React.FC<FileUploadProps> = ({
 
       // Show success message with final filename(s) so user knows what to reference
       if (result.files.length === 1) {
-        showSuccess(`Uploaded as ${result.files[0].filename}.`);
+        showSuccess(uiText('Uploaded as {0}.', result.files[0].filename));
       } else {
-        showSuccess(`Uploaded ${result.files.length} files.`);
+        showSuccess(uiText('Uploaded {0} files.', result.files.length));
       }
 
       // If not notifying agent, optionally insert @filepath mention
@@ -149,11 +150,13 @@ export const FileUpload: React.FC<FileUploadProps> = ({
       if (error instanceof UploadConnectionError) {
         setUnconfirmed(true);
         setUploadError({
-          message: unconfirmedMessage('upload the files', { idempotent: false }),
+          message: unconfirmedMessage(uiText('upload the files'), { idempotent: false }),
           raw: error.message,
         });
       } else {
-        setUploadError(describeActionError('upload the files', error, { idempotent: false }));
+        setUploadError(
+          describeActionError(uiText('upload the files'), error, { idempotent: false })
+        );
       }
     } finally {
       setUploading(false);
@@ -169,14 +172,14 @@ export const FileUpload: React.FC<FileUploadProps> = ({
 
   return (
     <Modal
-      title="Upload File(s)"
+      title={uiText('Upload File(s)')}
       open={open}
       onCancel={handleCancel}
       onOk={handleUpload}
       confirmLoading={uploading}
       okButtonProps={{ disabled: unconfirmed }}
-      okText="Upload"
-      cancelText="Cancel"
+      okText={uiText('Upload')}
+      cancelText={uiText('Cancel')}
       width={600}
     >
       <Space orientation="vertical" style={{ width: '100%' }} size="large">
@@ -202,21 +205,22 @@ export const FileUpload: React.FC<FileUploadProps> = ({
             setFileList((prev) => prev.filter((f) => f.uid !== file.uid));
           }}
         >
-          <Button icon={<UploadOutlined />}>Select Files</Button>
+          <Button icon={<UploadOutlined />}>{uiText('Select Files')}</Button>
         </Upload>
 
-        {noFiles && <CompactNotice type="warning" message="Select at least one file." />}
+        {noFiles && <CompactNotice type="warning" message={uiText('Select at least one file.')} />}
         {uploadError && <ActionErrorNotice error={uploadError} />}
 
         <Text type="secondary" style={{ fontSize: '12px' }}>
-          Files are held in temporary session-scoped staging. When notified, the agent receives an
-          expiring handle and can materialize it into its session workspace.
+          {uiText(
+            'Files are held in temporary session-scoped staging. When notified, the agent receives an expiring handle and can materialize it into its session workspace.'
+          )}
         </Text>
 
         {/* Notify agent option */}
         <div>
           <Checkbox checked={notifyAgent} onChange={(e) => setNotifyAgent(e.target.checked)}>
-            Notify the agent about this file
+            {uiText('Notify the agent about this file')}
           </Checkbox>
 
           {notifyAgent && (
@@ -224,11 +228,11 @@ export const FileUpload: React.FC<FileUploadProps> = ({
               <TextArea
                 value={agentMessage}
                 onChange={(e) => setAgentMessage(e.target.value)}
-                placeholder="Message to agent (use {filepath} for file path)"
+                placeholder={uiText('Message to agent (use {filepath} for file path)')}
                 autoSize={{ minRows: 2, maxRows: 4 }}
               />
               <Text type="secondary" style={{ fontSize: '12px', marginTop: 4 }}>
-                Use {'{filepath}'} to reference the uploaded file path
+                {uiText('Use')} {'{filepath}'} {uiText('to reference the uploaded file path')}
               </Text>
             </div>
           )}
@@ -249,7 +253,7 @@ export interface FileUploadButtonProps {
 }
 
 export const FileUploadButton = forwardRef<HTMLButtonElement, FileUploadButtonProps>(
-  ({ onClick, disabled, size = 'middle', title = 'Upload files' }, ref) => {
+  ({ onClick, disabled, size = 'middle', title = uiText('Upload files') }, ref) => {
     return (
       <Button
         ref={ref}

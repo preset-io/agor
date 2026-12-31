@@ -1,3 +1,4 @@
+import { uiText } from '../../i18n';
 export interface MarketplaceOAuthPopup {
   readonly operationId: string;
   close(): void;
@@ -30,8 +31,8 @@ export function openMarketplaceOAuthPopup(): MarketplaceOAuthPopup | null {
   try {
     popup.opener = null;
     if (popup.opener !== null) throw new Error('Could not isolate OAuth popup');
-    popup.document.title = 'Connecting account…';
-    if (popup.document.body) popup.document.body.textContent = 'Preparing secure sign-in…';
+    popup.document.title = uiText('Connecting account…');
+    if (popup.document.body) popup.document.body.textContent = uiText('Preparing secure sign-in…');
   } catch {
     popup.close();
     return null;

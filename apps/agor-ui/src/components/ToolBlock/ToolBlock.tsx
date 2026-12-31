@@ -20,6 +20,7 @@ import type React from 'react';
 import { useState } from 'react';
 import { usePrefersReducedMotion } from '../../hooks/usePrefersReducedMotion';
 import { useRetainTaskDetailsWhile } from '../../hooks/useTaskDetailRetention';
+import { uiCount, uiText } from '../../i18n';
 
 /** Shared disclosure for both lazy task hydration and already-loaded tool groups.
  * A button keeps keyboard semantics without requiring a fixed Collapse body:
@@ -51,8 +52,8 @@ export function ToolDisclosureHeader({
       icon={loading ? <LoadingOutlined spin /> : <ToolOutlined />}
       aria-expanded={expanded}
       aria-label={
-        label === 'Tool calls' && count != null && count > 0
-          ? `${count} tool ${count === 1 ? 'call' : 'calls'}`
+        label === uiText('Tool calls') && count != null && count > 0
+          ? uiCount('tool call', count)
           : label
       }
       onClick={onClick}

@@ -3,6 +3,7 @@
 import { theme } from 'antd';
 import { useId, useMemo } from 'react';
 import { DEFAULT_BACKGROUNDS } from '../../constants/ui';
+import { uiText } from '../../i18n';
 import { buildScopedBoardCss } from '../../utils/sanitizeCss';
 import { isDarkTheme } from '../../utils/theme';
 
@@ -59,7 +60,7 @@ export function BoardBackgroundPreview({
     <div
       className={scopeClass}
       role="img"
-      aria-label={ariaLabel || 'Board background preview'}
+      aria-label={ariaLabel || uiText('Board background preview')}
       style={{
         position: 'relative',
         width: '100%',
@@ -96,7 +97,7 @@ export function BoardBackgroundPreview({
               padding: 8 * scale,
             }}
           >
-            <MiniLabel text="Zone" token={token} isDark={isDark} scale={scale} muted />
+            <MiniLabel text={uiText('Zone')} token={token} isDark={isDark} scale={scale} muted />
           </div>
           {/* Mini cards */}
           <div
@@ -111,9 +112,14 @@ export function BoardBackgroundPreview({
               token={token}
               scale={scale}
               accent={token.colorPrimary}
-              title="Session card"
+              title={uiText('Session card')}
             />
-            <MiniCard token={token} scale={scale} accent={token.colorSuccess} title="Branch card" />
+            <MiniCard
+              token={token}
+              scale={scale}
+              accent={token.colorSuccess}
+              title={uiText('Branch card')}
+            />
           </div>
         </div>
       )}

@@ -1,5 +1,6 @@
 import type { AgorClient } from '@agor-live/client';
 import { Alert, Button, Spin } from 'antd';
+import { uiText } from '../i18n';
 import {
   SlackOAuthActionShell,
   type SlackOAuthActionState,
@@ -37,7 +38,11 @@ export function MCPSlackRecoveryPage({ client }: Props) {
     if (state === 'checking' || state === 'starting') {
       return (
         <Spin
-          description={state === 'checking' ? 'Checking this recovery action…' : 'Opening sign-in…'}
+          description={
+            state === 'checking'
+              ? uiText('Checking this recovery action…')
+              : uiText('Opening sign-in…')
+          }
         />
       );
     }
@@ -46,8 +51,10 @@ export function MCPSlackRecoveryPage({ client }: Props) {
         <Alert
           type="warning"
           showIcon
-          title="This recovery action is unavailable"
-          description="It may have expired, been used already, or no longer match your Agor account. Return to Slack and send a new message if recovery is still needed."
+          title={uiText('This recovery action is unavailable')}
+          description={uiText(
+            'It may have expired, been used already, or no longer match your Agor account. Return to Slack and send a new message if recovery is still needed.'
+          )}
         />
       );
     }
@@ -56,8 +63,10 @@ export function MCPSlackRecoveryPage({ client }: Props) {
         <Alert
           type="warning"
           showIcon
-          title="Your browser blocked the sign-in window"
-          description="Allow pop-ups for Agor and tap Continue to sign-in again. If you opened this link inside Slack, opening it in your usual browser also works."
+          title={uiText('Your browser blocked the sign-in window')}
+          description={uiText(
+            'Allow pop-ups for Agor and tap Continue to sign-in again. If you opened this link inside Slack, opening it in your usual browser also works.'
+          )}
         />
       );
     }
@@ -66,8 +75,10 @@ export function MCPSlackRecoveryPage({ client }: Props) {
         <Alert
           type="error"
           showIcon
-          title="MCP recovery was not completed"
-          description="No provider call was replayed. Return to Slack and try from a new turn, or contact an administrator."
+          title={uiText('MCP recovery was not completed')}
+          description={uiText(
+            'No provider call was replayed. Return to Slack and try from a new turn, or contact an administrator.'
+          )}
         />
       );
     }
@@ -76,11 +87,15 @@ export function MCPSlackRecoveryPage({ client }: Props) {
         <Alert
           type="success"
           showIcon
-          title="MCP sign-in completed"
+          title={uiText('MCP sign-in completed')}
           description={
             ambiguous
-              ? 'Agor is reconnecting later MCP calls. The interrupted call may have started and was not replayed.'
-              : 'Agor is reconnecting this task. The interrupted call was not replayed; ask explicitly in Slack if you want to retry it.'
+              ? uiText(
+                  'Agor is reconnecting later MCP calls. The interrupted call may have started and was not replayed.'
+                )
+              : uiText(
+                  'Agor is reconnecting this task. The interrupted call was not replayed; ask explicitly in Slack if you want to retry it.'
+                )
           }
         />
       );
@@ -89,11 +104,17 @@ export function MCPSlackRecoveryPage({ client }: Props) {
       <Alert
         type={state === 'pending' ? 'info' : 'warning'}
         showIcon
-        title={state === 'pending' ? 'Sign-in is pending' : 'MCP sign-in is required'}
+        title={
+          state === 'pending' ? uiText('Sign-in is pending') : uiText('MCP sign-in is required')
+        }
         description={
           ambiguous
-            ? 'The interrupted provider call may have started. Reconnecting updates MCP for later calls and never replays that call automatically.'
-            : 'Reconnect MCP for this same task and conversation. Agor will not replay the interrupted call automatically.'
+            ? uiText(
+                'The interrupted provider call may have started. Reconnecting updates MCP for later calls and never replays that call automatically.'
+              )
+            : uiText(
+                'Reconnect MCP for this same task and conversation. Agor will not replay the interrupted call automatically.'
+              )
         }
       />
     );
@@ -102,18 +123,22 @@ export function MCPSlackRecoveryPage({ client }: Props) {
   return (
     <SlackOAuthActionShell
       titleId="mcp-recovery-title"
-      title="Reconnect MCP"
-      subtitle="Sign in with your current Agor account, then return to the originating Slack thread."
+      title={uiText('Reconnect MCP')}
+      subtitle={uiText(
+        'Sign in with your current Agor account, then return to the originating Slack thread.'
+      )}
       status={status}
       primaryAction={
         slackOAuthActionIsStartable(state) ? (
           <Button type="primary" size="large" onClick={start}>
-            Continue to sign-in
+            {uiText('Continue to sign-in')}
           </Button>
         ) : undefined
       }
       returnToSlackUrl={preflight?.return_to_slack_url}
-      footnote="Slack app tokens and MCP authorization are separate. Agor will never ask you to paste a broad Slack token here."
+      footnote={uiText(
+        'Slack app tokens and MCP authorization are separate. Agor will never ask you to paste a broad Slack token here.'
+      )}
     />
   );
 }

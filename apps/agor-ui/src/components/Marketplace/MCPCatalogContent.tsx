@@ -3,6 +3,7 @@ import type { AgorClient } from '@agor-live/client';
 import { hasMinimumRole, ROLES } from '@agor-live/client';
 import { Grid, Tabs, Typography, theme } from 'antd';
 import { useId, useState } from 'react';
+import { uiText } from '../../i18n';
 import { DrillCrumbs } from '../SettingsModal/SettingsDrill';
 import { CatalogTab } from './CatalogTab';
 import { CredentialsTab } from './CredentialsTab';
@@ -79,12 +80,12 @@ export function MCPCatalogContent({
   return (
     <>
       <Typography.Paragraph type="secondary">
-        Attach tools to your agents — browse, review permissions, connect.
+        {uiText('Attach tools to your agents — browse, review permissions, connect.')}
       </Typography.Paragraph>
       {editor.view && (
         <>
           <DrillCrumbs
-            parent="MCP Catalog"
+            parent={uiText('MCP Catalog')}
             onParent={editor.back}
             trail={editor.view.trail}
             current={editor.view.current}
@@ -107,7 +108,7 @@ export function MCPCatalogContent({
           items={[
             {
               key: 'catalog',
-              label: 'Catalog',
+              label: uiText('Catalog'),
               children: (
                 <CatalogTab
                   onOpenSession={onOpenSession}
@@ -124,7 +125,10 @@ export function MCPCatalogContent({
             },
             {
               key: 'servers',
-              label: `My Servers${overview.overview.servers.length ? ` (${overview.overview.servers.length})` : ''}`,
+              label: uiText(
+                'My Servers{0}',
+                overview.overview.servers.length ? ` (${overview.overview.servers.length})` : ''
+              ),
               children: (
                 <MyServersTab
                   active={tabsActive && activeTab === 'servers'}
@@ -144,7 +148,12 @@ export function MCPCatalogContent({
             },
             {
               key: 'credentials',
-              label: `Credentials${overview.overview.credentials.length ? ` (${overview.overview.credentials.length})` : ''}`,
+              label: uiText(
+                'Credentials{0}',
+                overview.overview.credentials.length
+                  ? ` (${overview.overview.credentials.length})`
+                  : ''
+              ),
               children: (
                 <CredentialsTab
                   {...overview}

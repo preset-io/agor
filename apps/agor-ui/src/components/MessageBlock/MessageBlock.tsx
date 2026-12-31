@@ -30,11 +30,11 @@ import {
 } from '@ant-design/icons';
 import { Bubble } from '@ant-design/x';
 import { Button, Tooltip, theme } from 'antd';
-
 import React, { useState } from 'react';
 import { BRAND, brandBadgeHref } from '../../branding/brand';
 import { IDENTITY_AVATAR_SIZE } from '../../constants/ui';
 import { useIsTouchInput } from '../../hooks/useCanHover';
+import { uiCount, uiText } from '../../i18n';
 import { formatTimestampWithRelative } from '../../utils/time';
 import { getToolDisplayName } from '../../utils/toolDisplayName';
 import { toolResultToDisplayText } from '../../utils/toolResultToDisplayText';
@@ -178,7 +178,7 @@ function getToolDescription(toolUse: ToolUseBlock): string | undefined {
       const done = todos.filter((t: { status?: string }) => t.status === 'completed').length;
       const inProg = todos.filter((t: { status?: string }) => t.status === 'in_progress').length;
       const parts = [`${done}/${todos.length} done`];
-      if (inProg > 0) parts.push(`${inProg} in progress`);
+      if (inProg > 0) parts.push(uiText('{0} in progress', inProg));
       return parts.join(', ');
     }
     case 'edit_files': {
@@ -188,7 +188,7 @@ function getToolDescription(toolUse: ToolUseBlock): string | undefined {
         const c = changes[0] as { path?: string; kind?: string };
         return `${c.kind || 'update'} ${c.path || ''}`;
       }
-      return `${changes.length} files`;
+      return uiCount('file', changes.length);
     }
     default:
       return undefined;
@@ -253,7 +253,7 @@ function getAgentAvatar({
     return (
       <img
         src={brandBadgeHref()}
-        alt={`${BRAND.name} callback`}
+        alt={uiText('{0} callback', BRAND.name)}
         width={IDENTITY_AVATAR_SIZE}
         height={IDENTITY_AVATAR_SIZE}
         style={{
@@ -382,7 +382,7 @@ function DaemonRestartNotice({
                 onClick={handleResume}
                 style={{ marginTop: 6 }}
               >
-                Resume
+                {uiText('Resume')}
               </Button>
             )}
           </div>
@@ -747,7 +747,7 @@ const MessageBlockInner: React.FC<MessageBlockProps> = ({
           // Task tools: render as text message (spinner is shown in the tool chain)
           const subagentType = toolUse.input.subagent_type || 'Task';
           const description = toolUse.input.description || '';
-          const taskText = `🔧 **Task (${subagentType}):** ${description}`;
+          const taskText = uiText('🔧 **Task ({0}):** {1}', subagentType, description);
 
           textBeforeTools.push(taskText);
         } else {
@@ -819,7 +819,7 @@ const MessageBlockInner: React.FC<MessageBlockProps> = ({
             type="text"
             shape="circle"
             icon={<ClockCircleOutlined />}
-            aria-label={`Message ${message.index} timestamp: ${timestamp}`}
+            aria-label={uiText('Message {0} timestamp: {1}', message.index, timestamp)}
             // On touch the click trigger toggles via onOpenChange; forcing open here
             // would undo its close on a second tap.
             onClick={touchInput ? undefined : () => setTimestampOpen(true)}
@@ -889,7 +889,7 @@ const MessageBlockInner: React.FC<MessageBlockProps> = ({
                 content={
                   <CopyableContent
                     textContent={textBeforeTools.join('\n\n')}
-                    copyTooltip="Copy message"
+                    copyTooltip={uiText('Copy message')}
                     copyButtonOffset={isUser || isCallback ? undefined : PLAIN_COPY_OFFSET}
                   >
                     <div
@@ -1040,7 +1040,7 @@ const MessageBlockInner: React.FC<MessageBlockProps> = ({
                 content={
                   <CopyableContent
                     textContent={textAfterTools.join('\n\n')}
-                    copyTooltip="Copy message"
+                    copyTooltip={uiText('Copy message')}
                     copyButtonOffset={isCallback ? undefined : PLAIN_COPY_OFFSET}
                   >
                     <div style={{ wordWrap: 'break-word' }}>

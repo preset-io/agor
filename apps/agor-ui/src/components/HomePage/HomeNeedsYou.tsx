@@ -2,6 +2,7 @@ import type { AgorClient } from '@agor-live/client';
 import { Alert, Segmented } from 'antd';
 import { memo, useCallback } from 'react';
 import { useEnsureBranches, useEnsureSessions } from '../../hooks/useEnsureRows';
+import { uiCount, uiText } from '../../i18n';
 import { type AgorState, useAgorStore } from '../../store/agorStore';
 import type { HomeCommentNeed, HomeNeed, HomeSessionNeed } from '../../store/selectors';
 import { HomeCommentRow, HomeList, HomeNeedRow } from './HomeRow';
@@ -11,27 +12,22 @@ import { formatCount } from './homeLayout';
 export const NEEDS_PREVIEW = 3;
 export const NEEDS_MAX = 50;
 
-const NEEDS_INFO =
-  'Permission requests, comments for you, failures and results you haven’t opened.\nThey leave when you act.';
+const NEEDS_INFO = uiText(
+  'Permission requests, comments for you, failures and results you haven’t opened.\nThey leave when you act.'
+);
 
 export type NeedsFilter = 'all' | 'comments';
 
 type NeedKind = HomeSessionNeed['reason'] | 'comment';
 
-/** Needs you order, with each kind's singular and plural noun. */
-const KIND_NOUNS: [NeedKind, string, string][] = [
-  ['permission', 'permission request', 'permission requests'],
-  ['comment', 'comment', 'comments'],
-  ['failed', 'failed', 'failed'],
-  ['finished', 'finished', 'finished'],
-];
+const NEED_KINDS: NeedKind[] = ['permission', 'comment', 'failed', 'finished'];
 
 /** "4 finished, 2 comments": what the rows after the preview are, non-zero kinds only. */
 function hiddenBreakdown(counts: Record<NeedKind, number>, preview: HomeNeed[]) {
   const left = { ...counts };
   for (const need of preview) left['session' in need ? need.reason : 'comment']--;
-  return KIND_NOUNS.filter(([kind]) => left[kind] > 0)
-    .map(([kind, one, many]) => `${left[kind]} ${left[kind] === 1 ? one : many}`)
+  return NEED_KINDS.filter((kind) => left[kind] > 0)
+    .map((kind) => uiCount(kind, left[kind]))
     .join(', ');
 }
 
@@ -117,7 +113,7 @@ export const HomeNeedsYou = memo(function HomeNeedsYou({
   return (
     <HomeSection
       id="needs"
-      title="Needs you"
+      title={uiText('Needs you')}
       info={NEEDS_INFO}
       extra={
         <>
@@ -127,7 +123,7 @@ export const HomeNeedsYou = memo(function HomeNeedsYou({
               disabled={markAllReadDisabled || markingAllRead}
               onClick={onMarkAllRead}
             >
-              Mark all as read
+              {uiText('Mark all as read')}
             </HomeLink>
           )}
           {commentCount > 0 && (
@@ -136,8 +132,8 @@ export const HomeNeedsYou = memo(function HomeNeedsYou({
               value={filter}
               onChange={onFilterChange}
               options={[
-                { value: 'all', label: 'All' },
-                { value: 'comments', label: `Comments ${commentCount}` },
+                { value: 'all', label: uiText('All') },
+                { value: 'comments', label: uiText('Comments {0}', commentCount) },
               ]}
             />
           )}
@@ -147,9 +143,13 @@ export const HomeNeedsYou = memo(function HomeNeedsYou({
       {needs.length === 0 ? (
         hydrated ? (
           truncated ? (
-            <Alert type="info" showIcon title="Nothing needs you in your most recent sessions." />
+            <Alert
+              type="info"
+              showIcon
+              title={uiText('Nothing needs you in your most recent sessions.')}
+            />
           ) : (
-            <Alert type="success" showIcon title="You’re all caught up." />
+            <Alert type="success" showIcon title={uiText('You’re all caught up.')} />
           )
         ) : (
           <HomeSkeleton />
@@ -179,8 +179,8 @@ export const HomeNeedsYou = memo(function HomeNeedsYou({
               expanded={expanded}
               label={
                 expanded
-                  ? 'Show less'
-                  : `${formatCount(hidden, truncated && filter !== 'comments')} more`
+                  ? uiText('Show less')
+                  : uiText('{0} more', formatCount(hidden, truncated && filter !== 'comments'))
               }
               detail={
                 expanded

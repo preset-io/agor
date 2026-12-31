@@ -10,6 +10,7 @@ import { EditOutlined } from '@ant-design/icons';
 import { Alert, Button, Flex, Modal, Select, Tooltip, Typography } from 'antd';
 import { useState } from 'react';
 import { useThemedMessage } from '@/utils/message';
+import { uiText } from '../../../i18n';
 
 interface OwnershipTransferProps {
   kind: 'board' | 'branch';
@@ -69,12 +70,12 @@ export function OwnershipTransfer({
         { route: { id: resourceId } }
       );
       setResult(saved);
-      showSuccess('Management ownership transferred');
+      showSuccess(uiText('Management ownership transferred'));
     } catch (cause) {
       setError(
         cause instanceof Error
           ? cause.message
-          : 'Ownership transfer failed. Reload the resource before trying again.'
+          : uiText('Ownership transfer failed. Reload the resource before trying again.')
       );
     } finally {
       setBusy(false);
@@ -82,13 +83,13 @@ export function OwnershipTransfer({
   };
   return (
     <>
-      <Tooltip title="Transfer ownership">
+      <Tooltip title={uiText('Transfer ownership')}>
         <Button
           type="text"
           size="small"
           style={{ flexShrink: 0 }}
           icon={<EditOutlined />}
-          aria-label="Transfer ownership"
+          aria-label={uiText('Transfer ownership')}
           disabled={disabled || !client}
           onClick={() => {
             setOpen(true);
@@ -99,14 +100,14 @@ export function OwnershipTransfer({
         />
       </Tooltip>
       <Modal
-        title={`Transfer ${kind} ownership`}
+        title={uiText('Transfer {0} ownership', kind)}
         open={open}
         onCancel={finish}
         keyboard={!busy}
         closable={!busy}
         maskClosable={!busy}
         onOk={result ? finish : () => void transfer()}
-        okText={result ? 'Done' : 'Transfer ownership'}
+        okText={result ? uiText('Done') : uiText('Transfer ownership')}
         confirmLoading={busy}
         okButtonProps={{ disabled: !result && !target, danger: !result }}
         cancelButtonProps={{ disabled: busy, style: result ? { display: 'none' } : undefined }}
@@ -115,7 +116,10 @@ export function OwnershipTransfer({
           <Alert
             type="warning"
             showIcon
-            description={`Only management ownership of this ${kind} changes. Related boards/branches, historical authorship, access entries, sessions, schedules, gateway run-as, memory ownership and credentials do not transfer. Existing work is not paused or reassigned. Unsaved settings in the underlying editor will be discarded when this completes.`}
+            description={uiText(
+              'Only management ownership of this {0} changes. Related boards/branches, historical authorship, access entries, sessions, schedules, gateway run-as, memory ownership and credentials do not transfer. Existing work is not paused or reassigned. Unsaved settings in the underlying editor will be discarded when this completes.',
+              kind
+            )}
           />
           {result ? (
             <Alert
@@ -124,17 +128,20 @@ export function OwnershipTransfer({
               description={
                 <>
                   <Typography.Paragraph>
-                    Management ownership transferred. The previous owner’s remaining resource-policy
-                    capabilities are:{' '}
-                    {result.previous_owner_access.capabilities.join(', ') || 'none'}.
+                    {uiText(
+                      'Management ownership transferred. The previous owner’s remaining resource-policy capabilities are:'
+                    )}{' '}
+                    {result.previous_owner_access.capabilities.join(', ') || uiText('none')}.
                   </Typography.Paragraph>
                   <Typography.Text>
                     {kind === 'branch' && (
-                      <>Branch file access: {result.previous_owner_access.fs_access}. </>
+                      <>
+                        {uiText('Branch file access:')} {result.previous_owner_access.fs_access}.{' '}
+                      </>
                     )}
-                    Independent administrator privileges are unchanged. This does not revoke the
-                    previous owner’s account or credentials. Reopen settings to load current
-                    authority.
+                    {uiText(
+                      'Independent administrator privileges are unchanged. This does not revoke the previous owner’s account or credentials. Reopen settings to load current authority.'
+                    )}
                   </Typography.Text>
                 </>
               }
@@ -142,8 +149,8 @@ export function OwnershipTransfer({
           ) : (
             <Flex vertical gap="small">
               <Select
-                aria-label="Successor owner"
-                placeholder="Choose a workspace member"
+                aria-label={uiText('Successor owner')}
+                placeholder={uiText('Choose a workspace member')}
                 showSearch
                 optionFilterProp="label"
                 value={target}
@@ -155,7 +162,7 @@ export function OwnershipTransfer({
                 }))}
               />
               <Typography.Text type="secondary">
-                The new owner needs a member or admin role. Viewers can’t own a {kind}.
+                {uiText('The new owner needs a member or admin role. Viewers can’t own a')} {kind}.
               </Typography.Text>
             </Flex>
           )}

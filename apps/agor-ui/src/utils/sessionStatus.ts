@@ -3,6 +3,7 @@
  * mobile icons. Red means it broke, amber means it needs you, blue means in progress.
  */
 import { type Session, SessionStatus } from '@agor-live/client';
+import { uiText } from '../i18n';
 
 export type StatusTone = 'processing' | 'warning' | 'error' | 'success' | 'default';
 
@@ -37,36 +38,39 @@ export interface SessionStatusCopy {
 }
 
 const STATUS_COPY: Record<SessionStatus, SessionStatusCopy> = {
-  [SessionStatus.RUNNING]: { label: 'Running' },
+  [SessionStatus.RUNNING]: { label: uiText('Running') },
   [SessionStatus.AWAITING_PERMISSION]: {
-    label: 'Waiting for approval',
-    description: 'The agent is waiting for your approval.',
+    label: uiText('Waiting for approval'),
+    description: uiText('The agent is waiting for your approval.'),
   },
   [SessionStatus.AWAITING_INPUT]: {
-    label: 'Waiting for your reply',
-    description: 'The agent is waiting for your reply.',
+    label: uiText('Waiting for your reply'),
+    description: uiText('The agent is waiting for your reply.'),
   },
-  [SessionStatus.STOPPING]: { label: 'Stopping', description: 'Stopping the agent…' },
+  [SessionStatus.STOPPING]: {
+    label: uiText('Stopping'),
+    description: uiText('Stopping the agent…'),
+  },
   [SessionStatus.TIMED_OUT]: {
-    label: 'Approval timed out',
-    description: 'The agent stopped waiting for approval.',
+    label: uiText('Approval timed out'),
+    description: uiText('The agent stopped waiting for approval.'),
   },
   [SessionStatus.FAILED]: {
-    label: 'Last run failed',
-    description: 'The last run ended with an error.',
+    label: uiText('Last run failed'),
+    description: uiText('The last run ended with an error.'),
   },
-  [SessionStatus.IDLE]: { label: 'Idle' },
-  [SessionStatus.COMPLETED]: { label: 'Done' },
+  [SessionStatus.IDLE]: { label: uiText('Idle') },
+  [SessionStatus.COMPLETED]: { label: uiText('Done') },
 };
 
 const SCHEDULED_RUN_DIDNT_START = {
-  label: "Scheduled run didn't start",
-  description: "This scheduled run didn't start.",
+  label: uiText("Scheduled run didn't start"),
+  description: uiText("This scheduled run didn't start."),
 };
 
 export const READY_STATUS: SessionStatusCopy = {
-  label: 'Ready',
-  description: 'Ready for your next message.',
+  label: uiText('Ready'),
+  description: uiText('Ready for your next message.'),
 };
 
 export type SessionStatusInput = Pick<Session, 'status'> &

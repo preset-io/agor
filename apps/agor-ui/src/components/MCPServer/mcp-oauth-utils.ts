@@ -5,6 +5,7 @@ import {
 } from '@agor/core/tools/mcp/http-headers';
 import type { MCPAuthPatch, MCPOAuthDCRMode } from '@agor-live/client';
 import { sanitizeSecretValue } from '@/utils/sanitizeSecret';
+import { uiText } from '../../i18n';
 
 /**
  * OAuth utility functions extracted from MCPServersTable for testability.
@@ -335,25 +336,29 @@ export function validateHeadersJSON(headersValue: unknown): string | undefined {
   try {
     parsed = JSON.parse(headersValue);
   } catch {
-    return 'Custom HTTP headers must be valid JSON';
+    return uiText('Custom HTTP headers must be valid JSON');
   }
 
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return 'Custom HTTP headers must be a JSON object';
+    return uiText('Custom HTTP headers must be a JSON object');
   }
 
   const duplicate = findDuplicateMCPCustomHeaderName(parsed as Record<string, unknown>);
   if (duplicate) {
-    return `Duplicate case-insensitive custom HTTP header names are not allowed: ${duplicate.first} and ${duplicate.duplicate}`;
+    return uiText(
+      'Duplicate case-insensitive custom HTTP header names are not allowed: {0} and {1}',
+      duplicate.first,
+      duplicate.duplicate
+    );
   }
 
   for (const [key, value] of Object.entries(parsed)) {
     const name = key.trim();
-    if (!name) return 'Custom HTTP header names cannot be empty';
-    if (!isValidMCPHeaderName(name)) return `Invalid custom HTTP header name: ${key}`;
+    if (!name) return uiText('Custom HTTP header names cannot be empty');
+    if (!isValidMCPHeaderName(name)) return uiText('Invalid custom HTTP header name: {0}', key);
     if (isReservedMCPCustomHeaderName(name))
-      return `Custom HTTP header ${name} is reserved and cannot be configured here`;
-    if (typeof value !== 'string') return 'Custom HTTP header values must be strings';
+      return uiText('Custom HTTP header {0} is reserved and cannot be configured here', name);
+    if (typeof value !== 'string') return uiText('Custom HTTP header values must be strings');
   }
 
   return undefined;
@@ -366,14 +371,14 @@ export function validateEnvJSON(value: unknown): string | undefined {
   try {
     parsed = JSON.parse(value);
   } catch {
-    return 'Environment variables must be valid JSON';
+    return uiText('Environment variables must be valid JSON');
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
-    return 'Environment variables must be a JSON object';
+    return uiText('Environment variables must be a JSON object');
   for (const [key, entry] of Object.entries(parsed)) {
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key))
-      return 'Environment variable names must be valid identifiers';
-    if (typeof entry !== 'string') return 'Environment variable values must be strings';
+      return uiText('Environment variable names must be valid identifiers');
+    if (typeof entry !== 'string') return uiText('Environment variable values must be strings');
   }
   return undefined;
 }

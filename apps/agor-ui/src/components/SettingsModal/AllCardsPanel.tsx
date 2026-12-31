@@ -7,6 +7,7 @@ import { useSettingsRoute } from '@/hooks/useSettingsRoute';
 import { useAgorStore } from '@/store/agorStore';
 import { selectBranchById, selectUserById } from '@/store/selectors';
 import { filterBySettingsSearch } from '@/utils/settingsSearch';
+import { uiLocale, uiText } from '../../i18n';
 import { getBoardEmoji } from '../BoardTile';
 import CardModal from '../CardModal/CardModal';
 import { HighlightMatch } from '../HighlightMatch';
@@ -60,7 +61,7 @@ export const AllCardsPanel: React.FC<AllCardsPanelProps> = ({
       const zoneObj = cardsData.zoneBoards.get(bo.board_id)?.objects?.[bo.zone_id];
       if (zoneObj && zoneObj.type === 'zone') {
         map.set(bo.card_id, {
-          zoneName: zoneObj.label || 'Unknown Zone',
+          zoneName: zoneObj.label || uiText('Unknown Zone'),
           zoneColor: zoneObj.borderColor || zoneObj.color,
         });
       }
@@ -108,7 +109,7 @@ export const AllCardsPanel: React.FC<AllCardsPanelProps> = ({
       if (card.archived) continue;
       const name = cardTypeName(card);
       if (card.card_type_id && name) present.set(card.card_type_id, name);
-      else if (!card.card_type_id) present.set('__untyped__', 'Untyped');
+      else if (!card.card_type_id) present.set('__untyped__', uiText('Untyped'));
     }
     return Array.from(present.entries())
       .sort((a, b) => a[1].localeCompare(b[1]))
@@ -146,7 +147,7 @@ export const AllCardsPanel: React.FC<AllCardsPanelProps> = ({
 
   const columns = [
     {
-      title: 'Title',
+      title: uiText('Title'),
       dataIndex: 'title',
       key: 'title',
       render: (title: string, card: CardWithType) => (
@@ -165,7 +166,7 @@ export const AllCardsPanel: React.FC<AllCardsPanelProps> = ({
       ),
     },
     {
-      title: 'Type',
+      title: uiText('Type'),
       key: 'type',
       width: 160,
       filters: typeFilters,
@@ -175,7 +176,7 @@ export const AllCardsPanel: React.FC<AllCardsPanelProps> = ({
         if (!name) return <Typography.Text type="secondary">—</Typography.Text>;
         // Clicking a type narrows the list to it (and clears with a second click).
         return (
-          <Tooltip title="Filter by this type">
+          <Tooltip title={uiText('Filter by this type')}>
             <Tag
               color={card.effective_color ?? 'default'}
               style={{ cursor: 'pointer' }}
@@ -197,7 +198,7 @@ export const AllCardsPanel: React.FC<AllCardsPanelProps> = ({
       },
     },
     {
-      title: 'Board',
+      title: uiText('Board'),
       dataIndex: 'board_id',
       key: 'board',
       width: 180,
@@ -218,7 +219,7 @@ export const AllCardsPanel: React.FC<AllCardsPanelProps> = ({
       },
     },
     {
-      title: 'Zone',
+      title: uiText('Zone'),
       key: 'zone',
       width: 160,
       filters: zoneFilters,
@@ -238,18 +239,18 @@ export const AllCardsPanel: React.FC<AllCardsPanelProps> = ({
       },
     },
     {
-      title: 'Created',
+      title: uiText('Created'),
       dataIndex: 'created_at',
       key: 'created',
       width: 120,
       render: (createdAt: string) => (
         <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-          {new Date(createdAt).toLocaleDateString()}
+          {new Date(createdAt).toLocaleDateString(uiLocale)}
         </Typography.Text>
       ),
     },
     {
-      title: 'Created by',
+      title: uiText('Created by'),
       dataIndex: 'created_by',
       key: 'created_by',
       width: 160,
@@ -267,12 +268,12 @@ export const AllCardsPanel: React.FC<AllCardsPanelProps> = ({
       },
     },
     {
-      title: 'Actions',
+      title: uiText('Actions'),
       key: 'actions',
       width: 72,
       render: (_: unknown, card: CardWithType) => (
         <SettingsActionGroup>
-          <Tooltip title="Open on board">
+          <Tooltip title={uiText('Open on board')}>
             <Button
               type="text"
               size="small"
@@ -306,12 +307,12 @@ export const AllCardsPanel: React.FC<AllCardsPanelProps> = ({
   return (
     <div>
       <ResponsiveSettingsHeader
-        title="All Cards"
-        description="Every card across all boards. Filter by type, board, or zone."
+        title={uiText('All Cards')}
+        description={uiText('Every card across all boards. Filter by type, board, or zone.')}
         search={
           <Input
             allowClear
-            placeholder="Search title, type, board, zone, creator, or data"
+            placeholder={uiText('Search title, type, board, zone, creator, or data')}
             value={searchTerm}
             onChange={(event) => setSearchTerm(event.target.value)}
           />
@@ -320,7 +321,7 @@ export const AllCardsPanel: React.FC<AllCardsPanelProps> = ({
 
       {cardsError && (
         <Typography.Text type="danger">
-          Could not load cards. Close and reopen to retry.
+          {uiText('Could not load cards. Close and reopen to retry.')}
         </Typography.Text>
       )}
       <ResponsiveTable
@@ -337,7 +338,9 @@ export const AllCardsPanel: React.FC<AllCardsPanelProps> = ({
           setTypeFilter(next ? next.map(String) : []);
         }}
         locale={{
-          emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No cards yet" />,
+          emptyText: (
+            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={uiText('No cards yet')} />
+          ),
         }}
       />
     </div>

@@ -11,6 +11,7 @@ import React from 'react';
 import { getSignedInUserRow } from '@/utils/currentUserAuthority';
 import { useAppActions } from '../../contexts/AppActionsContext';
 import { useIsMobileViewport } from '../../hooks/useIsMobileViewport';
+import { uiText } from '../../i18n';
 import { useAgorStore } from '../../store/agorStore';
 import { selectMcpServerById, selectRepoById, selectUserById } from '../../store/selectors';
 import { copyToClipboard } from '../../utils/clipboard';
@@ -71,9 +72,9 @@ export const SessionPanelContent = React.memo<SessionPanelContentProps>(
       setResumeQueueInFlight(true);
       try {
         await client.service('sessions').patch(session.session_id, { ready_for_prompt: true });
-        showSuccess('Resuming queued prompts');
+        showSuccess(uiText('Resuming queued prompts'));
       } catch (error) {
-        showError(formatActionError('resume the queue', error, { idempotent: true }));
+        showError(formatActionError(uiText('resume the queue'), error, { idempotent: true }));
       } finally {
         setResumeQueueInFlight(false);
       }
@@ -148,21 +149,21 @@ export const SessionPanelContent = React.memo<SessionPanelContentProps>(
           {!branch && <div style={{ flex: 1 }} />}
           {/* Scroll Navigation Buttons - always visible */}
           <Space size={4} style={{ flexShrink: 0 }}>
-            <Tooltip title="Scroll to top of conversation">
+            <Tooltip title={uiText('Scroll to top of conversation')}>
               <Button
                 type="text"
                 size="small"
-                aria-label="Scroll to top of conversation"
+                aria-label={uiText('Scroll to top of conversation')}
                 icon={<VerticalAlignTopOutlined />}
                 onClick={() => scrollToTop?.()}
                 disabled={!scrollToTop}
               />
             </Tooltip>
-            <Tooltip title="Scroll to bottom of conversation">
+            <Tooltip title={uiText('Scroll to bottom of conversation')}>
               <Button
                 type="text"
                 size="small"
-                aria-label="Scroll to bottom of conversation"
+                aria-label={uiText('Scroll to bottom of conversation')}
                 icon={<VerticalAlignBottomOutlined />}
                 onClick={() => scrollToBottom?.()}
                 disabled={!scrollToBottom}
@@ -184,7 +185,8 @@ export const SessionPanelContent = React.memo<SessionPanelContentProps>(
                 fontWeight: 500,
               }}
             >
-              Queued tasks ({queuedTasks.length})
+              {uiText('Queued tasks (')}
+              {queuedTasks.length})
             </Typography.Text>
           }
           queue={
@@ -195,8 +197,10 @@ export const SessionPanelContent = React.memo<SessionPanelContentProps>(
                     type="warning"
                     showIcon
                     style={{ marginBottom: token.sizeUnit * 2 }}
-                    message="Queue paused by failed session"
-                    description="Queued prompts are preserved. Resume the queue to run the next prompt without copy/paste."
+                    message={uiText('Queue paused by failed session')}
+                    description={uiText(
+                      'Queued prompts are preserved. Resume the queue to run the next prompt without copy/paste.'
+                    )}
                     action={
                       <Button
                         size="small"
@@ -205,7 +209,7 @@ export const SessionPanelContent = React.memo<SessionPanelContentProps>(
                         disabled={!client}
                         onClick={handleResumeHeldQueue}
                       >
-                        Resume queue
+                        {uiText('Resume queue')}
                       </Button>
                     }
                   />
@@ -242,17 +246,17 @@ export const SessionPanelContent = React.memo<SessionPanelContentProps>(
                             disabled={!client}
                             onClick={handleResumeHeldQueue}
                           >
-                            Run next
+                            {uiText('Run next')}
                           </Button>
                         )}
                         <Button
                           type="text"
                           size="small"
                           icon={<CopyOutlined />}
-                          aria-label={`Copy queued task ${idx + 1}`}
+                          aria-label={uiText('Copy queued task {0}', idx + 1)}
                           onClick={async () => {
                             await copyToClipboard(task.full_prompt);
-                            showSuccess('Message copied to clipboard');
+                            showSuccess(uiText('Message copied to clipboard'));
                           }}
                         />
                         <Button
@@ -260,7 +264,7 @@ export const SessionPanelContent = React.memo<SessionPanelContentProps>(
                           size="small"
                           danger
                           icon={<DeleteOutlined />}
-                          aria-label={`Remove queued task ${idx + 1}`}
+                          aria-label={uiText('Remove queued task {0}', idx + 1)}
                           loading={removingQueuedTaskId === task.task_id}
                           disabled={
                             removingQueuedTaskId !== null && removingQueuedTaskId !== task.task_id
@@ -275,7 +279,7 @@ export const SessionPanelContent = React.memo<SessionPanelContentProps>(
                               await client.service('tasks').remove(task.task_id);
                             } catch (error) {
                               showError(
-                                formatActionError('remove the queued message', error, {
+                                formatActionError(uiText('remove the queued message'), error, {
                                   idempotent: true,
                                 })
                               );

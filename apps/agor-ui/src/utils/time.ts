@@ -1,3 +1,5 @@
+import { relativeDays, relativeYears, uiText } from '../i18n';
+
 /**
  * Time formatting utilities for consistent timestamp display across the app
  */
@@ -5,7 +7,10 @@
 /**
  * Format a timestamp as human-relative time (e.g., "2h ago")
  */
-export function formatRelativeTime(timestamp: string | Date): string {
+export function formatRelativeTime(
+  timestamp: string | Date,
+  context: 'past' | 'waiting' = 'past'
+): string {
   const date = typeof timestamp === 'string' ? new Date(timestamp) : timestamp;
   const now = new Date();
   const diffMs = now.getTime() - date.getTime();
@@ -15,28 +20,28 @@ export function formatRelativeTime(timestamp: string | Date): string {
   const diffDay = Math.floor(diffHour / 24);
 
   if (diffSec < 60) {
-    return 'just now';
+    return context === 'waiting' ? uiText('waiting now') : uiText('just now');
   }
   if (diffMin < 60) {
-    return `${diffMin}m ago`;
+    return uiText(context === 'waiting' ? 'waiting {0}m' : '{0}m ago', diffMin);
   }
   if (diffHour < 24) {
-    return `${diffHour}h ago`;
+    return uiText(context === 'waiting' ? 'waiting {0}h' : '{0}h ago', diffHour);
   }
   if (diffDay < 7) {
-    return `${diffDay}d ago`;
+    return relativeDays(diffDay, context === 'waiting');
   }
   if (diffDay < 30) {
     const weeks = Math.floor(diffDay / 7);
-    return `${weeks}w ago`;
+    return uiText(context === 'waiting' ? 'waiting {0}w' : '{0}w ago', weeks);
   }
   if (diffDay < 365) {
     const months = Math.floor(diffDay / 30);
-    return `${months}mo ago`;
+    return uiText(context === 'waiting' ? 'waiting {0}mo' : '{0}mo ago', months);
   }
 
   const years = Math.floor(diffDay / 365);
-  return `${years}y ago`;
+  return relativeYears(years, context === 'waiting');
 }
 
 /**
@@ -84,7 +89,7 @@ export function formatTimestampWithRelative(
   const absolute = formatAbsoluteTime(timestamp);
 
   if (messageIndex !== undefined) {
-    return `${relative}\n${absolute}\nMessage index: ${messageIndex}`;
+    return uiText('{0}\n{1}\nMessage index: {2}', relative, absolute, messageIndex);
   }
 
   return `${relative}\n${absolute}`;

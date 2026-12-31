@@ -18,6 +18,7 @@ import {
 } from '@ant-design/icons';
 import { Card, Flex, Space, Tag, Tooltip, Typography, theme } from 'antd';
 import { memo } from 'react';
+import { uiText } from '../../i18n';
 import { CatalogEntryAvatar } from './CatalogEntryAvatar';
 import { capabilityLabel, connectStatus, entryTitle } from './catalogPresentation';
 
@@ -46,7 +47,7 @@ const CatalogCardInner: React.FC<CatalogCardProps> = ({ entry, onOpen }) => {
       size="small"
       role="button"
       tabIndex={0}
-      aria-label={`Open ${title}`}
+      aria-label={uiText('Open {0}', title)}
       onClick={() => onOpen(entry)}
       onKeyDown={(event) => {
         if (event.key === 'Enter' || event.key === ' ') {

@@ -14,6 +14,7 @@ import {
   normalizeCapabilityPolicyCapabilities,
   removeCapabilityPolicyCapability,
 } from '@agor/core/types';
+import { uiText } from '../../../i18n';
 
 /**
  * Product-facing role implication. The authorization contract stays
@@ -47,20 +48,20 @@ export interface CapabilityPolicyEditorContext {
 const BOARD_CONTROL_GROUPS: readonly CapabilityControlGroup[] = [
   {
     id: 'view',
-    label: 'View board',
-    summary: 'See the canvas and only branch cards they may access.',
+    label: uiText('View board'),
+    summary: uiText('See the canvas and only branch cards they may access.'),
     capabilities: ['board.view'],
   },
   {
     id: 'edit',
-    label: 'Edit board',
-    summary: 'Change the canvas, zones, and attached branch references.',
+    label: uiText('Edit board'),
+    summary: uiText('Change the canvas, zones, and attached branch references.'),
     capabilities: ['board.edit', 'board.attach_branch'],
   },
   {
     id: 'manage',
-    label: 'Manage board',
-    summary: 'Edit board settings and shared access. Never becomes an owner.',
+    label: uiText('Manage board'),
+    summary: uiText('Edit board settings and shared access. Never becomes an owner.'),
     capabilities: ['board.edit', 'board.attach_branch', 'board.policy.manage'],
   },
 ];
@@ -68,20 +69,20 @@ const BOARD_CONTROL_GROUPS: readonly CapabilityControlGroup[] = [
 const BRANCH_CONTROL_GROUPS: readonly CapabilityControlGroup[] = [
   {
     id: 'view',
-    label: 'View branch',
-    summary: 'See branch details, conversations, tasks, messages, and reports.',
+    label: uiText('View branch'),
+    summary: uiText('See branch details, conversations, tasks, messages, and reports.'),
     capabilities: ['branch.view'],
   },
   {
     id: 'work',
-    label: 'Work in own sessions',
-    summary: 'Create and prompt sessions that run only as this person.',
+    label: uiText('Work in own sessions'),
+    summary: uiText('Create and prompt sessions that run only as this person.'),
     capabilities: ['sessions.create', 'sessions.prompt_own'],
   },
   {
     id: 'manage',
-    label: 'Manage branch',
-    summary: 'Manage settings, access, environment, and session lifecycle.',
+    label: uiText('Manage branch'),
+    summary: uiText('Manage settings, access, environment, and session lifecycle.'),
     capabilities: [
       'sessions.manage_others',
       'branch.manage',
@@ -94,26 +95,26 @@ const BRANCH_CONTROL_GROUPS: readonly CapabilityControlGroup[] = [
 const BOARD_PRESETS: readonly CapabilityPresetDefinition[] = [
   {
     id: 'none',
-    label: 'No access',
-    summary: 'No board access.',
+    label: uiText('No access'),
+    summary: uiText('No board access.'),
     capabilities: capabilityPolicyPresetCapabilities('board_access', 'none') ?? [],
   },
   {
     id: 'viewer',
-    label: 'Viewer',
-    summary: 'Can view the board.',
+    label: uiText('Viewer'),
+    summary: uiText('Can view the board.'),
     capabilities: capabilityPolicyPresetCapabilities('board_access', 'viewer') ?? [],
   },
   {
     id: 'editor',
-    label: 'Editor',
-    summary: 'Can edit the board, but not its permissions.',
+    label: uiText('Editor'),
+    summary: uiText('Can edit the board, but not its permissions.'),
     capabilities: capabilityPolicyPresetCapabilities('board_access', 'editor') ?? [],
   },
   {
     id: 'manager',
-    label: 'Manager',
-    summary: 'Can edit the board and manage its permissions.',
+    label: uiText('Manager'),
+    summary: uiText('Can edit the board and manage its permissions.'),
     capabilities: capabilityPolicyPresetCapabilities('board_access', 'manager') ?? [],
   },
 ];
@@ -121,27 +122,30 @@ const BOARD_PRESETS: readonly CapabilityPresetDefinition[] = [
 const BRANCH_PRESETS: readonly CapabilityPresetDefinition[] = [
   {
     id: 'none',
-    label: 'No access',
-    summary: 'No branch access.',
+    label: uiText('No access'),
+    summary: uiText('No branch access.'),
     capabilities: capabilityPolicyPresetCapabilities('branch_access', 'none') ?? [],
   },
   {
     id: 'viewer',
-    label: 'Viewer',
-    summary: 'Can view the branch and its sessions.',
+    label: uiText('Viewer'),
+    summary: uiText('Can view the branch and its sessions.'),
     capabilities: capabilityPolicyPresetCapabilities('branch_access', 'viewer') ?? [],
   },
   {
     id: 'collaborator',
-    label: 'Collaborator',
-    summary: 'Can create and prompt their own sessions. Allows terminal access with file access.',
+    label: uiText('Collaborator'),
+    summary: uiText(
+      'Can create and prompt their own sessions. Allows terminal access with file access.'
+    ),
     capabilities: capabilityPolicyPresetCapabilities('branch_access', 'collaborator') ?? [],
   },
   {
     id: 'manager',
-    label: 'Manager',
-    summary:
-      'Can work in their own sessions and manage the branch, environment, and access. Allows terminal access with file access.',
+    label: uiText('Manager'),
+    summary: uiText(
+      'Can work in their own sessions and manage the branch, environment, and access. Allows terminal access with file access.'
+    ),
     capabilities: capabilityPolicyPresetCapabilities('branch_access', 'manager') ?? [],
   },
 ];
@@ -149,8 +153,8 @@ const BRANCH_PRESETS: readonly CapabilityPresetDefinition[] = [
 export const BOARD_ACCESS_EDITOR_CONTEXT: CapabilityPolicyEditorContext = {
   kind: 'board_access',
   resourceLabel: 'board',
-  sharedDescription: 'Grant access to people, groups, or Others.',
-  privateDescription: 'Only the primary owner can access this board.',
+  sharedDescription: uiText('Grant access to people, groups, or Others.'),
+  privateDescription: uiText('Only the primary owner can access this board.'),
   supportsFilesystem: false,
   controlGroups: BOARD_CONTROL_GROUPS,
   presets: BOARD_PRESETS,
@@ -159,8 +163,8 @@ export const BOARD_ACCESS_EDITOR_CONTEXT: CapabilityPolicyEditorContext = {
 export const BRANCH_ACCESS_EDITOR_CONTEXT: CapabilityPolicyEditorContext = {
   kind: 'branch_access',
   resourceLabel: 'branch',
-  sharedDescription: 'Grant access to people, groups, or Others.',
-  privateDescription: 'Only the primary owner can access this branch.',
+  sharedDescription: uiText('Grant access to people, groups, or Others.'),
+  privateDescription: uiText('Only the primary owner can access this branch.'),
   supportsFilesystem: true,
   controlGroups: BRANCH_CONTROL_GROUPS,
   presets: BRANCH_PRESETS,
@@ -313,8 +317,8 @@ export function capabilityPolicyHasAudience(policy: CapabilityPolicyDraft): bool
 }
 
 export const fsAccessLabel: Readonly<Record<CapabilityPolicyFsAccess, string>> = {
-  none: 'None',
-  read: 'Read',
+  none: uiText('None'),
+  read: uiText('Read'),
   write: 'Read/write',
 };
 

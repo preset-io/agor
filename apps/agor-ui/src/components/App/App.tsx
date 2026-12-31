@@ -48,6 +48,7 @@ import { useStableCallback } from '../../hooks/useStableCallback';
 import { useTaskCompletionChime } from '../../hooks/useTaskCompletionChime';
 import { type ActiveUrlTarget, useUrlState } from '../../hooks/useUrlState';
 import { useUserLocalStorage } from '../../hooks/useUserLocalStorage';
+import { uiText } from '../../i18n';
 import { agorStore, shallow, useAgorStore, useStoreWithEqualityFn } from '../../store/agorStore';
 import {
   makeBoardSelector,
@@ -941,7 +942,9 @@ export const App: React.FC<AppProps> = ({
         } catch (error) {
           console.error(`Failed to remove replaced session ${replacingSessionId}:`, error);
           showError(
-            "Switched tools, but couldn't clean up the previous session — it may still be visible on this branch."
+            uiText(
+              "Switched tools, but couldn't clean up the previous session — it may still be visible on this branch."
+            )
           );
         }
       }

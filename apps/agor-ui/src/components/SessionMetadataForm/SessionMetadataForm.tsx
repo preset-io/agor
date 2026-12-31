@@ -12,6 +12,7 @@
  */
 
 import { Form, Input } from 'antd';
+import { uiText } from '../../i18n';
 
 export interface SessionMetadataFormProps {
   /** Whether to show help text under each field */
@@ -31,18 +32,20 @@ export interface SessionMetadataFormProps {
 export const SessionMetadataForm: React.FC<SessionMetadataFormProps> = ({
   showHelpText = true,
   titleRequired = false,
-  titleLabel = 'Session Title',
+  titleLabel = uiText('Session Title'),
 }) => {
   return (
     <Form.Item
       name="title"
       label={titleLabel}
-      rules={[{ required: titleRequired, message: 'Please enter a session title' }]}
+      rules={[{ required: titleRequired, message: uiText('Please enter a session title') }]}
       help={
-        showHelpText && !titleRequired ? 'A short descriptive name for this session' : undefined
+        showHelpText && !titleRequired
+          ? uiText('A short descriptive name for this session')
+          : undefined
       }
     >
-      <Input placeholder="e.g., Auth System Implementation" />
+      <Input placeholder={uiText('e.g., Auth System Implementation')} />
     </Form.Item>
   );
 };

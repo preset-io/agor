@@ -21,6 +21,7 @@ import type { ManagedEnvExecutionMode } from '@agor/core/environment/webhook';
 import type { UploadIngressPolicy } from '@agor/core/types';
 import { useEffect, useSyncExternalStore } from 'react';
 import { getDaemonUrl } from '../config/daemon';
+import { uiText } from '../i18n';
 import type { BranchStorageConfig } from '../utils/branchStorage';
 
 export interface AuthConfig {
@@ -166,7 +167,7 @@ export function __setAuthConfigForTests(config: AuthConfig, featuresConfig?: Fea
     loading: false,
     error:
       identityContractState === IdentityContractState.UNSUPPORTED
-        ? new Error('Unsupported daemon identity capability contract')
+        ? new Error(uiText('Unsupported daemon identity capability contract'))
         : null,
     identityContractState,
     retry: retryAuthConfig,
@@ -271,10 +272,10 @@ function parseAuthConfig(value: unknown): {
   error: Error | null;
 } {
   if (!isRecord(value) || typeof value.requireAuth !== 'boolean') {
-    throw new Error('Daemon returned an invalid authentication configuration');
+    throw new Error(uiText('Daemon returned an invalid authentication configuration'));
   }
   if (value.passwordPolicy !== undefined && !isPasswordPolicyRequirements(value.passwordPolicy)) {
-    throw new Error('Daemon returned invalid password policy requirements');
+    throw new Error(uiText('Daemon returned invalid password policy requirements'));
   }
 
   const identity = value.identity;
@@ -291,14 +292,16 @@ function parseAuthConfig(value: unknown): {
     return {
       config: null,
       identityContractState: IdentityContractState.UNSUPPORTED,
-      error: new Error('Unsupported or malformed daemon identity capability contract'),
+      error: new Error(uiText('Unsupported or malformed daemon identity capability contract')),
     };
   }
   if (value.passwordPolicy !== undefined && identity.localAuth !== AgorLocalAuthMode.ENABLED) {
     return {
       config: null,
       identityContractState: IdentityContractState.UNSUPPORTED,
-      error: new Error('Password policy requirements conflict with disabled local authentication'),
+      error: new Error(
+        uiText('Password policy requirements conflict with disabled local authentication')
+      ),
     };
   }
   return {
@@ -327,7 +330,7 @@ function fetchAuthConfigOnce(): Promise<void> {
     try {
       const response = await fetch(`${getDaemonUrl()}/health`);
       if (!response.ok) {
-        throw new Error(`Failed to fetch auth config: ${response.statusText}`);
+        throw new Error(uiText('Failed to fetch auth config: {0}', response.statusText));
       }
 
       const health: HealthResponse = await response.json();

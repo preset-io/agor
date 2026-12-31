@@ -9,6 +9,8 @@ import type { User, UserID } from '@agor-live/client';
 import { createRestClient } from '@agor-live/client';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { getDaemonUrl } from '../config/daemon';
+import { uiText } from '../i18n';
+import { LAUNCH_SIGN_IN_FAILURE } from '../i18n/login';
 import { isDefiniteAuthFailure, isTransientConnectionError } from '../utils/authErrors';
 import {
   autoRefreshDelayMs,
@@ -127,8 +129,9 @@ interface UseAuthReturn extends AuthState {
   refreshCurrentUserForAuthorityCycle: (shouldApply: () => boolean) => Promise<boolean>;
 }
 
-const UNEXPECTED_LOGIN_RESPONSE_MESSAGE =
-  'The Agor server returned an unexpected response while signing in. Check that the daemon URL is correct and the server is reachable, then try again.';
+const UNEXPECTED_LOGIN_RESPONSE_MESSAGE = uiText(
+  'The Agor server returned an unexpected response while signing in. Check that the daemon URL is correct and the server is reachable, then try again.'
+);
 
 function isJsonParseFailure(error: unknown): boolean {
   if (!error || typeof error !== 'object') return false;
@@ -143,10 +146,10 @@ function loginErrorMessage(error: unknown): string {
   }
 
   if (isTransientConnectionError(error)) {
-    return 'Unable to reach the Agor server. Check your connection and try again.';
+    return uiText('Unable to reach the Agor server. Check your connection and try again.');
   }
 
-  return error instanceof Error ? error.message : 'Login failed';
+  return error instanceof Error ? error.message : uiText('Login failed');
 }
 
 /**
@@ -398,9 +401,7 @@ export function useAuth(): UseAuthReturn {
             accessToken: null,
             authenticated: false,
             loading: false,
-            error: launchFailed
-              ? 'Launch sign-in failed. The one-time launch code may have expired or already been used.'
-              : null,
+            error: launchFailed ? LAUNCH_SIGN_IN_FAILURE : null,
           });
           return;
         }
@@ -416,9 +417,7 @@ export function useAuth(): UseAuthReturn {
           accessToken: null,
           authenticated: false,
           loading: false,
-          error: launchFailed
-            ? 'Launch sign-in failed. The one-time launch code may have expired or already been used.'
-            : null,
+          error: launchFailed ? LAUNCH_SIGN_IN_FAILURE : null,
         });
       } catch (error) {
         if (error instanceof SupersededAuthenticationError) return;
@@ -470,7 +469,7 @@ export function useAuth(): UseAuthReturn {
           commitAuthState((prev) => ({
             ...prev,
             loading: false,
-            error: 'Connection lost - waiting for daemon...',
+            error: uiText('Connection lost - waiting for daemon...'),
           }));
           return;
         }
@@ -482,9 +481,9 @@ export function useAuth(): UseAuthReturn {
           authenticated: false,
           loading: false,
           error: isConnectionError
-            ? 'Connection lost - waiting for daemon...'
+            ? uiText('Connection lost - waiting for daemon...')
             : attemptedLaunch
-              ? 'Launch sign-in failed. The one-time launch code may have expired or already been used.'
+              ? LAUNCH_SIGN_IN_FAILURE
               : null,
         });
       }
@@ -711,7 +710,7 @@ export function useAuth(): UseAuthReturn {
         if (isTransientConnectionError(error)) {
           setState((prev) => ({
             ...prev,
-            error: 'Connection lost - waiting for daemon...',
+            error: uiText('Connection lost - waiting for daemon...'),
           }));
           // Keep the one-shot timer alive: the token hasn't changed, so nothing else re-arms it.
           autoRefreshRetryRef.current = {
@@ -728,7 +727,7 @@ export function useAuth(): UseAuthReturn {
             accessToken: null,
             authenticated: false,
             loading: false,
-            error: 'Session expired, please login again',
+            error: uiText('Session expired, please login again'),
           });
         }
       }
@@ -789,7 +788,7 @@ export function useAuth(): UseAuthReturn {
         accessToken: null,
         authenticated: false,
         loading: false,
-        error: 'Session expired, please login again',
+        error: uiText('Session expired, please login again'),
       });
     };
 
@@ -898,8 +897,9 @@ export function useAuth(): UseAuthReturn {
         setState((prev) => ({
           ...prev,
           loading: false,
-          error:
-            'Your account authority changed while the password was being updated. Sign in again.',
+          error: uiText(
+            'Your account authority changed while the password was being updated. Sign in again.'
+          ),
         }));
         return { status: 'failed' };
       }
@@ -956,7 +956,7 @@ export function useAuth(): UseAuthReturn {
       localLoginAttemptRef.current = null;
       console.error('❌ Login failed:', error);
       const userFacingMessage = loginErrorMessage(error);
-      const rawMessage = error instanceof Error ? error.message : 'Login failed';
+      const rawMessage = error instanceof Error ? error.message : uiText('Login failed');
       console.error('❌ Error message:', rawMessage);
       setState((prev) => ({
         ...prev,

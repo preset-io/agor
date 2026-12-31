@@ -10,6 +10,7 @@
 import type { ActiveUser, Board, BoardID } from '@agor-live/client';
 import { Avatar, Flex, Tooltip, theme } from 'antd';
 import type { CSSProperties } from 'react';
+import { uiText } from '../../i18n';
 import { UserIdentityAvatar } from '../UserIdentityAvatar';
 
 export interface FacepileProps {
@@ -57,7 +58,7 @@ export const Facepile: React.FC<FacepileProps> = ({
     >
       {visibleUsers.map(({ user, cursor, boardId }) => {
         const board = boardId && boardById ? boardById.get(boardId) : null;
-        const boardName = board?.name || 'Unknown Board';
+        const boardName = board?.name || uiText('Unknown Board');
         const canClick = onUserClick && boardId;
 
         return (
@@ -73,7 +74,7 @@ export const Facepile: React.FC<FacepileProps> = ({
                 )}
                 {canClick && (
                   <div style={{ fontSize: '11px', opacity: 0.7, marginTop: '4px' }}>
-                    Click to go to board
+                    {uiText('Click to go to board')}
                   </div>
                 )}
               </div>
