@@ -6,6 +6,7 @@ import {
   type AuthorityOperation,
   useAuthorityOperationGuard,
 } from '../../hooks/useAuthorityOperationGuard';
+import { uiText } from '../../i18n';
 import { useThemedMessage } from '../../utils/message';
 import {
   AgenticToolConfigForm,
@@ -77,7 +78,7 @@ export const AgenticToolPresetsManager: React.FC<Props> = ({
         setPresets(Array.isArray(result) ? result : result.data);
       } catch (error) {
         if (!operation.isCurrent()) return;
-        onError(error instanceof Error ? error.message : 'Failed to load presets');
+        onError(error instanceof Error ? error.message : uiText('Failed to load presets'));
       }
     },
     [client, onError, operationGuard, tool]
@@ -117,12 +118,12 @@ export const AgenticToolPresetsManager: React.FC<Props> = ({
       if (editing) await client.service('agentic-tool-presets').patch(editing.preset_id, data);
       else await client.service('agentic-tool-presets').create({ ...data, tool });
       if (!operation.isCurrent()) return;
-      showSuccess(editing ? 'Preset updated' : 'Preset created');
+      showSuccess(editing ? uiText('Preset updated') : uiText('Preset created'));
       onEditorClose(openToken);
       await load(operation);
     } catch (error) {
       if (!operation.isCurrent()) return;
-      onError(error instanceof Error ? error.message : 'Failed to save preset');
+      onError(error instanceof Error ? error.message : uiText('Failed to save preset'));
     } finally {
       if (operation.isCurrent()) setSaving(false);
     }
@@ -134,22 +135,22 @@ export const AgenticToolPresetsManager: React.FC<Props> = ({
   if (modalOpen) {
     return (
       <DrillInFrame
-        title={editing ? `Edit ${editing.name}` : `New ${tool} preset`}
+        title={editing ? uiText('Edit {0}', editing.name) : uiText('New {0} preset', tool)}
         dirty={isDraftDirty}
         saving={saving}
         onSave={save}
         onBack={() => onEditorClose(editorToken)}
       >
         <Form form={form} layout="vertical">
-          <Form.Item name="name" label="Name" rules={[{ required: true }]}>
+          <Form.Item name="name" label={uiText('Name')} rules={[{ required: true }]}>
             <Input />
           </Form.Item>
-          <Form.Item name="description" label="Description">
+          <Form.Item name="description" label={uiText('Description')}>
             <Input.TextArea rows={2} />
           </Form.Item>
           <Form.Item
             name="is_default"
-            label="Default for new configurations"
+            label={uiText('Default for new configurations')}
             valuePropName="checked"
           >
             <Switch />
@@ -164,18 +165,18 @@ export const AgenticToolPresetsManager: React.FC<Props> = ({
     <Space direction="vertical" size="middle" style={{ width: '100%' }}>
       <Space style={{ justifyContent: 'space-between', width: '100%' }}>
         <div>
-          <Typography.Text strong>Presets</Typography.Text>
+          <Typography.Text strong>{uiText('Presets')}</Typography.Text>
           <br />
           <Typography.Text type="secondary">
-            Live administrator-managed configurations for {tool}.
+            {uiText('Live administrator-managed configurations for')} {tool}.
           </Typography.Text>
         </div>
         <Button icon={<PlusOutlined />} onClick={() => open()}>
-          New preset
+          {uiText('New preset')}
         </Button>
       </Space>
       {presets.length === 0 ? (
-        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No presets" />
+        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={uiText('No presets')} />
       ) : (
         <List
           bordered
@@ -191,19 +192,21 @@ export const AgenticToolPresetsManager: React.FC<Props> = ({
                 />,
                 <Popconfirm
                   key="delete"
-                  title="Delete this preset?"
-                  description="Referenced presets cannot be deleted."
+                  title={uiText('Delete this preset?')}
+                  description={uiText('Referenced presets cannot be deleted.')}
                   onConfirm={async () => {
                     const operation = operationGuard.begin();
                     if (!operation.isCurrent()) return;
                     try {
                       await client.service('agentic-tool-presets').remove(preset.preset_id);
                       if (!operation.isCurrent()) return;
-                      showSuccess('Preset deleted');
+                      showSuccess(uiText('Preset deleted'));
                       await load(operation);
                     } catch (error) {
                       if (!operation.isCurrent()) return;
-                      onError(error instanceof Error ? error.message : 'Failed to delete preset');
+                      onError(
+                        error instanceof Error ? error.message : uiText('Failed to delete preset')
+                      );
                     }
                   }}
                 >
@@ -215,7 +218,7 @@ export const AgenticToolPresetsManager: React.FC<Props> = ({
                 title={
                   <Space>
                     {preset.name}
-                    {preset.is_default && <Tag color="blue">Default</Tag>}
+                    {preset.is_default && <Tag color="blue">{uiText('Default')}</Tag>}
                   </Space>
                 }
                 description={preset.description}

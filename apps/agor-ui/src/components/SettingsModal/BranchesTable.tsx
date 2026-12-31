@@ -23,6 +23,7 @@ import { normalizeBranchStorageMode } from '@/utils/branchStorage';
 import { mapToArray } from '@/utils/mapHelpers';
 import { filterBySettingsSearch } from '@/utils/settingsSearch';
 import { useAppNavigation } from '../../hooks/useAppNavigation';
+import { uiCount, uiText } from '../../i18n';
 import { useAgorStore } from '../../store/agorStore';
 import { selectTeammatesLoaded } from '../../store/userScope';
 import { ArchiveToggleButton } from '../ArchiveButton';
@@ -236,7 +237,7 @@ export const BranchesTable: React.FC<BranchesTableProps> = ({
   // Helper to get repo name from repo_id
   const getRepoName = (repoId: string): string => {
     const repo = repoById.get(repoId as Repo['repo_id']);
-    return repo?.name || 'Unknown Repo';
+    return repo?.name || uiText('Unknown Repo');
   };
 
   // Get selected repo's default branch
@@ -311,7 +312,7 @@ export const BranchesTable: React.FC<BranchesTableProps> = ({
 
   const columns = [
     {
-      title: 'Branch',
+      title: uiText('Branch'),
       dataIndex: 'name',
       key: 'branch',
       render: (name: string, record: Branch) => {
@@ -338,8 +339,8 @@ export const BranchesTable: React.FC<BranchesTableProps> = ({
                   title={record.deletion_error}
                 >
                   {record.deletion_status === 'deletion_failed'
-                    ? 'Deletion failed. Open deletion to retry.'
-                    : 'Deleting…'}
+                    ? uiText('Deletion failed. Open deletion to retry.')
+                    : uiText('Deleting…')}
                 </Typography.Text>
               )}
               {!nameMatchesRef && (
@@ -358,19 +359,19 @@ export const BranchesTable: React.FC<BranchesTableProps> = ({
       },
     },
     {
-      title: 'Env',
+      title: uiText('Env'),
       key: 'env',
       width: 120,
       align: 'center' as const,
       render: (_: unknown, record: Branch) => {
         const repo = repos.find((r: Repo) => r.repo_id === record.repo_id);
         if (record.deletion_status)
-          return <Typography.Text type="secondary">Unavailable</Typography.Text>;
+          return <Typography.Text type="secondary">{uiText('Unavailable')}</Typography.Text>;
         return renderEnvCell(record, repo, token, { onStartEnvironment, onStopEnvironment });
       },
     },
     {
-      title: 'Repo',
+      title: uiText('Repo'),
       dataIndex: 'repo_id',
       key: 'repo_id',
       render: (repoId: string) => (
@@ -383,21 +384,19 @@ export const BranchesTable: React.FC<BranchesTableProps> = ({
       ),
     },
     {
-      title: 'Sessions',
+      title: uiText('Sessions'),
       key: 'sessions',
       width: 100,
       render: (_: unknown, record: Branch) => {
         const sessionCount = sessionCounts.get(record.branch_id);
         if (sessionCount === undefined) return null;
         return (
-          <Typography.Text type="secondary">
-            {sessionCount} {sessionCount === 1 ? 'session' : 'sessions'}
-          </Typography.Text>
+          <Typography.Text type="secondary">{uiCount('session', sessionCount)}</Typography.Text>
         );
       },
     },
     {
-      title: 'Path',
+      title: uiText('Path'),
       key: 'path',
       width: 60,
       align: 'center' as const,
@@ -405,19 +404,19 @@ export const BranchesTable: React.FC<BranchesTableProps> = ({
         <Typography.Text
           copyable={{
             text: record.path,
-            tooltips: [`Copy path: ${record.path}`, 'Copied!'],
+            tooltips: [uiText('Copy path: {0}', record.path), 'Copied!'],
           }}
         />
       ),
     },
     {
-      title: 'Actions',
+      title: uiText('Actions'),
       key: 'actions',
       width: 144,
       render: (_: unknown, record: Branch) => (
         <SettingsActionGroup>
           {!record.archived && record.board_id && (
-            <Tooltip title="Center map on branch">
+            <Tooltip title={uiText('Center map on branch')}>
               <Button
                 type="text"
                 size="small"
@@ -450,7 +449,7 @@ export const BranchesTable: React.FC<BranchesTableProps> = ({
               setArchiveDeleteModalOpen(true);
             }}
           />
-          <Tooltip title="Edit branch">
+          <Tooltip title={uiText('Edit branch')}>
             <Button
               type="text"
               size="small"
@@ -461,7 +460,7 @@ export const BranchesTable: React.FC<BranchesTableProps> = ({
               }}
             />
           </Tooltip>
-          <Tooltip title="Delete branch">
+          <Tooltip title={uiText('Delete branch')}>
             <Button
               type="text"
               size="small"
@@ -485,8 +484,8 @@ export const BranchesTable: React.FC<BranchesTableProps> = ({
   if (createModalOpen) {
     return (
       <DrillInFrame
-        title="Create Branch"
-        saveLabel="Create"
+        title={uiText('Create Branch')}
+        saveLabel={uiText('Create')}
         saveDisabled={!isFormValid}
         dirty={isCreateDirty}
         onSave={handleCreate}
@@ -516,12 +515,14 @@ export const BranchesTable: React.FC<BranchesTableProps> = ({
   return (
     <div>
       <ResponsiveSettingsHeader
-        title="Branches"
-        description="Manage git branches for isolated development contexts across sessions."
+        title={uiText('Branches')}
+        description={uiText(
+          'Manage git branches for isolated development contexts across sessions.'
+        )}
         search={
           <Input
             allowClear
-            placeholder="Search by name, ref, notes, or URL"
+            placeholder={uiText('Search by name, ref, notes, or URL')}
             value={searchTerm}
             onChange={(event) => setSearchTerm(event.target.value)}
           />
@@ -529,21 +530,21 @@ export const BranchesTable: React.FC<BranchesTableProps> = ({
         filters={
           <>
             <Select
-              aria-label="Status"
+              aria-label={uiText('Status')}
               value={archiveFilter}
               onChange={(value) => setArchiveFilter(value)}
               style={{ width: 120 }}
               options={[
-                { value: 'active', label: 'Active' },
-                { value: 'teammates', label: 'Teammates' },
-                { value: 'all', label: 'All' },
-                { value: 'archived', label: 'Archived' },
+                { value: 'active', label: uiText('Active') },
+                { value: 'teammates', label: uiText('Teammates') },
+                { value: 'all', label: uiText('All') },
+                { value: 'archived', label: uiText('Archived') },
               ]}
             />
             <Select
-              aria-label="Repository"
+              aria-label={uiText('Repository')}
               allowClear
-              placeholder="All repos"
+              placeholder={uiText('All repos')}
               value={repoFilter}
               onChange={setRepoFilter}
               style={{ width: 200 }}
@@ -561,7 +562,7 @@ export const BranchesTable: React.FC<BranchesTableProps> = ({
             onClick={() => openDrill({ mode: 'create' })}
             disabled={repos.length === 0}
           >
-            Create Branch
+            {uiText('Create Branch')}
           </Button>
         }
       />
@@ -575,9 +576,9 @@ export const BranchesTable: React.FC<BranchesTableProps> = ({
             minHeight: 400,
           }}
         >
-          <Empty description="No repositories configured">
+          <Empty description={uiText('No repositories configured')}>
             <Typography.Text type="secondary">
-              Create a repository first in the Repositories tab to enable branches.
+              {uiText('Create a repository first in the Repositories tab to enable branches.')}
             </Typography.Text>
           </Empty>
         </div>

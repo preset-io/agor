@@ -1,6 +1,7 @@
 import { InfoCircleOutlined } from '@ant-design/icons';
 import { Button, Flex, Popover, Typography, theme } from 'antd';
 import type { ReactNode } from 'react';
+import { uiText } from '../../i18n';
 import { HighlightMatch } from '../HighlightMatch';
 
 /** Two-line table identity: a bounded title and one compact metadata line. */
@@ -42,7 +43,7 @@ export function SettingsIdentity({
               type="text"
               size="small"
               icon={<InfoCircleOutlined />}
-              aria-label={`Description for ${name}`}
+              aria-label={uiText('Description for {0}', name)}
               style={{ flexShrink: 0 }}
               onClick={(event) => event.stopPropagation()}
             />

@@ -17,6 +17,7 @@ import {
   theme,
 } from 'antd';
 import { useEffect, useState } from 'react';
+import { uiText } from '../../i18n';
 import {
   checkAudioPermission,
   getAvailableChimes,
@@ -78,7 +79,7 @@ export const AudioSettingsTab: React.FC<AudioSettingsTabProps> = ({ form, onValu
         setPreviewFailed(false);
         setShowPermissionAlert(true);
       } else {
-        showInfo('Audio notifications enabled. Use the preview button to test.');
+        showInfo(uiText('Audio notifications enabled. Use the preview button to test.'));
       }
     } else {
       setShowPermissionAlert(false);
@@ -89,10 +90,10 @@ export const AudioSettingsTab: React.FC<AudioSettingsTabProps> = ({ form, onValu
     <div>
       <div style={{ marginBottom: 16 }}>
         <Text strong style={{ fontSize: token.fontSizeLG }}>
-          Task completion chimes
+          {uiText('Task completion chimes')}
         </Text>
         <Paragraph type="secondary" style={{ marginTop: 8, marginBottom: 0 }}>
-          Play a sound when an agent task finishes, so you can move on while it works.
+          {uiText('Play a sound when an agent task finishes, so you can move on while it works.')}
         </Paragraph>
       </div>
 
@@ -104,33 +105,38 @@ export const AudioSettingsTab: React.FC<AudioSettingsTabProps> = ({ form, onValu
           icon={<InfoCircleOutlined />}
           title={
             previewFailed
-              ? "Couldn't play the sound, because your browser may be blocking it. Follow the steps below."
-              : 'Your browser may block sounds. Use Preview to check.'
+              ? uiText(
+                  "Couldn't play the sound, because your browser may be blocking it. Follow the steps below."
+                )
+              : uiText('Your browser may block sounds. Use Preview to check.')
           }
           description={
             <div>
-              <p style={{ marginBottom: 8 }}>To allow sounds:</p>
+              <p style={{ marginBottom: 8 }}>{uiText('To allow sounds:')}</p>
               <ol style={{ marginLeft: 16, marginBottom: 8 }}>
                 <li>
-                  Click the <strong>lock icon</strong> (🔒) or <strong>site info icon</strong> in
-                  your browser's address bar
+                  {uiText('Click the')} <strong>{uiText('lock icon')}</strong> {uiText('(🔒) or')}{' '}
+                  <strong>{uiText('site info icon')}</strong>{' '}
+                  {uiText("in your browser's address bar")}
                 </li>
                 <li>
-                  Find <strong>"Sound"</strong> or <strong>"Autoplay"</strong> permissions
+                  {uiText('Find')} <strong>{uiText('"Sound"')}</strong> {uiText('or')}{' '}
+                  <strong>{uiText('"Autoplay"')}</strong> {uiText('permissions')}
                 </li>
                 <li>
-                  Change the setting to <strong>"Allow"</strong>
+                  {uiText('Change the setting to')} <strong>{uiText('"Allow"')}</strong>
                 </li>
-                <li>Refresh the page and click the Preview button again</li>
+                <li>{uiText('Refresh the page and click the Preview button again')}</li>
               </ol>
               <p style={{ marginBottom: 0, fontSize: token.fontSizeSM, opacity: 0.8 }}>
-                <strong>Chrome/Edge:</strong> Click lock icon → Site settings → Sound → Allow
+                <strong>Chrome/Edge:</strong>{' '}
+                {uiText('Click lock icon → Site settings → Sound → Allow')}
                 <br />
-                <strong>Firefox:</strong> Click lock icon → Permissions → Autoplay → Allow Audio and
-                Video
+                <strong>{uiText('Firefox:')}</strong>{' '}
+                {uiText('Click lock icon → Permissions → Autoplay → Allow Audio and Video')}
                 <br />
-                <strong>Safari:</strong> Safari → Settings for this Website → Auto-Play → Allow All
-                Auto-Play
+                <strong>{uiText('Safari:')}</strong>{' '}
+                {uiText('Safari → Settings for this Website → Auto-Play → Allow All Auto-Play')}
               </p>
             </div>
           }
@@ -141,13 +147,13 @@ export const AudioSettingsTab: React.FC<AudioSettingsTabProps> = ({ form, onValu
 
       {/* Values are seeded by the parent modal's shared-form hydration. */}
       <Form form={form} layout="vertical" onValuesChange={onValuesChange}>
-        <FieldRow label="Enable chimes" name="enabled" valuePropName="checked">
+        <FieldRow label={uiText('Enable chimes')} name="enabled" valuePropName="checked">
           <Switch onChange={handleEnableToggle} />
         </FieldRow>
 
         <Form.Item noStyle shouldUpdate={(prev, curr) => prev.enabled !== curr.enabled}>
           {() => (
-            <FieldRow label="Volume">
+            <FieldRow label={uiText('Volume')}>
               <Form.Item name="volume" noStyle>
                 <Slider
                   min={0}
@@ -166,7 +172,7 @@ export const AudioSettingsTab: React.FC<AudioSettingsTabProps> = ({ form, onValu
           {() => {
             const enabled = form.getFieldValue('enabled');
             return (
-              <FieldRow label="Chime sound">
+              <FieldRow label={uiText('Chime sound')}>
                 <Space.Compact style={{ width: '100%', maxWidth: 360 }}>
                   <Form.Item name="chime" noStyle>
                     <Select
@@ -186,7 +192,7 @@ export const AudioSettingsTab: React.FC<AudioSettingsTabProps> = ({ form, onValu
                     disabled={!enabled || isPlaying}
                     loading={isPlaying}
                   >
-                    Preview
+                    {uiText('Preview')}
                   </Button>
                 </Space.Compact>
               </FieldRow>
@@ -197,15 +203,17 @@ export const AudioSettingsTab: React.FC<AudioSettingsTabProps> = ({ form, onValu
         <Form.Item noStyle shouldUpdate={(prev, curr) => prev.enabled !== curr.enabled}>
           {() => (
             <FieldRow
-              label="Only play for tasks longer than"
-              tooltip="Set to 0 to always play. Chimes never play for tasks you stop manually."
+              label={uiText('Only play for tasks longer than')}
+              tooltip={uiText(
+                'Set to 0 to always play. Chimes never play for tasks you stop manually.'
+              )}
             >
               <Form.Item name="minDurationSeconds" noStyle>
                 <InputNumber
                   min={MIN_DURATION_MIN}
                   max={MIN_DURATION_MAX}
                   step={1}
-                  addonAfter="seconds"
+                  suffix={uiText('seconds')}
                   disabled={!form.getFieldValue('enabled')}
                   style={{ width: 220 }}
                 />
@@ -217,9 +225,10 @@ export const AudioSettingsTab: React.FC<AudioSettingsTabProps> = ({ form, onValu
 
       <Card type="inner" size="small">
         <Text type="secondary">
-          <strong>Note:</strong> chimes only play for tasks that complete naturally (finished or
-          failed), not for tasks you manually stop. Click Preview to confirm your browser allows
-          audio playback.
+          <strong>{uiText('Note:')}</strong>{' '}
+          {uiText(
+            'chimes only play for tasks that complete naturally (finished or failed), not for tasks you manually stop. Click Preview to confirm your browser allows audio playback.'
+          )}
         </Text>
       </Card>
     </div>

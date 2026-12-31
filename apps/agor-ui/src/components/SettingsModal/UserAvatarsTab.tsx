@@ -11,6 +11,7 @@ import {
   type AuthorityOperation,
   useAuthorityOperationGuard,
 } from '../../hooks/useAuthorityOperationGuard';
+import { uiLocale, uiText } from '../../i18n';
 import {
   type ActionErrorCopy,
   describeActionError,
@@ -109,7 +110,9 @@ export const UserAvatarsTab: React.FC<UserAvatarsTabProps> = ({
       })
       .catch((error) => {
         if (operation.isCurrent()) {
-          setLoadError(describeActionError('load avatar settings', error, { idempotent: true }));
+          setLoadError(
+            describeActionError(uiText('load avatar settings'), error, { idempotent: true })
+          );
         }
       })
       .finally(() => {
@@ -148,7 +151,7 @@ export const UserAvatarsTab: React.FC<UserAvatarsTabProps> = ({
     } catch (error) {
       if (!operation.isCurrent()) return;
       setEnabled(previousEnabled);
-      showError(formatActionError('save avatar settings', error, { idempotent: true }));
+      showError(formatActionError(uiText('save avatar settings'), error, { idempotent: true }));
     }
   };
 
@@ -165,7 +168,7 @@ export const UserAvatarsTab: React.FC<UserAvatarsTabProps> = ({
     } catch (error) {
       if (!operation.isCurrent()) return;
       setGatewayId(previousGatewayId);
-      showError(formatActionError('save avatar settings', error, { idempotent: true }));
+      showError(formatActionError(uiText('save avatar settings'), error, { idempotent: true }));
     }
   };
 
@@ -178,7 +181,7 @@ export const UserAvatarsTab: React.FC<UserAvatarsTabProps> = ({
         await save(operation, true, gatewayId);
       } catch (error) {
         if (operation.isCurrent()) {
-          showError(formatActionError('save avatar settings', error, { idempotent: true }));
+          showError(formatActionError(uiText('save avatar settings'), error, { idempotent: true }));
         }
         return;
       }
@@ -189,12 +192,16 @@ export const UserAvatarsTab: React.FC<UserAvatarsTabProps> = ({
       if (!operation.isCurrent()) return;
       setLastResult(result);
       showSuccess(
-        `Synced Slack avatars: ${result.updated} updated, ${result.skipped} skipped, ` +
-          `${result.failed} failed`
+        uiText(
+          'Synced Slack avatars: {0} updated, {1} skipped, {2} failed',
+          result.updated,
+          result.skipped,
+          result.failed
+        )
       );
     } catch (error) {
       if (!operation.isCurrent()) return;
-      showError(formatActionError('sync Slack avatars', error, { idempotent: true }));
+      showError(formatActionError(uiText('sync Slack avatars'), error, { idempotent: true }));
     } finally {
       if (operation.isCurrent()) setSyncing(false);
     }
@@ -204,18 +211,19 @@ export const UserAvatarsTab: React.FC<UserAvatarsTabProps> = ({
     <Space direction="vertical" size="large" style={{ width: '100%' }}>
       <div>
         <Typography.Title level={4} style={{ margin: 0, fontWeight: 500 }}>
-          User Slack avatars
+          {uiText('User Slack avatars')}
         </Typography.Title>
         <Typography.Text type="secondary">
-          Use a Slack gateway bot token to sync Slack profile image URLs onto Agor users by email.
-          Agor prefers avatar_url when present and falls back to each user’s emoji tile.
+          {uiText(
+            'Use a Slack gateway bot token to sync Slack profile image URLs onto Agor users by email. Agor prefers avatar_url when present and falls back to each user’s emoji tile.'
+          )}
         </Typography.Text>
       </div>
 
       {loadError && (
         <ActionErrorNotice
           error={loadError}
-          action={{ label: 'Try again', onClick: () => setLoadAttempt((n) => n + 1) }}
+          action={{ label: uiText('Try again'), onClick: () => setLoadAttempt((n) => n + 1) }}
         />
       )}
 
@@ -226,18 +234,19 @@ export const UserAvatarsTab: React.FC<UserAvatarsTabProps> = ({
               checked={enabled}
               onChange={(event) => enableWithCurrentGateway(event.target.checked)}
             >
-              Enable Slack-synced avatars
+              {uiText('Enable Slack-synced avatars')}
             </Checkbox>
 
             <Typography.Text type="secondary">
-              Disabling this stops Slack avatar refreshes and removes only Slack-synced avatar URLs.
-              Manually/provider-set avatar URLs are preserved.
+              {uiText(
+                'Disabling this stops Slack avatar refreshes and removes only Slack-synced avatar URLs. Manually/provider-set avatar URLs are preserved.'
+              )}
             </Typography.Text>
 
             <Flex gap={12} align="center" wrap="wrap">
               <Select
                 style={{ minWidth: 320 }}
-                placeholder="Select Slack gateway"
+                placeholder={uiText('Select Slack gateway')}
                 value={gatewayId ?? undefined}
                 onChange={selectGateway}
                 options={slackGateways.map((channel) => ({
@@ -251,14 +260,19 @@ export const UserAvatarsTab: React.FC<UserAvatarsTabProps> = ({
                 loading={syncing}
                 onClick={runSync}
               >
-                Sync now
+                {uiText('Sync now')}
               </Button>
             </Flex>
 
             {lastResult && (
               <Typography.Text type={lastResult.failed ? 'warning' : 'secondary'}>
-                Last sync: {lastResult.updated} updated, {lastResult.skipped} skipped,{' '}
-                {lastResult.failed} failed at {new Date(lastResult.finished_at).toLocaleString()}.
+                {uiText(
+                  'Last sync: {0} updated, {1} skipped, {2} failed at {3}.',
+                  lastResult.updated,
+                  lastResult.skipped,
+                  lastResult.failed,
+                  new Date(lastResult.finished_at).toLocaleString(uiLocale)
+                )}
               </Typography.Text>
             )}
 
@@ -266,7 +280,7 @@ export const UserAvatarsTab: React.FC<UserAvatarsTabProps> = ({
               <Alert
                 type="warning"
                 showIcon
-                message="Avatar sync failures"
+                message={uiText('Avatar sync failures')}
                 description={
                   <Space direction="vertical" size={4}>
                     {lastResult.failures.slice(0, 5).map((failure) => (
@@ -279,7 +293,7 @@ export const UserAvatarsTab: React.FC<UserAvatarsTabProps> = ({
                     ))}
                     {lastResult.failures.length > 5 && (
                       <Typography.Text type="secondary">
-                        …and {lastResult.failures.length - 5} more.
+                        {uiText('…and')} {lastResult.failures.length - 5} {uiText('more.')}
                       </Typography.Text>
                     )}
                   </Space>
@@ -289,7 +303,7 @@ export const UserAvatarsTab: React.FC<UserAvatarsTabProps> = ({
 
             {settings.last_sync_at && !lastResult && (
               <Typography.Text type="secondary">
-                Last sync: {new Date(settings.last_sync_at).toLocaleString()}.
+                {uiText('Last sync:')} {new Date(settings.last_sync_at).toLocaleString(uiLocale)}.
               </Typography.Text>
             )}
           </Space>

@@ -1665,6 +1665,7 @@ describe('UserSettingsModal', { timeout: 60_000 }, () => {
     fireEvent.click(await screen.findByRole('menuitem', { name: /primary assistant/i }));
 
     await screen.findByRole('heading', { name: 'Preferences' });
+    expect(screen.getByRole('combobox', { name: 'Interface language' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Assistant' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Notifications' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Developer tools' })).toBeInTheDocument();
@@ -1721,6 +1722,7 @@ describe('UserSettingsModal', { timeout: 60_000 }, () => {
     expect(screen.queryByRole('menuitem', { name: /primary assistant/i })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('menuitem', { name: /preferences/i }));
     await screen.findByRole('heading', { name: 'Preferences' });
+    expect(screen.queryByRole('combobox', { name: 'Interface language' })).not.toBeInTheDocument();
     expect(screen.queryByText('Primary assistant')).not.toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Assistant' })).not.toBeInTheDocument();
   });

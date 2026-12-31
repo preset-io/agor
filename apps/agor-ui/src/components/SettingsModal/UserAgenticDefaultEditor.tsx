@@ -5,6 +5,7 @@ import {
 } from '@agor/agentic-tools';
 import type { AgenticToolName, AgorClient } from '@agor-live/client';
 import { Alert, Button, Form, Select, Typography } from 'antd';
+import { formatMessage, uiLanguage, uiText } from '../../i18n';
 import { AgenticToolConfigForm } from '../AgenticToolConfigForm';
 import { useAgenticConfigurationSources } from '../AgenticToolConfigurationPicker/useAgenticConfigurationSources';
 
@@ -29,8 +30,10 @@ export const UserAgenticDefaultEditor: React.FC<Props> = ({
   const workspaceDefault = presets.find((preset) => preset.is_default);
   const requiresModelSelection = agenticToolRequiresModelSelection(tool);
   const catalogUnavailable = tool === 'opencode' && modelCatalogClient === null;
-  const missingSelectionError =
-    getAgenticToolModelConfiguration(tool)?.missingSelectionError ?? 'Choose a model';
+  const missingSelectionError = formatMessage(
+    uiLanguage,
+    getAgenticToolModelConfiguration(tool)?.missingSelectionError ?? 'Choose a model'
+  );
   const hasCompleteModel = (presetId?: string) => {
     const preset = presets.find((candidate) => candidate.preset_id === presetId);
     return Boolean(
@@ -47,13 +50,15 @@ export const UserAgenticDefaultEditor: React.FC<Props> = ({
     <>
       <Form.Item
         name="defaultSelectionSource"
-        label="Default for new configurations"
+        label={uiText('Default for new configurations')}
         rules={[
           {
             validator: (_, nextSource) =>
               nextSource === 'inline' && catalogUnavailable
                 ? Promise.reject(
-                    new Error('OpenCode model selection is unavailable for this execution owner')
+                    new Error(
+                      uiText('OpenCode model selection is unavailable for this execution owner')
+                    )
                   )
                 : loaded &&
                     !loadError &&
@@ -71,13 +76,17 @@ export const UserAgenticDefaultEditor: React.FC<Props> = ({
             {
               value: 'workspace_default',
               label: workspaceDefault
-                ? `Use workspace default — ${workspaceDefault.name}`
-                : 'Use workspace default — not configured',
+                ? uiText('Use workspace default — {0}', workspaceDefault.name)
+                : uiText('Use workspace default — not configured'),
             },
-            { value: 'preset', label: 'Use a specific preset', disabled: presets.length === 0 },
+            {
+              value: 'preset',
+              label: uiText('Use a specific preset'),
+              disabled: presets.length === 0,
+            },
             {
               value: 'inline',
-              label: 'Define my own configuration',
+              label: uiText('Define my own configuration'),
               disabled: !inlineAllowed || catalogUnavailable,
             },
           ]}
@@ -88,10 +97,10 @@ export const UserAgenticDefaultEditor: React.FC<Props> = ({
         <Alert
           type="error"
           showIcon
-          title="Unable to load configuration presets"
+          title={uiText('Unable to load configuration presets')}
           action={
             <Button size="small" onClick={retry}>
-              Retry
+              {uiText('Retry')}
             </Button>
           }
           style={{ marginBottom: 16 }}
@@ -104,13 +113,17 @@ export const UserAgenticDefaultEditor: React.FC<Props> = ({
           showIcon
           title={
             workspaceDefault
-              ? 'The workspace default is incomplete for this tool'
-              : 'No workspace default is configured'
+              ? uiText('The workspace default is incomplete for this tool')
+              : uiText('No workspace default is configured')
           }
           description={
             isAdmin
-              ? 'Create a complete preset and mark it as the default in Workspace Settings → Agentic Tools.'
-              : 'Choose another option or ask a workspace administrator to configure a complete default.'
+              ? uiText(
+                  'Create a complete preset and mark it as the default in Workspace Settings → Agentic Tools.'
+                )
+              : uiText(
+                  'Choose another option or ask a workspace administrator to configure a complete default.'
+                )
           }
           style={{ marginBottom: 16 }}
         />
@@ -119,9 +132,9 @@ export const UserAgenticDefaultEditor: React.FC<Props> = ({
       {source === 'preset' && (
         <Form.Item
           name="defaultPresetId"
-          label="Preset"
+          label={uiText('Preset')}
           rules={[
-            { required: true, message: 'Choose a preset' },
+            { required: true, message: uiText('Choose a preset') },
             {
               validator: (_, presetId) =>
                 loaded &&
@@ -151,7 +164,7 @@ export const UserAgenticDefaultEditor: React.FC<Props> = ({
         <Alert
           type="warning"
           showIcon
-          title="OpenCode model selection is unavailable for this execution owner"
+          title={uiText('OpenCode model selection is unavailable for this execution owner')}
         />
       ) : source === 'inline' ? (
         <AgenticToolConfigForm
@@ -161,8 +174,9 @@ export const UserAgenticDefaultEditor: React.FC<Props> = ({
         />
       ) : (
         <Typography.Paragraph type="secondary">
-          New resources resolve this choice using their stable execution owner. Existing sessions,
-          schedules, and gateway channels are not rewritten.
+          {uiText(
+            'New resources resolve this choice using their stable execution owner. Existing sessions, schedules, and gateway channels are not rewritten.'
+          )}
         </Typography.Paragraph>
       )}
     </>

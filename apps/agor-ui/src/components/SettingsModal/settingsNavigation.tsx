@@ -13,6 +13,7 @@ import {
   ThunderboltOutlined,
 } from '@ant-design/icons';
 import type { SettingsSection } from '../../hooks/useSettingsRoute';
+import { uiText } from '../../i18n';
 
 interface SettingsNavRow {
   section: SettingsSection;
@@ -54,27 +55,27 @@ export function buildSettingsNav({
   const groups: SettingsNavGroup[] = [
     {
       key: 'people',
-      title: 'People',
+      title: uiText('People'),
       rows: [
-        { section: 'users', label: 'Users', icon: <TeamOutlined /> },
-        { section: 'groups', label: 'Groups', icon: <ClusterOutlined /> },
+        { section: 'users', label: uiText('Users'), icon: <TeamOutlined /> },
+        { section: 'groups', label: uiText('Groups'), icon: <ClusterOutlined /> },
       ],
     },
     {
       key: 'resources',
-      title: 'Resources',
+      title: uiText('Resources'),
       rows: [
-        { section: 'boards', label: 'Boards', icon: <AppstoreOutlined /> },
-        { section: 'repos', label: 'Repositories', icon: <FolderOutlined /> },
-        { section: 'branches', label: 'Branches', icon: <BranchesOutlined /> },
-        { section: 'teammates', label: 'Teammates', icon: <RobotOutlined /> },
-        { section: 'artifacts', label: 'Artifacts', icon: <ExperimentOutlined /> },
+        { section: 'boards', label: uiText('Boards'), icon: <AppstoreOutlined /> },
+        { section: 'repos', label: uiText('Repositories'), icon: <FolderOutlined /> },
+        { section: 'branches', label: uiText('Branches'), icon: <BranchesOutlined /> },
+        { section: 'teammates', label: uiText('Teammates'), icon: <RobotOutlined /> },
+        { section: 'artifacts', label: uiText('Artifacts'), icon: <ExperimentOutlined /> },
         // Menu-only admin gate on top of canSeeSection.
         ...(isAdmin
           ? [
               {
                 section: 'workspace-preferences' as const,
-                label: 'Preferences',
+                label: uiText('Preferences'),
                 icon: <ControlOutlined />,
               },
             ]
@@ -83,41 +84,41 @@ export function buildSettingsNav({
     },
     {
       key: 'cards',
-      title: 'Cards',
+      title: uiText('Cards'),
       badge: 'Beta',
       rows: [
-        { section: 'card-types', label: 'Card Types', icon: <CreditCardOutlined /> },
-        { section: 'cards', label: 'All Cards', icon: <AppstoreOutlined /> },
+        { section: 'card-types', label: uiText('Card Types'), icon: <CreditCardOutlined /> },
+        { section: 'cards', label: uiText('All Cards'), icon: <AppstoreOutlined /> },
       ],
     },
     {
       key: 'integrations',
-      title: 'Integrations',
+      title: uiText('Integrations'),
       badge: 'Admin',
       rows: [
         {
           section: 'agentic-tools',
-          label: 'Agentic Tools',
-          mobileLabel: 'Agentic tools',
+          label: uiText('Agentic Tools'),
+          mobileLabel: uiText('Agentic tools'),
           icon: <ThunderboltOutlined />,
         },
         {
           section: 'gateway',
-          label: 'Gateway Channels',
-          mobileLabel: 'Gateway channels',
+          label: uiText('Gateway Channels'),
+          mobileLabel: uiText('Gateway channels'),
           icon: <MessageOutlined />,
         },
       ],
     },
     {
       key: 'system',
-      title: 'System',
-      mobileTitle: 'About',
+      title: uiText('System'),
+      mobileTitle: uiText('About'),
       rows: [
         {
           section: 'about',
-          label: 'About',
-          mobileLabel: 'About Agor',
+          label: uiText('About'),
+          mobileLabel: uiText('About Agor'),
           icon: <InfoCircleOutlined />,
         },
       ],

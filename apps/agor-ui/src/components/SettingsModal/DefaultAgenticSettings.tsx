@@ -8,6 +8,7 @@
 import type { AgenticToolName, DefaultAgenticConfig } from '@agor-live/client';
 import { Button, Form, Space, Tabs, Typography } from 'antd';
 import { useState } from 'react';
+import { uiText } from '../../i18n';
 import { useThemedMessage } from '../../utils/message';
 import {
   AgenticToolConfigForm,
@@ -77,9 +78,9 @@ export const DefaultAgenticSettings: React.FC<DefaultAgenticSettingsProps> = ({
       };
 
       await onSave(newConfig);
-      showSuccess(`Default ${tool} settings saved`);
+      showSuccess(uiText('Default {0} settings saved', tool));
     } catch (error) {
-      showError('Failed to save settings');
+      showError(uiText('Failed to save settings'));
       console.error('Error saving default agentic settings:', error);
     } finally {
       setSaving((prev) => ({ ...prev, [tool]: false }));
@@ -137,9 +138,9 @@ export const DefaultAgenticSettings: React.FC<DefaultAgenticSettingsProps> = ({
   return (
     <div style={{ paddingTop: 8 }}>
       <Typography.Paragraph type="secondary" style={{ marginBottom: 16 }}>
-        Configure default settings for each agentic tool. These settings will be used to prepopulate
-        session creation forms, making it faster to create new sessions with your preferred
-        configuration.
+        {uiText(
+          'Configure default settings for each agentic tool. These settings will be used to prepopulate session creation forms, making it faster to create new sessions with your preferred configuration.'
+        )}
       </Typography.Paragraph>
 
       <Tabs
@@ -158,9 +159,9 @@ export const DefaultAgenticSettings: React.FC<DefaultAgenticSettingsProps> = ({
               <AgenticToolConfigForm agenticTool={tool} showHelpText={false} />
 
               <Space style={{ marginTop: 16 }}>
-                <Button onClick={() => handleClear(tool)}>Clear Defaults</Button>
+                <Button onClick={() => handleClear(tool)}>{uiText('Clear Defaults')}</Button>
                 <Button type="primary" onClick={() => handleSave(tool)} loading={saving[tool]}>
-                  Save Defaults
+                  {uiText('Save Defaults')}
                 </Button>
               </Space>
             </Form>

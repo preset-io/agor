@@ -13,6 +13,7 @@ import { Button, Empty, Input, Spin, Tooltip, Typography, theme } from 'antd';
 import { useCallback, useMemo, useState } from 'react';
 import { filterBySettingsSearch } from '@/utils/settingsSearch';
 import { useAppNavigation } from '../../hooks/useAppNavigation';
+import { uiText } from '../../i18n';
 import { useAgorStore } from '../../store/agorStore';
 import { selectTeammatesLoaded } from '../../store/userScope';
 import { ArchiveActionButton } from '../ArchiveButton';
@@ -110,7 +111,7 @@ export const TeammatesTable: React.FC<TeammatesTableProps> = ({
 
   const columns = [
     {
-      title: 'Teammate',
+      title: uiText('Teammate'),
       key: 'teammate',
       render: (_: unknown, record: Branch) => {
         const config = getTeammateConfig(record);
@@ -139,12 +140,12 @@ export const TeammatesTable: React.FC<TeammatesTableProps> = ({
       },
     },
     {
-      title: 'Primary owner',
+      title: uiText('Primary owner'),
       key: 'owner',
       width: 140,
       render: (_: unknown, record: Branch) => {
         const owner = userById.get(record.primary_owner_user_id ?? '');
-        const name = owner?.name || owner?.email || 'Unavailable user';
+        const name = owner?.name || owner?.email || uiText('Unavailable user');
         return (
           <Typography.Text ellipsis={{ tooltip: name }} style={{ display: 'block' }}>
             {name}
@@ -153,7 +154,7 @@ export const TeammatesTable: React.FC<TeammatesTableProps> = ({
       },
     },
     {
-      title: 'Board',
+      title: uiText('Board'),
       key: 'board',
       width: 120,
       render: (_: unknown, record: Branch) => {
@@ -166,18 +167,18 @@ export const TeammatesTable: React.FC<TeammatesTableProps> = ({
       },
     },
     {
-      title: 'Actions',
+      title: uiText('Actions'),
       key: 'actions',
       width: 104,
       render: (_: unknown, record: Branch) => (
         <SettingsActionGroup>
           {record.board_id && (
-            <Tooltip title="Center map on teammate">
+            <Tooltip title={uiText('Center map on teammate')}>
               <Button
                 type="text"
                 size="small"
                 icon={<AimOutlined />}
-                aria-label="Center map on teammate"
+                aria-label={uiText('Center map on teammate')}
                 onClick={(e) => {
                   e.stopPropagation();
                   handleRecenter(record);
@@ -185,12 +186,12 @@ export const TeammatesTable: React.FC<TeammatesTableProps> = ({
               />
             </Tooltip>
           )}
-          <Tooltip title="Edit teammate">
+          <Tooltip title={uiText('Edit teammate')}>
             <Button
               type="text"
               size="small"
               icon={<EditOutlined />}
-              aria-label="Edit teammate"
+              aria-label={uiText('Edit teammate')}
               onClick={(e) => {
                 e.stopPropagation();
                 onRowClick?.(record);
@@ -198,7 +199,7 @@ export const TeammatesTable: React.FC<TeammatesTableProps> = ({
             />
           </Tooltip>
           <ArchiveActionButton
-            tooltip="Archive or delete teammate"
+            tooltip={uiText('Archive or delete teammate')}
             onClick={() => {
               setSelectedBranch(record);
               setArchiveDeleteModalOpen(true);
@@ -212,12 +213,14 @@ export const TeammatesTable: React.FC<TeammatesTableProps> = ({
   return (
     <div>
       <ResponsiveSettingsHeader
-        title="Teammates"
-        description="Teammates are persistent AI companions backed by a framework repo. They maintain memory, orchestrate work across branches, and run on scheduled heartbeats."
+        title={uiText('Teammates')}
+        description={uiText(
+          'Teammates are persistent AI companions backed by a framework repo. They maintain memory, orchestrate work across branches, and run on scheduled heartbeats.'
+        )}
         search={
           <Input
             allowClear
-            placeholder="Search teammates..."
+            placeholder={uiText('Search teammates...')}
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
           />
@@ -230,7 +233,7 @@ export const TeammatesTable: React.FC<TeammatesTableProps> = ({
             onClick={onCreateTeammate}
             disabled={!onCreateTeammate}
           >
-            Create AI teammate
+            {uiText('Create AI teammate')}
           </Button>
         }
       />
@@ -250,10 +253,10 @@ export const TeammatesTable: React.FC<TeammatesTableProps> = ({
         >
           <Empty
             image={<RobotOutlined style={{ fontSize: 48, color: token.colorTextDisabled }} />}
-            description="No teammates yet"
+            description={uiText('No teammates yet')}
           >
             <Typography.Text type="secondary">
-              Create an AI teammate to get started, or use the onboarding wizard.
+              {uiText('Create an AI teammate to get started, or use the onboarding wizard.')}
             </Typography.Text>
           </Empty>
         </div>

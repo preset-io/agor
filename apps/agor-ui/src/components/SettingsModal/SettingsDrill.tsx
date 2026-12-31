@@ -19,6 +19,7 @@ import {
   useState,
 } from 'react';
 import type { SettingsSection } from '../../hooks/useSettingsRoute';
+import { uiText } from '../../i18n';
 import { settingsSectionLabel } from './settingsNavigation';
 
 /**
@@ -107,11 +108,11 @@ export function useDiscardConfirm(): (dirty: boolean, leave: () => void) => void
         return;
       }
       modal.confirm({
-        title: 'Discard unsaved changes?',
-        content: 'You have unsaved changes. Leaving now will discard them.',
-        okText: 'Discard',
+        title: uiText('Discard unsaved changes?'),
+        content: uiText('You have unsaved changes. Leaving now will discard them.'),
+        okText: uiText('Discard'),
         okButtonProps: { danger: true },
-        cancelText: 'Keep editing',
+        cancelText: uiText('Keep editing'),
         onOk: leave,
       });
     },
@@ -162,7 +163,7 @@ export function useDrillShell(section?: SettingsSection): DrillShell {
 const DrillFooter: React.FC<{ controller: DrillController }> = ({ controller }) => (
   <Flex justify="flex-end" gap={8}>
     <Button onClick={controller.onBack} disabled={controller.saving}>
-      Cancel
+      {uiText('Cancel')}
     </Button>
     {controller.onSave ? (
       <Button
@@ -171,7 +172,7 @@ const DrillFooter: React.FC<{ controller: DrillController }> = ({ controller }) 
         disabled={controller.saveDisabled}
         onClick={() => void controller.onSave?.()}
       >
-        {controller.saveLabel ?? 'Save'}
+        {controller.saveLabel ?? uiText('Save')}
       </Button>
     ) : null}
   </Flex>

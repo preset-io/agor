@@ -44,6 +44,7 @@ import {
   useAuthenticatedAuthorityScope,
   useAuthorityOperationGuard,
 } from '../../hooks/useAuthorityOperationGuard';
+import { uiText } from '../../i18n';
 import { ActionErrorNotice } from '../CompactNotice';
 import { HighlightMatch } from '../HighlightMatch';
 import { UserIdentityAvatar } from '../UserIdentityAvatar';
@@ -159,7 +160,7 @@ export const UsersTable: React.FC<UsersTableProps> = ({
       setGroupsLoadError(null);
     } catch (error) {
       if (!operation.isCurrent()) return;
-      setGroupsLoadError(describeActionError('load groups', error, { idempotent: true }));
+      setGroupsLoadError(describeActionError(uiText('load groups'), error, { idempotent: true }));
     }
   }, [client, isAdmin, operationGuard]);
 
@@ -232,7 +233,7 @@ export const UsersTable: React.FC<UsersTableProps> = ({
         form.setFields([
           {
             name: 'password',
-            errors: [error instanceof Error ? error.message : 'Password was rejected'],
+            errors: [error instanceof Error ? error.message : uiText('Password was rejected')],
           },
         ]);
       }
@@ -258,7 +259,7 @@ export const UsersTable: React.FC<UsersTableProps> = ({
 
   const columns = [
     {
-      title: 'User',
+      title: uiText('User'),
       dataIndex: 'email',
       key: 'email',
       render: (email: string, user: DirectoryUser) => (
@@ -271,7 +272,7 @@ export const UsersTable: React.FC<UsersTableProps> = ({
       ),
     },
     {
-      title: 'Name',
+      title: uiText('Name'),
       dataIndex: 'name',
       key: 'name',
       render: (name: string) => (
@@ -284,7 +285,7 @@ export const UsersTable: React.FC<UsersTableProps> = ({
     ...(isAdmin
       ? [
           {
-            title: 'Role',
+            title: uiText('Role'),
             dataIndex: 'role',
             key: 'role',
             width: 120,
@@ -295,7 +296,7 @@ export const UsersTable: React.FC<UsersTableProps> = ({
         ]
       : []),
     {
-      title: 'Groups',
+      title: uiText('Groups'),
       key: 'groups',
       width: 280,
       render: (_: unknown, user: DirectoryUser) => {
@@ -320,7 +321,7 @@ export const UsersTable: React.FC<UsersTableProps> = ({
       },
     },
     {
-      title: 'Actions',
+      title: uiText('Actions'),
       key: 'actions',
       width: 88,
       render: (_: unknown, user: DirectoryUser) => {
@@ -334,24 +335,24 @@ export const UsersTable: React.FC<UsersTableProps> = ({
                 type="text"
                 size="small"
                 icon={<EditOutlined />}
-                aria-label={`Edit ${user.email}`}
+                aria-label={uiText('Edit {0}', user.email)}
                 onClick={() => openDrill({ mode: 'edit', recordId: user.user_id })}
               />
             )}
             {showDelete && (
               <Popconfirm
-                title="Delete user?"
-                description={`Are you sure you want to delete user "${user.email}"?`}
+                title={uiText('Delete user?')}
+                description={uiText('Are you sure you want to delete user "{0}"?', user.email)}
                 onConfirm={() => handleDelete(user.user_id)}
-                okText="Delete"
-                cancelText="Cancel"
+                okText={uiText('Delete')}
+                cancelText={uiText('Cancel')}
                 okButtonProps={{ danger: true }}
               >
                 <Button
                   type="text"
                   size="small"
                   icon={<DeleteOutlined />}
-                  aria-label={`Delete ${user.email}`}
+                  aria-label={uiText('Delete {0}', user.email)}
                   danger
                 />
               </Popconfirm>
@@ -368,8 +369,8 @@ export const UsersTable: React.FC<UsersTableProps> = ({
   if (isCreating) {
     return (
       <DrillInFrame
-        title="Create User"
-        saveLabel="Create"
+        title={uiText('Create User')}
+        saveLabel={uiText('Create')}
         dirty={isCreateDirty}
         onSave={handleCreate}
         onBack={() => {
@@ -378,39 +379,40 @@ export const UsersTable: React.FC<UsersTableProps> = ({
         }}
       >
         <Form form={form} layout="vertical" style={{ maxWidth: 520 }}>
-          <Form.Item label="Name" name="name" style={{ marginBottom: 24 }}>
-            <Input placeholder="John Doe" />
+          <Form.Item label={uiText('Name')} name="name" style={{ marginBottom: 24 }}>
+            <Input placeholder={uiText('John Doe')} />
           </Form.Item>
 
           <Form.Item
-            label="Email"
+            label={uiText('Email')}
             name="email"
             rules={[
-              { required: true, message: 'Please enter an email' },
-              { type: 'email', message: 'Please enter a valid email' },
+              { required: true, message: uiText('Please enter an email') },
+              { type: 'email', message: uiText('Please enter a valid email') },
             ]}
           >
             <Input placeholder="user@example.com" />
           </Form.Item>
 
           <Form.Item
-            label="Execution Home Key"
+            label={uiText('Execution Home Key')}
             name="unix_username"
-            help="Optional transitional home key for delegated execution"
+            help={uiText('Optional transitional home key for delegated execution')}
             rules={[
               {
                 pattern: EXECUTION_HOME_KEY_PATTERN,
-                message:
-                  'Start with a lowercase letter or underscore; then use lowercase letters, numbers, hyphens, or underscores',
+                message: uiText(
+                  'Start with a lowercase letter or underscore; then use lowercase letters, numbers, hyphens, or underscores'
+                ),
               },
-              { max: 32, message: 'Execution home key must be 32 characters or less' },
+              { max: 32, message: uiText('Execution home key must be 32 characters or less') },
             ]}
           >
             <Input placeholder="johnsmith" maxLength={32} />
           </Form.Item>
 
           <Form.Item
-            label="Password"
+            label={uiText('Password')}
             name="password"
             extra={passwordPolicyHelp(passwordRequirements)}
             rules={passwordRules(passwordRequirements, { required: true })}
@@ -419,10 +421,10 @@ export const UsersTable: React.FC<UsersTableProps> = ({
           </Form.Item>
 
           <Form.Item
-            label="Role"
+            label={uiText('Role')}
             name="role"
             initialValue={ROLES.MEMBER}
-            rules={[{ required: true, message: 'Please select a role' }]}
+            rules={[{ required: true, message: uiText('Please select a role') }]}
           >
             <Select
               options={assignableRoleOptions.map((opt) => ({
@@ -434,7 +436,7 @@ export const UsersTable: React.FC<UsersTableProps> = ({
           </Form.Item>
 
           <Form.Item name="must_change_password" valuePropName="checked" initialValue={false}>
-            <Checkbox>Force password change on first login</Checkbox>
+            <Checkbox>{uiText('Force password change on first login')}</Checkbox>
           </Form.Item>
         </Form>
       </DrillInFrame>
@@ -462,16 +464,16 @@ export const UsersTable: React.FC<UsersTableProps> = ({
   const usersTable = (
     <div>
       <ResponsiveSettingsHeader
-        title="Users"
+        title={uiText('Users')}
         description={
           externallyManaged
-            ? 'User accounts and roles are managed by your identity provider.'
-            : 'Manage user accounts and permissions.'
+            ? uiText('User accounts and roles are managed by your identity provider.')
+            : uiText('Manage user accounts and permissions.')
         }
         search={
           <Input
             allowClear
-            placeholder="Search name, email, username, role, or groups"
+            placeholder={uiText('Search name, email, username, role, or groups')}
             value={searchTerm}
             onChange={(event) => setSearchTerm(event.target.value)}
           />
@@ -484,7 +486,7 @@ export const UsersTable: React.FC<UsersTableProps> = ({
               icon={<PlusOutlined />}
               onClick={() => openDrill({ mode: 'create' })}
             >
-              New User
+              {uiText('New User')}
             </Button>
           ) : undefined
         }
@@ -493,7 +495,7 @@ export const UsersTable: React.FC<UsersTableProps> = ({
       {groupsLoadError && (
         <ActionErrorNotice
           error={groupsLoadError}
-          action={{ label: 'Try again', onClick: () => void loadGroups() }}
+          action={{ label: uiText('Try again'), onClick: () => void loadGroups() }}
           style={{ marginBottom: 8 }}
         />
       )}
@@ -513,12 +515,12 @@ export const UsersTable: React.FC<UsersTableProps> = ({
     <Tabs
       defaultActiveKey="users"
       items={[
-        { key: 'users', label: 'Users', children: usersTable },
+        { key: 'users', label: uiText('Users'), children: usersTable },
         ...(canManageAvatarSettings
           ? [
               {
                 key: 'avatars',
-                label: 'Avatars',
+                label: uiText('Avatars'),
                 children: (
                   <UserAvatarsTab
                     client={client}

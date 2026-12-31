@@ -21,6 +21,7 @@ import { formatActionError, notConnectedMessage } from '@/utils/connectionErrors
 import { mapToSortedArray } from '@/utils/mapHelpers';
 import { useThemedMessage } from '@/utils/message';
 import { filterBySettingsSearch } from '@/utils/settingsSearch';
+import { uiText } from '../../i18n';
 import { ArchiveToggleButton } from '../ArchiveButton';
 import { BoardEditModal } from '../BoardEditModal';
 import { BoardTile, getBoardEmoji } from '../BoardTile';
@@ -107,10 +108,10 @@ export const BoardsTable: React.FC<BoardsTableProps> = ({
     let newName = defaultName;
 
     modal.confirm({
-      title: 'Clone Board',
+      title: uiText('Clone Board'),
       content: (
         <Input
-          placeholder="New board name"
+          placeholder={uiText('New board name')}
           defaultValue={defaultName}
           onChange={(e) => {
             newName = e.target.value;
@@ -122,7 +123,7 @@ export const BoardsTable: React.FC<BoardsTableProps> = ({
       ),
       onOk: () => {
         if (!client) {
-          const message = notConnectedMessage('clone the board');
+          const message = notConnectedMessage(uiText('clone the board'));
           showError(message);
           return Promise.reject(new Error(message));
         }
@@ -131,11 +132,11 @@ export const BoardsTable: React.FC<BoardsTableProps> = ({
         return boardsService
           .clone({ id: board.board_id, name: newName })
           .then((clonedBoard) => {
-            showSuccess(`Board cloned as ${clonedBoard.name}.`);
+            showSuccess(uiText('Board cloned as {0}.', clonedBoard.name));
             onCreate?.(clonedBoard);
           })
           .catch((error) => {
-            showError(formatActionError('clone the board', error, { idempotent: false }));
+            showError(formatActionError(uiText('clone the board'), error, { idempotent: false }));
             return Promise.reject(error);
           });
       },
@@ -144,7 +145,7 @@ export const BoardsTable: React.FC<BoardsTableProps> = ({
 
   const handleExport = async (board: Board) => {
     if (!client) {
-      showError(notConnectedMessage('export the board'));
+      showError(notConnectedMessage(uiText('export the board')));
       return;
     }
     try {
@@ -159,9 +160,9 @@ export const BoardsTable: React.FC<BoardsTableProps> = ({
       a.click();
       URL.revokeObjectURL(url);
 
-      showSuccess('Board exported.');
+      showSuccess(uiText('Board exported.'));
     } catch (error) {
-      showError(formatActionError('export the board', error, { idempotent: true }));
+      showError(formatActionError(uiText('export the board'), error, { idempotent: true }));
     }
   };
 
@@ -176,7 +177,7 @@ export const BoardsTable: React.FC<BoardsTableProps> = ({
   const handleImportFile = async (file: File | undefined) => {
     if (!file) return;
     if (!client) {
-      showError(notConnectedMessage('import the board'));
+      showError(notConnectedMessage(uiText('import the board')));
       return;
     }
 
@@ -187,7 +188,7 @@ export const BoardsTable: React.FC<BoardsTableProps> = ({
       try {
         blob = JSON.parse(content);
       } catch {
-        showError("Couldn't import the board. The file isn't valid JSON.");
+        showError(uiText("Couldn't import the board. The file isn't valid JSON."));
         return;
       }
     }
@@ -201,23 +202,28 @@ export const BoardsTable: React.FC<BoardsTableProps> = ({
       const skippedSummary = summarizeBoardImportSkips(board.import_skipped);
       if (skippedSummary) {
         // Persistent so the skipped list stays readable.
-        showWarning(`Imported ${board.name}, but not everything came across: ${skippedSummary}`, {
-          duration: 0,
-        });
+        showWarning(
+          uiText('Imported {0}, but not everything came across: {1}', board.name, skippedSummary),
+          {
+            duration: 0,
+          }
+        );
       } else {
-        showSuccess(`Board imported as ${board.name}.`);
+        showSuccess(uiText('Board imported as {0}.', board.name));
       }
       onCreate?.(board);
     } catch (error) {
-      showError(formatActionError('import the board', error, { idempotent: false }));
+      showError(formatActionError(uiText('import the board'), error, { idempotent: false }));
     }
   };
 
   const customContextField = (
     <Form.Item
-      label="Custom Context (JSON)"
+      label={uiText('Custom Context (JSON)')}
       name="custom_context"
-      help="Add custom fields for use in zone trigger templates (e.g., {{ board.context.yourField }})"
+      help={uiText(
+        'Add custom fields for use in zone trigger templates (e.g., {{ board.context.yourField }})'
+      )}
       rules={[{ validator: validateJSON }]}
     >
       <JSONEditor placeholder='{"team": "Backend", "sprint": 42}' rows={4} />
@@ -244,7 +250,7 @@ export const BoardsTable: React.FC<BoardsTableProps> = ({
 
   const columns = [
     {
-      title: 'Board',
+      title: uiText('Board'),
       key: 'tile',
       width: 80,
       render: (_: unknown, board: Board) => (
@@ -252,13 +258,13 @@ export const BoardsTable: React.FC<BoardsTableProps> = ({
       ),
     },
     {
-      title: 'Name',
+      title: uiText('Name'),
       dataIndex: 'name',
       key: 'name',
       render: (name: string) => <HighlightMatch text={name} query={searchTerm} />,
     },
     {
-      title: 'Description',
+      title: uiText('Description'),
       dataIndex: 'description',
       key: 'description',
       render: (desc: string) => (
@@ -268,13 +274,13 @@ export const BoardsTable: React.FC<BoardsTableProps> = ({
       ),
     },
     {
-      title: 'Sessions',
+      title: uiText('Sessions'),
       key: 'sessions',
       width: 100,
       render: (_: unknown, board: Board) => boardSessionCounts.get(board.board_id) ?? null,
     },
     {
-      title: 'Actions',
+      title: uiText('Actions'),
       key: 'actions',
       width: 184,
       render: (_: unknown, board: Board) => (
@@ -282,7 +288,9 @@ export const BoardsTable: React.FC<BoardsTableProps> = ({
           <ArchiveToggleButton
             disabled={!canManageBoards}
             archived={Boolean(board.archived)}
-            tooltip={board.archived ? 'Archived • Click to unarchive' : 'Archive board'}
+            tooltip={
+              board.archived ? uiText('Archived • Click to unarchive') : uiText('Archive board')
+            }
             stopPropagation={false}
             onToggle={(nextArchived) => {
               if (nextArchived) {
@@ -292,7 +300,7 @@ export const BoardsTable: React.FC<BoardsTableProps> = ({
               }
             }}
           />
-          <Tooltip title="Clone board (zones, configuration, and positions only)">
+          <Tooltip title={uiText('Clone board (zones, configuration, and positions only)')}>
             <Button
               type="text"
               size="small"
@@ -301,7 +309,9 @@ export const BoardsTable: React.FC<BoardsTableProps> = ({
               onClick={() => handleClone(board)}
             />
           </Tooltip>
-          <Tooltip title="Export board to YAML (zones, configuration, and positions only)">
+          <Tooltip
+            title={uiText('Export board to YAML (zones, configuration, and positions only)')}
+          >
             <Button
               type="text"
               size="small"
@@ -309,7 +319,7 @@ export const BoardsTable: React.FC<BoardsTableProps> = ({
               onClick={() => handleExport(board)}
             />
           </Tooltip>
-          <Tooltip title="Edit board settings">
+          <Tooltip title={uiText('Edit board settings')}>
             <Button
               type="text"
               size="small"
@@ -324,15 +334,18 @@ export const BoardsTable: React.FC<BoardsTableProps> = ({
             // into the viewport edge.
             placement="topRight"
             overlayStyle={{ maxWidth: 500 }}
-            title="Delete board?"
-            description={`Are you sure you want to delete "${board.name}"? Sessions will not be deleted.`}
+            title={uiText('Delete board?')}
+            description={uiText(
+              'Are you sure you want to delete "{0}"? Sessions will not be deleted.',
+              board.name
+            )}
             onConfirm={() => handleDelete(board.board_id)}
-            okText="Delete"
-            cancelText="Cancel"
+            okText={uiText('Delete')}
+            cancelText={uiText('Cancel')}
             okButtonProps={{ danger: true }}
             disabled={!canManageBoards}
           >
-            <Tooltip title="Delete board (sessions will not be deleted)">
+            <Tooltip title={uiText('Delete board (sessions will not be deleted)')}>
               <Button
                 type="text"
                 size="small"
@@ -353,8 +366,8 @@ export const BoardsTable: React.FC<BoardsTableProps> = ({
   if (isCreating) {
     return (
       <DrillInFrame
-        title="Create Board"
-        saveLabel="Create"
+        title={uiText('Create Board')}
+        saveLabel={uiText('Create')}
         dirty={isCreateDirty}
         onSave={handleCreate}
         onBack={() => {
@@ -387,12 +400,12 @@ export const BoardsTable: React.FC<BoardsTableProps> = ({
   return (
     <div>
       <ResponsiveSettingsHeader
-        title="Boards"
-        description="Create and manage boards for organizing sessions."
+        title={uiText('Boards')}
+        description={uiText('Create and manage boards for organizing sessions.')}
         search={
           <Input
             allowClear
-            placeholder="Search name, slug, description, or ID"
+            placeholder={uiText('Search name, slug, description, or ID')}
             value={searchTerm}
             onChange={(event) => setSearchTerm(event.target.value)}
           />
@@ -403,9 +416,9 @@ export const BoardsTable: React.FC<BoardsTableProps> = ({
             onChange={(value) => setArchiveFilter(value)}
             style={{ width: 120 }}
             options={[
-              { value: 'active', label: 'Active' },
-              { value: 'all', label: 'All' },
-              { value: 'archived', label: 'Archived' },
+              { value: 'active', label: uiText('Active') },
+              { value: 'all', label: uiText('All') },
+              { value: 'archived', label: uiText('Archived') },
             ]}
           />
         }
@@ -417,7 +430,7 @@ export const BoardsTable: React.FC<BoardsTableProps> = ({
               disabled={!canManageBoards}
               onClick={handleImportClick}
             >
-              Import Board
+              {uiText('Import Board')}
             </Button>
             <Button
               type="primary"
@@ -425,7 +438,7 @@ export const BoardsTable: React.FC<BoardsTableProps> = ({
               disabled={!canManageBoards}
               onClick={() => openDrill({ mode: 'create' })}
             >
-              New Board
+              {uiText('New Board')}
             </Button>
           </>
         }

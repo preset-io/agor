@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react';
 import { useServerRead } from '@/hooks/useServerRead';
 import { rowsOf } from '@/store/idReads';
 import { teammateLabel } from '@/utils/teammateLabels';
+import { uiText } from '../../i18n';
 import { useDebouncedSearchQuery } from '../GlobalSearch/useGlobalSearch';
 
 /** Options per read; typing narrows them on the server. */
@@ -39,7 +40,7 @@ export const BranchSelect: React.FC<BranchSelectProps> = ({
   client,
   value,
   onChange,
-  placeholder = 'Select a branch',
+  placeholder = uiText('Select a branch'),
   disabled = false,
   teammatesOnly = false,
   emptyText,
@@ -106,12 +107,12 @@ export const BranchSelect: React.FC<BranchSelectProps> = ({
       notFoundContent={
         teammatesOnly
           ? loading
-            ? 'Loading AI Teammates…'
+            ? uiText('Loading AI Teammates…')
             : data === undefined
-              ? 'Unable to load AI Teammates. Check your connection and try again.'
+              ? uiText('Unable to load AI Teammates. Check your connection and try again.')
               : search
-                ? 'No matching AI Teammates.'
-                : (emptyText ?? 'No AI Teammates available.')
+                ? uiText('No matching AI Teammates.')
+                : (emptyText ?? uiText('No AI Teammates available.'))
           : emptyText
       }
     />

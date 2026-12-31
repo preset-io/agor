@@ -4,6 +4,7 @@ import { Button, Empty, Popconfirm, Space, Table, Tooltip, Typography } from 'an
 import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
 import { getDaemonUrl } from '../../config/daemon';
 import { useAuthorityOperationGuard } from '../../hooks/useAuthorityOperationGuard';
+import { uiFixed, uiLocale, uiText } from '../../i18n';
 import { getAuthHeaders } from '../../utils/authHeaders';
 import {
   type ActionErrorCopy,
@@ -27,8 +28,8 @@ interface UploadRow {
 
 function humanBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MiB`;
+  if (bytes < 1024 * 1024) return `${uiFixed(bytes / 1024, 1)} KiB`;
+  return `${uiFixed(bytes / 1024 / 1024, 1)} MiB`;
 }
 
 function uploadsUrl(path = ''): string {
@@ -82,7 +83,7 @@ export function UploadsTab({
       setUploads([...(body.uploads ?? [])].sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
     } catch (error) {
       if (!operation.isCurrent()) return;
-      setLoadError(describeActionError('load uploads', error, { idempotent: true }));
+      setLoadError(describeActionError(uiText('load uploads'), error, { idempotent: true }));
     } finally {
       if (operation.isCurrent()) setLoading(false);
     }
@@ -101,7 +102,7 @@ export function UploadsTab({
       openUploadBlob(blob, upload.displayName, download);
     } catch (error) {
       if (!operation.isCurrent()) return;
-      showError(formatActionError('open the upload', error, { idempotent: true }));
+      showError(formatActionError(uiText('open the upload'), error, { idempotent: true }));
     }
   };
 
@@ -118,7 +119,7 @@ export function UploadsTab({
       setUploads((current) => current.filter((item) => item.ref !== upload.ref));
     } catch (error) {
       if (!operation.isCurrent()) return;
-      showError(formatActionError('delete the upload', error, { idempotent: true }));
+      showError(formatActionError(uiText('delete the upload'), error, { idempotent: true }));
     }
   };
 
@@ -138,20 +139,21 @@ export function UploadsTab({
       );
     } catch (error) {
       if (!operation.isCurrent()) return;
-      showError(formatActionError('rename the upload', error, { idempotent: true }));
+      showError(formatActionError(uiText('rename the upload'), error, { idempotent: true }));
     }
   };
 
   return (
     <>
       <Typography.Paragraph type="secondary">
-        Uploads are immutable and expire after the configured retention period. Preview loads the
-        original file; Agor does not generate thumbnails.
+        {uiText(
+          'Uploads are immutable and expire after the configured retention period. Preview loads the original file; Agor does not generate thumbnails.'
+        )}
       </Typography.Paragraph>
       {loadError && (
         <ActionErrorNotice
           error={loadError}
-          action={{ label: 'Try again', onClick: () => void refresh() }}
+          action={{ label: uiText('Try again'), onClick: () => void refresh() }}
           style={{ marginBottom: 12 }}
         />
       )}
@@ -160,11 +162,11 @@ export function UploadsTab({
         size="small"
         loading={loading}
         dataSource={uploads}
-        locale={{ emptyText: loadError ? null : <Empty description="No uploads" /> }}
+        locale={{ emptyText: loadError ? null : <Empty description={uiText('No uploads')} /> }}
         pagination={{ pageSize: 25, showSizeChanger: false }}
         columns={[
           {
-            title: 'File',
+            title: uiText('File'),
             dataIndex: 'displayName',
             render: (name: string, row) => (
               <Typography.Text editable={{ onChange: (value) => void rename(row, value) }}>
@@ -172,9 +174,9 @@ export function UploadsTab({
               </Typography.Text>
             ),
           },
-          { title: 'Size', dataIndex: 'size', render: humanBytes },
+          { title: uiText('Size'), dataIndex: 'size', render: humanBytes },
           {
-            title: 'Uploaded',
+            title: uiText('Uploaded'),
             dataIndex: 'createdAt',
             defaultSortOrder: 'descend',
             sorter: (a, b) => a.createdAt.localeCompare(b.createdAt),
@@ -182,16 +184,25 @@ export function UploadsTab({
               <Tooltip
                 title={
                   <Space orientation="vertical" size={0}>
-                    <span>Uploaded: {new Date(value).toLocaleString()}</span>
                     <span>
-                      Expires: {row.expiresAt ? new Date(row.expiresAt).toLocaleString() : 'Never'}
+                      {uiText('Uploaded:')} {new Date(value).toLocaleString(uiLocale)}
                     </span>
-                    <span>Type: {row.mimeType}</span>
-                    <span>Source: {row.provenance}</span>
+                    <span>
+                      {uiText('Expires:')}{' '}
+                      {row.expiresAt
+                        ? new Date(row.expiresAt).toLocaleString(uiLocale)
+                        : uiText('Never')}
+                    </span>
+                    <span>
+                      {uiText('Type:')} {row.mimeType}
+                    </span>
+                    <span>
+                      {uiText('Source:')} {row.provenance}
+                    </span>
                   </Space>
                 }
               >
-                <Typography.Text>{new Date(value).toLocaleDateString()}</Typography.Text>
+                <Typography.Text>{new Date(value).toLocaleDateString(uiLocale)}</Typography.Text>
               </Tooltip>
             ),
           },
@@ -201,36 +212,36 @@ export function UploadsTab({
             render: (_, row) => (
               <SettingsActionGroup>
                 {resolveUploadServeType(row.mimeType).inline && (
-                  <Tooltip title="Preview upload">
+                  <Tooltip title={uiText('Preview upload')}>
                     <Button
                       type="text"
                       size="small"
-                      aria-label={`Preview ${row.displayName}`}
+                      aria-label={uiText('Preview {0}', row.displayName)}
                       icon={<EyeOutlined />}
                       onClick={() => void openBlob(row, false)}
                     />
                   </Tooltip>
                 )}
-                <Tooltip title="Download upload">
+                <Tooltip title={uiText('Download upload')}>
                   <Button
                     type="text"
                     size="small"
-                    aria-label={`Download ${row.displayName}`}
+                    aria-label={uiText('Download {0}', row.displayName)}
                     icon={<DownloadOutlined />}
                     onClick={() => void openBlob(row, true)}
                   />
                 </Tooltip>
                 <Popconfirm
-                  title="Delete this upload?"
-                  description="Conversation history will show it as unavailable."
+                  title={uiText('Delete this upload?')}
+                  description={uiText('Conversation history will show it as unavailable.')}
                   onConfirm={() => void remove(row)}
                 >
-                  <Tooltip title="Delete upload">
+                  <Tooltip title={uiText('Delete upload')}>
                     <Button
                       type="text"
                       danger
                       size="small"
-                      aria-label={`Delete ${row.displayName}`}
+                      aria-label={uiText('Delete {0}', row.displayName)}
                       icon={<DeleteOutlined />}
                     />
                   </Tooltip>

@@ -24,6 +24,7 @@ import {
 import { mapToArray } from '@/utils/mapHelpers';
 import { useThemedMessage } from '@/utils/message';
 import { filterBySettingsSearch } from '@/utils/settingsSearch';
+import { uiCount, uiText } from '../../i18n';
 import { ActionErrorNotice } from '../CompactNotice';
 import { FormEmojiPickerInput } from '../EmojiPickerInput';
 import { HighlightMatch } from '../HighlightMatch';
@@ -96,10 +97,10 @@ export const CardTypesPanel: React.FC<CardTypesPanelProps> = ({ client, cardType
         json_schema: buildSchema(values.json_schema),
       });
       closeDrill();
-      showSuccess('Card type created.');
+      showSuccess(uiText('Card type created.'));
     } catch (err: unknown) {
       if (err && typeof err === 'object' && 'errorFields' in err) return;
-      setTypeError(describeActionError('create the card type', err, { idempotent: false }));
+      setTypeError(describeActionError(uiText('create the card type'), err, { idempotent: false }));
       setTypeCreateUnconfirmed(isInFlightConnectionLossError(err));
     } finally {
       setSavingType(false);
@@ -119,10 +120,10 @@ export const CardTypesPanel: React.FC<CardTypesPanelProps> = ({ client, cardType
         json_schema: buildSchema(values.json_schema),
       });
       closeDrill();
-      showSuccess('Card type updated.');
+      showSuccess(uiText('Card type updated.'));
     } catch (err: unknown) {
       if (err && typeof err === 'object' && 'errorFields' in err) return;
-      setTypeError(describeActionError('save the card type', err, { idempotent: true }));
+      setTypeError(describeActionError(uiText('save the card type'), err, { idempotent: true }));
     } finally {
       setSavingType(false);
     }
@@ -132,9 +133,9 @@ export const CardTypesPanel: React.FC<CardTypesPanelProps> = ({ client, cardType
     if (!client) return;
     try {
       await client.service('card-types').remove(cardTypeId);
-      showSuccess('Card type deleted.');
+      showSuccess(uiText('Card type deleted.'));
     } catch (err) {
-      showError(formatActionError('delete the card type', err, { idempotent: true }));
+      showError(formatActionError(uiText('delete the card type'), err, { idempotent: true }));
     }
   };
 
@@ -159,7 +160,7 @@ export const CardTypesPanel: React.FC<CardTypesPanelProps> = ({ client, cardType
 
   const columns = [
     {
-      title: 'Type',
+      title: uiText('Type'),
       dataIndex: 'name',
       key: 'name',
       render: (name: string, ct: CardType) => (
@@ -173,27 +174,25 @@ export const CardTypesPanel: React.FC<CardTypesPanelProps> = ({ client, cardType
       ),
     },
     {
-      title: 'Fields',
+      title: uiText('Fields'),
       key: 'fields',
       width: 120,
       render: (_: unknown, ct: CardType) => {
         const count = schemaFieldCount(ct);
         return count > 0 ? (
-          <Typography.Text type="secondary">
-            {count} field{count === 1 ? '' : 's'}
-          </Typography.Text>
+          <Typography.Text type="secondary">{uiCount('field', count)}</Typography.Text>
         ) : (
           <Typography.Text type="secondary">—</Typography.Text>
         );
       },
     },
     {
-      title: 'Actions',
+      title: uiText('Actions'),
       key: 'actions',
       width: 120,
       render: (_: unknown, ct: CardType) => (
         <SettingsActionGroup>
-          <Tooltip title="View cards of this type">
+          <Tooltip title={uiText('View cards of this type')}>
             <Button
               type="text"
               size="small"
@@ -201,7 +200,7 @@ export const CardTypesPanel: React.FC<CardTypesPanelProps> = ({ client, cardType
               onClick={() => openSettings('cards', ct.card_type_id)}
             />
           </Tooltip>
-          <Tooltip title="Edit card type">
+          <Tooltip title={uiText('Edit card type')}>
             <Button
               type="text"
               size="small"
@@ -210,11 +209,11 @@ export const CardTypesPanel: React.FC<CardTypesPanelProps> = ({ client, cardType
             />
           </Tooltip>
           <Popconfirm
-            title="Delete card type?"
-            description="Cards using this type will become untyped."
+            title={uiText('Delete card type?')}
+            description={uiText('Cards using this type will become untyped.')}
             onConfirm={() => handleDeleteType(ct.card_type_id)}
-            okText="Delete"
-            cancelText="Cancel"
+            okText={uiText('Delete')}
+            cancelText={uiText('Cancel')}
             okButtonProps={{ danger: true }}
           >
             <Button type="text" size="small" icon={<DeleteOutlined />} danger />
@@ -227,10 +226,10 @@ export const CardTypesPanel: React.FC<CardTypesPanelProps> = ({ client, cardType
   if (isCreatingType || editingType) {
     return (
       <DrillInFrame
-        title={editingType ? 'Edit Card Type' : 'Create Card Type'}
+        title={editingType ? uiText('Edit Card Type') : uiText('Create Card Type')}
         dirty={isDraftDirty}
         saving={savingType}
-        saveLabel={editingType ? 'Save' : 'Create'}
+        saveLabel={editingType ? uiText('Save') : uiText('Create')}
         saveDisabled={!editingType && typeCreateUnconfirmed}
         onSave={editingType ? handleUpdateType : handleCreateType}
       >
@@ -241,7 +240,7 @@ export const CardTypesPanel: React.FC<CardTypesPanelProps> = ({ client, cardType
           style={{ maxWidth: 520 }}
           onValuesChange={() => setTypeCreateUnconfirmed(false)}
         >
-          <Form.Item label="Name" style={{ marginBottom: 24 }}>
+          <Form.Item label={uiText('Name')} style={{ marginBottom: 24 }}>
             <Flex gap={8}>
               <Form.Item name="emoji" noStyle>
                 <FormEmojiPickerInput fieldName="emoji" defaultEmoji="📋" />
@@ -249,23 +248,23 @@ export const CardTypesPanel: React.FC<CardTypesPanelProps> = ({ client, cardType
               <Form.Item
                 name="name"
                 noStyle
-                rules={[{ required: true, message: 'Name is required' }]}
+                rules={[{ required: true, message: uiText('Name is required') }]}
               >
-                <Input placeholder="e.g. Support Ticket" style={{ flex: 1 }} />
+                <Input placeholder={uiText('e.g. Support Ticket')} style={{ flex: 1 }} />
               </Form.Item>
             </Flex>
           </Form.Item>
-          <Form.Item name="color" label="Color">
+          <Form.Item name="color" label={uiText('Color')}>
             <ColorPicker showText format="hex" allowClear />
           </Form.Item>
           <Form.Item
             name="json_schema"
-            label="Data schema (optional)"
+            label={uiText('Data schema (optional)')}
             rules={[
               {
                 validator: (rule, value: string) =>
                   validateJSON(rule, value).catch(() =>
-                    Promise.reject(new Error("The schema isn't valid JSON."))
+                    Promise.reject(new Error(uiText("The schema isn't valid JSON.")))
                   ),
               },
             ]}
@@ -280,12 +279,12 @@ export const CardTypesPanel: React.FC<CardTypesPanelProps> = ({ client, cardType
   return (
     <div>
       <ResponsiveSettingsHeader
-        title="Card Types"
-        description="Define reusable card types with an optional data schema."
+        title={uiText('Card Types')}
+        description={uiText('Define reusable card types with an optional data schema.')}
         search={
           <Input
             allowClear
-            placeholder="Search card types"
+            placeholder={uiText('Search card types')}
             value={searchTerm}
             onChange={(event) => setSearchTerm(event.target.value)}
           />
@@ -297,7 +296,7 @@ export const CardTypesPanel: React.FC<CardTypesPanelProps> = ({ client, cardType
             onClick={openCreateType}
             disabled={!client}
           >
-            New Type
+            {uiText('New Type')}
           </Button>
         }
       />
@@ -311,7 +310,7 @@ export const CardTypesPanel: React.FC<CardTypesPanelProps> = ({ client, cardType
             minHeight: 300,
           }}
         >
-          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No card types yet" />
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={uiText('No card types yet')} />
         </div>
       ) : (
         <ResponsiveTable

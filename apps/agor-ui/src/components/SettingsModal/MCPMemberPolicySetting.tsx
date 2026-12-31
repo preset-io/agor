@@ -11,6 +11,7 @@
 import type { MCPMemberPolicy } from '@agor-live/client';
 import { MCP_MEMBER_POLICIES } from '@agor-live/client';
 import { Alert, Radio, Skeleton, Space, Typography, theme } from 'antd';
+import { uiText } from '../../i18n';
 import { MCP_MEMBER_POLICY_DESCRIPTIONS } from '../MCPServer/memberPolicy';
 
 const DESCRIPTION_ID_PREFIX = 'mcp-member-policy-';
@@ -50,16 +51,16 @@ export const MCPMemberPolicySetting: React.FC<MCPMemberPolicySettingProps> = ({
       {error && <Alert type="error" showIcon title={error} />}
       {editable && (
         <Typography.Text type="secondary">
-          One setting for the whole workspace, not per user: it decides what members may do with MCP
-          server configuration. Admins are unaffected by it, and accounts with read-only access
-          configure nothing whatever it says.
+          {uiText(
+            'One setting for the whole workspace, not per user: it decides what members may do with MCP server configuration. Admins are unaffected by it, and accounts with read-only access configure nothing whatever it says.'
+          )}
         </Typography.Text>
       )}
       {loading ? (
         <Skeleton active paragraph={{ rows: editable ? 3 : 1 }} title={false} />
       ) : editable ? (
         <Radio.Group
-          aria-label="MCP member policy"
+          aria-label={uiText('MCP member policy')}
           value={known ? policy : undefined}
           disabled={!known || saving}
           onChange={(event) => onChange(event.target.value as MCPMemberPolicy)}
@@ -89,8 +90,8 @@ export const MCPMemberPolicySetting: React.FC<MCPMemberPolicySettingProps> = ({
       ) : (
         known && (
           <Typography.Text type="secondary">
-            In force: <Typography.Text strong>{inForce.label}</Typography.Text>. {inForce.meaning}{' '}
-            Only an admin can change it.
+            {uiText('In force:')} <Typography.Text strong>{inForce.label}</Typography.Text>.{' '}
+            {inForce.meaning} {uiText('Only an admin can change it.')}
           </Typography.Text>
         )
       )}

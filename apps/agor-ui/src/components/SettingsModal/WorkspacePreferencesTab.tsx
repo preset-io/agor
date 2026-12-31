@@ -2,6 +2,7 @@ import type { AgorClient, CapabilityPolicyWorkspacePreferences, User } from '@ag
 import { hasMinimumRole, ROLES } from '@agor-live/client';
 import { Button, Card, Flex, Skeleton, Switch, Typography, theme } from 'antd';
 import { useEffect, useState } from 'react';
+import { uiText } from '../../i18n';
 import {
   type ActionErrorCopy,
   describeActionError,
@@ -41,7 +42,7 @@ export const WorkspacePreferencesTab: React.FC<WorkspacePreferencesTabProps> = (
     setError(null);
     if (!client) {
       setLoading(false);
-      setError({ message: notConnectedMessage('load workspace preferences'), raw: null });
+      setError({ message: notConnectedMessage(uiText('load workspace preferences')), raw: null });
       return;
     }
     client
@@ -54,7 +55,9 @@ export const WorkspacePreferencesTab: React.FC<WorkspacePreferencesTabProps> = (
       })
       .catch((reason: unknown) => {
         if (!cancelled) {
-          setError(describeActionError('load workspace preferences', reason, { idempotent: true }));
+          setError(
+            describeActionError(uiText('load workspace preferences'), reason, { idempotent: true })
+          );
         }
       })
       .finally(() => {
@@ -74,9 +77,11 @@ export const WorkspacePreferencesTab: React.FC<WorkspacePreferencesTabProps> = (
       const next = await client.service('workspace-preferences').patch(null, value);
       setValue(next);
       setSaved(next);
-      showSuccess('Workspace preferences saved.');
+      showSuccess(uiText('Workspace preferences saved.'));
     } catch (reason) {
-      showError(formatActionError('save workspace preferences', reason, { idempotent: true }));
+      showError(
+        formatActionError(uiText('save workspace preferences'), reason, { idempotent: true })
+      );
     } finally {
       setSaving(false);
     }
@@ -89,9 +94,11 @@ export const WorkspacePreferencesTab: React.FC<WorkspacePreferencesTabProps> = (
           level={4}
           style={{ marginTop: 0, marginBottom: token.marginXXS, fontWeight: 500 }}
         >
-          Workspace Preferences
+          {uiText('Workspace Preferences')}
         </Typography.Title>
-        <Typography.Text type="secondary">Workspace-wide product settings.</Typography.Text>
+        <Typography.Text type="secondary">
+          {uiText('Workspace-wide product settings.')}
+        </Typography.Text>
       </div>
 
       {loading ? (
@@ -100,23 +107,26 @@ export const WorkspacePreferencesTab: React.FC<WorkspacePreferencesTabProps> = (
         <ActionErrorNotice
           error={error}
           action={
-            client ? { label: 'Try again', onClick: () => setLoadAttempt((n) => n + 1) } : undefined
+            client
+              ? { label: uiText('Try again'), onClick: () => setLoadAttempt((n) => n + 1) }
+              : undefined
           }
         />
       ) : (
         <Card size="small">
           <Flex justify="space-between" align="flex-start" gap={token.paddingLG} wrap>
             <Flex vertical gap={token.paddingXXS} style={{ flex: 1, minWidth: 240 }}>
-              <Typography.Text strong>Session sharing</Typography.Text>
+              <Typography.Text strong>{uiText('Session sharing')}</Typography.Text>
               <Typography.Text type="secondary">
-                Let Board and Branch Managers allow collaborators to continue one another’s
-                branch-home sessions. Off disables and clears every board and branch opt-in.
+                {uiText(
+                  'Let Board and Branch Managers allow collaborators to continue one another’s branch-home sessions. Off disables and clears every board and branch opt-in.'
+                )}
               </Typography.Text>
             </Flex>
             <Switch
               checked={value.session_sharing_enabled}
               disabled={!isAdmin}
-              aria-label="Allow session sharing in this workspace"
+              aria-label={uiText('Allow session sharing in this workspace')}
               onChange={(session_sharing_enabled) => setValue({ session_sharing_enabled })}
             />
           </Flex>
@@ -125,7 +135,7 @@ export const WorkspacePreferencesTab: React.FC<WorkspacePreferencesTabProps> = (
               type="secondary"
               style={{ display: 'block', marginTop: token.marginSM }}
             >
-              Only administrators can change this setting.
+              {uiText('Only administrators can change this setting.')}
             </Typography.Text>
           )}
         </Card>
@@ -134,7 +144,7 @@ export const WorkspacePreferencesTab: React.FC<WorkspacePreferencesTabProps> = (
       {isAdmin && !loading && !error && (
         <Flex justify="flex-end">
           <Button type="primary" disabled={!dirty} loading={saving} onClick={save}>
-            Save
+            {uiText('Save')}
           </Button>
         </Flex>
       )}

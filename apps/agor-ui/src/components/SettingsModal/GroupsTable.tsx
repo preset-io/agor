@@ -25,6 +25,7 @@ import { mapToSortedArray } from '@/utils/mapHelpers';
 import { slugify } from '@/utils/repoSlug';
 import { searchableSelectProps, toUserSelectOption } from '@/utils/selectSearch';
 import { filterBySettingsSearch } from '@/utils/settingsSearch';
+import { uiCount, uiText } from '../../i18n';
 import { useThemedMessage } from '../../utils/message';
 import { ActionErrorNotice } from '../CompactNotice';
 import { HighlightMatch } from '../HighlightMatch';
@@ -76,7 +77,7 @@ export const GroupsTable: React.FC<GroupsTableProps> = ({ client, currentUser, u
       setMemberships(nextMemberships as GroupMembership[]);
       setLoadError(null);
     } catch (error) {
-      setLoadError(describeActionError('load groups', error, { idempotent: true }));
+      setLoadError(describeActionError(uiText('load groups'), error, { idempotent: true }));
     }
   }, [client, isAdmin]);
 
@@ -203,18 +204,18 @@ export const GroupsTable: React.FC<GroupsTableProps> = ({ client, currentUser, u
       }
     } catch (error) {
       if (editingGroup) {
-        setSaveError(describeActionError('save the group', error, { idempotent: true }));
+        setSaveError(describeActionError(uiText('save the group'), error, { idempotent: true }));
         // A partial save may have changed members, so the next attempt diffs against fresh data.
         await load();
       } else {
-        setSaveError(describeActionError('create the group', error, { idempotent: false }));
+        setSaveError(describeActionError(uiText('create the group'), error, { idempotent: false }));
         setCreateUnconfirmed(isInFlightConnectionLossError(error));
       }
       return;
     } finally {
       setSaving(false);
     }
-    showSuccess(editingGroup ? 'Group updated.' : 'Group created.');
+    showSuccess(editingGroup ? uiText('Group updated.') : uiText('Group created.'));
     setDirty(false);
     closeDrill();
     void load();
@@ -234,16 +235,18 @@ export const GroupsTable: React.FC<GroupsTableProps> = ({ client, currentUser, u
     try {
       await client.service('groups').patch(group.group_id, { archived: true });
     } catch (error) {
-      showError(formatActionError('archive the group', error, { idempotent: true }));
+      showError(formatActionError(uiText('archive the group'), error, { idempotent: true }));
       return;
     }
     // Not a re-read: the patch's socket is about to be reconnected (see above).
     setGroups((previous) => previous.filter((g) => g.group_id !== group.group_id));
-    showSuccess('Group archived.');
+    showSuccess(uiText('Group archived.'));
   };
 
   if (!isAdmin) {
-    return <Typography.Text type="secondary">Only admins can manage groups.</Typography.Text>;
+    return (
+      <Typography.Text type="secondary">{uiText('Only admins can manage groups.')}</Typography.Text>
+    );
   }
 
   // Superadmin authority hierarchy (#2496): you can only add/manage members you
@@ -270,7 +273,7 @@ export const GroupsTable: React.FC<GroupsTableProps> = ({ client, currentUser, u
   if (editingGroup || isCreating) {
     return (
       <DrillInFrame
-        title={editingGroup ? `Edit ${editingGroup.name}` : 'New Group'}
+        title={editingGroup ? uiText('Edit {0}', editingGroup.name) : uiText('New Group')}
         dirty={dirty}
         saving={saving}
         saveDisabled={!editingGroup && createUnconfirmed}
@@ -283,28 +286,28 @@ export const GroupsTable: React.FC<GroupsTableProps> = ({ client, currentUser, u
           style={{ maxWidth: 520 }}
           onValuesChange={handleValuesChange}
         >
-          <SectionDivider label="Details" />
-          <Form.Item name="name" label="Name" rules={[{ required: true }]}>
+          <SectionDivider label={uiText('Details')} />
+          <Form.Item name="name" label={uiText('Name')} rules={[{ required: true }]}>
             <Input />
           </Form.Item>
           <Form.Item
             name="slug"
-            label="Slug"
+            label={uiText('Slug')}
             tooltip={
               editingGroup
-                ? 'Editable stable key used in URLs and APIs.'
-                : 'Auto-filled from name; editable.'
+                ? uiText('Editable stable key used in URLs and APIs.')
+                : uiText('Auto-filled from name; editable.')
             }
           >
             <Input placeholder="engineering" />
           </Form.Item>
-          <Form.Item name="description" label="Description">
+          <Form.Item name="description" label={uiText('Description')}>
             <Input.TextArea rows={3} />
           </Form.Item>
           {editingGroup && (
             <>
-              <SectionDivider label="Members" />
-              <Form.Item label="Members">
+              <SectionDivider label={uiText('Members')} />
+              <Form.Item label={uiText('Members')}>
                 <Select
                   mode="multiple"
                   style={{ width: '100%', ...FIELD_WIDTHS.medium }}
@@ -315,7 +318,7 @@ export const GroupsTable: React.FC<GroupsTableProps> = ({ client, currentUser, u
                     setEditingMemberIds(ids);
                     setDirty(true);
                   }}
-                  placeholder="Select users..."
+                  placeholder={uiText('Select users...')}
                 />
               </Form.Item>
             </>
@@ -328,19 +331,19 @@ export const GroupsTable: React.FC<GroupsTableProps> = ({ client, currentUser, u
   return (
     <div>
       <ResponsiveSettingsHeader
-        title="Groups"
-        description="Manage groups and user memberships."
+        title={uiText('Groups')}
+        description={uiText('Manage groups and user memberships.')}
         search={
           <Input
             allowClear
-            placeholder="Search name, slug, description, or members"
+            placeholder={uiText('Search name, slug, description, or members')}
             value={searchTerm}
             onChange={(event) => setSearchTerm(event.target.value)}
           />
         }
         primaryActions={
           <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
-            New Group
+            {uiText('New Group')}
           </Button>
         }
       />
@@ -348,7 +351,7 @@ export const GroupsTable: React.FC<GroupsTableProps> = ({ client, currentUser, u
       {loadError && (
         <ActionErrorNotice
           error={loadError}
-          action={{ label: 'Try again', onClick: () => void load() }}
+          action={{ label: uiText('Try again'), onClick: () => void load() }}
           style={{ marginBottom: 8 }}
         />
       )}
@@ -363,13 +366,13 @@ export const GroupsTable: React.FC<GroupsTableProps> = ({ client, currentUser, u
           }}
         >
           {activeGroups.length === 0 ? (
-            <Empty description="No groups yet">
+            <Empty description={uiText('No groups yet')}>
               <Typography.Text type="secondary">
-                Create a group to organize users and manage memberships.
+                {uiText('Create a group to organize users and manage memberships.')}
               </Typography.Text>
             </Empty>
           ) : (
-            <Empty description={`No groups match “${searchTerm}”`} />
+            <Empty description={uiText('No groups match “{0}”', searchTerm)} />
           )}
         </div>
       ) : (
@@ -381,7 +384,7 @@ export const GroupsTable: React.FC<GroupsTableProps> = ({ client, currentUser, u
           dataSource={filteredGroups}
           columns={[
             {
-              title: 'Group',
+              title: uiText('Group'),
               key: 'name',
               dataIndex: 'name',
               render: (_: string, group: Group) => (
@@ -397,19 +400,19 @@ export const GroupsTable: React.FC<GroupsTableProps> = ({ client, currentUser, u
               ),
             },
             {
-              title: 'Description',
+              title: uiText('Description'),
               dataIndex: 'description',
               render: (v?: string) => (v ? <HighlightMatch text={v} query={searchTerm} /> : '—'),
             },
             {
-              title: 'Members',
+              title: uiText('Members'),
               // Read-only here — membership is edited only in the drill-in, so
               // there's one editing path instead of a list-cell autosave that
               // silently differed from the drill-in form.
               render: (_: unknown, group: Group) => {
                 const memberIds = membershipsByGroup.get(group.group_id) || [];
                 if (memberIds.length === 0) {
-                  return <Typography.Text type="secondary">No members</Typography.Text>;
+                  return <Typography.Text type="secondary">{uiText('No members')}</Typography.Text>;
                 }
                 const members = memberIds
                   .map((id) => userById.get(id))
@@ -422,18 +425,18 @@ export const GroupsTable: React.FC<GroupsTableProps> = ({ client, currentUser, u
                       ))}
                     </Avatar.Group>
                     <Typography.Text type="secondary">
-                      {memberIds.length} {memberIds.length === 1 ? 'member' : 'members'}
+                      {uiCount('member', memberIds.length)}
                     </Typography.Text>
                   </Space>
                 );
               },
             },
             {
-              title: 'Actions',
+              title: uiText('Actions'),
               width: 76,
               render: (_: unknown, group: Group) => (
                 <SettingsActionGroup>
-                  <Tooltip title="Edit group">
+                  <Tooltip title={uiText('Edit group')}>
                     <Button
                       type="text"
                       size="small"
@@ -441,8 +444,11 @@ export const GroupsTable: React.FC<GroupsTableProps> = ({ client, currentUser, u
                       onClick={() => openEdit(group)}
                     />
                   </Tooltip>
-                  <Popconfirm title="Archive group?" onConfirm={() => archiveGroup(group)}>
-                    <Tooltip title="Archive group">
+                  <Popconfirm
+                    title={uiText('Archive group?')}
+                    onConfirm={() => archiveGroup(group)}
+                  >
+                    <Tooltip title={uiText('Archive group')}>
                       <Button type="text" size="small" icon={<InboxOutlined />} />
                     </Tooltip>
                   </Popconfirm>

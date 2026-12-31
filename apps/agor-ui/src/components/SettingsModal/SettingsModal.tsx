@@ -24,6 +24,7 @@ import { mapToArray } from '@/utils/mapHelpers';
 import { useBranchSessions } from '../../hooks/useBranchSessions';
 import { reducedMotionSurface, usePrefersReducedMotion } from '../../hooks/usePrefersReducedMotion';
 import { SETTINGS_SECTIONS, type SettingsSection } from '../../hooks/useSettingsRoute';
+import { uiText } from '../../i18n';
 import { useAgorStore } from '../../store/agorStore';
 import {
   selectArtifactById,
@@ -317,7 +318,7 @@ const SettingsModalContent: React.FC<SettingsModalProps> = ({
               color={group.badge === 'Beta' ? 'warning' : undefined}
               style={{ marginInlineStart: token.marginXXS, fontSize: token.fontSizeSM }}
             >
-              {group.badge}
+              {uiText(group.badge)}
             </Tag>
           </span>
         ) : (
@@ -553,7 +554,7 @@ const SettingsModalContent: React.FC<SettingsModalProps> = ({
     return (
       <Drawer
         title={null}
-        aria-label="Workspace settings"
+        aria-label={uiText('Workspace settings')}
         closable={false}
         placement="bottom"
         // Full-bleed so the settings surface covers the app header instead of
@@ -581,7 +582,7 @@ const SettingsModalContent: React.FC<SettingsModalProps> = ({
                 <Button
                   type="text"
                   icon={<ArrowLeftOutlined />}
-                  aria-label="Back"
+                  aria-label={uiText('Back')}
                   onClick={handleMobileBack}
                   style={{ minWidth: MOBILE_TOUCH_TARGET, minHeight: MOBILE_TOUCH_TARGET }}
                 />
@@ -593,12 +594,14 @@ const SettingsModalContent: React.FC<SettingsModalProps> = ({
                 ellipsis
                 style={{ margin: 0, flex: 1, minWidth: 0, textAlign: 'center' }}
               >
-                {mobileSection ? settingsSectionMobileLabel(mobileSection) : 'Workspace Settings'}
+                {mobileSection
+                  ? settingsSectionMobileLabel(mobileSection)
+                  : uiText('Workspace Settings')}
               </Typography.Title>
               <Button
                 type="text"
                 icon={<CloseOutlined />}
-                aria-label="Close settings"
+                aria-label={uiText('Close settings')}
                 onClick={handleModalClose}
                 style={{ minWidth: MOBILE_TOUCH_TARGET, minHeight: MOBILE_TOUCH_TARGET }}
               />
@@ -640,7 +643,7 @@ const SettingsModalContent: React.FC<SettingsModalProps> = ({
                           letterSpacing: 0.4,
                         }}
                       >
-                        Account
+                        {uiText('Account')}
                       </Typography.Text>
                       <div style={settingsGroupCardStyle}>
                         <Flex align="center" gap={token.margin} style={{ padding: token.padding }}>
@@ -649,7 +652,7 @@ const SettingsModalContent: React.FC<SettingsModalProps> = ({
                           />
                           <Flex vertical style={{ flex: 1, minWidth: 0 }}>
                             <Typography.Text strong ellipsis>
-                              {currentUser.name || currentUser.email || 'You'}
+                              {currentUser.name || currentUser.email || uiText('You')}
                             </Typography.Text>
                             <Typography.Text
                               type="secondary"
@@ -676,7 +679,7 @@ const SettingsModalContent: React.FC<SettingsModalProps> = ({
                         }}
                       >
                         {group.mobileTitle ?? group.title}
-                        {group.badge ? ` · ${group.badge}` : ''}
+                        {group.badge ? ` · ${uiText(group.badge)}` : ''}
                       </Typography.Text>
                       <div style={settingsGroupCardStyle}>
                         {group.rows.map((row, index) => (
@@ -743,7 +746,7 @@ const SettingsModalContent: React.FC<SettingsModalProps> = ({
     <Modal
       // The header bar is hidden (styles.header) but the dialog still needs an
       // accessible name; `title` becomes rc-dialog's aria-labelledby target.
-      title="Workspace Settings"
+      title={uiText('Workspace Settings')}
       open={open}
       onCancel={handleModalClose}
       footer={shell.footer}
@@ -796,7 +799,7 @@ const SettingsModalContent: React.FC<SettingsModalProps> = ({
                 what now marks the surface at a glance. Mirrored in UserSettingsModal. */}
             <div style={{ padding: '0 24px 16px' }}>
               <span style={{ fontWeight: 600, fontSize: 18, color: token.colorText }}>
-                Workspace Settings
+                {uiText('Workspace Settings')}
               </span>
             </div>
             <Menu

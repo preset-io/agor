@@ -12,6 +12,7 @@ import {
   Typography,
 } from 'antd';
 import { useMemo, useState } from 'react';
+import { uiText } from '../../i18n';
 import { JSONEditor } from '../JSONEditor';
 
 /**
@@ -122,11 +123,11 @@ export const CardTypeSchemaEditor: React.FC<CardTypeSchemaEditorProps> = ({ valu
     <div>
       <Flex justify="space-between" align="center" style={{ marginBottom: 8 }}>
         <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-          Fields validate the data stored on each card of this type.
+          {uiText('Fields validate the data stored on each card of this type.')}
         </Typography.Text>
         <Space size={6}>
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            Edit as JSON
+            {uiText('Edit as JSON')}
           </Typography.Text>
           <Switch
             size="small"
@@ -143,7 +144,9 @@ export const CardTypeSchemaEditor: React.FC<CardTypeSchemaEditorProps> = ({ valu
               type="info"
               showIcon
               style={{ marginBottom: 8 }}
-              message="This schema uses features the field list can't show (nested objects, enums, or constraints). Edit it as JSON here."
+              message={uiText(
+                "This schema uses features the field list can't show (nested objects, enums, or constraints). Edit it as JSON here."
+              )}
             />
           )}
           <JSONEditor
@@ -156,11 +159,11 @@ export const CardTypeSchemaEditor: React.FC<CardTypeSchemaEditorProps> = ({ valu
       ) : fields.length === 0 ? (
         <Empty
           image={Empty.PRESENTED_IMAGE_SIMPLE}
-          description="No fields: cards of this type accept any data"
+          description={uiText('No fields: cards of this type accept any data')}
           style={{ margin: '12px 0' }}
         >
           <Button icon={<PlusOutlined />} onClick={addField}>
-            Add field
+            {uiText('Add field')}
           </Button>
         </Empty>
       ) : (
@@ -169,7 +172,7 @@ export const CardTypeSchemaEditor: React.FC<CardTypeSchemaEditorProps> = ({ valu
             // biome-ignore lint/suspicious/noArrayIndexKey: field rows are positional and reorder-free
             <Flex key={index} gap={8} align="center">
               <Input
-                placeholder="field name"
+                placeholder={uiText('field name')}
                 value={field.name}
                 onChange={(e) => updateField(index, { name: e.target.value })}
                 style={{ flex: 1 }}
@@ -184,19 +187,19 @@ export const CardTypeSchemaEditor: React.FC<CardTypeSchemaEditorProps> = ({ valu
                 checked={field.required}
                 onChange={(e) => updateField(index, { required: e.target.checked })}
               >
-                Required
+                {uiText('Required')}
               </Checkbox>
               <Button
                 type="text"
                 danger
                 icon={<DeleteOutlined />}
-                aria-label={`Remove field ${field.name || index + 1}`}
+                aria-label={uiText('Remove field {0}', field.name || index + 1)}
                 onClick={() => removeField(index)}
               />
             </Flex>
           ))}
           <Button icon={<PlusOutlined />} onClick={addField} style={{ alignSelf: 'flex-start' }}>
-            Add field
+            {uiText('Add field')}
           </Button>
         </Space>
       )}
