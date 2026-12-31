@@ -7,6 +7,7 @@ import { CheckOutlined, CopyOutlined } from '@ant-design/icons';
 import {
   Alert,
   Button,
+  Flex,
   Input,
   List,
   Popconfirm,
@@ -17,7 +18,9 @@ import {
   Typography,
 } from 'antd';
 import { useState } from 'react';
+import type { OpenCodeText } from './text';
 
+const statusStyle = { whiteSpace: 'normal', overflowWrap: 'anywhere' } as const;
 const ACTIVE_OAUTH_PHASES = new Set(['authorizing', 'awaiting_callback', 'completing']);
 const DEVICE_CODE_PATTERN = /[A-Z0-9]{4}-[A-Z0-9]{4,5}/;
 
@@ -77,6 +80,7 @@ function AuthPromptFields({
 type Provider = OpenCodeProviderSettings['providers'][number];
 
 export function OpenCodeProviderListItem({
+  text,
   provider,
   copyText,
   selected,
@@ -96,6 +100,7 @@ export function OpenCodeProviderListItem({
   onApiKeyChange,
   onOAuthCodeChange,
 }: {
+  text: OpenCodeText;
   provider: Provider;
   copyText: (text: string) => Promise<boolean>;
   selected: boolean;
@@ -136,11 +141,11 @@ export function OpenCodeProviderListItem({
     provider.credentialPresence === 'present' ? (
       <Popconfirm
         key="remove-credential"
-        title={`Remove the saved credential for ${provider.name}?`}
+        title={text('Remove the saved credential for {0}?', provider.name)}
         onConfirm={onDisconnect}
       >
         <Button danger loading={busy}>
-          Remove
+          {text('Remove')}
         </Button>
       </Popconfirm>
     ) : selected && apiKeyAvailable ? (
@@ -151,7 +156,7 @@ export function OpenCodeProviderListItem({
         disabled={!apiKey.trim() || !promptsComplete}
         onClick={onConnect}
       >
-        Connect
+        {text('Connect')}
       </Button>
     ) : null,
     provider.credentialPresence !== 'present' && selected && oauthMethod && !oauthActive ? (
@@ -161,12 +166,12 @@ export function OpenCodeProviderListItem({
         disabled={!promptsComplete}
         onClick={onConnectOAuth}
       >
-        Connect with {oauthMethod.label}
+        {text('Connect with {0}', oauthMethod.label)}
       </Button>
     ) : null,
     provider.credentialPresence !== 'present' && selected && oauthActive ? (
       <Button key="oauth-cancel" danger loading={busy} onClick={onCancelOAuth}>
-        Cancel authorization
+        {text('Cancel authorization')}
       </Button>
     ) : null,
   ].filter(Boolean);
@@ -175,38 +180,50 @@ export function OpenCodeProviderListItem({
     <List.Item actions={actions} style={{ alignItems: 'flex-end' }}>
       <List.Item.Meta
         title={
-          <Space>
+          <Flex wrap align="center" gap="small">
             <Typography.Text strong>{provider.name}</Typography.Text>
-            {provider.runtimeAvailable && <Tag color="blue">Available in runtime</Tag>}
-            {provider.credentialPresence === 'present' && <Tag color="green">Saved credential</Tag>}
-            {provider.credentialPresence === 'unknown' && (
-              <Tag color="gold">Credential state unknown</Tag>
+            {provider.runtimeAvailable && (
+              <Tag style={statusStyle} color="blue">
+                {text('Available in runtime')}
+              </Tag>
             )}
-          </Space>
+            {provider.credentialPresence === 'present' && (
+              <Tag style={statusStyle} color="green">
+                {text('Saved credential')}
+              </Tag>
+            )}
+            {provider.credentialPresence === 'unknown' && (
+              <Tag style={statusStyle} color="gold">
+                {text('Credential state unknown')}
+              </Tag>
+            )}
+          </Flex>
         }
         description={
           provider.credentialPresence === 'present' ? (
             <Typography.Text type="secondary">
-              A saved credential exists; provider access is not verified here.
+              {text('A saved credential exists; provider access is not verified here.')}
             </Typography.Text>
           ) : (
             <Space orientation="vertical" style={{ width: '100%' }}>
               {provider.credentialPresence === 'unknown' ? (
                 <Typography.Text type="secondary">
-                  Saved credential presence could not be determined. Removal is unavailable until
-                  discovery can read the native credential store.
+                  {text(
+                    'Saved credential presence could not be determined. Removal is unavailable until discovery can read the native credential store.'
+                  )}
                 </Typography.Text>
               ) : provider.runtimeAvailable ? (
                 <Typography.Text type="secondary">
-                  Available in the OpenCode runtime without a saved credential. Runtime availability
-                  may be built in and does not imply removable credentials.
+                  {text(
+                    'Available in the OpenCode runtime without a saved credential. Runtime availability may be built in and does not imply removable credentials.'
+                  )}
                 </Typography.Text>
               ) : null}
               {selected && oauthActive && oauthAttempt?.authorization && (
                 <Alert
                   type="info"
                   showIcon
-                  title="Authorization in progress"
+                  title={text('Authorization in progress')}
                   description={
                     <Space orientation="vertical">
                       <Space size="small">
@@ -214,7 +231,9 @@ export function OpenCodeProviderListItem({
                         {authorizationCode && (
                           <Tooltip
                             title={
-                              copiedAuthorizationCode === authorizationCode ? 'Copied' : 'Copy code'
+                              copiedAuthorizationCode === authorizationCode
+                                ? text('Copied')
+                                : text('Copy code')
                             }
                           >
                             <Button
@@ -222,8 +241,8 @@ export function OpenCodeProviderListItem({
                               size="small"
                               aria-label={
                                 copiedAuthorizationCode === authorizationCode
-                                  ? 'Authorization code copied'
-                                  : 'Copy authorization code'
+                                  ? text('Authorization code copied')
+                                  : text('Copy authorization code')
                               }
                               icon={
                                 copiedAuthorizationCode === authorizationCode ? (
@@ -248,15 +267,15 @@ export function OpenCodeProviderListItem({
                         target="_blank"
                         rel="noreferrer"
                       >
-                        Open authorization page
+                        {text('Open authorization page')}
                       </Typography.Link>
                       {oauthAttempt.authorization.method === 'code' &&
                         oauthAttempt.phase === 'awaiting_callback' && (
                           <Space.Compact>
                             <Input.Password
-                              aria-label={`${provider.name} authorization code`}
+                              aria-label={text('{0} authorization code', provider.name)}
                               autoComplete="one-time-code"
-                              placeholder="Authorization code"
+                              placeholder={text('Authorization code')}
                               value={oauthCode}
                               onChange={(event) => onOAuthCodeChange(event.target.value)}
                               onPressEnter={onSubmitOAuthCode}
@@ -266,7 +285,7 @@ export function OpenCodeProviderListItem({
                               disabled={!oauthCode.trim()}
                               onClick={onSubmitOAuthCode}
                             >
-                              Submit authorization code
+                              {text('Submit authorization code')}
                             </Button>
                           </Space.Compact>
                         )}
@@ -282,16 +301,16 @@ export function OpenCodeProviderListItem({
                     showIcon
                     title={
                       oauthAttempt.phase === 'expired'
-                        ? 'Authorization expired.'
+                        ? text('Authorization expired.')
                         : oauthAttempt.phase === 'cancelled'
-                          ? 'Authorization cancelled.'
-                          : 'Authorization failed.'
+                          ? text('Authorization cancelled.')
+                          : text('Authorization failed.')
                     }
                   />
                 )}
               {selected && provider.authMethods.length > 1 && !oauthActive && (
                 <Select
-                  aria-label={`${provider.name} authentication method`}
+                  aria-label={text('{0} authentication method', provider.name)}
                   value={methodIndex}
                   options={provider.authMethods.map((candidate, index) => ({
                     label: candidate.label,
@@ -306,9 +325,9 @@ export function OpenCodeProviderListItem({
               )}
               {selected && apiKeyAvailable && !oauthActive && (
                 <Input.Password
-                  aria-label={`${provider.name} API key`}
+                  aria-label={text('{0} API key', provider.name)}
                   autoComplete="new-password"
-                  placeholder="API key"
+                  placeholder={text('API key')}
                   value={apiKey}
                   onChange={(event) => onApiKeyChange(event.target.value)}
                   onPressEnter={onConnect}

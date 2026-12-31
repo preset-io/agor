@@ -7,6 +7,9 @@
 import { LockOutlined, MailOutlined } from '@ant-design/icons';
 import { Alert, Button, Divider, Form, Input, Space, Typography, theme } from 'antd';
 import { useState } from 'react';
+import { uiText } from '../../i18n';
+import { LanguagePicker } from '../../i18n/LanguagePicker';
+import { LAUNCH_SIGN_IN_FAILURE, loginErrorText } from '../../i18n/login';
 import { buildLaunchInitUrl } from '../../utils/launchInitUrl';
 import { isDarkTheme } from '../../utils/theme';
 import { BrandLogo } from '../BrandLogo';
@@ -42,7 +45,7 @@ export function LoginPage({
     ? buildLaunchInitUrl(externalLaunchLoginRedirectUrl, externalLaunchReturnHostParam)
     : undefined;
   const showLoginForm = localLoginEnabled && (!useExternalLaunch || showLocalLogin);
-  const isLaunchError = error?.startsWith('Launch sign-in failed') ?? false;
+  const isLaunchError = error === LAUNCH_SIGN_IN_FAILURE;
 
   const handleSubmit = async (values: { email: string; password: string }) => {
     setSubmitting(true);
@@ -92,18 +95,19 @@ export function LoginPage({
               <BrandLogo level={1} />
             </div>
             <div>
-              <Text type="secondary">Team command center for all things agentic</Text>
+              <Text type="secondary">{uiText('Team command center for all things agentic')}</Text>
             </div>
             <Divider style={{ margin: '16px 0 0 0' }} />
           </div>
         </Space>
 
+        <LanguagePicker />
         {/* Error Alert */}
         {error && (
           <Alert
             type="error"
-            title={isLaunchError ? 'Launch sign-in failed' : 'Login Failed'}
-            description={error}
+            title={isLaunchError ? uiText('Launch sign-in failed') : uiText('Login Failed')}
+            description={loginErrorText(error)}
             showIcon
             closable
             style={{ marginBottom: 24 }}
@@ -112,18 +116,18 @@ export function LoginPage({
 
         {useExternalLaunch && (
           <Space orientation="vertical" size="middle" style={{ width: '100%', marginBottom: 24 }}>
-            {!error && <Alert type="info" title="Sign in to open Agor" showIcon />}
+            {!error && <Alert type="info" title={uiText('Sign in to open Agor')} showIcon />}
             <Button
               type="primary"
               href={externalLaunchHref}
               block
               data-testid="external-launch-return"
             >
-              Sign in
+              {uiText('Sign in')}
             </Button>
             {localLoginEnabled && !showLocalLogin && (
               <Button type="link" block onClick={() => setShowLocalLogin(true)}>
-                Use local login instead
+                {uiText('Use local login instead')}
               </Button>
             )}
           </Space>
@@ -132,8 +136,8 @@ export function LoginPage({
         {!localLoginEnabled && !useExternalLaunch && (
           <Alert
             type="info"
-            title="Sign-in is managed by your workspace"
-            description="Open Agor from your workspace to start a new session."
+            title={uiText('Sign-in is managed by your workspace')}
+            description={uiText('Open Agor from your workspace to start a new session.')}
             showIcon
           />
         )}
@@ -141,7 +145,9 @@ export function LoginPage({
         {/* Login Form */}
         {showLoginForm && (
           <>
-            {useExternalLaunch && <Divider style={{ margin: '0 0 24px 0' }}>Local login</Divider>}
+            {useExternalLaunch && (
+              <Divider style={{ margin: '0 0 24px 0' }}>{uiText('Local login')}</Divider>
+            )}
             <Form
               form={form}
               name="login"
@@ -152,31 +158,31 @@ export function LoginPage({
               <Form.Item
                 name="email"
                 rules={[
-                  { required: true, message: 'Please enter your email' },
-                  { type: 'email', message: 'Please enter a valid email' },
+                  { required: true, message: uiText('Please enter your email') },
+                  { type: 'email', message: uiText('Please enter a valid email') },
                 ]}
               >
                 <Input
                   prefix={<MailOutlined style={{ color: token.colorTextQuaternary }} />}
-                  placeholder="Email address"
+                  placeholder={uiText('Email address')}
                   autoComplete="email"
                 />
               </Form.Item>
 
               <Form.Item
                 name="password"
-                rules={[{ required: true, message: 'Please enter your password' }]}
+                rules={[{ required: true, message: uiText('Please enter your password') }]}
               >
                 <Input.Password
                   prefix={<LockOutlined style={{ color: token.colorTextQuaternary }} />}
-                  placeholder="Password"
+                  placeholder={uiText('Password')}
                   autoComplete="current-password"
                 />
               </Form.Item>
 
               <Form.Item style={{ marginBottom: 8 }}>
                 <Button type="primary" htmlType="submit" loading={submitting || loading} block>
-                  Sign In
+                  {uiText('Sign In')}
                 </Button>
               </Form.Item>
             </Form>

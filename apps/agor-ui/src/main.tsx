@@ -1,6 +1,7 @@
 import type { AgorClient } from '@agor-live/client';
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
+import { uiLanguage } from './i18n';
 import './index.css';
 import { installClipboardPolyfill } from './utils/clipboard-polyfill';
 import { preventIosInputZoom } from './utils/deviceDetection';
@@ -40,6 +41,8 @@ if (import.meta.hot) {
     }
   });
 }
+
+document.documentElement.lang = uiLanguage;
 
 createRoot(document.getElementById('root')!).render(
   // Temporarily disable StrictMode to avoid double socket connections in dev

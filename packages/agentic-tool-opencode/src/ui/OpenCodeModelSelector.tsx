@@ -8,6 +8,7 @@ import {
 } from '@ant-design/icons';
 import { Alert, Button, Flex, Input, Popover, Select, Space, Tooltip, Typography } from 'antd';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { englishText, type OpenCodeText } from './text';
 import { useOpenCodeModelCatalog } from './useOpenCodeModelCatalog';
 
 const { Text } = Typography;
@@ -20,6 +21,7 @@ export interface OpenCodeModelConfig {
 }
 
 export interface OpenCodeModelSelectorProps {
+  text?: OpenCodeText;
   value?: OpenCodeModelConfig;
   onChange?: (config: OpenCodeModelConfig | undefined) => void;
   /** Fired for an explicit catalog or exact-ID selection, never an automatic suggestion. */
@@ -38,18 +40,21 @@ export interface OpenCodeModelSelectorProps {
 }
 
 function compactWarning(
+  text: OpenCodeText,
   catalogEnabled: boolean,
   refreshFailed: boolean,
   storedCatalogState: StoredCatalogState
 ): string | undefined {
   if (!catalogEnabled) {
-    return 'Provider availability is private to the session owner. Their stored exact pair remains usable.';
+    return text(
+      'Provider availability is private to the session owner. Their stored exact pair remains usable.'
+    );
   }
   if (refreshFailed) {
-    return 'Providers and models could not be loaded. The stored selection was not changed.';
+    return text('Providers and models could not be loaded. The stored selection was not changed.');
   }
   if (storedCatalogState === 'unavailable') {
-    return 'The stored known provider is not currently available.';
+    return text('The stored known provider is not currently available.');
   }
   return undefined;
 }
@@ -58,6 +63,7 @@ const modelPairValue = (providerId: string, modelId: string) =>
   JSON.stringify([providerId, modelId]);
 
 function compactModelOptions(
+  text: OpenCodeText,
   catalog: OpenCodeModelCatalog | null,
   value: OpenCodeModelConfig | undefined,
   storedUnavailable: boolean,
@@ -82,14 +88,14 @@ function compactModelOptions(
   );
   if (value && !includesStoredValue) {
     groups.splice(1, 0, {
-      label: 'Stored selection',
+      label: text('Stored selection'),
       options: [
         {
           value: modelPairValue(value.provider, value.model),
-          label: `${value.provider}/${value.model}${storedUnavailable ? ' (unavailable)' : ''}`,
+          label: `${value.provider}/${value.model}${storedUnavailable ? text(' (unavailable)') : ''}`,
           disabled: false,
           searchText:
-            `${value.provider} ${value.model}${storedUnavailable ? ' unavailable' : ''}`.toLowerCase(),
+            `${value.provider} ${value.model}${storedUnavailable ? text(' unavailable') : ''}`.toLowerCase(),
         },
       ],
     });
@@ -98,6 +104,7 @@ function compactModelOptions(
 }
 
 interface CompactOpenCodeModelSelectorProps {
+  text: OpenCodeText;
   value?: OpenCodeModelConfig;
   catalog: OpenCodeModelCatalog | null;
   catalogEnabled: boolean;
@@ -115,6 +122,7 @@ interface CompactOpenCodeModelSelectorProps {
 }
 
 function CompactOpenCodeModelSelector({
+  text,
   value,
   catalog,
   catalogEnabled,
@@ -132,20 +140,21 @@ function CompactOpenCodeModelSelector({
 }: CompactOpenCodeModelSelectorProps) {
   const storedUnavailable = storedCatalogState === 'unavailable';
   const { groups, selectedValue } = compactModelOptions(
+    text,
     catalog,
     value,
     storedUnavailable,
     availabilityResolved
   );
-  const warning = compactWarning(catalogEnabled, refreshFailed, storedCatalogState);
+  const warning = compactWarning(text, catalogEnabled, refreshFailed, storedCatalogState);
 
   return (
     <Flex align="center" gap={2} style={{ width: '100%', minWidth: 0 }}>
       <Select
-        aria-label="OpenCode model"
+        aria-label={text('OpenCode model')}
         showSearch
         value={selectedValue}
-        placeholder="Select provider/model"
+        placeholder={text('Select provider/model')}
         options={groups}
         optionFilterProp="searchText"
         popupMatchSelectWidth={false}
@@ -160,9 +169,9 @@ function CompactOpenCodeModelSelector({
         style={{ flex: 1, minWidth: 0 }}
       />
       {catalogEnabled && client && refreshFailed && (
-        <Tooltip title="Retry loading OpenCode providers and models">
+        <Tooltip title={text('Retry loading OpenCode providers and models')}>
           <Button
-            aria-label="Retry loading OpenCode providers and models"
+            aria-label={text('Retry loading OpenCode providers and models')}
             type="text"
             size="small"
             icon={<ReloadOutlined />}
@@ -177,12 +186,12 @@ function CompactOpenCodeModelSelector({
         trigger="click"
         placement="topRight"
         getPopupContainer={getPopupContainer}
-        title="Exact OpenCode model"
+        title={text('Exact OpenCode model')}
         content={<div style={{ width: 260 }}>{manualFields}</div>}
       >
-        <Tooltip title="Enter exact provider and model IDs">
+        <Tooltip title={text('Enter exact provider and model IDs')}>
           <Button
-            aria-label="Enter exact OpenCode IDs"
+            aria-label={text('Enter exact OpenCode IDs')}
             type="text"
             size="small"
             icon={<SettingOutlined />}
@@ -191,7 +200,7 @@ function CompactOpenCodeModelSelector({
       </Popover>
       {warning && (
         <Tooltip title={warning}>
-          <WarningOutlined aria-label="OpenCode model warning" />
+          <WarningOutlined aria-label={text('OpenCode model warning')} />
         </Tooltip>
       )}
     </Flex>
@@ -210,6 +219,7 @@ export const OpenCodeModelSelector: React.FC<OpenCodeModelSelectorProps> = ({
   branchId,
   catalogEnabled = true,
   compact = false,
+  text = englishText,
   getPopupContainer,
 }) => {
   const [provider, setProvider] = useState(value?.provider ?? '');
@@ -298,25 +308,25 @@ export const OpenCodeModelSelector: React.FC<OpenCodeModelSelectorProps> = ({
     <Space orientation="vertical" style={{ width: '100%' }} size={8}>
       <div>
         <Text strong style={{ display: 'block', marginBottom: 8 }}>
-          Provider ID
+          {text('Provider ID')}
         </Text>
         <Input
-          aria-label="OpenCode provider ID"
+          aria-label={text('OpenCode provider ID')}
           value={provider}
           maxLength={128}
-          placeholder="e.g. openai"
+          placeholder={text('e.g. openai')}
           onChange={(event) => setProvider(event.target.value.trim())}
         />
       </div>
       <div>
         <Text strong style={{ display: 'block', marginBottom: 8 }}>
-          Model ID
+          {text('Model ID')}
         </Text>
         <Input
-          aria-label="OpenCode model ID"
+          aria-label={text('OpenCode model ID')}
           value={model}
           maxLength={128}
-          placeholder="e.g. gpt-5"
+          placeholder={text('e.g. gpt-5')}
           onChange={(event) => setModel(event.target.value.trim())}
         />
       </div>
@@ -325,11 +335,13 @@ export const OpenCodeModelSelector: React.FC<OpenCodeModelSelectorProps> = ({
         disabled={!provider || !model}
         onClick={() => selectPair(provider, model)}
       >
-        Use exact IDs
+        {text('Use exact IDs')}
       </Button>
       <Text type="secondary" style={{ fontSize: 12 }}>
-        <InfoCircleOutlined /> Manual entry is an exact fallback. Availability is enforced on the
-        same task runtime before a session or prompt is created.
+        <InfoCircleOutlined />{' '}
+        {text(
+          'Manual entry is an exact fallback. Availability is enforced on the same task runtime before a session or prompt is created.'
+        )}
       </Text>
     </Space>
   );
@@ -337,6 +349,7 @@ export const OpenCodeModelSelector: React.FC<OpenCodeModelSelectorProps> = ({
   if (compact) {
     return (
       <CompactOpenCodeModelSelector
+        text={text}
         value={value}
         catalog={catalog}
         catalogEnabled={catalogEnabled}
@@ -361,8 +374,10 @@ export const OpenCodeModelSelector: React.FC<OpenCodeModelSelectorProps> = ({
         <Alert
           type="info"
           showIcon
-          title="Provider availability is private to the session owner"
-          description="The owner's provider availability is not shown to collaborators. Keep the stored exact pair or enter exact IDs manually."
+          title={text('Provider availability is private to the session owner')}
+          description={text(
+            "The owner's provider availability is not shown to collaborators. Keep the stored exact pair or enter exact IDs manually."
+          )}
         />
       )}
 
@@ -370,11 +385,13 @@ export const OpenCodeModelSelector: React.FC<OpenCodeModelSelectorProps> = ({
         <Alert
           type="warning"
           showIcon
-          title="Could not load configured OpenCode providers"
-          description="The stored selection was not changed. Retry or enter an exact provider/model pair manually."
+          title={text('Could not load configured OpenCode providers')}
+          description={text(
+            'The stored selection was not changed. Retry or enter an exact provider/model pair manually.'
+          )}
           action={
             <Button size="small" loading={loading} onClick={() => void refresh()}>
-              Retry
+              {text('Retry')}
             </Button>
           }
         />
@@ -383,14 +400,14 @@ export const OpenCodeModelSelector: React.FC<OpenCodeModelSelectorProps> = ({
       {catalog && (
         <Space orientation="vertical" size={8} style={{ width: '100%' }}>
           <Select
-            aria-label="OpenCode provider"
+            aria-label={text('OpenCode provider')}
             showSearch
             value={
               availabilityResolved && selectedCatalogProvider?.availableForSelection
                 ? provider
                 : undefined
             }
-            placeholder="Select a provider"
+            placeholder={text('Select a provider')}
             options={providerOptions}
             optionFilterProp="searchText"
             getPopupContainer={getPopupContainer}
@@ -404,7 +421,7 @@ export const OpenCodeModelSelector: React.FC<OpenCodeModelSelectorProps> = ({
             style={{ width: '100%' }}
           />
           <Select
-            aria-label="OpenCode model"
+            aria-label={text('OpenCode model')}
             showSearch
             disabled={
               !availabilityResolved ||
@@ -420,10 +437,10 @@ export const OpenCodeModelSelector: React.FC<OpenCodeModelSelectorProps> = ({
               availabilityResolved &&
               selectedCatalogProvider?.availableForSelection &&
               modelOptions.length === 0
-                ? 'Enter an exact model ID below'
+                ? text('Enter an exact model ID below')
                 : selectedCatalogProvider
-                  ? 'Select a model'
-                  : 'Select a provider first'
+                  ? text('Select a model')
+                  : text('Select a provider first')
             }
             options={modelOptions}
             optionFilterProp="searchText"
@@ -440,8 +457,10 @@ export const OpenCodeModelSelector: React.FC<OpenCodeModelSelectorProps> = ({
           type="warning"
           showIcon
           icon={<WarningOutlined />}
-          title={`${value.provider}/${value.model} is not currently available`}
-          description="The stored pair is preserved. Connect the provider, choose an available model, or edit the exact IDs below."
+          title={text('{0}/{1} is not currently available', value.provider, value.model)}
+          description={text(
+            'The stored pair is preserved. Connect the provider, choose an available model, or edit the exact IDs below.'
+          )}
         />
       )}
 
@@ -449,14 +468,16 @@ export const OpenCodeModelSelector: React.FC<OpenCodeModelSelectorProps> = ({
         <Alert
           type="info"
           showIcon
-          title={`${value.provider}/${value.model} is outside the known catalog`}
-          description="The exact pair is preserved and will be validated by the task runtime. Edit the IDs below if needed."
+          title={text('{0}/{1} is outside the known catalog', value.provider, value.model)}
+          description={text(
+            'The exact pair is preserved and will be validated by the task runtime. Edit the IDs below if needed.'
+          )}
         />
       )}
 
       {!manualOpen && (
         <Button type="link" icon={<SettingOutlined />} onClick={() => setManualOpen(true)}>
-          Enter exact IDs manually
+          {text('Enter exact IDs manually')}
         </Button>
       )}
 

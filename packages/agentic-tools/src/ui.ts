@@ -8,7 +8,10 @@ export interface AgenticToolModelSelection {
   model: string;
 }
 
+type ToolText = (source: string, ...values: string[]) => string;
+
 export interface AgenticToolModelSelectorProps {
+  text?: ToolText;
   value?: AgenticToolModelSelection;
   onChange?: (config: AgenticToolModelSelection | undefined) => void;
   /** Fired only when the user finishes selecting a provider/model pair. */
@@ -44,6 +47,7 @@ export interface AgenticToolUIIntegration {
   modelLabel?: string;
   ModelSelector?: ComponentType<AgenticToolModelSelectorProps>;
   ProviderSettings?: ComponentType<{
+    text?: ToolText;
     client: AgorClient;
     copyText: (text: string) => Promise<boolean>;
   }>;
