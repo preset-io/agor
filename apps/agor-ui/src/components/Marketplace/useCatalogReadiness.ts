@@ -2,6 +2,7 @@ import type { MCPCatalogReadiness, MCPCatalogSharing } from '@agor/core/types';
 import type { AgorClient } from '@agor-live/client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuthorityOperationGuard } from '@/hooks/useAuthorityOperationGuard';
+import { uiText } from '../../i18n';
 
 export function useCatalogReadiness(input: {
   client: AgorClient | null;
@@ -77,7 +78,8 @@ export function useCatalogReadiness(input: {
         authority,
         value: null,
         loading: false,
-        error: cause instanceof Error ? cause.message : 'Could not check connection readiness',
+        error:
+          cause instanceof Error ? cause.message : uiText('Could not check connection readiness'),
       });
     }
   }, [authority, client, enabled, entryKey, guard, sharing]);

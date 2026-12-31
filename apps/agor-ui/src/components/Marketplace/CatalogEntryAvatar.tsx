@@ -1,5 +1,6 @@
 import { Avatar } from 'antd';
 import type { CSSProperties } from 'react';
+import { uiText } from '../../i18n';
 
 interface CatalogEntryAvatarProps {
   iconUrl?: string;
@@ -20,7 +21,7 @@ export const CatalogEntryAvatar: React.FC<CatalogEntryAvatarProps> = ({
     shape="square"
     size={size}
     src={iconUrl}
-    alt={iconUrl ? `${title} logo` : undefined}
+    alt={iconUrl ? uiText('{0} logo', title) : undefined}
     style={style}
   >
     {title.charAt(0).toUpperCase()}

@@ -6,6 +6,7 @@
 
 import { Button, Segmented, Slider, Space, Typography, theme } from 'antd';
 import { useState } from 'react';
+import { uiText } from '../../i18n';
 import { DEFAULT_FORCE_PARAMS, type ForceParams } from './useForceLayout';
 
 const { Text } = Typography;
@@ -54,7 +55,7 @@ export function ForcePanel({ params, onChange, onReset }: ForcePanelProps) {
   if (!open) {
     return (
       <Button size="small" onClick={() => setOpen(true)}>
-        Forces
+        {uiText('Forces')}
       </Button>
     );
   }
@@ -79,12 +80,12 @@ export function ForcePanel({ params, onChange, onReset }: ForcePanelProps) {
         }}
       >
         <Text strong style={{ fontSize: 12 }}>
-          Force layout
+          {uiText('Force layout')}
         </Text>
         <Button
           type="text"
           size="small"
-          aria-label="Collapse force layout panel"
+          aria-label={uiText('Collapse force layout panel')}
           onClick={() => setOpen(false)}
         >
           ✕
@@ -92,7 +93,7 @@ export function ForcePanel({ params, onChange, onReset }: ForcePanelProps) {
       </div>
       <Space direction="vertical" size={8} style={{ width: '100%' }}>
         <SliderRow
-          label="Repulsion"
+          label={uiText('Repulsion')}
           min={-1500}
           max={-50}
           step={10}
@@ -100,7 +101,7 @@ export function ForcePanel({ params, onChange, onReset }: ForcePanelProps) {
           onChange={(v) => set({ chargeStrength: v })}
         />
         <SliderRow
-          label="Link distance"
+          label={uiText('Link distance')}
           min={40}
           max={400}
           step={5}
@@ -108,7 +109,7 @@ export function ForcePanel({ params, onChange, onReset }: ForcePanelProps) {
           onChange={(v) => set({ linkDistance: v })}
         />
         <SliderRow
-          label="Link strength"
+          label={uiText('Link strength')}
           min={0}
           max={1}
           step={0.05}
@@ -116,7 +117,7 @@ export function ForcePanel({ params, onChange, onReset }: ForcePanelProps) {
           onChange={(v) => set({ linkStrength: v })}
         />
         <SliderRow
-          label="Center gravity"
+          label={uiText('Center gravity')}
           min={0}
           max={1}
           step={0.05}
@@ -124,7 +125,7 @@ export function ForcePanel({ params, onChange, onReset }: ForcePanelProps) {
           onChange={(v) => set({ centerStrength: v })}
         />
         <SliderRow
-          label="Collision radius"
+          label={uiText('Collision radius')}
           min={20}
           max={120}
           step={2}
@@ -132,7 +133,7 @@ export function ForcePanel({ params, onChange, onReset }: ForcePanelProps) {
           onChange={(v) => set({ collideRadius: v })}
         />
         <SliderRow
-          label="Settle speed"
+          label={uiText('Settle speed')}
           min={0.01}
           max={0.1}
           step={0.005}
@@ -140,7 +141,7 @@ export function ForcePanel({ params, onChange, onReset }: ForcePanelProps) {
           onChange={(v) => set({ alphaDecay: v })}
         />
         <SliderRow
-          label="Hub centering"
+          label={uiText('Hub centering')}
           min={0}
           max={0.3}
           step={0.01}
@@ -148,7 +149,7 @@ export function ForcePanel({ params, onChange, onReset }: ForcePanelProps) {
           onChange={(v) => set({ radialStrength: v })}
         />
         <SliderRow
-          label="Vertical flow"
+          label={uiText('Vertical flow')}
           min={0}
           max={40}
           step={1}
@@ -156,20 +157,20 @@ export function ForcePanel({ params, onChange, onReset }: ForcePanelProps) {
           onChange={(v) => set({ verticalStrength: v })}
         />
         <div>
-          <Text style={{ fontSize: 11 }}>Centrality by</Text>
+          <Text style={{ fontSize: 11 }}>{uiText('Centrality by')}</Text>
           <Segmented
             size="small"
             block
             options={[
-              { label: 'In-links', value: 'in' },
-              { label: 'All links', value: 'total' },
+              { label: uiText('In-links'), value: 'in' },
+              { label: uiText('All links'), value: 'total' },
             ]}
             value={params.degreeMode}
             onChange={(v) => set({ degreeMode: v as ForceParams['degreeMode'] })}
           />
         </div>
         <Button size="small" block onClick={onReset} disabled={isDefault(params)}>
-          Reset defaults
+          {uiText('Reset defaults')}
         </Button>
       </Space>
     </div>

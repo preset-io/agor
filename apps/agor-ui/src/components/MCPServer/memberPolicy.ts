@@ -17,6 +17,7 @@ import {
 } from '@agor/core/mcp/member-policy';
 import type { MCPMemberPolicy, MCPScope, MCPServer, MCPTransport } from '@agor-live/client';
 import { MCP_SCOPES, MCP_TRANSPORTS } from '@agor-live/client';
+import { uiText } from '../../i18n';
 
 export interface MCPMemberPolicyDescription {
   /** The value, named as a sentence about members rather than as its enum. */
@@ -27,19 +28,22 @@ export interface MCPMemberPolicyDescription {
 
 export const MCP_MEMBER_POLICY_DESCRIPTIONS: Record<MCPMemberPolicy, MCPMemberPolicyDescription> = {
   use_existing_only: {
-    label: 'Use existing servers only',
-    meaning:
-      'Members can use the MCP servers an admin has already configured. They cannot add, change, or remove any.',
+    label: uiText('Use existing servers only'),
+    meaning: uiText(
+      'Members can use the MCP servers an admin has already configured. They cannot add, change, or remove any.'
+    ),
   },
   allow_private_only: {
-    label: 'Members can add private servers',
-    meaning:
-      'Members can add remote (HTTP/SSE) servers owned by themselves, reaching only the sessions they attach them to. Servers shared with the workspace stay admin-managed.',
+    label: uiText('Members can add private servers'),
+    meaning: uiText(
+      'Members can add remote (HTTP/SSE) servers owned by themselves, reaching only the sessions they attach them to. Servers shared with the workspace stay admin-managed.'
+    ),
   },
   allow_crud: {
-    label: 'Members can add shared servers',
-    meaning:
-      "Members can add, change, and remove remote (HTTP/SSE) servers, including ones shared with the whole workspace. Another member's private server stays out of reach.",
+    label: uiText('Members can add shared servers'),
+    meaning: uiText(
+      "Members can add, change, and remove remote (HTTP/SSE) servers, including ones shared with the whole workspace. Another member's private server stays out of reach."
+    ),
   },
 };
 
@@ -53,9 +57,10 @@ export const MCP_MEMBER_POLICY_DESCRIPTIONS: Record<MCPMemberPolicy, MCPMemberPo
  * Shared so the Settings table and the Marketplace drawer — the two places a
  * server can be attached — refuse in the same words.
  */
-export const POLICY_LOADING_HINT = "Checking what this workspace's MCP policy allows…";
-export const POLICY_UNREADABLE_HINT =
-  "This workspace's MCP policy could not be read, so nothing is offered here.";
+export const POLICY_LOADING_HINT = uiText("Checking what this workspace's MCP policy allows…");
+export const POLICY_UNREADABLE_HINT = uiText(
+  "This workspace's MCP policy could not be read, so nothing is offered here."
+);
 
 /** Whether the policy is still unknown, and the hint that says which way. */
 export function policyPendingState(state: { loading: boolean; error: string | null }): {
@@ -185,8 +190,9 @@ export function canRefreshMcpServer(
   return context.isAdmin || (!!context.userId && server.owner_user_id === context.userId);
 }
 
-const READ_ONLY_RESTRICTION =
-  'Your account has read-only access, so it cannot configure MCP servers. An administrator can change your role.';
+const READ_ONLY_RESTRICTION = uiText(
+  'Your account has read-only access, so it cannot configure MCP servers. An administrator can change your role.'
+);
 
 /**
  * Why a refused action is refused, phrased so the reader can act on it — ask an
@@ -198,11 +204,13 @@ const READ_ONLY_RESTRICTION =
  */
 export function explainAddRestriction({ role }: MCPServerCapabilityContext): string {
   if (!isAtLeastMemberRole(role)) return READ_ONLY_RESTRICTION;
-  return "Your workspace's MCP policy doesn't let you add servers. Ask an administrator to add one or change the policy.";
+  return uiText(
+    "Your workspace's MCP policy doesn't let you add servers. Ask an administrator to add one or change the policy."
+  );
 }
 
 /** Why changing or removing this particular server is refused. */
 export function explainManageRestriction({ role }: MCPServerCapabilityContext): string {
   if (!isAtLeastMemberRole(role)) return READ_ONLY_RESTRICTION;
-  return "Your workspace's MCP policy doesn't let you change this server.";
+  return uiText("Your workspace's MCP policy doesn't let you change this server.");
 }

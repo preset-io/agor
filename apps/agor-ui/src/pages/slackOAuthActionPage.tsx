@@ -37,6 +37,7 @@ import {
   openMarketplaceOAuthPopup,
 } from '@/components/Marketplace/marketplaceOAuthPopup';
 import { waitForMCPOAuthAttempt } from '@/utils/mcpOAuthAttempt';
+import { uiText } from '../i18n';
 import { ActionPageShell, type ActionPageShellProps } from './ActionPageShell';
 
 export type SlackOAuthActionState =
@@ -305,7 +306,7 @@ export function SlackOAuthActionShell({ returnToSlackUrl, ...props }: SlackOAuth
       secondaryAction={
         returnToSlackUrl ? (
           <Button size="large" href={returnToSlackUrl}>
-            Return to Slack
+            {uiText('Return to Slack')}
           </Button>
         ) : undefined
       }

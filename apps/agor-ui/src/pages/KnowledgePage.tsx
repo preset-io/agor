@@ -107,6 +107,7 @@ import { MarkdownRenderer } from '../components/MarkdownRenderer';
 import { AdaptiveSettingsModal } from '../components/SettingsModal/AdaptiveSettingsModal';
 import { DiffBlock } from '../components/ToolUseRenderer/renderers/DiffBlock';
 import { useUserLocalStorage } from '../hooks/useUserLocalStorage';
+import { uiLanguage, uiLocale, uiText } from '../i18n';
 import { knowledgeAttributionDisplay } from '../knowledgeAttributionDisplay';
 import { useAgorStore } from '../store/agorStore';
 import { selectUserById } from '../store/selectors';
@@ -233,9 +234,14 @@ const clampPercent = (value: number, min: number, max: number) =>
 const widthToPercent = (widthPx: number, viewportWidth: number) =>
   (widthPx / Math.max(viewportWidth, 1)) * 100;
 
+const VISIBILITY_LABELS = {
+  public: 'Public',
+  private: 'Private',
+} as const;
+
 const OPENAI_EMBEDDING_MODEL_LABELS = {
-  'text-embedding-3-small': 'text-embedding-3-small — recommended',
-  'text-embedding-3-large': 'text-embedding-3-large — higher quality',
+  'text-embedding-3-small': uiText('text-embedding-3-small — recommended'),
+  'text-embedding-3-large': uiText('text-embedding-3-large — higher quality'),
 } satisfies Record<(typeof KNOWLEDGE_OPENAI_EMBEDDING_MODELS)[number], string>;
 
 const OPENAI_EMBEDDING_MODEL_OPTIONS = KNOWLEDGE_OPENAI_EMBEDDING_MODELS.map((model) => ({
@@ -244,14 +250,14 @@ const OPENAI_EMBEDDING_MODEL_OPTIONS = KNOWLEDGE_OPENAI_EMBEDDING_MODELS.map((mo
 }));
 
 const kindLabels: Record<KnowledgeDocumentKind, string> = {
-  doc: 'Page',
-  memory: 'Memory',
-  skill: 'Skill',
-  prompt: 'Prompt',
-  guide: 'Guide',
-  decision: 'Decision',
-  bundle: 'Bundle',
-  external: 'Reference',
+  doc: uiText('Page'),
+  memory: uiText('Memory'),
+  skill: uiText('Skill'),
+  prompt: uiText('Prompt'),
+  guide: uiText('Guide'),
+  decision: uiText('Decision'),
+  bundle: uiText('Bundle'),
+  external: uiText('Reference'),
 };
 
 const indexingStateMeta: Record<
@@ -263,44 +269,44 @@ const indexingStateMeta: Record<
   }
 > = {
   empty: {
-    label: 'No semantic index',
+    label: uiText('No semantic index'),
     colorToken: 'colorTextSecondary',
-    tooltip: 'No indexable units exist for the current version yet.',
+    tooltip: uiText('No indexable units exist for the current version yet.'),
   },
   not_configured: {
-    label: 'Semantic indexing unavailable',
+    label: uiText('Semantic indexing unavailable'),
     colorToken: 'colorTextSecondary',
-    tooltip: 'Semantic indexing is not configured for these chunks.',
+    tooltip: uiText('Semantic indexing is not configured for these chunks.'),
   },
   queued: {
-    label: 'Indexing',
+    label: uiText('Indexing'),
     colorToken: 'colorInfo',
-    tooltip: 'Some chunks are queued for semantic indexing.',
+    tooltip: uiText('Some chunks are queued for semantic indexing.'),
   },
   ready: {
-    label: 'Semantic index ready',
+    label: uiText('Semantic index ready'),
     colorToken: 'colorSuccess',
-    tooltip: 'Current chunks are available for semantic search.',
+    tooltip: uiText('Current chunks are available for semantic search.'),
   },
   stale: {
-    label: 'Needs semantic refresh',
+    label: uiText('Needs semantic refresh'),
     colorToken: 'colorWarning',
-    tooltip: 'Some chunks are stale and need semantic index refresh.',
+    tooltip: uiText('Some chunks are stale and need semantic index refresh.'),
   },
   error: {
-    label: 'Semantic index error',
+    label: uiText('Semantic index error'),
     colorToken: 'colorError',
-    tooltip: 'At least one chunk failed semantic indexing.',
+    tooltip: uiText('At least one chunk failed semantic indexing.'),
   },
   mixed: {
-    label: 'Partial semantic index',
+    label: uiText('Partial semantic index'),
     colorToken: 'colorInfo',
-    tooltip: 'Chunks have mixed semantic indexing states.',
+    tooltip: uiText('Chunks have mixed semantic indexing states.'),
   },
 };
 
 const indexingChunkLabels: Record<string, string> = {
-  not_configured: 'not configured',
+  not_configured: uiText('not configured'),
   pending: 'queued',
   ready: 'ready',
   stale: 'stale',
@@ -313,7 +319,7 @@ function indexingTooltip(status: KnowledgeDocumentIndexingStatus): string {
     .map(([state, count]) => `${indexingChunkLabels[state] ?? state}: ${count}`)
     .join(', ');
   const model = status.embedding_model ? ` · ${status.embedding_model}` : '';
-  const queue = status.queue_depth > 0 ? ` · queue ${status.queue_depth}` : '';
+  const queue = status.queue_depth > 0 ? uiText(' · queue {0}', status.queue_depth) : '';
   const error = status.last_error ? ` · ${status.last_error}` : '';
   return `${indexingStateMeta[status.state].tooltip}${model}${queue}${counts ? ` · ${counts}` : ''}${error}`;
 }
@@ -627,6 +633,10 @@ const parentFolderForPath = (path: string) => {
 
 const basenameForPath = (path: string) => path.split('/').filter(Boolean).pop() ?? path;
 
+// These defaults become shared document titles, paths and Markdown, not UI labels.
+const defaultDocumentTitle = (kind: KnowledgeDocumentKind) =>
+  kind === 'skill' ? 'New Skill' : kind === 'memory' ? 'New Memory' : 'New Page';
+
 const slugifyFileName = (value: string) => {
   const slug = value
     .trim()
@@ -668,7 +678,7 @@ const stripFirstMarkdownTitleLine = (markdown: string) => {
 const formatTimestamp = (value?: string | Date | null) => {
   if (!value) return '—';
   const date = value instanceof Date ? value : new Date(value);
-  return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString();
+  return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString(uiLocale);
 };
 
 const joinKnowledgePath = (folder: string, fileName: string) => {
@@ -978,7 +988,7 @@ export function KnowledgePage({
     if (currentUser) users.set(currentUser.user_id, currentUser);
     return [
       {
-        label: 'Users',
+        label: uiText('Users'),
         options: [...users.values()]
           .sort((a, b) => (a.name || a.email).localeCompare(b.name || b.email))
           .map((user) => ({
@@ -987,12 +997,12 @@ export function KnowledgePage({
           })),
       },
       {
-        label: 'Groups',
+        label: uiText('Groups'),
         options: namespaceGroups
           .filter((group) => !group.archived)
           .sort((a, b) => a.name.localeCompare(b.name))
           .map((group) => ({
-            label: `${group.name} group`,
+            label: uiText('{0} group', group.name),
             value: encodeNamespaceSubjectValue('group', group.group_id),
           })),
       },
@@ -1015,7 +1025,7 @@ export function KnowledgePage({
           : entry.subject_id;
       }
       const group = namespaceGroups.find((item) => item.group_id === entry.subject_id);
-      return group ? `${group.name} group` : entry.subject_id;
+      return group ? uiText('{0} group', group.name) : entry.subject_id;
     },
     [namespaceGroups, namespaceUserById]
   );
@@ -1065,7 +1075,7 @@ export function KnowledgePage({
   );
 
   const nextDraftTitle = useMemo(() => {
-    if (!activeDoc) return 'Untitled';
+    if (!activeDoc) return uiText('Untitled');
     return titleFromContent
       ? inferTitleFromMarkdown(markdownDraft, activeDoc.title)
       : titleDraft.trim() || activeDoc.title;
@@ -1113,7 +1123,7 @@ export function KnowledgePage({
   const folderOptions = useMemo(
     () =>
       folderPaths.map((folder) => ({
-        label: folder || 'Root',
+        label: folder || uiText('Root'),
         value: folder,
       })),
     [folderPaths]
@@ -1619,10 +1629,11 @@ export function KnowledgePage({
     (namespace: KnowledgeNamespace) => {
       if (!client) return;
       confirm({
-        title: `Archive ${namespace.display_name || namespace.slug}?`,
-        content:
-          'Archiving a namespace also archives its documents. This can disrupt Knowledge links and search.',
-        okText: 'Archive namespace',
+        title: uiText('Archive {0}?', namespace.display_name || namespace.slug),
+        content: uiText(
+          'Archiving a namespace also archives its documents. This can disrupt Knowledge links and search.'
+        ),
+        okText: uiText('Archive namespace'),
         okButtonProps: { danger: true },
         onOk: async () => {
           setNamespaceError(null);
@@ -1703,12 +1714,13 @@ export function KnowledgePage({
     if (!hasUnsavedChanges) return true;
     return new Promise((resolve) => {
       confirm({
-        title: 'Discard unsaved changes?',
-        content:
-          'This page has unsaved changes. If you navigate away now, those edits will be lost.',
-        okText: 'Discard changes',
+        title: uiText('Discard unsaved changes?'),
+        content: uiText(
+          'This page has unsaved changes. If you navigate away now, those edits will be lost.'
+        ),
+        okText: uiText('Discard changes'),
         okButtonProps: { danger: true },
-        cancelText: 'Keep editing',
+        cancelText: uiText('Keep editing'),
         onOk: () => resolve(true),
         onCancel: () => resolve(false),
       });
@@ -1831,7 +1843,7 @@ export function KnowledgePage({
           setActiveDocSnapshot(null);
           setRouteDocumentResolutionFailure({
             key: currentRouteKey,
-            message: 'Knowledge page not found.',
+            message: uiText('Knowledge page not found.'),
           });
           return;
         }
@@ -1850,7 +1862,7 @@ export function KnowledgePage({
           setActiveDocSnapshot(null);
           setRouteDocumentResolutionFailure({
             key: currentRouteKey,
-            message: err instanceof Error ? err.message : 'Failed to load Knowledge page.',
+            message: err instanceof Error ? err.message : uiText('Failed to load Knowledge page.'),
           });
         }
       });
@@ -2112,7 +2124,7 @@ export function KnowledgePage({
       await startNewPageDraft();
       return;
     }
-    const title = kind === 'skill' ? 'New Skill' : kind === 'memory' ? 'New Memory' : 'New Page';
+    const title = defaultDocumentTitle(kind);
     const defaultFolder =
       selectedFolder || (kind === 'skill' ? 'skills' : kind === 'memory' ? 'memories' : 'pages');
     setCreateKind(kind);
@@ -2154,9 +2166,7 @@ export function KnowledgePage({
       setError(folderError);
       return;
     }
-    const title =
-      createTitle.trim() ||
-      (createKind === 'skill' ? 'New Skill' : createKind === 'memory' ? 'New Memory' : 'New Page');
+    const title = createTitle.trim() || defaultDocumentTitle(createKind);
     const path = ensureUniquePath(
       joinKnowledgePath(createFolder, slugifyFileName(title)),
       documents
@@ -2378,7 +2388,7 @@ export function KnowledgePage({
       <Space direction="vertical" size={8} onClick={(event) => event.stopPropagation()}>
         <AgorEmojiPicker onEmojiClick={(emojiData) => selectIcon(emojiData.emoji)} />
         <Button block onClick={() => selectIcon(null)}>
-          Remove icon
+          {uiText('Remove icon')}
         </Button>
       </Space>
     );
@@ -2477,10 +2487,10 @@ export function KnowledgePage({
       );
       setKnowledgeRevision((revision) => revision + 1);
       await loadDocuments();
-      showSuccess(archived ? 'Page archived' : 'Page restored');
+      showSuccess(archived ? uiText('Page archived') : uiText('Page restored'));
     } catch (err) {
       showError(
-        formatActionError(archived ? 'archive the page' : 'restore the page', err, {
+        formatActionError(archived ? uiText('archive the page') : uiText('restore the page'), err, {
           idempotent: true,
         })
       );
@@ -2674,7 +2684,7 @@ export function KnowledgePage({
             bordered={false}
             style={{ marginInlineEnd: 0, fontSize: 10, lineHeight: '16px' }}
           >
-            Draft
+            {uiText('Draft')}
           </Tag>
         )}
       </button>
@@ -2807,7 +2817,7 @@ export function KnowledgePage({
       return (
         <Empty
           image={Empty.PRESENTED_IMAGE_SIMPLE}
-          description="No visible docs match this filter"
+          description={uiText('No visible docs match this filter')}
           style={{ margin: '12px 0' }}
         />
       );
@@ -2834,16 +2844,16 @@ export function KnowledgePage({
       <Space orientation="vertical" size={8} style={{ width: '100%' }}>
         <Flex justify="space-between" align="center" gap={8}>
           <Text type="secondary" style={{ fontSize: 12 }}>
-            Searches readable Knowledge titles, paths, and content.
+            {uiText('Searches readable Knowledge titles, paths, and content.')}
           </Text>
           <Segmented
             size="small"
             value={globalSearchMode}
             onChange={(value) => setGlobalSearchMode(value as KnowledgeSearchMode)}
             options={[
-              { label: 'Text', value: 'text' },
-              { label: 'Semantic', value: 'semantic' },
-              { label: 'Hybrid', value: 'hybrid' },
+              { label: uiText('Text'), value: 'text' },
+              { label: uiText('Semantic'), value: 'semantic' },
+              { label: uiText('Hybrid'), value: 'hybrid' },
             ]}
           />
         </Flex>
@@ -2855,10 +2865,13 @@ export function KnowledgePage({
             {trimmedGlobalSearchQuery.length < 2 ? (
               <Empty
                 image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description="Type at least 2 characters to search all Knowledge."
+                description={uiText('Type at least 2 characters to search all Knowledge.')}
               />
             ) : visibleGlobalSearchResults.length === 0 && !globalSearchLoading ? (
-              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No Knowledge results" />
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description={uiText('No Knowledge results')}
+              />
             ) : (
               <Space orientation="vertical" size={4} style={{ width: '100%' }}>
                 {visibleGlobalSearchResults.map((result) => {
@@ -2933,14 +2946,15 @@ export function KnowledgePage({
   );
 
   const namespaceOptions = buildKnowledgeNamespaceSelectOptions(namespaces);
-  const spaceOptions = [{ label: 'All Spaces', value: 'all' }, ...namespaceOptions];
+  const spaceOptions = [{ label: uiText('All Spaces'), value: 'all' }, ...namespaceOptions];
   const createFolderError = validateKnowledgePath(createFolder, { allowEmpty: true });
   const newFolderParentError = validateKnowledgePath(newFolderParent, { allowEmpty: true });
   const newFolderNameError = normalizeFolderPath(newFolderName)
     ? validateKnowledgePath(newFolderName)
     : null;
-  const folderNameHelp =
-    'Use letters, numbers, spaces, dashes, underscores, dots, and / for subfolders.';
+  const folderNameHelp = uiText(
+    'Use letters, numbers, spaces, dashes, underscores, dots, and / for subfolders.'
+  );
   const showReadActions = titleActionsVisible || iconPickerOpen;
   const activeDocMatchesRoute =
     !routeDocumentPath ||
@@ -3029,10 +3043,14 @@ export function KnowledgePage({
             onClick={goToGraphHome}
           >
             <BulbOutlined style={{ color: token.colorTextSecondary }} />
-            Knowledge
+            {uiText('Knowledge')}
           </Text>
           {!compact && (
-            <Tooltip title="Knowledge is in beta — expect rough edges while the data model, MCP tools, and editor settle.">
+            <Tooltip
+              title={uiText(
+                'Knowledge is in beta — expect rough edges while the data model, MCP tools, and editor settle.'
+              )}
+            >
               <Tag
                 color="orange"
                 style={{
@@ -3082,8 +3100,8 @@ export function KnowledgePage({
           >
             <Input.Search
               allowClear
-              aria-label="Search all Knowledge"
-              placeholder="Search all Knowledge…"
+              aria-label={uiText('Search all Knowledge')}
+              placeholder={uiText('Search all Knowledge…')}
               prefix={<SearchOutlined />}
               value={globalSearchQuery}
               onClick={() => setGlobalSearchOpen(true)}
@@ -3114,14 +3132,14 @@ export function KnowledgePage({
             <Button
               type="text"
               icon={<FolderOpenOutlined />}
-              aria-label="Browse Knowledge"
+              aria-label={uiText('Browse Knowledge')}
               onClick={() => setMobileBrowserOpen(true)}
             />
           )}
-          <Tooltip title="Refresh Knowledge" placement="bottom">
+          <Tooltip title={uiText('Refresh Knowledge')} placement="bottom">
             <Button
               type="text"
-              aria-label="Refresh Knowledge"
+              aria-label={uiText('Refresh Knowledge')}
               icon={<ReloadOutlined style={{ fontSize: token.fontSizeLG }} />}
               onClick={loadDocuments}
               loading={loading}
@@ -3129,10 +3147,10 @@ export function KnowledgePage({
             />
           </Tooltip>
           {hasMinimumRole(currentUser?.role, ROLES.ADMIN) && (
-            <Tooltip title="Knowledge Base Settings" placement="bottom">
+            <Tooltip title={uiText('Knowledge Base Settings')} placement="bottom">
               <Button
                 type="text"
-                aria-label="Knowledge Base Settings"
+                aria-label={uiText('Knowledge Base Settings')}
                 icon={<SettingOutlined style={{ fontSize: token.fontSizeLG }} />}
                 onClick={openKnowledgeSettings}
                 style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}
@@ -3187,11 +3205,11 @@ export function KnowledgePage({
             >
               <Space orientation="vertical" size={12} style={{ width: '100%' }}>
                 {!client && (
-                  <Alert type="warning" title="Knowledge requires a daemon connection." />
+                  <Alert type="warning" title={uiText('Knowledge requires a daemon connection.')} />
                 )}
                 <Space orientation="vertical" size={4} style={{ width: '100%' }}>
                   <Text type="secondary" style={{ fontSize: 11, textTransform: 'uppercase' }}>
-                    Space
+                    {uiText('Space')}
                   </Text>
                   <Select
                     {...searchableSelectProps}
@@ -3204,8 +3222,8 @@ export function KnowledgePage({
                 <Input
                   allowClear
                   prefix={<SearchOutlined />}
-                  placeholder="Filter visible docs"
-                  aria-label="Filter visible Knowledge docs"
+                  placeholder={uiText('Filter visible docs')}
+                  aria-label={uiText('Filter visible Knowledge docs')}
                   value={sidebarFilterQuery}
                   onChange={(event) => setSidebarFilterQuery(event.target.value)}
                 />
@@ -3217,21 +3235,21 @@ export function KnowledgePage({
                     onClick={() => openCreateModal('doc')}
                     disabled={!client}
                   >
-                    New Page
+                    {uiText('New Page')}
                   </Button>
                   <Button icon={<FolderAddOutlined />} onClick={openFolderModal} />
                 </Flex>
                 <Select
-                  aria-label="Knowledge archive filter"
+                  aria-label={uiText('Knowledge archive filter')}
                   value={archiveFilter}
                   onChange={(value) => {
                     documentsRequestSeqRef.current += 1;
                     setArchiveFilter(value);
                   }}
                   options={[
-                    { value: 'active', label: 'Active pages' },
-                    { value: 'archived', label: 'Archived pages' },
-                    { value: 'all', label: 'All pages' },
+                    { value: 'active', label: uiText('Active pages') },
+                    { value: 'archived', label: uiText('Archived pages') },
+                    { value: 'all', label: uiText('All pages') },
                   ]}
                   style={{ width: '100%' }}
                 />
@@ -3240,7 +3258,12 @@ export function KnowledgePage({
                   size="small"
                   value={kindFilter}
                   onChange={(value) => updateKindFilter(String(value))}
-                  options={['All', 'Pages', 'Skills', 'Memories']}
+                  options={[
+                    { value: 'All', label: uiText('All') },
+                    { value: 'Pages', label: uiText('Pages') },
+                    { value: 'Skills', label: uiText('Skills') },
+                    { value: 'Memories', label: uiText('Memories') },
+                  ]}
                 />
                 <Spin spinning={loading}>
                   <div
@@ -3271,7 +3294,7 @@ export function KnowledgePage({
                       }}
                     >
                       <ApartmentOutlined style={{ color: token.colorTextTertiary, fontSize: 13 }} />
-                      <span>Graph</span>
+                      <span>{uiText('Graph')}</span>
                     </button>
                     {renderRootContents()}
                   </div>
@@ -3323,7 +3346,7 @@ export function KnowledgePage({
                 {error && (
                   <Alert
                     type="error"
-                    title="Knowledge error"
+                    title={uiText('Knowledge error')}
                     description={error}
                     closable
                     onClose={() => setError(null)}
@@ -3369,15 +3392,17 @@ export function KnowledgePage({
                           <Alert
                             type="info"
                             showIcon
-                            title="Archived page"
-                            description="Hidden from active lists and search. Content and history are preserved."
+                            title={uiText('Archived page')}
+                            description={uiText(
+                              'Hidden from active lists and search. Content and history are preserved.'
+                            )}
                             action={
                               canArchiveActiveDocument ? (
                                 <Button
                                   loading={archiveSaving}
                                   onClick={() => void archiveActiveDocument()}
                                 >
-                                  Restore
+                                  {uiText('Restore')}
                                 </Button>
                               ) : undefined
                             }
@@ -3405,8 +3430,8 @@ export function KnowledgePage({
                               }}
                               aria-label={
                                 activeDocIconEmoji
-                                  ? 'Change Knowledge document emoji icon'
-                                  : 'Add Knowledge document emoji icon'
+                                  ? uiText('Change Knowledge document emoji icon')
+                                  : uiText('Add Knowledge document emoji icon')
                               }
                             >
                               {activeDocIconEmoji ? (
@@ -3423,7 +3448,7 @@ export function KnowledgePage({
                               <Input
                                 value={titleDraft}
                                 onChange={(event) => setTitleDraft(event.target.value)}
-                                placeholder="Page title"
+                                placeholder={uiText('Page title')}
                                 size="large"
                                 variant="borderless"
                                 style={{
@@ -3448,13 +3473,15 @@ export function KnowledgePage({
                               onChange={setVisibilityDraft}
                               style={{ width: 104 }}
                               options={[
-                                { label: 'Public', value: 'public' },
-                                { label: 'Private', value: 'private' },
+                                { label: uiText(VISIBILITY_LABELS.public), value: 'public' },
+                                { label: uiText(VISIBILITY_LABELS.private), value: 'private' },
                               ]}
                             />
                           ) : (
                             <Tag color={activeDoc.visibility === 'public' ? 'green' : 'default'}>
-                              {activeDoc.visibility}
+                              {uiLanguage === 'en'
+                                ? activeDoc.visibility
+                                : uiText(VISIBILITY_LABELS[activeDoc.visibility])}
                             </Tag>
                           )}
                           {isEditing ? (
@@ -3465,14 +3492,14 @@ export function KnowledgePage({
                               onChange={setStatusDraft}
                               style={{ width: 118 }}
                               options={[
-                                { label: 'Published', value: 'published' },
-                                { label: 'Draft', value: 'draft' },
+                                { label: uiText('Published'), value: 'published' },
+                                { label: uiText('Draft'), value: 'draft' },
                               ]}
                             />
                           ) : activeDoc.status === 'draft' ? (
-                            <Tag color="gold">Draft</Tag>
+                            <Tag color="gold">{uiText('Draft')}</Tag>
                           ) : (
-                            <Tag color="blue">Published</Tag>
+                            <Tag color="blue">{uiText('Published')}</Tag>
                           )}
                           <IndexingStatusCue status={activeDoc.indexing_status} size={16} />
                           {isEditing ? (
@@ -3495,7 +3522,7 @@ export function KnowledgePage({
                         </Space>
                         {!isEditing && activeAttribution && (
                           <Text type="secondary">
-                            Last edited by {activeAttribution.editorLabel}
+                            {uiText('Last edited by')} {activeAttribution.editorLabel}
                           </Text>
                         )}
                         {isEditing && (
@@ -3504,18 +3531,18 @@ export function KnowledgePage({
                               checked={titleFromContent}
                               onChange={(event) => setTitleFromContent(event.target.checked)}
                             >
-                              Use first heading as title
+                              {uiText('Use first heading as title')}
                             </Checkbox>
                             <Checkbox
                               checked={renamePathOnTitleChange}
                               disabled={!titleChanged}
                               onChange={(event) => setRenamePathOnTitleChange(event.target.checked)}
                             >
-                              Rename page path to match title
+                              {uiText('Rename page path to match title')}
                             </Checkbox>
                             {titleChanged && (
                               <Text type="secondary" style={{ fontSize: 12 }}>
-                                Current path: {activeDoc.path}
+                                {uiText('Current path:')} {activeDoc.path}
                                 {renamePathOnTitleChange && ` → ${suggestedRenamePath}`}
                               </Text>
                             )}
@@ -3551,7 +3578,7 @@ export function KnowledgePage({
                                   disabled={!client}
                                   onClick={openHistory}
                                 >
-                                  History
+                                  {uiText('History')}
                                   {editCount > 0 && (
                                     <Tag
                                       color="blue"
@@ -3570,7 +3597,7 @@ export function KnowledgePage({
                                     setRelocateModalOpen(true);
                                   }}
                                 >
-                                  Relocate
+                                  {uiText('Relocate')}
                                 </Button>
                                 {!activeDoc.archived && canArchiveActiveDocument && (
                                   <ArchiveActionButton
@@ -3579,7 +3606,7 @@ export function KnowledgePage({
                                     disabled={!client || archiveSaving}
                                     onClick={() => void archiveActiveDocument()}
                                   >
-                                    Archive
+                                    {uiText('Archive')}
                                   </ArchiveActionButton>
                                 )}
                               </>
@@ -3589,12 +3616,12 @@ export function KnowledgePage({
                               disabled={!client || activeDoc.archived}
                               onClick={() => setKnowledgeEditMode(true)}
                             >
-                              Edit
+                              {uiText('Edit')}
                             </Button>
                           </>
                         ) : (
                           <>
-                            <Button onClick={cancelEdit}>Cancel</Button>
+                            <Button onClick={cancelEdit}>{uiText('Cancel')}</Button>
                             <Button
                               type="primary"
                               icon={<SaveOutlined />}
@@ -3602,7 +3629,7 @@ export function KnowledgePage({
                               disabled={!client}
                               onClick={saveActiveDocument}
                             >
-                              Save
+                              {uiText('Save')}
                             </Button>
                           </>
                         )}
@@ -3636,9 +3663,9 @@ export function KnowledgePage({
                               sessionId={null}
                               userById={userById}
                               kbDocs={mentionDocs}
-                              placeholder={
+                              placeholder={uiText(
                                 '# Page title\n\nWrite markdown here. Type @ to link a doc or mention a user, : for emoji.'
-                              }
+                              )}
                               autoSize={{ minRows: 24 }}
                             />
                           </div>
@@ -3653,7 +3680,7 @@ export function KnowledgePage({
                             gap: 8,
                           }}
                         >
-                          <Text strong>Preview</Text>
+                          <Text strong>{uiText('Preview')}</Text>
                           <div
                             onClick={handleKbContentClick}
                             style={{
@@ -3712,14 +3739,19 @@ export function KnowledgePage({
                     <Empty
                       image={Empty.PRESENTED_IMAGE_SIMPLE}
                       description={
-                        routeDocumentResolutionFailure?.message ?? 'Knowledge page not found.'
+                        routeDocumentResolutionFailure?.message ??
+                        uiText('Knowledge page not found.')
                       }
                     />
                   </Flex>
                 ) : (
                   <div style={{ flex: 1, minHeight: 0, width: '100%' }}>
                     {archiveFilter === 'archived' ? (
-                      <Empty description="Select an archived page from the list to view or restore it." />
+                      <Empty
+                        description={uiText(
+                          'Select an archived page from the list to view or restore it.'
+                        )}
+                      />
                     ) : (
                       <KnowledgeGraph
                         nodes={graphData?.nodes ?? []}
@@ -3731,8 +3763,8 @@ export function KnowledgePage({
                         loading={graphLoading}
                         emptyText={
                           activeSpace === 'all'
-                            ? 'Pick a Space to see its document graph.'
-                            : 'No linked documents in this Space yet.'
+                            ? uiText('Pick a Space to see its document graph.')
+                            : uiText('No linked documents in this Space yet.')
                         }
                       />
                     )}
@@ -3745,7 +3777,7 @@ export function KnowledgePage({
       </Content>
 
       <Drawer
-        title="Browse Knowledge"
+        title={uiText('Browse Knowledge')}
         open={compact && mobileBrowserOpen}
         onClose={() => setMobileBrowserOpen(false)}
         placement="bottom"
@@ -3757,9 +3789,11 @@ export function KnowledgePage({
         }}
       >
         <Space orientation="vertical" size={12} style={{ width: '100%' }}>
-          {!client && <Alert type="warning" title="Knowledge requires a daemon connection." />}
+          {!client && (
+            <Alert type="warning" title={uiText('Knowledge requires a daemon connection.')} />
+          )}
           <Text type="secondary" style={{ fontSize: 11, textTransform: 'uppercase' }}>
-            Space
+            {uiText('Space')}
           </Text>
           <Select
             {...searchableSelectProps}
@@ -3773,8 +3807,8 @@ export function KnowledgePage({
           <Input
             allowClear
             prefix={<SearchOutlined />}
-            placeholder="Filter visible docs"
-            aria-label="Filter visible Knowledge docs"
+            placeholder={uiText('Filter visible docs')}
+            aria-label={uiText('Filter visible Knowledge docs')}
             value={sidebarFilterQuery}
             onChange={(event) => setSidebarFilterQuery(event.target.value)}
           />
@@ -3786,7 +3820,7 @@ export function KnowledgePage({
               onClick={() => void openCreateModal('doc')}
               disabled={!client}
             >
-              New Page
+              {uiText('New Page')}
             </Button>
             <Button
               icon={<FolderAddOutlined />}
@@ -3795,20 +3829,20 @@ export function KnowledgePage({
                 openFolderModal();
               }}
             >
-              New folder
+              {uiText('New folder')}
             </Button>
           </Flex>
           <Select
-            aria-label="Knowledge archive filter"
+            aria-label={uiText('Knowledge archive filter')}
             value={archiveFilter}
             onChange={(value) => {
               documentsRequestSeqRef.current += 1;
               setArchiveFilter(value);
             }}
             options={[
-              { value: 'active', label: 'Active pages' },
-              { value: 'archived', label: 'Archived pages' },
-              { value: 'all', label: 'All pages' },
+              { value: 'active', label: uiText('Active pages') },
+              { value: 'archived', label: uiText('Archived pages') },
+              { value: 'all', label: uiText('All pages') },
             ]}
             style={{ width: '100%' }}
           />
@@ -3817,7 +3851,12 @@ export function KnowledgePage({
             size="small"
             value={kindFilter}
             onChange={(value) => updateKindFilter(String(value))}
-            options={['All', 'Pages', 'Skills', 'Memories']}
+            options={[
+              { value: 'All', label: uiText('All') },
+              { value: 'Pages', label: uiText('Pages') },
+              { value: 'Skills', label: uiText('Skills') },
+              { value: 'Memories', label: uiText('Memories') },
+            ]}
           />
           <Spin spinning={loading}>
             <div
@@ -3846,7 +3885,7 @@ export function KnowledgePage({
                 }}
               >
                 <ApartmentOutlined />
-                Graph
+                {uiText('Graph')}
               </button>
               {renderRootContents()}
             </div>
@@ -3855,7 +3894,7 @@ export function KnowledgePage({
       </Drawer>
 
       <Drawer
-        title="Version history"
+        title={uiText('Version history')}
         open={historyOpen}
         onClose={() => setHistoryOpen(false)}
         placement={compact ? 'bottom' : 'right'}
@@ -3868,8 +3907,8 @@ export function KnowledgePage({
               value={historyView}
               onChange={(value) => setHistoryView(value as 'preview' | 'diff')}
               options={[
-                { label: 'Preview', value: 'preview' },
-                { label: 'Diff', value: 'diff' },
+                { label: uiText('Preview'), value: 'preview' },
+                { label: uiText('Diff'), value: 'diff' },
               ]}
             />
             <Button
@@ -3878,7 +3917,7 @@ export function KnowledgePage({
               disabled={!selectedVersion || selectedVersion.version_id === versions[0]?.version_id}
               onClick={restoreSelectedVersion}
             >
-              Restore
+              {uiText('Restore')}
             </Button>
           </Space>
         }
@@ -3898,7 +3937,7 @@ export function KnowledgePage({
           >
             <List
               dataSource={versions}
-              locale={{ emptyText: <Empty description="No version history yet" /> }}
+              locale={{ emptyText: <Empty description={uiText('No version history yet')} /> }}
               renderItem={(version, index) => {
                 const reuse = embeddingReuseIntoNext(version);
                 const attribution = knowledgeAttributionDisplay(
@@ -3931,19 +3970,20 @@ export function KnowledgePage({
                       title={
                         <Space wrap>
                           <Text strong>v{version.version_number}</Text>
-                          {index === 0 && <Tag color="green">Current</Tag>}
+                          {index === 0 && <Tag color="green">{uiText('Current')}</Tag>}
                           {reuse && (
                             <Popover
                               content={
                                 <Space orientation="vertical" size={4}>
                                   <Text>
-                                    When{' '}
-                                    {targetVersion
-                                      ? `v${targetVersion.version_number}`
-                                      : 'the next version'}{' '}
-                                    was indexed, Agor reused {reuse.reusedChunks} of{' '}
-                                    {reuse.totalChunks} chunk embeddings from matching normalized
-                                    chunk hashes.
+                                    {uiText(
+                                      'When {0} was indexed, Agor reused {1} of {2} chunk embeddings from matching normalized chunk hashes.',
+                                      targetVersion
+                                        ? `v${targetVersion.version_number}`
+                                        : uiText('the next version'),
+                                      reuse.reusedChunks,
+                                      reuse.totalChunks
+                                    )}
                                   </Text>
                                   {(reuse.model || reuse.dimensions) && (
                                     <Text type="secondary">
@@ -3954,7 +3994,7 @@ export function KnowledgePage({
                                   )}
                                   {reuse.updatedAt && (
                                     <Text type="secondary">
-                                      Recorded {formatTimestamp(reuse.updatedAt)}
+                                      {uiText('Recorded')} {formatTimestamp(reuse.updatedAt)}
                                     </Text>
                                   )}
                                 </Space>
@@ -3994,7 +4034,7 @@ export function KnowledgePage({
                     forceExpanded
                   />
                 ) : (
-                  <Empty description="No previous version to diff against" />
+                  <Empty description={uiText('No previous version to diff against')} />
                 )
               ) : (
                 <div
@@ -4014,14 +4054,14 @@ export function KnowledgePage({
                 </div>
               )
             ) : (
-              <Empty description="Select a version" />
+              <Empty description={uiText('Select a version')} />
             )}
           </div>
         </Flex>
       </Drawer>
 
       <AdaptiveSettingsModal
-        title="Knowledge settings"
+        title={uiText('Knowledge settings')}
         open={knowledgeSettingsOpen}
         onCancel={() => setKnowledgeSettingsOpen(false)}
         footer={null}
@@ -4033,13 +4073,15 @@ export function KnowledgePage({
             items={[
               {
                 key: 'namespaces',
-                label: 'Namespaces',
+                label: uiText('Namespaces'),
                 children: (
                   <Space direction="vertical" size={16} style={{ width: '100%' }}>
                     <Alert
                       type="info"
                       showIcon
-                      message="Namespaces are the Knowledge RBAC boundary. Use the workspace fallback for broad access, and add specific user or group grants below when access should be narrower."
+                      message={uiText(
+                        'Namespaces are the Knowledge RBAC boundary. Use the workspace fallback for broad access, and add specific user or group grants below when access should be narrower.'
+                      )}
                     />
                     {namespaceError && <Alert type="error" showIcon message={namespaceError} />}
                     <Flex
@@ -4049,9 +4091,11 @@ export function KnowledgePage({
                       align={compact ? 'stretch' : 'center'}
                     >
                       <Space direction="vertical" size={0}>
-                        <Text strong>Knowledge namespaces</Text>
+                        <Text strong>{uiText('Knowledge namespaces')}</Text>
                         <Text type="secondary">
-                          Create and manage Knowledge spaces, defaults, and broad workspace access.
+                          {uiText(
+                            'Create and manage Knowledge spaces, defaults, and broad workspace access.'
+                          )}
                         </Text>
                       </Space>
                       <Button
@@ -4059,13 +4103,13 @@ export function KnowledgePage({
                         block={compact}
                         onClick={() => openNamespaceEditor(null)}
                       >
-                        New namespace
+                        {uiText('New namespace')}
                       </Button>
                     </Flex>
                     <List
                       size="small"
                       dataSource={namespaces}
-                      locale={{ emptyText: 'No readable namespaces' }}
+                      locale={{ emptyText: uiText('No readable namespaces') }}
                       renderItem={(namespace) => {
                         const canManageNamespace = namespace.effective_permission === 'own';
                         return (
@@ -4077,7 +4121,7 @@ export function KnowledgePage({
                                 disabled={!canManageNamespace}
                                 onClick={() => openNamespaceEditor(namespace)}
                               >
-                                Edit
+                                {uiText('Edit')}
                               </Button>,
                               <Button
                                 key="archive"
@@ -4086,7 +4130,7 @@ export function KnowledgePage({
                                 disabled={!canManageNamespace || namespace.kind === 'system'}
                                 onClick={() => archiveNamespace(namespace)}
                               >
-                                Archive
+                                {uiText('Archive')}
                               </Button>,
                             ]}
                           >
@@ -4096,11 +4140,16 @@ export function KnowledgePage({
                                   <Text strong>{namespace.display_name || namespace.slug}</Text>
                                   <Tag>{namespace.slug}</Tag>
                                   <Tag color={namespace.others_can === 'none' ? 'default' : 'blue'}>
-                                    others: {namespace.others_can}
+                                    {uiText('others:')}{' '}
+                                    {namespace.others_can === 'read'
+                                      ? uiText('Read')
+                                      : namespace.others_can === 'write'
+                                        ? uiText('Write')
+                                        : uiText('No access')}
                                   </Tag>
                                 </Space>
                               }
-                              description={namespace.description || 'No description'}
+                              description={namespace.description || uiText('No description')}
                             />
                           </List.Item>
                         );
@@ -4111,14 +4160,16 @@ export function KnowledgePage({
               },
               {
                 key: 'semantic',
-                label: 'Semantic search',
+                label: uiText('Semantic search'),
                 children: (
                   <Space direction="vertical" size={16} style={{ width: '100%' }}>
                     {settingsError && <Alert type="error" showIcon message={settingsError} />}
                     <Alert
                       type="info"
                       showIcon
-                      message="Semantic search uses markdown-aware chunks stored in Postgres/pgvector. SQLite can save settings and chunks, but vector search requires Postgres."
+                      message={uiText(
+                        'Semantic search uses markdown-aware chunks stored in Postgres/pgvector. SQLite can save settings and chunks, but vector search requires Postgres.'
+                      )}
                     />
                     {indexingStatus && (
                       <div
@@ -4130,15 +4181,15 @@ export function KnowledgePage({
                         }}
                       >
                         <Space direction="vertical" size={4} style={{ width: '100%' }}>
-                          <Text strong>Indexing status</Text>
+                          <Text strong>{uiText('Indexing status')}</Text>
                           <Text type="secondary">
-                            {indexingStatus.dialect} · pgvector{' '}
+                            {indexingStatus.dialect} {uiText('· pgvector')}{' '}
                             {indexingStatus.pgvector_available
-                              ? 'ready'
+                              ? uiText('ready')
                               : indexingStatus.pgvector_extension_installed
-                                ? 'extension installed, storage not ready'
-                                : 'not available'}{' '}
-                            · queue {indexingStatus.queue_depth}
+                                ? uiText('extension installed, storage not ready')
+                                : uiText('not available')}{' '}
+                            {uiText('· queue')} {indexingStatus.queue_depth}
                           </Text>
                           <Space wrap>
                             {Object.entries(indexingStatus.chunks).map(([status, count]) => (
@@ -4160,7 +4211,7 @@ export function KnowledgePage({
                     >
                       <Form.Item
                         name="enabled"
-                        label="Enable semantic / hybrid search"
+                        label={uiText('Enable semantic / hybrid search')}
                         valuePropName="checked"
                       >
                         <Switch />
@@ -4168,14 +4219,14 @@ export function KnowledgePage({
                       <Flex gap={12} wrap="wrap">
                         <Form.Item
                           name="provider"
-                          label="Provider"
+                          label={uiText('Provider')}
                           style={{ minWidth: compact ? '100%' : 180, flex: 1 }}
                         >
                           <Select options={[{ label: 'OpenAI', value: 'openai' }]} />
                         </Form.Item>
                         <Form.Item
                           name="model"
-                          label="Model"
+                          label={uiText('Model')}
                           style={{ minWidth: compact ? '100%' : 240, flex: 2 }}
                         >
                           <Select
@@ -4185,8 +4236,10 @@ export function KnowledgePage({
                         </Form.Item>
                         <Form.Item
                           name="dimensions"
-                          label="Dimensions"
-                          tooltip="Agor V1 indexes 1536-dimensional embeddings. text-embedding-3-large is requested with dimensions=1536."
+                          label={uiText('Dimensions')}
+                          tooltip={uiText(
+                            'Agor V1 indexes 1536-dimensional embeddings. text-embedding-3-large is requested with dimensions=1536.'
+                          )}
                           style={{ width: compact ? '100%' : 140 }}
                         >
                           <InputNumber
@@ -4198,7 +4251,7 @@ export function KnowledgePage({
                           />
                         </Form.Item>
                       </Flex>
-                      <Form.Item label="OpenAI API key">
+                      <Form.Item label={uiText('OpenAI API key')}>
                         <Space direction="vertical" size={8} style={{ width: '100%' }}>
                           <Input.Password
                             value={settingsApiKeyDraft}
@@ -4209,7 +4262,7 @@ export function KnowledgePage({
                             }}
                             placeholder={
                               knowledgeSettings?.api_key_configured
-                                ? 'Configured — enter a new key to replace'
+                                ? uiText('Configured — enter a new key to replace')
                                 : 'sk-...'
                             }
                             autoComplete="off"
@@ -4225,8 +4278,8 @@ export function KnowledgePage({
                               }}
                             >
                               {settingsClearApiKey
-                                ? 'API key will be removed on save'
-                                : 'Remove configured API key'}
+                                ? uiText('API key will be removed on save')
+                                : uiText('Remove configured API key')}
                             </Button>
                           )}
                         </Space>
@@ -4234,42 +4287,42 @@ export function KnowledgePage({
                       <Flex gap={12} wrap="wrap">
                         <Form.Item
                           name={['chunking', 'target_tokens']}
-                          label="Target tokens"
+                          label={uiText('Target tokens')}
                           style={{ width: compact ? 'calc(50% - 6px)' : 150 }}
                         >
                           <InputNumber min={100} precision={0} style={{ width: '100%' }} />
                         </Form.Item>
                         <Form.Item
                           name={['chunking', 'max_tokens']}
-                          label="Max tokens"
+                          label={uiText('Max tokens')}
                           style={{ width: compact ? 'calc(50% - 6px)' : 150 }}
                         >
                           <InputNumber min={100} precision={0} style={{ width: '100%' }} />
                         </Form.Item>
                         <Form.Item
                           name={['chunking', 'overlap_tokens']}
-                          label="Overlap"
+                          label={uiText('Overlap')}
                           style={{ width: compact ? 'calc(50% - 6px)' : 130 }}
                         >
                           <InputNumber min={0} precision={0} style={{ width: '100%' }} />
                         </Form.Item>
                         <Form.Item
                           name={['chunking', 'min_tokens']}
-                          label="Min tokens"
+                          label={uiText('Min tokens')}
                           style={{ width: compact ? 'calc(50% - 6px)' : 130 }}
                         >
                           <InputNumber min={0} precision={0} style={{ width: '100%' }} />
                         </Form.Item>
                         <Form.Item
                           name={['indexing', 'batch_size']}
-                          label="Batch size"
+                          label={uiText('Batch size')}
                           style={{ width: compact ? 'calc(50% - 6px)' : 130 }}
                         >
                           <InputNumber min={1} max={128} precision={0} style={{ width: '100%' }} />
                         </Form.Item>
                         <Form.Item
                           name={['indexing', 'paused']}
-                          label="Pause indexing"
+                          label={uiText('Pause indexing')}
                           valuePropName="checked"
                         >
                           <Switch />
@@ -4283,18 +4336,20 @@ export function KnowledgePage({
                       align={compact ? 'stretch' : 'center'}
                     >
                       <Text type="secondary">
-                        Reindexing queues current Knowledge chunks and wakes the background indexer.
+                        {uiText(
+                          'Reindexing queues current Knowledge chunks and wakes the background indexer.'
+                        )}
                       </Text>
                       <Space wrap style={{ justifyContent: compact ? 'flex-end' : undefined }}>
                         <Button onClick={reindexKnowledge} loading={settingsSaving}>
-                          Reindex now
+                          {uiText('Reindex now')}
                         </Button>
                         <Button
                           type="primary"
                           onClick={saveKnowledgeSettings}
                           loading={settingsSaving}
                         >
-                          Save semantic settings
+                          {uiText('Save semantic settings')}
                         </Button>
                       </Space>
                     </Flex>
@@ -4307,10 +4362,10 @@ export function KnowledgePage({
       </AdaptiveSettingsModal>
 
       <AdaptiveSettingsModal
-        title={namespaceEditing ? 'Edit namespace' : 'Create namespace'}
+        title={namespaceEditing ? uiText('Edit namespace') : uiText('Create namespace')}
         open={namespaceEditorOpen}
         onCancel={() => setNamespaceEditorOpen(false)}
-        okText={namespaceEditing ? 'Save namespace' : 'Create namespace'}
+        okText={namespaceEditing ? uiText('Save namespace') : uiText('Create namespace')}
         onOk={saveNamespace}
         confirmLoading={namespaceSaving}
         destroyOnHidden
@@ -4318,61 +4373,63 @@ export function KnowledgePage({
         <Form form={namespaceForm} layout="vertical" onValuesChange={handleNamespaceValuesChange}>
           <Form.Item
             name="display_name"
-            label="Name"
-            rules={[{ required: true, message: 'Name is required' }]}
+            label={uiText('Name')}
+            rules={[{ required: true, message: uiText('Name is required') }]}
           >
-            <Input placeholder="Team docs" />
+            <Input placeholder={uiText('Team docs')} />
           </Form.Item>
           <Form.Item
             name="slug"
-            label="Slug"
+            label={uiText('Slug')}
             rules={[
-              { required: true, message: 'Namespace slug is required' },
+              { required: true, message: uiText('Namespace slug is required') },
               {
                 pattern: /^[a-z0-9][a-z0-9._-]*$/,
-                message: 'Use lowercase letters, numbers, dots, underscores, or dashes',
+                message: uiText('Use lowercase letters, numbers, dots, underscores, or dashes'),
               },
             ]}
           >
             <Input disabled={Boolean(namespaceEditing)} placeholder="team-docs" />
           </Form.Item>
-          <Form.Item name="description" label="Description">
-            <Input.TextArea rows={3} placeholder="What belongs in this namespace?" />
+          <Form.Item name="description" label={uiText('Description')}>
+            <Input.TextArea rows={3} placeholder={uiText('What belongs in this namespace?')} />
           </Form.Item>
           <Form.Item name="kind" hidden>
             <Input />
           </Form.Item>
           <Space direction="vertical" size={12} style={{ width: '100%' }}>
             <Space direction="vertical" size={0}>
-              <Text strong>Default access</Text>
+              <Text strong>{uiText('Default access')}</Text>
               <Text type="secondary">
-                These defaults apply across the namespace before user or group-specific grants.
+                {uiText(
+                  'These defaults apply across the namespace before user or group-specific grants.'
+                )}
               </Text>
             </Space>
             <Flex gap={12} wrap="wrap">
               <Form.Item
                 name="visibility_default"
-                label="Default document visibility"
+                label={uiText('Default document visibility')}
                 style={{ minWidth: compact ? '100%' : 180, flex: 1 }}
               >
                 <Select
                   options={[
-                    { label: 'Public in namespace', value: 'public' },
-                    { label: 'Private to creator', value: 'private' },
+                    { label: uiText('Public in namespace'), value: 'public' },
+                    { label: uiText('Private to creator'), value: 'private' },
                   ]}
                 />
               </Form.Item>
               <Form.Item
                 name="others_can"
-                label="Everyone else in workspace"
-                tooltip="Fallback for users not listed in specific namespace access."
+                label={uiText('Everyone else in workspace')}
+                tooltip={uiText('Fallback for users not listed in specific namespace access.')}
                 style={{ minWidth: compact ? '100%' : 180, flex: 1 }}
               >
                 <Select
                   options={[
-                    { label: 'No access', value: 'none' },
-                    { label: 'Read', value: 'read' },
-                    { label: 'Write', value: 'write' },
+                    { label: uiText('No access'), value: 'none' },
+                    { label: uiText('Read'), value: 'read' },
+                    { label: uiText('Write'), value: 'write' },
                   ]}
                 />
               </Form.Item>
@@ -4380,16 +4437,16 @@ export function KnowledgePage({
           </Space>
           <Space direction="vertical" size={12} style={{ width: '100%' }}>
             <Space direction="vertical" size={0}>
-              <Text strong>Specific access</Text>
+              <Text strong>{uiText('Specific access')}</Text>
               <Text type="secondary">
-                Add users or groups that should override the default access above.
+                {uiText('Add users or groups that should override the default access above.')}
               </Text>
             </Space>
             <Flex gap={8} wrap="wrap">
               <Select
                 showSearch
                 allowClear
-                placeholder="User or group"
+                placeholder={uiText('User or group')}
                 value={namespaceAclSubject}
                 onChange={(value) => setNamespaceAclSubject(value ?? null)}
                 options={namespaceAclSubjectOptions}
@@ -4400,21 +4457,21 @@ export function KnowledgePage({
                 value={namespaceAclPermission}
                 onChange={setNamespaceAclPermission}
                 options={[
-                  { label: 'Read', value: 'read' },
-                  { label: 'Write', value: 'write' },
-                  { label: 'Own', value: 'own' },
+                  { label: uiText('Read'), value: 'read' },
+                  { label: uiText('Write'), value: 'write' },
+                  { label: uiText('Own'), value: 'own' },
                 ]}
                 style={{ width: compact ? 'calc(100% - 72px)' : 120 }}
               />
               <Button onClick={addNamespaceAclDraftEntry} disabled={!namespaceAclSubject}>
-                + Add
+                {uiText('+ Add')}
               </Button>
             </Flex>
             <Spin spinning={namespaceAclLoading}>
               <List
                 size="small"
                 dataSource={namespaceAclDraft}
-                locale={{ emptyText: 'No specific user or group grants' }}
+                locale={{ emptyText: uiText('No specific user or group grants') }}
                 renderItem={(entry) => (
                   <List.Item
                     actions={[
@@ -4426,9 +4483,9 @@ export function KnowledgePage({
                           updateNamespaceAclDraftPermission(entry, permission)
                         }
                         options={[
-                          { label: 'Read', value: 'read' },
-                          { label: 'Write', value: 'write' },
-                          { label: 'Own', value: 'own' },
+                          { label: uiText('Read'), value: 'read' },
+                          { label: uiText('Write'), value: 'write' },
+                          { label: uiText('Own'), value: 'own' },
                         ]}
                         style={{ width: 110 }}
                       />,
@@ -4438,7 +4495,7 @@ export function KnowledgePage({
                         size="small"
                         danger
                         icon={<DeleteOutlined />}
-                        aria-label={`Remove ${namespaceSubjectLabel(entry)}`}
+                        aria-label={uiText('Remove {0}', namespaceSubjectLabel(entry))}
                         onClick={() => removeNamespaceAclDraftEntry(entry)}
                       />,
                     ]}
@@ -4446,7 +4503,9 @@ export function KnowledgePage({
                     <List.Item.Meta
                       title={
                         <Space>
-                          <Tooltip title={entry.subject_type === 'user' ? 'User' : 'Group'}>
+                          <Tooltip
+                            title={entry.subject_type === 'user' ? uiText('User') : uiText('Group')}
+                          >
                             {entry.subject_type === 'user' ? <UserOutlined /> : <TeamOutlined />}
                           </Tooltip>
                           <Text>{namespaceSubjectLabel(entry)}</Text>
@@ -4462,9 +4521,9 @@ export function KnowledgePage({
       </AdaptiveSettingsModal>
 
       <AdaptiveSettingsModal
-        title="Relocate page"
+        title={uiText('Relocate page')}
         open={relocateModalOpen}
-        okText="Move"
+        okText={uiText('Move')}
         onOk={async () => {
           if (activeDoc) await moveDocumentToFolder(activeDoc, relocateFolder);
           setRelocateModalOpen(false);
@@ -4473,7 +4532,9 @@ export function KnowledgePage({
         destroyOnHidden
       >
         <Space orientation="vertical" size={12} style={{ width: '100%' }}>
-          <Text type="secondary">Choose the target folder. The page filename stays the same.</Text>
+          <Text type="secondary">
+            {uiText('Choose the target folder. The page filename stays the same.')}
+          </Text>
           <style>
             {`
               .knowledge-relocate-tree .ant-tree-node-content-wrapper,
@@ -4518,27 +4579,22 @@ export function KnowledgePage({
       </AdaptiveSettingsModal>
 
       <AdaptiveSettingsModal
-        title={`Create ${kindLabels[createKind] ?? 'Page'}`}
+        title={uiText('Create {0}', kindLabels[createKind] ?? uiText('Page'))}
         open={createModalOpen}
-        okText="Create"
+        okText={uiText('Create')}
         confirmLoading={saving}
         onOk={createDocument}
         onCancel={() => setCreateModalOpen(false)}
         destroyOnHidden
       >
         <Form layout="vertical">
-          <Form.Item label="Type">
+          <Form.Item label={uiText('Type')}>
             <Segmented
               block
               value={createKind}
               onChange={(value) => {
                 const nextKind = value as KnowledgeDocumentKind;
-                const title =
-                  nextKind === 'skill'
-                    ? 'New Skill'
-                    : nextKind === 'memory'
-                      ? 'New Memory'
-                      : 'New Page';
+                const title = defaultDocumentTitle(nextKind);
                 setCreateKind(nextKind);
                 setCreateTitle(title);
                 setCreateFolder(
@@ -4547,13 +4603,13 @@ export function KnowledgePage({
                 );
               }}
               options={[
-                { label: 'Page', value: 'doc' },
-                { label: 'Skill', value: 'skill' },
-                { label: 'Memory', value: 'memory' },
+                { label: uiText('Page'), value: 'doc' },
+                { label: uiText('Skill'), value: 'skill' },
+                { label: uiText('Memory'), value: 'memory' },
               ]}
             />
           </Form.Item>
-          <Form.Item label="Space">
+          <Form.Item label={uiText('Space')}>
             <Select
               {...searchableSelectProps}
               value={createNamespace}
@@ -4562,7 +4618,7 @@ export function KnowledgePage({
             />
           </Form.Item>
           <Form.Item
-            label="Folder"
+            label={uiText('Folder')}
             validateStatus={createFolderError ? 'error' : undefined}
             help={createFolderError ?? folderNameHelp}
           >
@@ -4570,7 +4626,7 @@ export function KnowledgePage({
               value={createFolder}
               onChange={(value) => setCreateFolder(normalizeFolderPath(value))}
               options={folderOptions}
-              placeholder="Root, pages, skills/how-to, ..."
+              placeholder={uiText('Root, pages, skills/how-to, ...')}
               filterOption={(input, option) =>
                 String(option?.value ?? '')
                   .toLowerCase()
@@ -4578,7 +4634,7 @@ export function KnowledgePage({
               }
             />
           </Form.Item>
-          <Form.Item label="Title">
+          <Form.Item label={uiText('Title')}>
             <Input
               value={createTitle}
               onChange={(event) => setCreateTitle(event.target.value)}
@@ -4588,16 +4644,16 @@ export function KnowledgePage({
           <Alert
             type="info"
             showIcon
-            title="Path preview"
+            title={uiText('Path preview')}
             description={<Text code>{createPathPreview}</Text>}
           />
         </Form>
       </AdaptiveSettingsModal>
 
       <AdaptiveSettingsModal
-        title="New Folder"
+        title={uiText('New Folder')}
         open={folderModalOpen}
-        okText="Create folder"
+        okText={uiText('Create folder')}
         onOk={createLocalFolder}
         okButtonProps={{
           disabled:
@@ -4609,7 +4665,7 @@ export function KnowledgePage({
       >
         <Form layout="vertical">
           <Form.Item
-            label="Parent folder"
+            label={uiText('Parent folder')}
             validateStatus={newFolderParentError ? 'error' : undefined}
             help={newFolderParentError ?? folderNameHelp}
           >
@@ -4617,7 +4673,7 @@ export function KnowledgePage({
               value={newFolderParent}
               onChange={(value) => setNewFolderParent(normalizeFolderPath(value))}
               options={folderOptions}
-              placeholder="Root"
+              placeholder={uiText('Root')}
               filterOption={(input, option) =>
                 String(option?.value ?? '')
                   .toLowerCase()
@@ -4626,22 +4682,24 @@ export function KnowledgePage({
             />
           </Form.Item>
           <Form.Item
-            label="Folder name"
+            label={uiText('Folder name')}
             validateStatus={newFolderNameError ? 'error' : undefined}
             help={newFolderNameError ?? folderNameHelp}
           >
             <Input
               value={newFolderName}
               onChange={(event) => setNewFolderName(event.target.value)}
-              placeholder="research, runbooks, team/data, ..."
+              placeholder={uiText('research, runbooks, team/data, ...')}
               autoFocus
             />
           </Form.Item>
           <Alert
             type="info"
             showIcon
-            title="Folders are path-based"
-            description="Empty folders are local placeholders until you create a page inside them; they still appear in relocate targets."
+            title={uiText('Folders are path-based')}
+            description={uiText(
+              'Empty folders are local placeholders until you create a page inside them; they still appear in relocate targets.'
+            )}
           />
         </Form>
       </AdaptiveSettingsModal>

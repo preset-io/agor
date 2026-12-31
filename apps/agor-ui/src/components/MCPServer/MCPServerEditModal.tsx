@@ -19,6 +19,7 @@ import {
   isInFlightConnectionLossError,
 } from '@/utils/connectionErrors';
 import { useThemedMessage } from '@/utils/message';
+import { uiText } from '../../i18n';
 import { ActionErrorNotice } from '../CompactNotice';
 import { MCPOAuthPolicySummary } from './MCPOAuthPolicySummary';
 import { MCPServerFormFields } from './MCPServerFormFields';
@@ -73,8 +74,9 @@ export interface MCPServerEditModalProps {
   embedded?: boolean;
 }
 
-const SHARED_NO_LONGER_ALLOWED =
-  'You can no longer add shared servers, so choose Private or ask an administrator.';
+const SHARED_NO_LONGER_ALLOWED = uiText(
+  'You can no longer add shared servers, so choose Private or ask an administrator.'
+);
 
 /**
  * Self-contained "Edit MCP Server" modal, which also adds a server when opened
@@ -98,7 +100,7 @@ const MCPServerEditModalForIdentity: React.FC<MCPServerEditModalProps> = ({
   allowSharedOwnership,
   onCreated,
   mutationAllowed,
-  mutationBlockedReason = 'You can no longer change this MCP server.',
+  mutationBlockedReason = uiText('You can no longer change this MCP server.'),
   onClose,
   afterClose,
   focusTriggerAfterClose,
@@ -300,7 +302,8 @@ const MCPServerEditModalForIdentity: React.FC<MCPServerEditModalProps> = ({
         try {
           await form.validateFields(['url', 'headers']);
         } catch (error) {
-          if (operation.isCurrent()) setSaveError(describeFormError('test the connection', error));
+          if (operation.isCurrent())
+            setSaveError(describeFormError(uiText('test the connection'), error));
           return null;
         }
         if (!values.url || values.transport === 'stdio') return null;
@@ -319,7 +322,7 @@ const MCPServerEditModalForIdentity: React.FC<MCPServerEditModalProps> = ({
     // Name the field: some sit in collapsed panels.
     const fieldError = firstFormErrorMessage(error);
     return fieldError
-      ? { message: `Couldn't ${action}. ${fieldError}`, raw: null }
+      ? { message: uiText("Couldn't {0}. {1}", action, fieldError), raw: null }
       : describeActionError(action, error, { idempotent: Boolean(target) });
   };
 
@@ -428,7 +431,7 @@ const MCPServerEditModalForIdentity: React.FC<MCPServerEditModalProps> = ({
       if (!target) {
         // A create retried after a lost reply could add the server twice.
         if (isInFlightConnectionLossError(error)) setUnconfirmedCreateRevision(formRevision);
-        setSaveError(describeFormError('add the MCP server', error));
+        setSaveError(describeFormError(uiText('add the MCP server'), error));
         return null;
       }
       const conflictData = (error as { code?: number; data?: { current_config_version?: number } })
@@ -438,7 +441,7 @@ const MCPServerEditModalForIdentity: React.FC<MCPServerEditModalProps> = ({
         return null;
       }
       // The patch is version-fenced, so a retry is safe.
-      setSaveError(describeFormError('save the MCP server', error));
+      setSaveError(describeFormError(uiText('save the MCP server'), error));
       return null;
     }
   };
@@ -457,12 +460,13 @@ const MCPServerEditModalForIdentity: React.FC<MCPServerEditModalProps> = ({
           resolve(value);
         };
         modal.confirm({
-          title: 'Disable this OAuth server?',
-          content:
-            'Disabling removes the saved OAuth connection from Agor. Re-enabling requires a new sign-in. Provider-side access may remain until you revoke it with the provider.',
-          okText: 'Disable server',
+          title: uiText('Disable this OAuth server?'),
+          content: uiText(
+            'Disabling removes the saved OAuth connection from Agor. Re-enabling requires a new sign-in. Provider-side access may remain until you revoke it with the provider.'
+          ),
+          okText: uiText('Disable server'),
           okButtonProps: { danger: true },
-          cancelText: 'Keep enabled',
+          cancelText: uiText('Keep enabled'),
           onOk: () => settle(true),
           onCancel: () => settle(false),
           afterClose: () => settle(false),
@@ -474,7 +478,7 @@ const MCPServerEditModalForIdentity: React.FC<MCPServerEditModalProps> = ({
     const saved = await saveFormValues(operation);
     if (saved) {
       if (!operation.isCurrent()) return;
-      showSuccess(server ? 'MCP server saved.' : 'MCP server added.');
+      showSuccess(server ? uiText('MCP server saved.') : uiText('MCP server added.'));
       closeAndReset();
     }
   };
@@ -538,7 +542,9 @@ const MCPServerEditModalForIdentity: React.FC<MCPServerEditModalProps> = ({
       bumpFormRevision();
     } catch (error) {
       if (!operation.isCurrent()) return;
-      setSaveError(describeActionError('load the latest version', error, { idempotent: true }));
+      setSaveError(
+        describeActionError(uiText('load the latest version'), error, { idempotent: true })
+      );
     } finally {
       if (operation.isCurrent()) setReloadScope(null);
     }
@@ -553,20 +559,20 @@ const MCPServerEditModalForIdentity: React.FC<MCPServerEditModalProps> = ({
 
   const footer = (
     <Space>
-      <Button onClick={closeAndReset}>Cancel</Button>
+      <Button onClick={closeAndReset}>{uiText('Cancel')}</Button>
       {/* A disabled button can't host a tooltip of its own — hence the span. */}
       <Tooltip
         title={
           !mutationAllowed
             ? mutationBlockedReason
             : configConflict
-              ? 'Load the latest version before you save again.'
+              ? uiText('Load the latest version before you save again.')
               : testing || reloadingLatest
-                ? 'Wait for the current connection operation to finish.'
+                ? uiText('Wait for the current connection operation to finish.')
                 : createUnconfirmed
-                  ? 'Refresh to see if the server was added before you create it again.'
+                  ? uiText('Refresh to see if the server was added before you create it again.')
                   : !authorityKey
-                    ? 'Reconnect before saving.'
+                    ? uiText('Reconnect before saving.')
                     : missingRequiredFields.length > 0
                       ? describeMissingForSave(missingRequiredFields)
                       : undefined
@@ -574,7 +580,7 @@ const MCPServerEditModalForIdentity: React.FC<MCPServerEditModalProps> = ({
       >
         <span>
           <Button type="primary" loading={saving} disabled={saveBlocked} onClick={handleSave}>
-            {target ? 'Save' : 'Create'}
+            {target ? uiText('Save') : uiText('Create')}
           </Button>
         </span>
       </Tooltip>
@@ -585,23 +591,29 @@ const MCPServerEditModalForIdentity: React.FC<MCPServerEditModalProps> = ({
       {policyServer?.auth?.type === 'oauth' && policyServer.oauth_compatibility_policy && (
         <MCPOAuthPolicySummary
           policy={policyServer.oauth_compatibility_policy}
-          label="Saved OAuth policy"
+          label={uiText('Saved OAuth policy')}
         />
       )}
       {policyServer?.auth?.type === 'oauth' && !policyServer.oauth_compatibility_policy && (
         <Alert
           type={policyUnavailable ? 'warning' : 'info'}
           title={
-            policyUnavailable ? 'Saved OAuth policy is unavailable' : 'Loading saved OAuth policy…'
+            policyUnavailable
+              ? uiText('Saved OAuth policy is unavailable')
+              : uiText('Loading saved OAuth policy…')
           }
-          action={policyUnavailable && <Button onClick={retryPolicy}>Retry policy read</Button>}
+          action={
+            policyUnavailable && (
+              <Button onClick={retryPolicy}>{uiText('Retry policy read')}</Button>
+            )
+          }
         />
       )}
       {!mutationAllowed && (
         <Alert
           type="warning"
           showIcon
-          title="MCP server changes are unavailable"
+          title={uiText('MCP server changes are unavailable')}
           description={mutationBlockedReason}
           style={{ marginTop: 16 }}
         />
@@ -610,11 +622,13 @@ const MCPServerEditModalForIdentity: React.FC<MCPServerEditModalProps> = ({
         <Alert
           type="warning"
           showIcon
-          title="This MCP server was changed somewhere else. Load the latest version before you save again."
-          description="Loading it discards your unsaved edits."
+          title={uiText(
+            'This MCP server was changed somewhere else. Load the latest version before you save again.'
+          )}
+          description={uiText('Loading it discards your unsaved edits.')}
           action={
             <Button loading={reloadingLatest} onClick={() => void reloadLatest()}>
-              Load latest
+              {uiText('Load latest')}
             </Button>
           }
           style={{ marginTop: 16 }}
@@ -656,9 +670,9 @@ const MCPServerEditModalForIdentity: React.FC<MCPServerEditModalProps> = ({
           mutationAllowed={mutationAllowed && !configConflict && !reloadingLatest}
           mutationBlockedReason={
             configConflict
-              ? 'Load the latest version before you try again.'
+              ? uiText('Load the latest version before you try again.')
               : reloadingLatest
-                ? 'Wait for the latest settings to load.'
+                ? uiText('Wait for the latest settings to load.')
                 : mutationBlockedReason
           }
           formRevision={formRevision}
@@ -687,7 +701,7 @@ const MCPServerEditModalForIdentity: React.FC<MCPServerEditModalProps> = ({
     <>
       {modalContextHolder}
       <Modal
-        title={server ? 'Edit MCP Server' : 'Add MCP Server'}
+        title={server ? uiText('Edit MCP Server') : uiText('Add MCP Server')}
         open={open}
         onCancel={closeAndReset}
         afterClose={afterClose}

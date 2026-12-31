@@ -1,9 +1,11 @@
+import type { KnowledgeDocument } from '@agor/core/types';
 import type { AgorClient, User } from '@agor-live/client';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { App, ConfigProvider, theme } from 'antd';
 import type { ReactNode } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as i18n from '../i18n';
 import { KnowledgePage } from './KnowledgePage';
 
 vi.mock('react-resizable-panels', () => ({
@@ -24,7 +26,7 @@ const documentId = '01900000-0000-7000-8000-000000000002';
 const userId = '01900000-0000-7000-8000-000000000003';
 const versionId = '01900000-0000-7000-8000-000000000004';
 
-function setup(owner = true) {
+function setup(owner = true, visibility: KnowledgeDocument['visibility'] = 'public') {
   let archived = true;
   const document = () => ({
     document_id: documentId,
@@ -45,6 +47,7 @@ function setup(owner = true) {
     slug: 'team',
     display_name: 'Team',
     kind: 'team',
+    visibility_default: visibility,
     archived: false,
     effective_permission: owner ? 'own' : 'read',
   };
@@ -59,7 +62,28 @@ function setup(owner = true) {
     return document();
   });
   const find = vi.fn(async () => ({ total: 1, data: [document()] }));
-  const documentService = { findAll, find, patch, on: vi.fn(), off: vi.fn() };
+  const documentService = {
+    findAll,
+    find,
+    patch,
+    create: vi.fn(
+      async ({
+        title,
+        path,
+        visibility,
+      }: Pick<KnowledgeDocument, 'title' | 'path' | 'visibility'>) => ({
+        ...document(),
+        document_id: '01900000-0000-7000-8000-000000000005',
+        uri: `agor://kb/team/${path}`,
+        archived: false,
+        title,
+        path,
+        visibility,
+      })
+    ),
+    on: vi.fn(),
+    off: vi.fn(),
+  };
   const client = {
     service: (path: string) => {
       if (path === 'kb/documents') return documentService;
@@ -109,6 +133,47 @@ describe('Knowledge archived direct links', () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
+  it.each([
+    ['pl', 'private', 'Prywatne'],
+    ['pl', 'public', 'Publiczny'],
+    ['en', 'private', 'Private'],
+    ['en', 'public', 'Public'],
+  ] as const)(
+    'preserves draft defaults and shows %s visibility after saving %s',
+    async (language, visibility, label) => {
+      vi.spyOn(i18n, 'uiLanguage', 'get').mockReturnValue(language);
+      vi.spyOn(i18n, 'uiText').mockImplementation((key, ...args) =>
+        i18n.formatMessage(language, key, ...args)
+      );
+      const { documentService } = setup(true, visibility);
+      await screen.findByText('# Preserved body');
+      await act(async () => {
+        fireEvent.click(screen.getByText(i18n.uiText('New Page')));
+      });
+      const save = await screen.findByText(i18n.uiText('Save'));
+      expect(screen.getByText(label).isConnected).toBe(true);
+      await act(async () => {
+        fireEvent.click(save);
+      });
+      await waitFor(() =>
+        expect(documentService.create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            visibility,
+            title: 'Untitled',
+            path: 'untitled.md',
+            content_text: '# Untitled\n\nWrite markdown here.\n',
+            metadata: { title_from_content: true },
+            change_summary: 'Initial version',
+          })
+        )
+      );
+      const savedLabel = language === 'pl' ? label : visibility;
+      expect((await screen.findByText(savedLabel, { selector: '.ant-tag' })).isConnected).toBe(
+        true
+      );
+    }
+  );
+
   it('keeps the body/history accessible outside the active tree and restores without a modal or reload', async () => {
     const { patch, findAll } = setup();
     expect((await screen.findByText('Archived page')).isConnected).toBe(true);

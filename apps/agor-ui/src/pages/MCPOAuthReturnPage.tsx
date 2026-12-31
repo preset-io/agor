@@ -16,6 +16,7 @@
 import type { AgorClient } from '@agor-live/client';
 import { Alert, Spin } from 'antd';
 import { useEffect, useRef, useState } from 'react';
+import { uiText } from '../i18n';
 import {
   captureMcpOAuthReturn,
   clearMcpOAuthReturn,
@@ -78,14 +79,14 @@ export function MCPOAuthReturnPage({ client }: Props) {
   }, [state]);
 
   const status = (() => {
-    if (state === 'completing') return <Spin description="Finishing sign-in…" />;
+    if (state === 'completing') return <Spin description={uiText('Finishing sign-in…')} />;
     if (state === 'succeeded') {
       return (
         <Alert
           type="success"
           showIcon
-          title="Connected"
-          description="You can close this window and return to Agor."
+          title={uiText('Connected')}
+          description={uiText('You can close this window and return to Agor.')}
         />
       );
     }
@@ -94,8 +95,10 @@ export function MCPOAuthReturnPage({ client }: Props) {
         <Alert
           type="warning"
           showIcon
-          title="Nothing to finish here"
-          description="This sign-in link is incomplete or was already used. Start the connection again from Agor."
+          title={uiText('Nothing to finish here')}
+          description={uiText(
+            'This sign-in link is incomplete or was already used. Start the connection again from Agor.'
+          )}
         />
       );
     }
@@ -104,8 +107,8 @@ export function MCPOAuthReturnPage({ client }: Props) {
         <Alert
           type="error"
           showIcon
-          title="The sign-in was not completed"
-          description="Couldn't reach Agor. Check the connection status, or start again."
+          title={uiText('The sign-in was not completed')}
+          description={uiText("Couldn't reach Agor. Check the connection status, or start again.")}
         />
       );
     }
@@ -113,10 +116,12 @@ export function MCPOAuthReturnPage({ client }: Props) {
       <Alert
         type="error"
         showIcon
-        title="The sign-in was not completed"
+        title={uiText('The sign-in was not completed')}
         description={
           message ??
-          'Agor could not finish this sign-in. It must be finished by the Agor user who started it. Start the connection again from Agor.'
+          uiText(
+            'Agor could not finish this sign-in. It must be finished by the Agor user who started it. Start the connection again from Agor.'
+          )
         }
       />
     );
@@ -125,10 +130,10 @@ export function MCPOAuthReturnPage({ client }: Props) {
   return (
     <ActionPageShell
       titleId="mcp-oauth-return-title"
-      title="Connect MCP server"
-      subtitle="Finishing the sign-in you started in Agor."
+      title={uiText('Connect MCP server')}
+      subtitle={uiText('Finishing the sign-in you started in Agor.')}
       status={status}
-      footnote="Agor finishes a sign-in only for the Agor user who started it."
+      footnote={uiText('Agor finishes a sign-in only for the Agor user who started it.')}
     />
   );
 }

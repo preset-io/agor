@@ -2,6 +2,7 @@ import type { MCPMarketplaceOverview } from '@agor/core/types';
 import type { AgorClient } from '@agor-live/client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuthorityOperationGuard } from '@/hooks/useAuthorityOperationGuard';
+import { uiText } from '../../i18n';
 
 const EMPTY: MCPMarketplaceOverview = {
   servers: [],
@@ -78,7 +79,7 @@ export function useMarketplaceOverview(input: {
       }
       setLoadedError({
         authority,
-        value: cause instanceof Error ? cause.message : 'Could not load Catalog data',
+        value: cause instanceof Error ? cause.message : uiText('Could not load Catalog data'),
       });
       return null;
     } finally {

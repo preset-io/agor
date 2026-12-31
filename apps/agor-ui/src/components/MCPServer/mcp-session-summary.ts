@@ -1,4 +1,5 @@
 import type { MCPServer } from '@agor-live/client';
+import { uiCount, uiText } from '../../i18n';
 import { mcpServerNeedsAuth } from '../../utils/mcpAuth';
 
 export interface SessionMcpSummary {
@@ -46,12 +47,12 @@ export function summarizeSessionMcpServers(
     needsAuthCount,
     healthyCount,
     tone,
-    label: `MCP (${attachedCount})`,
+    label: uiText('MCP ({0})', attachedCount),
     tooltip:
       problemCount > 0
-        ? `${problemCount} MCP server${problemCount === 1 ? '' : 's'} need attention`
+        ? uiCount('MCP server needing attention', problemCount)
         : attachedCount > 0
-          ? `${attachedCount} MCP server${attachedCount === 1 ? '' : 's'} attached`
-          : 'No MCP servers attached',
+          ? uiCount('attached MCP server', attachedCount)
+          : uiText('No MCP servers attached'),
   };
 }

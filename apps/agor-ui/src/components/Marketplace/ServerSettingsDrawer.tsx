@@ -23,6 +23,7 @@ import {
   theme,
 } from 'antd';
 import { useEffect, useId, useRef, useState } from 'react';
+import { uiCount, uiText } from '../../i18n';
 import type { ActionErrorCopy } from '../../utils/connectionErrors';
 import { ActionErrorNotice } from '../CompactNotice';
 import { MARKETPLACE_SERVER_DRAWER_WIDTH } from './marketplaceLayout';
@@ -154,7 +155,7 @@ export const ServerSettingsDrawer: React.FC<ServerSettingsDrawerProps> = ({
                 {marketplaceServerTitle(server)}
               </Text>
               <Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
-                Server settings
+                {uiText('Server settings')}
               </Text>
             </Flex>
           </Space>
@@ -169,15 +170,19 @@ export const ServerSettingsDrawer: React.FC<ServerSettingsDrawerProps> = ({
             items={[
               {
                 key: 'connection',
-                label: 'Authentication',
+                label: uiText('Authentication'),
                 children: <Badge status={connection.badge} text={connection.label} />,
               },
               {
                 key: 'source',
-                label: 'Installed from',
-                children: server.source === 'catalog' ? 'Catalog' : 'Manual setup',
+                label: uiText('Installed from'),
+                children: server.source === 'catalog' ? uiText('Catalog') : uiText('Manual setup'),
               },
-              { key: 'sessions', label: 'Session attachments', children: server.session_count },
+              {
+                key: 'sessions',
+                label: uiText('Session attachments'),
+                children: server.session_count,
+              },
             ]}
           />
           {onEditConfiguration && (
@@ -186,16 +191,16 @@ export const ServerSettingsDrawer: React.FC<ServerSettingsDrawerProps> = ({
               disabled={!canChangeTools || toolWorkActive}
               loading={editingConfiguration}
               onClick={onEditConfiguration}
-              aria-label={`Edit ${marketplaceServerTitle(server)} configuration`}
+              aria-label={uiText('Edit {0} configuration', marketplaceServerTitle(server))}
               style={{ alignSelf: 'flex-start' }}
             >
-              Edit configuration
+              {uiText('Edit configuration')}
             </Button>
           )}
 
           <Flex vertical gap={token.marginXS}>
             <Title level={5} style={{ margin: 0 }}>
-              Credential
+              {uiText('Credential')}
             </Title>
             {credential ? (
               <Flex justify="space-between" align="center" gap={token.marginSM} wrap>
@@ -213,7 +218,11 @@ export const ServerSettingsDrawer: React.FC<ServerSettingsDrawerProps> = ({
                         loading={reconnectingOAuth}
                         onClick={onReconnectOAuth}
                         title={`${marketplaceCredentialActionLabel(credential, server.enabled)} ${marketplaceServerTitle(server)}`}
-                        aria-label={`${marketplaceCredentialActionLabel(credential, server.enabled)} ${marketplaceServerTitle(server)} account`}
+                        aria-label={uiText(
+                          '{0} {1} account',
+                          marketplaceCredentialActionLabel(credential, server.enabled),
+                          marketplaceServerTitle(server)
+                        )}
                       >
                         {marketplaceCredentialActionLabel(credential, server.enabled)}
                       </Button>
@@ -223,10 +232,10 @@ export const ServerSettingsDrawer: React.FC<ServerSettingsDrawerProps> = ({
                       disabled={!canChangeTools || toolWorkActive}
                       loading={editingCredential}
                       onClick={onEditCredential}
-                      title={`Edit ${marketplaceServerTitle(server)} credential securely`}
-                      aria-label={`Edit ${marketplaceServerTitle(server)} credential`}
+                      title={uiText('Edit {0} credential securely', marketplaceServerTitle(server))}
+                      aria-label={uiText('Edit {0} credential', marketplaceServerTitle(server))}
                     >
-                      Edit credential
+                      {uiText('Edit credential')}
                     </Button>
                   )}
                   {credential.method === 'oauth' && onEditOAuthApp && (
@@ -234,16 +243,21 @@ export const ServerSettingsDrawer: React.FC<ServerSettingsDrawerProps> = ({
                       disabled={!canChangeTools || toolWorkActive}
                       loading={editingOAuthApp}
                       onClick={onEditOAuthApp}
-                      aria-label={`Edit ${marketplaceServerTitle(server)} OAuth app credentials`}
+                      aria-label={uiText(
+                        'Edit {0} OAuth app credentials',
+                        marketplaceServerTitle(server)
+                      )}
                     >
-                      Edit OAuth app
+                      {uiText('Edit OAuth app')}
                     </Button>
                   )}
                   {credential.method === 'oauth' && onDisconnectOAuth && (
                     <Popconfirm
-                      title={`Disconnect ${marketplaceServerTitle(server)}?`}
-                      description="This removes the saved OAuth connection from Agor. Provider-side access may remain until you revoke it with the provider."
-                      okText="Disconnect"
+                      title={uiText('Disconnect {0}?', marketplaceServerTitle(server))}
+                      description={uiText(
+                        'This removes the saved OAuth connection from Agor. Provider-side access may remain until you revoke it with the provider.'
+                      )}
+                      okText={uiText('Disconnect')}
                       okButtonProps={{ danger: true }}
                       onConfirm={onDisconnectOAuth}
                     >
@@ -251,52 +265,58 @@ export const ServerSettingsDrawer: React.FC<ServerSettingsDrawerProps> = ({
                         danger
                         disabled={!canDisconnect || toolWorkActive}
                         loading={disconnectingOAuth}
-                        aria-label={`Disconnect ${marketplaceServerTitle(server)} OAuth connection`}
+                        aria-label={uiText(
+                          'Disconnect {0} OAuth connection',
+                          marketplaceServerTitle(server)
+                        )}
                       >
-                        Disconnect OAuth
+                        {uiText('Disconnect OAuth')}
                       </Button>
                     </Popconfirm>
                   )}
                 </Space>
               </Flex>
             ) : (
-              <Text type="secondary">No account is needed for this connection.</Text>
+              <Text type="secondary">{uiText('No account is needed for this connection.')}</Text>
             )}
             <Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
               {connection.detail}
             </Text>
             <Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
-              Credential values are never displayed here. OAuth recovery uses the existing secure
-              provider flow; API keys, JWT credentials, and your own OAuth app's Client ID and
-              secret open a secure editor.
+              {uiText(
+                "Credential values are never displayed here. OAuth recovery uses the existing secure provider flow; API keys, JWT credentials, and your own OAuth app's Client ID and secret open a secure editor."
+              )}
             </Text>
           </Flex>
 
           <Flex vertical gap={token.marginXS}>
             <Flex justify="space-between" align="center" gap={token.marginSM} wrap>
               <Title level={5} style={{ margin: 0 }}>
-                Enabled tools
+                {uiText('Enabled tools')}
               </Title>
               <Button
-                aria-label="Refresh tools"
+                aria-label={uiText('Refresh tools')}
                 icon={<ReloadOutlined />}
                 disabled={!canRefresh || toolMutationActive}
                 loading={discoveringTools}
                 onClick={() => onRefreshTools(server)}
               >
-                Refresh tools
+                {uiText('Refresh tools')}
               </Button>
             </Flex>
             <Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
-              Default follows the server policy. Ask requires approval for each use; turning an Ask
-              tool off and back on restores Default.
+              {uiText(
+                'Default follows the server policy. Ask requires approval for each use; turning an Ask tool off and back on restores Default.'
+              )}
             </Text>
             {cursorAttached && (
               <Alert
                 type="warning"
                 showIcon
-                title="Cursor cannot enforce per-tool choices"
-                description="When any tool is Off or Ask, Agor withholds this entire server from Cursor."
+                title={uiText('Cursor cannot enforce per-tool choices')}
+                description={uiText(
+                  'When any tool is Off or Ask, Agor withholds this entire server from Cursor.'
+                )}
               />
             )}
             {discoveringTools && (
@@ -304,8 +324,10 @@ export const ServerSettingsDrawer: React.FC<ServerSettingsDrawerProps> = ({
                 type="info"
                 showIcon
                 role="status"
-                title="Discovering tools…"
-                description="Checking the server for its current tool list. Existing settings stay available while this finishes."
+                title={uiText('Discovering tools…')}
+                description={uiText(
+                  'Checking the server for its current tool list. Existing settings stay available while this finishes.'
+                )}
               />
             )}
             {toolDiscoveryError && (
@@ -313,7 +335,7 @@ export const ServerSettingsDrawer: React.FC<ServerSettingsDrawerProps> = ({
                 error={toolDiscoveryError}
                 action={
                   canRefresh && !toolMutationActive
-                    ? { label: 'Try again', onClick: () => onRefreshTools(server) }
+                    ? { label: uiText('Try again'), onClick: () => onRefreshTools(server) }
                     : undefined
                 }
               />
@@ -322,7 +344,7 @@ export const ServerSettingsDrawer: React.FC<ServerSettingsDrawerProps> = ({
               <Flex
                 vertical
                 role="list"
-                aria-label={`${marketplaceServerTitle(server)} tools`}
+                aria-label={uiText('{0} tools', marketplaceServerTitle(server))}
                 aria-busy={toolWorkActive}
               >
                 {server.tools.map((tool) => {
@@ -346,9 +368,14 @@ export const ServerSettingsDrawer: React.FC<ServerSettingsDrawerProps> = ({
                         {tool.description && <Text type="secondary">{tool.description}</Text>}
                       </Flex>
                       <Space>
-                        {tool.permission === 'ask' && <Tag color="gold">Ask</Tag>}
+                        {tool.permission === 'ask' && (
+                          <Tag color="gold">{uiText('Ask for approval')}</Tag>
+                        )}
                         {changing && (
-                          <Spin size="small" aria-label={`Saving ${tool.name} permission`} />
+                          <Spin
+                            size="small"
+                            aria-label={uiText('Saving {0} permission', tool.name)}
+                          />
                         )}
                         <Switch
                           aria-label={`${marketplaceServerTitle(server)}: ${tool.name} ${tool.permission === 'deny' ? 'off' : 'on'}`}
@@ -364,24 +391,27 @@ export const ServerSettingsDrawer: React.FC<ServerSettingsDrawerProps> = ({
                 })}
               </Flex>
             ) : discoveringTools ? null : (
-              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No tools discovered yet" />
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description={uiText('No tools discovered yet')}
+              />
             )}
           </Flex>
 
           <Flex vertical gap={token.marginXS}>
             <Title level={5} style={{ margin: 0 }}>
-              Session attachments
+              {uiText('Session attachments')}
             </Title>
             {attachments.length ? (
               <Space wrap>
                 {attachments.map((attachment) => {
-                  const label = `${marketplaceSessionTitle(attachment)}${attachment.enabled ? '' : ' · Disabled'}`;
+                  const label = `${marketplaceSessionTitle(attachment)}${attachment.enabled ? '' : uiText(' · Disabled')}`;
                   return onOpenSession ? (
                     <Button
                       key={attachment.session_id}
                       size="small"
                       type={attachment.enabled ? 'default' : 'dashed'}
-                      aria-label={`Open session ${label}`}
+                      aria-label={uiText('Open session {0}', label)}
                       onClick={() => onOpenSession(attachment.session_id)}
                     >
                       {label}
@@ -399,8 +429,8 @@ export const ServerSettingsDrawer: React.FC<ServerSettingsDrawerProps> = ({
             ) : (
               <Text type="secondary">
                 {server.session_count > 0
-                  ? 'No visible session attachments.'
-                  : 'No sessions are attached.'}
+                  ? uiText('No visible session attachments.')
+                  : uiText('No sessions are attached.')}
               </Text>
             )}
           </Flex>
@@ -416,20 +446,27 @@ export const ServerSettingsDrawer: React.FC<ServerSettingsDrawerProps> = ({
             }}
           >
             <Title level={5} style={{ margin: 0 }}>
-              Remove server
+              {uiText('Remove server')}
             </Title>
             <Text type="secondary">
-              Deleting a server also detaches it from all sessions and removes its saved connection.
+              {uiText(
+                'Deleting a server also detaches it from all sessions and removes its saved connection.'
+              )}
             </Text>
             <Popconfirm
               open={confirmationCurrent && canRemove}
-              title={`Delete ${marketplaceServerTitle(server)}?`}
+              title={uiText('Delete {0}?', marketplaceServerTitle(server))}
               description={
                 server.session_count === 0
-                  ? 'Delete this server and its saved connection? No sessions are attached. Saved defaults are not changed.'
-                  : `${server.session_count} ${server.session_count === 1 ? 'session is' : 'sessions are'} attached to this server (including disabled attachments). Delete and detach it from all of them? Future turns omit this server; active tool calls may be interrupted. Saved defaults are not changed.`
+                  ? uiText(
+                      'Delete this server and its saved connection? No sessions are attached. Saved defaults are not changed.'
+                    )
+                  : uiText(
+                      '{0} attached to this server (including disabled attachments). Delete and detach it from all of them? Future turns omit this server; active tool calls may be interrupted. Saved defaults are not changed.',
+                      uiCount('linked session', server.session_count)
+                    )
               }
-              okText={server.session_count === 0 ? 'Delete' : 'Delete and detach'}
+              okText={server.session_count === 0 ? uiText('Delete') : uiText('Delete and detach')}
               okButtonProps={{ danger: true }}
               disabled={!canRemove}
               onOpenChange={(next) => {
@@ -446,19 +483,21 @@ export const ServerSettingsDrawer: React.FC<ServerSettingsDrawerProps> = ({
             >
               <Button
                 ref={removeTriggerRef}
-                aria-label={`Remove ${marketplaceServerTitle(server)} server`}
-                title={`Remove ${marketplaceServerTitle(server)} server`}
+                aria-label={uiText('Remove {0} server', marketplaceServerTitle(server))}
+                title={uiText('Remove {0} server', marketplaceServerTitle(server))}
                 danger
                 icon={<DeleteOutlined />}
                 disabled={!canRemove}
                 loading={busy.has(`remove:${server.mcp_server_id}`)}
               >
-                Remove server
+                {uiText('Remove server')}
               </Button>
             </Popconfirm>
             {changedCountServerId === server.mcp_server_id && (
               <Text role="status" type="secondary">
-                Attachment count changed. Review the new count and confirm deletion again.
+                {uiText(
+                  'Attachment count changed. Review the new count and confirm deletion again.'
+                )}
               </Text>
             )}
           </Flex>

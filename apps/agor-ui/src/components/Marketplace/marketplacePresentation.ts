@@ -5,6 +5,7 @@ import type {
   MCPMarketplaceServer,
 } from '@agor/core/types';
 import { shortId } from '@agor-live/client';
+import { uiLocale, uiText } from '../../i18n';
 
 export type MarketplaceBadgeStatus = 'default' | 'success' | 'error' | 'warning' | 'processing';
 
@@ -29,20 +30,22 @@ export function marketplaceCredentialPresentation(
 ): MarketplaceCredentialPresentation {
   if (!serverEnabled) {
     return {
-      label: 'Disabled',
+      label: uiText('Disabled'),
       badge: 'default',
       detail:
         credential?.method === 'oauth'
-          ? 'This server is disabled. Disabling removes its saved OAuth connection from Agor, so re-enabling requires a new sign-in.'
-          : 'This server is disabled.',
+          ? uiText(
+              'This server is disabled. Disabling removes its saved OAuth connection from Agor, so re-enabling requires a new sign-in.'
+            )
+          : uiText('This server is disabled.'),
     };
   }
 
   if (!credential) {
     return {
-      label: 'No account needed',
+      label: uiText('No account needed'),
       badge: 'success',
-      detail: 'This server is connected without a per-user account.',
+      detail: uiText('This server is connected without a per-user account.'),
     };
   }
 
@@ -50,56 +53,59 @@ export function marketplaceCredentialPresentation(
     case 'active':
       if (credential.expires_at && Date.parse(credential.expires_at) <= Date.now()) {
         return {
-          label: 'Access expired',
+          label: uiText('Access expired'),
           badge: 'warning',
-          detail:
-            'Access has expired. Refresh status to check whether the saved grant can be renewed.',
+          detail: uiText(
+            'Access has expired. Refresh status to check whether the saved grant can be renewed.'
+          ),
         };
       }
       return {
-        label: 'Connected',
+        label: uiText('Connected'),
         badge: 'success',
-        detail: 'Your OAuth connection is active.',
+        detail: uiText('Your OAuth connection is active.'),
       };
     case 'configured':
       return {
-        label: 'Credential stored',
+        label: uiText('Credential stored'),
         badge: 'default',
-        detail:
-          'Your credential is stored securely. The remote provider verifies it when this server is used.',
+        detail: uiText(
+          'Your credential is stored securely. The remote provider verifies it when this server is used.'
+        ),
       };
     case 'refreshable':
       return {
-        label: 'Refresh needed',
+        label: uiText('Refresh needed'),
         badge: 'warning',
-        detail:
-          'Access has expired. Agor will try the saved refresh grant when this server is used.',
+        detail: uiText(
+          'Access has expired. Agor will try the saved refresh grant when this server is used.'
+        ),
       };
     case 'refreshing':
       return {
-        label: 'Refreshing',
+        label: uiText('Refreshing'),
         badge: 'processing',
-        detail: 'Agor is refreshing this connection. Wait for the result.',
+        detail: uiText('Agor is refreshing this connection. Wait for the result.'),
       };
     case 'reauthentication_required':
       return {
-        label: 'Reconnect required',
+        label: uiText('Reconnect required'),
         badge: 'error',
-        detail: 'This saved grant cannot be used or refreshed. Sign in again.',
+        detail: uiText('This saved grant cannot be used or refreshed. Sign in again.'),
       };
     case 'not_connected':
       return {
-        label: 'Sign-in required',
+        label: uiText('Sign-in required'),
         badge: 'warning',
-        detail: 'No active connection is recorded.',
+        detail: uiText('No active connection is recorded.'),
       };
     default:
       // The daemon contract is exhaustive. A defensive runtime fallback avoids
       // ever leaking a newly-added database enum directly into user-facing UI.
       return {
-        label: 'Needs attention',
+        label: uiText('Needs attention'),
         badge: 'warning',
-        detail: 'This connection has a status this version of Agor cannot interpret.',
+        detail: uiText('This connection has a status this version of Agor cannot interpret.'),
       };
   }
 }
@@ -109,27 +115,30 @@ export function marketplaceCredentialMethodLabel(method: MCPMarketplaceCredentia
     case 'oauth':
       return 'OAuth';
     case 'bearer':
-      return 'API key';
+      return uiText('API key');
     case 'jwt':
       return 'JWT';
     default:
-      return 'Credential';
+      return uiText('Credential');
   }
 }
 
 export function marketplaceCredentialActionLabel(
   credential: MCPMarketplaceCredential,
   serverEnabled = true
-): 'Connect' | 'Reconnect' | 'Settings' {
-  if (!serverEnabled) return 'Settings';
+): string {
+  if (!serverEnabled) return uiText('Settings');
   if (credential.method === 'oauth') {
-    if (credentialDetailStatus(credential) === 'reauthentication_required') return 'Reconnect';
-    if (credentialDetailStatus(credential) === 'not_connected') return 'Connect';
-    return 'Settings';
+    if (credentialDetailStatus(credential) === 'reauthentication_required')
+      return uiText('Reconnect');
+    if (credentialDetailStatus(credential) === 'not_connected') return uiText('Connect');
+    return uiText('Settings');
   }
   // Marketplace settings owns the existing secure editor. Do not promise a
   // one-click rotation when the action opens a form that can edit or clear it.
-  return credentialDetailStatus(credential) === 'configured' ? 'Settings' : 'Connect';
+  return credentialDetailStatus(credential) === 'configured'
+    ? uiText('Settings')
+    : uiText('Connect');
 }
 
 export function marketplaceCredentialNeedsRecovery(
@@ -169,5 +178,5 @@ export function formatMarketplaceDate(value?: string, includeTime = false): stri
   if (!value) return '—';
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '—';
-  return includeTime ? date.toLocaleString() : date.toLocaleDateString();
+  return includeTime ? date.toLocaleString(uiLocale) : date.toLocaleDateString(uiLocale);
 }

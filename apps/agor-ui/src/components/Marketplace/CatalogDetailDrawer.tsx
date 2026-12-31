@@ -1,3 +1,4 @@
+import { uiText } from '../../i18n';
 import { ToolBetaBadge } from '../ToolIcon/ToolBetaBadge';
 /**
  * Detail view for one catalog entry, and the only place a connect starts.
@@ -75,8 +76,9 @@ const AGENT_OPTIONS = AVAILABLE_AGENTS.map((agent) => ({
   value: agent.id,
 }));
 
-const FALLBACK_DISCLOSURE =
-  'This server has published no access statement. Anything it exposes becomes available to the agent in the session you connect it to.';
+const FALLBACK_DISCLOSURE = uiText(
+  'This server has published no access statement. Anything it exposes becomes available to the agent in the session you connect it to.'
+);
 
 export interface CatalogDetailDrawerProps {
   /** Same auth presentation, different terminal action; never inferred from routing. */
@@ -157,7 +159,7 @@ export interface CatalogDetailDrawerProps {
 const CatalogDetailDrawerForIdentity: React.FC<CatalogDetailDrawerProps> = ({
   identityKey: _identityKey,
   mode = 'catalog',
-  returnTarget = 'the conversation',
+  returnTarget = uiText('the conversation'),
   onRetryConnection,
   entry,
   open,
@@ -232,25 +234,29 @@ const CatalogDetailDrawerForIdentity: React.FC<CatalogDetailDrawerProps> = ({
   const connect = entry ? connectStatus(entry) : undefined;
   const oauthPresentation = {
     readiness: 'sign-in' as const,
-    label: `Connect with ${title || 'provider'}`,
-    detail: 'Sign in with your own account in a separate secure window.',
+    label: uiText('Connect with {0}', title || 'provider'),
+    detail: uiText('Sign in with your own account in a separate secure window.'),
   };
   const readinessPresentation = (() => {
     switch (readiness?.state) {
       case 'no_auth':
         return {
           readiness: 'unchecked' as const,
-          label: 'No account expected',
-          detail:
-            'Catalog and saved connection data indicate no account is needed. Agor checks the endpoint when you connect.',
+          label: uiText('No account expected'),
+          detail: uiText(
+            'Catalog and saved connection data indicate no account is needed. Agor checks the endpoint when you connect.'
+          ),
         };
       case 'bearer_required': {
         const credentialName =
-          entry?.credentials?.label?.trim().toLocaleLowerCase() ?? 'bearer access token';
+          entry?.credentials?.label?.trim().toLocaleLowerCase() ?? uiText('bearer access token');
         return {
           readiness: 'api-key' as const,
-          label: `Use your ${credentialName}`,
-          detail: `Verify the ${credentialName} from your own account before the server is added.`,
+          label: uiText('Use your {0}', credentialName),
+          detail: uiText(
+            'Verify the {0} from your own account before the server is added.',
+            credentialName
+          ),
         };
       }
       case 'oauth_required':
@@ -258,18 +264,18 @@ const CatalogDetailDrawerForIdentity: React.FC<CatalogDetailDrawerProps> = ({
       case 'installed_ready':
         return {
           readiness: 'ready' as const,
-          label: 'Ready to use',
+          label: uiText('Ready to use'),
           detail: handoff
-            ? `Your existing connection is ready for ${returnTarget}.`
-            : 'Your existing connection can be used in a new session.',
+            ? uiText('Your existing connection is ready for {0}.', returnTarget)
+            : uiText('Your existing connection can be used in a new session.'),
         };
       case 'reusable_oauth':
         return {
           readiness: 'ready' as const,
-          label: 'Existing sign-in available',
+          label: uiText('Existing sign-in available'),
           detail: handoff
-            ? 'Reuse your existing connection without signing in again.'
-            : 'Reuse your existing connection in a new session without signing in again.',
+            ? uiText('Reuse your existing connection without signing in again.')
+            : uiText('Reuse your existing connection in a new session without signing in again.'),
         };
       default:
         // Sharing refreshes must clear readiness, not the current entry's
@@ -283,28 +289,30 @@ const CatalogDetailDrawerForIdentity: React.FC<CatalogDetailDrawerProps> = ({
       case 'required':
         return {
           readiness: 'api-key',
-          label: 'Needs a bearer access token',
-          detail: 'This endpoint requires the reviewed bearer-token scheme.',
+          label: uiText('Needs a bearer access token'),
+          detail: uiText('This endpoint requires the reviewed bearer-token scheme.'),
         } as const;
       case 'oauth':
         return {
           readiness: 'sign-in',
-          label: `Connect with ${title || 'provider'}`,
-          detail:
-            'The endpoint now requires OAuth. Connecting opens the provider sign-in automatically in a secure popup.',
+          label: uiText('Connect with {0}', title || 'provider'),
+          detail: uiText(
+            'The endpoint now requires OAuth. Connecting opens the provider sign-in automatically in a secure popup.'
+          ),
         } as const;
       case 'not_accepted':
         return {
           readiness: 'ready',
-          label: 'No account needed',
-          detail: 'The endpoint is currently open and will not accept a pasted token.',
+          label: uiText('No account needed'),
+          detail: uiText('The endpoint is currently open and will not accept a pasted token.'),
         } as const;
       case 'unsupported':
         return {
           readiness: 'blocked',
-          label: 'Credential scheme not supported',
-          detail:
-            'This endpoint requires credentials, but Catalog has no reviewed prescription for how to send them.',
+          label: uiText('Credential scheme not supported'),
+          detail: uiText(
+            'This endpoint requires credentials, but Catalog has no reviewed prescription for how to send them.'
+          ),
         } as const;
       default:
         return advisoryStatus;
@@ -352,8 +360,8 @@ const CatalogDetailDrawerForIdentity: React.FC<CatalogDetailDrawerProps> = ({
   // (`Authorization: Token`, `api-key:`) is named by its own label.
   const tokenNoun =
     entry?.credentials?.header || entry?.credentials?.prefix
-      ? (entry.credentials.label?.trim() ?? 'API key')
-      : 'bearer access token';
+      ? (entry.credentials.label?.trim() ?? uiText('API key'))
+      : uiText('bearer access token');
   const heldFields =
     pastedKey !== null && pastedKey.entryId === entryId ? pastedKey.fields : undefined;
   const credentialFields = Object.fromEntries(
@@ -411,12 +419,16 @@ const CatalogDetailDrawerForIdentity: React.FC<CatalogDetailDrawerProps> = ({
       ? undefined
       : sharing === 'shared' && canUseExistingMcpServer(connectCapability)
         ? readinessLoading
-          ? 'Checking whether an existing shared installation is available…'
+          ? uiText('Checking whether an existing shared installation is available…')
           : readinessError
-            ? 'Existing shared availability could not be verified. Reopen Catalog to try again.'
-            : 'No eligible shared installation is available. You cannot publish or repair shared configuration under the current policy. Choose Private if allowed, or ask an admin.'
+            ? uiText(
+                'Existing shared availability could not be verified. Reopen Catalog to try again.'
+              )
+            : uiText(
+                'No eligible shared installation is available. You cannot publish or repair shared configuration under the current policy. Choose Private if allowed, or ask an admin.'
+              )
         : canUseShared
-          ? 'Choose Use existing shared to connect without adding a private server.'
+          ? uiText('Choose Use existing shared to connect without adding a private server.')
           : explainAddRestriction(connectCapability);
   // An existing shared install already carries its OAuth app; only whoever
   // creates an install enters the app credentials.
@@ -438,11 +450,11 @@ const CatalogDetailDrawerForIdentity: React.FC<CatalogDetailDrawerProps> = ({
           (!appForm.secret_required || appFields?.client_secret)))
   );
   const connectDisabledReason = connecting
-    ? 'Connection in progress.'
+    ? uiText('Connection in progress.')
     : needsApiKey && !bearerToken
-      ? `Enter your ${title} ${tokenNoun} to continue.`
+      ? uiText('Enter your {0} {1} to continue.', title, tokenNoun)
       : needsApiKey && !credentialFieldsComplete
-        ? `Enter every ${title} credential field to continue.`
+        ? uiText('Enter every {0} credential field to continue.', title)
         : undefined;
 
   return (
@@ -465,7 +477,7 @@ const CatalogDetailDrawerForIdentity: React.FC<CatalogDetailDrawerProps> = ({
             </Flex>
           </Space>
         ) : (
-          <span id={titleId}>Catalog</span>
+          <span id={titleId}>{uiText('Catalog')}</span>
         )
       }
     >
@@ -473,15 +485,15 @@ const CatalogDetailDrawerForIdentity: React.FC<CatalogDetailDrawerProps> = ({
         <>
           <span role="status" aria-live="polite" aria-atomic="true" style={VISUALLY_HIDDEN_STYLE}>
             {success?.authentication === 'ready'
-              ? 'Connection status: Connected and ready.'
+              ? uiText('Connection status: Connected and ready.')
               : success?.authentication === 'action_required'
-                ? 'Connection status: Continue to the provider to sign in.'
+                ? uiText('Connection status: Continue to the provider to sign in.')
                 : success?.authentication === 'failed'
-                  ? 'Connection status: Sign-in not completed.'
+                  ? uiText('Connection status: Sign-in not completed.')
                   : success?.authentication === 'unknown'
-                    ? 'Connection status: Sign-in needs verification.'
+                    ? uiText('Connection status: Sign-in needs verification.')
                     : success?.authentication === 'pending'
-                      ? 'Connection status: Sign-in pending.'
+                      ? uiText('Connection status: Sign-in pending.')
                       : ''}
           </span>
           <div>
@@ -497,13 +509,13 @@ const CatalogDetailDrawerForIdentity: React.FC<CatalogDetailDrawerProps> = ({
 
           {entry.website_url && (
             <Link href={entry.website_url} target="_blank" rel="noopener noreferrer">
-              Website
+              {uiText('Website')}
             </Link>
           )}
 
           {entry.capabilities.length > 0 && (
             <div>
-              <Text strong>What you can do</Text>
+              <Text strong>{uiText('What you can do')}</Text>
               <Space
                 size={[token.marginXXS, token.marginXXS]}
                 wrap
@@ -545,34 +557,54 @@ const CatalogDetailDrawerForIdentity: React.FC<CatalogDetailDrawerProps> = ({
                 <Title level={4} style={{ margin: 0 }}>
                   {handoff
                     ? success.authentication === 'ready'
-                      ? 'Connected and ready'
+                      ? uiText('Connected and ready')
                       : success.authentication === 'pending'
-                        ? 'Sign-in pending'
+                        ? uiText('Sign-in pending')
                         : success.authentication === 'failed'
-                          ? 'Sign-in not completed'
+                          ? uiText('Sign-in not completed')
                           : success.authentication === 'unknown'
-                            ? 'Sign-in needs verification'
-                            : 'Continue sign-in'
-                    : 'Added to My Servers'}
+                            ? uiText('Sign-in needs verification')
+                            : uiText('Continue sign-in')
+                    : uiText('Added to My Servers')}
                 </Title>
                 <Paragraph type="secondary" style={{ margin: `${token.marginXXS}px 0 0` }}>
                   {handoff
                     ? success.authentication === 'ready'
-                      ? `${title} is connected. Return to ${returnTarget} to continue.`
+                      ? uiText('{0} is connected. Return to {1} to continue.', title, returnTarget)
                       : success.authentication === 'pending'
-                        ? 'Finish sign-in in the provider window. This drawer will confirm your connection.'
+                        ? uiText(
+                            'Finish sign-in in the provider window. This drawer will confirm your connection.'
+                          )
                         : success.authentication === 'action_required'
-                          ? 'Continue to the provider to complete sign-in.'
-                          : `Sign-in was not confirmed. Retry here or return to ${returnTarget} and connect later.`
+                          ? uiText('Continue to the provider to complete sign-in.')
+                          : uiText(
+                              'Sign-in was not confirmed. Retry here or return to {0} and connect later.',
+                              returnTarget
+                            )
                     : success.authentication === 'ready'
-                      ? `${title} is ready. Start a session now or keep browsing the MCP Catalog.`
+                      ? uiText(
+                          '{0} is ready. Start a session now or keep browsing the MCP Catalog.',
+                          title
+                        )
                       : success.authentication === 'action_required'
-                        ? `${title} was added. Continue sign-in now, or start a session and finish connecting later.`
+                        ? uiText(
+                            '{0} was added. Continue sign-in now, or start a session and finish connecting later.',
+                            title
+                          )
                         : success.authentication === 'pending'
-                          ? `${title} was added. Finish sign-in in the provider window while you choose what to do next.`
+                          ? uiText(
+                              '{0} was added. Finish sign-in in the provider window while you choose what to do next.',
+                              title
+                            )
                           : success.authentication === 'failed'
-                            ? `${title} was added, but sign-in did not finish. You can retry from My Servers.`
-                            : `${title} was added. Agor could not verify the final sign-in result; check My Servers when ready.`}
+                            ? uiText(
+                                '{0} was added, but sign-in did not finish. You can retry from My Servers.',
+                                title
+                              )
+                            : uiText(
+                                '{0} was added. Agor could not verify the final sign-in result; check My Servers when ready.',
+                                title
+                              )}
                 </Paragraph>
               </div>
 
@@ -591,13 +623,13 @@ const CatalogDetailDrawerForIdentity: React.FC<CatalogDetailDrawerProps> = ({
                     onContinueOAuth(opened);
                   }}
                 >
-                  Continue sign-in
+                  {uiText('Continue sign-in')}
                 </Button>
               )}
 
               {success.reusedExistingServer && (
                 <Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
-                  Your existing connection was reused; no duplicate server was added.
+                  {uiText('Your existing connection was reused; no duplicate server was added.')}
                 </Text>
               )}
 
@@ -605,34 +637,40 @@ const CatalogDetailDrawerForIdentity: React.FC<CatalogDetailDrawerProps> = ({
                 <Flex gap={token.marginXS} wrap justify="center">
                   {['failed', 'unknown'].includes(success.authentication) && (
                     <Button onClick={onRetryConnection} disabled={connecting}>
-                      Retry sign-in
+                      {uiText('Retry sign-in')}
                     </Button>
                   )}
                   <Button ref={successActionRef} type="primary" onClick={onKeepBrowsing}>
-                    Return to {returnTarget}
+                    {uiText('Return to')} {returnTarget}
                   </Button>
                 </Flex>
               ) : showSessionSetup ? (
                 <Flex vertical gap={token.marginSM} style={{ width: '100%', textAlign: 'start' }}>
                   <Form layout="vertical" component="div">
-                    <Form.Item label="Teammate" style={{ marginBottom: token.marginSM }}>
+                    <Form.Item label={uiText('Teammate')} style={{ marginBottom: token.marginSM }}>
                       <Select<BranchID>
-                        aria-label="Teammate"
+                        aria-label={uiText('Teammate')}
                         showSearch
                         optionFilterProp="label"
                         loading={teammatesLoading}
                         value={teammateId}
                         onChange={setTeammateId}
                         options={teammateOptions}
-                        placeholder={teammatesLoading ? 'Loading teammates…' : 'Select a teammate'}
+                        placeholder={
+                          teammatesLoading
+                            ? uiText('Loading teammates…')
+                            : uiText('Select a teammate')
+                        }
                         notFoundContent={
-                          teammatesLoading ? 'Loading teammates…' : 'No eligible teammates'
+                          teammatesLoading
+                            ? uiText('Loading teammates…')
+                            : uiText('No eligible teammates')
                         }
                       />
                     </Form.Item>
-                    <Form.Item label="Agent tool" style={{ marginBottom: 0 }}>
+                    <Form.Item label={uiText('Agent tool')} style={{ marginBottom: 0 }}>
                       <Select<AgenticToolName>
-                        aria-label="Agent tool"
+                        aria-label={uiText('Agent tool')}
                         value={agenticTool}
                         onChange={setAgenticTool}
                         options={AGENT_OPTIONS}
@@ -642,10 +680,12 @@ const CatalogDetailDrawerForIdentity: React.FC<CatalogDetailDrawerProps> = ({
                   {teammatesError && <Alert type="error" showIcon title={teammatesError} />}
                   {startSessionError && <Alert type="error" showIcon title={startSessionError} />}
                   {!teammatesLoading && !teammatesError && teammates.length === 0 && (
-                    <Text type="secondary">No active teammate is available for a new session.</Text>
+                    <Text type="secondary">
+                      {uiText('No active teammate is available for a new session.')}
+                    </Text>
                   )}
                   <Flex gap={token.marginXS} wrap justify="center">
-                    <Button onClick={() => setShowSessionSetup(false)}>Back</Button>
+                    <Button onClick={() => setShowSessionSetup(false)}>{uiText('Back')}</Button>
                     <Button
                       type="primary"
                       icon={<ThunderboltOutlined aria-hidden />}
@@ -656,14 +696,14 @@ const CatalogDetailDrawerForIdentity: React.FC<CatalogDetailDrawerProps> = ({
                         onStartSession?.({ teammateBranchId: teammateId, agenticTool })
                       }
                     >
-                      Start session
+                      {uiText('Start session')}
                     </Button>
                   </Flex>
                 </Flex>
               ) : (
                 <Flex gap={token.marginXS} wrap justify="center">
                   <Button type="text" onClick={onKeepBrowsing}>
-                    Keep browsing
+                    {uiText('Keep browsing')}
                   </Button>
                   <Button
                     ref={successActionRef}
@@ -673,7 +713,7 @@ const CatalogDetailDrawerForIdentity: React.FC<CatalogDetailDrawerProps> = ({
                       setShowSessionSetup(true);
                     }}
                   >
-                    Start new session
+                    {uiText('Start new session')}
                   </Button>
                 </Flex>
               )}
@@ -690,11 +730,13 @@ const CatalogDetailDrawerForIdentity: React.FC<CatalogDetailDrawerProps> = ({
             <Alert
               type="error"
               showIcon
-              title="Allow popups to connect this account"
+              title={uiText('Allow popups to connect this account')}
               description={
                 success?.authentication === 'action_required'
-                  ? 'Sign-in has not started. Allow popups, then continue to the provider again.'
-                  : 'Nothing was connected because the sign-in window could not be opened.'
+                  ? uiText(
+                      'Sign-in has not started. Allow popups, then continue to the provider again.'
+                    )
+                  : uiText('Nothing was connected because the sign-in window could not be opened.')
               }
             />
           )}
@@ -702,8 +744,10 @@ const CatalogDetailDrawerForIdentity: React.FC<CatalogDetailDrawerProps> = ({
             <Alert
               type="warning"
               showIcon
-              title="Saved connection status is unavailable"
-              description="Connect will recheck safely before it uses or creates anything."
+              title={uiText('Saved connection status is unavailable')}
+              description={uiText(
+                'Connect will recheck safely before it uses or creates anything.'
+              )}
             />
           )}
 
@@ -713,7 +757,7 @@ const CatalogDetailDrawerForIdentity: React.FC<CatalogDetailDrawerProps> = ({
               label={
                 <Space size={token.marginXS}>
                   <SafetyCertificateOutlined aria-hidden />
-                  <Text strong>What this can access</Text>
+                  <Text strong>{uiText('What this can access')}</Text>
                 </Space>
               }
             >
@@ -721,7 +765,7 @@ const CatalogDetailDrawerForIdentity: React.FC<CatalogDetailDrawerProps> = ({
             </CatalogDetailSection>
             <CatalogDetailSection
               key={`${entryId}:technical`}
-              label={<Text strong>Technical details</Text>}
+              label={<Text strong>{uiText('Technical details')}</Text>}
             >
               <Descriptions
                 size="small"
@@ -729,23 +773,23 @@ const CatalogDetailDrawerForIdentity: React.FC<CatalogDetailDrawerProps> = ({
                 items={[
                   {
                     key: 'identity',
-                    label: 'Catalog ID',
+                    label: uiText('Catalog ID'),
                     children: <Text copyable>{entry.name}</Text>,
                   },
                   {
                     key: 'transport',
-                    label: 'Transport',
-                    children: entry.transport ?? 'Not stated',
+                    label: uiText('Transport'),
+                    children: entry.transport ?? uiText('Not stated'),
                   },
                   {
                     key: 'authentication',
-                    label: 'Authentication',
+                    label: uiText('Authentication'),
                     children: catalogAuthenticationDetail(entry.auth_type, credentialRequirement),
                   },
                   {
                     key: 'tools',
-                    label: 'Tools',
-                    children: 'Discovered from the server after connection',
+                    label: uiText('Tools'),
+                    children: uiText('Discovered from the server after connection'),
                   },
                 ]}
               />
@@ -759,7 +803,7 @@ const CatalogDetailDrawerForIdentity: React.FC<CatalogDetailDrawerProps> = ({
               {needsApiKey && (
                 <Form layout="vertical" size="middle" component="div">
                   <Form.Item
-                    label={entry.credentials?.label ?? 'Bearer access token'}
+                    label={entry.credentials?.label ?? uiText('Bearer access token')}
                     required
                     style={{ marginBottom: 0 }}
                     // The two things a user needs and the entry can supply:
@@ -772,8 +816,11 @@ const CatalogDetailDrawerForIdentity: React.FC<CatalogDetailDrawerProps> = ({
                     // would rot silently.
                     extra={
                       <Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
-                        Your own {title} {tokenNoun}. It is stored for you alone and never shown
-                        again.
+                        {uiText(
+                          'Your own {0} {1}. It is stored for you alone and never shown again.',
+                          title,
+                          tokenNoun
+                        )}
                         {entry.credentials?.acquisition_url && (
                           <>
                             {' '}
@@ -782,7 +829,7 @@ const CatalogDetailDrawerForIdentity: React.FC<CatalogDetailDrawerProps> = ({
                               target="_blank"
                               rel="noopener noreferrer"
                             >
-                              Where to find it
+                              {uiText('Where to find it')}
                             </Link>
                           </>
                         )}
@@ -798,7 +845,7 @@ const CatalogDetailDrawerForIdentity: React.FC<CatalogDetailDrawerProps> = ({
                             : { entryId, value: event.target.value, fields: heldFields }
                         )
                       }
-                      placeholder={`Paste your ${title} ${tokenNoun}`}
+                      placeholder={uiText('Paste your {0} {1}', title, tokenNoun)}
                       autoComplete="off"
                       // The browser is the one place this drawer cannot promise
                       // anything about: an autofilled or remembered value here
@@ -828,7 +875,7 @@ const CatalogDetailDrawerForIdentity: React.FC<CatalogDetailDrawerProps> = ({
                                   }
                             )
                           }
-                          placeholder={`Enter your ${title} ${field.label}`}
+                          placeholder={uiText('Enter your {0} {1}', title, field.label)}
                           autoComplete="off"
                           spellCheck={false}
                         />
@@ -840,11 +887,15 @@ const CatalogDetailDrawerForIdentity: React.FC<CatalogDetailDrawerProps> = ({
 
               <Form layout="vertical">
                 <Form.Item
-                  label="Installation ownership"
+                  label={uiText('Installation ownership')}
                   extra={
                     sharing === 'shared'
-                      ? 'Shared configuration only. Each user signs in separately. Available to attach; not enabled globally.'
-                      : 'Only you can use this configuration. Available to attach to your sessions.'
+                      ? uiText(
+                          'Shared configuration only. Each user signs in separately. Available to attach; not enabled globally.'
+                        )
+                      : uiText(
+                          'Only you can use this configuration. Available to attach to your sessions.'
+                        )
                   }
                 >
                   <Radio.Group
@@ -852,26 +903,27 @@ const CatalogDetailDrawerForIdentity: React.FC<CatalogDetailDrawerProps> = ({
                     onChange={(event) => onSharingChange?.(event.target.value)}
                     disabled={connecting}
                   >
-                    <Radio value="private">Private</Radio>
+                    <Radio value="private">{uiText('Private')}</Radio>
                     {(canShare || canUseShared || sharing === 'shared') && (
                       <Radio
                         value="shared"
                         disabled={needsApiKey || policyPending || (!canShare && !canUseShared)}
                       >
-                        {canShare ? 'Shared' : 'Use existing shared'}
+                        {canShare ? uiText('Shared') : uiText('Use existing shared')}
                       </Radio>
                     )}
                   </Radio.Group>
                 </Form.Item>
                 {needsApiKey && (
                   <Text type="secondary">
-                    Bearer/API-key installations stay private because the credential is stored with
-                    the configuration.
+                    {uiText(
+                      'Bearer/API-key installations stay private because the credential is stored with the configuration.'
+                    )}
                   </Text>
                 )}
                 {reusesSharedApp && (
                   <Text type="secondary">
-                    Uses the OAuth app already configured for this shared installation.
+                    {uiText('Uses the OAuth app already configured for this shared installation.')}
                   </Text>
                 )}
               </Form>
@@ -881,16 +933,15 @@ const CatalogDetailDrawerForIdentity: React.FC<CatalogDetailDrawerProps> = ({
                   <Alert
                     type="info"
                     showIcon
-                    title="Use your own OAuth app"
+                    title={uiText('Use your own OAuth app')}
                     description={
                       <>
                         <Link href={appForm.setup_url} target="_blank" rel="noopener noreferrer">
-                          Create an app in the provider console
+                          {uiText('Create an app in the provider console')}
                         </Link>{' '}
-                        and configure the callback shown by Agor. Provider distribution and approval
-                        rules still apply. These are app credentials, not a personal access token.
-                        Each user signs in separately. Enter the secret only here, never in agent
-                        chat.
+                        {uiText(
+                          'and configure the callback shown by Agor. Provider distribution and approval rules still apply. These are app credentials, not a personal access token. Each user signs in separately. Enter the secret only here, never in agent chat.'
+                        )}
                         {appForm.credentials_hint && (
                           <Paragraph style={{ marginTop: token.marginXS, marginBottom: 0 }}>
                             {appForm.credentials_hint}
@@ -899,21 +950,22 @@ const CatalogDetailDrawerForIdentity: React.FC<CatalogDetailDrawerProps> = ({
                       </>
                     }
                   />
-                  <Form.Item label="Register this exact callback URL">
+                  <Form.Item label={uiText('Register this exact callback URL')}>
                     {readiness?.redirect_uri ? (
                       <Text code copyable>
                         {readiness.redirect_uri}
                       </Text>
                     ) : (
                       <Text type="secondary">
-                        Callback unavailable. Ask the deployment operator to configure the public
-                        callback before connecting.
+                        {uiText(
+                          'Callback unavailable. Ask the deployment operator to configure the public callback before connecting.'
+                        )}
                       </Text>
                     )}
                   </Form.Item>
-                  <Form.Item label="OAuth app Client ID" required>
+                  <Form.Item label={uiText('OAuth app Client ID')} required>
                     <Input
-                      aria-label="OAuth app Client ID"
+                      aria-label={uiText('OAuth app Client ID')}
                       value={appFields?.client_id ?? ''}
                       autoComplete="off"
                       onChange={(event) =>
@@ -925,9 +977,12 @@ const CatalogDetailDrawerForIdentity: React.FC<CatalogDetailDrawerProps> = ({
                       }
                     />
                   </Form.Item>
-                  <Form.Item label="OAuth app Client secret" required={appForm.secret_required}>
+                  <Form.Item
+                    label={uiText('OAuth app Client secret')}
+                    required={appForm.secret_required}
+                  >
                     <Input.Password
-                      aria-label="OAuth app Client secret"
+                      aria-label={uiText('OAuth app Client secret')}
                       value={appFields?.client_secret ?? ''}
                       autoComplete="off"
                       spellCheck={false}
@@ -951,8 +1006,8 @@ const CatalogDetailDrawerForIdentity: React.FC<CatalogDetailDrawerProps> = ({
                 readiness.catalog_key === entryId && (
                   <Form layout="vertical">
                     <Form.Item
-                      label="Callback URL"
-                      extra="This provider accepts only callback URLs it has approved."
+                      label={uiText('Callback URL')}
+                      extra={uiText('This provider accepts only callback URLs it has approved.')}
                     >
                       <Text code copyable>
                         {readiness.redirect_uri}
@@ -974,7 +1029,7 @@ const CatalogDetailDrawerForIdentity: React.FC<CatalogDetailDrawerProps> = ({
                 type="primary"
                 block
                 icon={<ThunderboltOutlined aria-hidden />}
-                aria-label="Connect"
+                aria-label={uiText('Connect')}
                 loading={connecting}
                 disabled={!canConnect}
                 onClick={() => {
@@ -1018,7 +1073,7 @@ const CatalogDetailDrawerForIdentity: React.FC<CatalogDetailDrawerProps> = ({
                   });
                 }}
               >
-                Connect
+                {uiText('Connect')}
               </Button>
               <Text
                 type="secondary"
@@ -1028,10 +1083,13 @@ const CatalogDetailDrawerForIdentity: React.FC<CatalogDetailDrawerProps> = ({
               >
                 {connectDisabledReason ??
                   (runtimeStatus?.readiness === 'sign-in'
-                    ? `Adds ${title} to My Servers and opens its sign-in popup.`
+                    ? uiText('Adds {0} to My Servers and opens its sign-in popup.', title)
                     : runtimeStatus?.readiness === 'unchecked'
-                      ? `Checks ${title}'s live authentication requirement before adding it.`
-                      : `Adds ${title} to My Servers. No session is created yet.`)}
+                      ? uiText(
+                          "Checks {0}'s live authentication requirement before adding it.",
+                          title
+                        )
+                      : uiText('Adds {0} to My Servers. No session is created yet.', title))}
               </Text>
             </Flex>
           )}

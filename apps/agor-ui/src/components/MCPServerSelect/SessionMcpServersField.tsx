@@ -1,6 +1,7 @@
 import type { MCPServer } from '@agor-live/client';
 import { Form } from 'antd';
 import { mapToArray } from '@/utils/mapHelpers';
+import { uiText } from '../../i18n';
 import { MCPServerSelect } from './MCPServerSelect';
 
 export interface SessionMcpServersFieldProps {
@@ -25,13 +26,15 @@ export const SessionMcpServersField: React.FC<SessionMcpServersFieldProps> = ({
   return (
     <Form.Item
       name="mcpServerIds"
-      label="MCP Servers"
+      label={uiText('MCP Servers')}
       getValueProps={(value) => ({ value: value ?? inheritedMcpServerIds })}
-      help={showHelpText ? 'Select MCP servers to make available in this session' : undefined}
+      help={
+        showHelpText ? uiText('Select MCP servers to make available in this session') : undefined
+      }
     >
       <MCPServerSelect
         mcpServers={mapToArray(mcpServerById)}
-        placeholder="No MCP servers attached"
+        placeholder={uiText('No MCP servers attached')}
       />
     </Form.Item>
   );

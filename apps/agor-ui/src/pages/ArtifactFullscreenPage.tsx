@@ -45,6 +45,7 @@ import {
 } from '../components/SessionCanvas/canvas/artifactLoadError';
 import { useStableSandpackProviderInputs } from '../components/SessionCanvas/canvas/utils/sandpackDefaults';
 import { ThemeSwitcher } from '../components/ThemeSwitcher';
+import { uiText } from '../i18n';
 
 ensureSandpackCryptoSubtle();
 
@@ -109,7 +110,7 @@ function ArtifactFullscreenNavbar({
       <Space size={12} style={{ minWidth: 0, flex: 1, overflow: 'hidden' }}>
         {onBackToShell ? (
           <Button type="text" icon={<ArrowLeftOutlined />} onClick={onBackToShell}>
-            Back
+            {uiText('Back')}
           </Button>
         ) : (
           <Button
@@ -118,7 +119,7 @@ function ArtifactFullscreenNavbar({
             href={artifact?.url ?? undefined}
             disabled={!artifact?.url}
           >
-            Board
+            {uiText('Board')}
           </Button>
         )}
         <BrandLogo level={5} />
@@ -139,11 +140,11 @@ function ArtifactFullscreenNavbar({
             {title}
           </Title>
           {payload && <ArtifactTrustStatusIcon payload={payload} onTrustClick={onTrustClick} />}
-          <Tooltip title="Hide navbar">
+          <Tooltip title={uiText('Hide navbar')}>
             <Button
               type="text"
               size="small"
-              aria-label="Hide navbar"
+              aria-label={uiText('Hide navbar')}
               icon={<EyeInvisibleOutlined />}
               onClick={onHideNavbar}
               style={{
@@ -158,7 +159,7 @@ function ArtifactFullscreenNavbar({
       </Space>
       <Space style={{ flexShrink: 0 }}>
         {(payload?.source_session_id || artifact?.source_session_id) && (
-          <Tooltip title="Open session that created this artifact">
+          <Tooltip title={uiText('Open session that created this artifact')}>
             <Button
               icon={<MessageOutlined />}
               href={uiRouteHref(
@@ -169,17 +170,17 @@ function ArtifactFullscreenNavbar({
               target="_blank"
               rel="noopener noreferrer"
             >
-              Session
+              {uiText('Session')}
             </Button>
           </Tooltip>
         )}
         {artifact?.url && (
           <Button href={artifact.url} target="_blank" rel="noopener noreferrer">
-            Open board link
+            {uiText('Open board link')}
           </Button>
         )}
         <Button icon={<ReloadOutlined />} onClick={onReload} loading={loading}>
-          Reload
+          {uiText('Reload')}
         </Button>
         <ThemeSwitcher />
         <GlobalUserMenu
@@ -300,10 +301,10 @@ export function ArtifactFullscreenPage({
     entryFile: payload?.entry,
     options: sandpackOptions,
   });
-  const title = payload?.name ?? artifact?.name ?? `Artifact ${artifactIdParam}`;
+  const title = payload?.name ?? artifact?.name ?? uiText('Artifact {0}', artifactIdParam);
 
   useEffect(() => {
-    document.title = surfaceTitle(payload?.name ?? artifact?.name ?? 'Artifact');
+    document.title = surfaceTitle(payload?.name ?? artifact?.name ?? uiText('Artifact'));
   }, [payload?.name, artifact?.name]);
 
   const hideNavbar = useCallback(() => {
@@ -324,7 +325,7 @@ export function ArtifactFullscreenPage({
 
   const body = (() => {
     if (loading && !payload) {
-      return <Spin size="large" tip="Loading artifact…" />;
+      return <Spin size="large" tip={uiText('Loading artifact…')} />;
     }
     if (error) {
       return (
@@ -409,7 +410,7 @@ export function ArtifactFullscreenPage({
           onClick={showNavbarAgain}
           style={{ position: 'fixed', top: 12, right: 12, zIndex: 10 }}
         >
-          Show navbar
+          {uiText('Show navbar')}
         </Button>
       )}
       <Content

@@ -25,6 +25,7 @@ import { filterCatalog } from '@agor/core/mcp-catalog/query';
 import type { MCPCatalogCategory, MCPCatalogEntry, MCPCatalogSort } from '@agor/core/types';
 import type { AgorClient, FindResult } from '@agor-live/client';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { uiText } from '../../i18n';
 
 /** The catalog service always paginates; an array is only a defensive fallback. */
 function asEntries(result: FindResult<MCPCatalogEntry>): MCPCatalogEntry[] {
@@ -107,7 +108,7 @@ export function useCatalogSearch(
       .catch((err: unknown) => {
         if (cancelled) return;
         setCatalog(null);
-        setError(err instanceof Error ? err.message : 'Could not load the catalog');
+        setError(err instanceof Error ? err.message : uiText('Could not load the catalog'));
         setStatus('error');
       });
 

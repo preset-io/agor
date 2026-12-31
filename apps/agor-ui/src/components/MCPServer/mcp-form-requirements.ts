@@ -1,5 +1,6 @@
 import type { MCPTransport } from '@agor-live/client';
 import { useCallback, useState } from 'react';
+import { uiText } from '../../i18n';
 
 /**
  * The fields an MCP server form cannot be submitted without, and the wording
@@ -16,13 +17,13 @@ export type MCPAuthType = 'none' | 'bearer' | 'jwt' | 'oauth';
 
 /** Keyed by form field; the label is the one rendered above the input. */
 const REQUIRED_FIELD_LABELS = {
-  name: 'Name (Internal ID)',
-  command: 'Command',
+  name: uiText('Name (Internal ID)'),
+  command: uiText('Command'),
   url: 'URL',
-  auth_token: 'Token',
-  jwt_api_url: 'API URL',
-  jwt_api_token: 'API Token',
-  jwt_api_secret: 'API Secret',
+  auth_token: uiText('Token'),
+  jwt_api_url: uiText('API URL'),
+  jwt_api_token: uiText('API Token'),
+  jwt_api_secret: uiText('API Secret'),
 } as const;
 
 export type MCPRequiredField = keyof typeof REQUIRED_FIELD_LABELS;
@@ -99,18 +100,18 @@ export function useFormRevision(): [number, () => void] {
 
 function joinLabels(labels: string[]): string {
   if (labels.length <= 1) return labels[0] ?? '';
-  if (labels.length === 2) return `${labels[0]} and ${labels[1]}`;
-  return `${labels.slice(0, -1).join(', ')}, and ${labels[labels.length - 1]}`;
+  if (labels.length === 2) return uiText('{0} and {1}', labels[0], labels[1]);
+  return uiText('{0}, and {1}', labels.slice(0, -1).join(', '), labels[labels.length - 1]);
 }
 
 /** Tooltip for a disabled save/create action. */
 export function describeMissingForSave(labels: string[]): string {
-  return `Fill in ${joinLabels(labels)} to save this server.`;
+  return uiText('Fill in {0} to save this server.', joinLabels(labels));
 }
 
 /** Tooltip for a disabled `Start OAuth Flow`, which saves before it redirects. */
 export function describeMissingForOAuth(labels: string[]): string {
-  return `Starting OAuth saves this server first — fill in ${joinLabels(labels)}.`;
+  return uiText('Starting OAuth saves this server first — fill in {0}.', joinLabels(labels));
 }
 
 /**
