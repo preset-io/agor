@@ -4,6 +4,7 @@ import type { NewSessionConfig, SessionCreationResult } from '../../domain/sessi
 import { useAppNavigation } from '../../hooks/useAppNavigation';
 import { useIdentityGuardedAsync } from '../../hooks/useIdentityGuardedAsync';
 import { usePrimaryTeammate } from '../../hooks/usePrimaryTeammate';
+import { uiText } from '../../i18n';
 import { useThemedMessage } from '../../utils/message';
 import { teammateLabel } from '../../utils/teammateLabels';
 
@@ -98,7 +99,7 @@ export function usePrimaryAssistantSend(options: PrimaryAssistantSendOptions) {
         if (!outcome || opts.isAuthenticationGenerationCurrent?.(generation) === false) return;
         opts.onSent?.();
         if (mode === 'background') {
-          toastSuccess(`Sent to ${teammateLabel(branch)} in the background.`);
+          toastSuccess(uiText('Sent to {0} in the background.', teammateLabel(branch)));
         } else {
           (opts.onOpenSession ?? nav.goToSession)(outcome.sessionId);
         }

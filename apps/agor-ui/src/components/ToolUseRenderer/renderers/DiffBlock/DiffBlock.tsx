@@ -17,6 +17,7 @@ import { useState } from 'react';
 import { copyToClipboard } from '@/utils/clipboard';
 import { useThemedMessage } from '@/utils/message';
 import { isDarkTheme } from '@/utils/theme';
+import { uiText } from '../../../../i18n';
 import { getDiffPalette } from './diffPalette';
 import {
   type DiffLine,
@@ -72,11 +73,11 @@ const shortenPath = (filePath: string): string => {
 const operationLabel = (type: string) => {
   switch (type) {
     case 'create':
-      return 'Create';
+      return uiText('Create');
     case 'delete':
-      return 'Delete';
+      return uiText('Delete');
     default:
-      return 'Update';
+      return uiText('Update');
   }
 };
 
@@ -119,7 +120,7 @@ export const DiffBlock: React.FC<DiffBlockProps> = ({
         }}
       >
         <Typography.Text type="danger" style={{ fontSize: token.fontSizeSM }}>
-          {errorMessage || 'Edit failed'}
+          {errorMessage || uiText('Edit failed')}
         </Typography.Text>
       </div>
     );
@@ -134,7 +135,7 @@ export const DiffBlock: React.FC<DiffBlockProps> = ({
         ...RAW_DIFF_LIMITS,
       });
       if (!patch) {
-        showWarning('This diff is too complex to copy.');
+        showWarning(uiText('This diff is too complex to copy.'));
         return;
       }
       diffText = patch;
@@ -143,7 +144,7 @@ export const DiffBlock: React.FC<DiffBlockProps> = ({
         ...RAW_DIFF_LIMITS,
       });
       if (!patch) {
-        showWarning('This diff is too complex to copy.');
+        showWarning(uiText('This diff is too complex to copy.'));
         return;
       }
       diffText = patch;
@@ -158,7 +159,7 @@ export const DiffBlock: React.FC<DiffBlockProps> = ({
         .join('\n');
     }
     await copyToClipboard(diffText);
-    showSuccess('Diff copied');
+    showSuccess(uiText('Diff copied'));
   };
 
   const needsTruncation = diff.totalLines > TRUNCATE_THRESHOLD && !showAll;
@@ -280,7 +281,11 @@ export const DiffBlock: React.FC<DiffBlockProps> = ({
       <Button
         type="text"
         aria-expanded={expanded}
-        aria-label={`${expanded ? 'Collapse' : 'Expand'} diff ${filePath}`}
+        aria-label={uiText(
+          '{0} diff {1}',
+          expanded ? uiText('Collapse') : uiText('Expand'),
+          filePath
+        )}
         onClick={() => setExpanded(!expanded)}
         style={{
           display: 'flex',
@@ -369,8 +374,10 @@ export const DiffBlock: React.FC<DiffBlockProps> = ({
             <Alert
               type="warning"
               showIcon
-              title="Diff preview limited"
-              description="This change is too complex to compute safely in the browser. Open the file or use local Git to inspect the complete diff."
+              title={uiText('Diff preview limited')}
+              description={uiText(
+                'This change is too complex to compute safely in the browser. Open the file or use local Git to inspect the complete diff.'
+              )}
               style={{ borderRadius: 0 }}
             />
           ) : (
@@ -396,7 +403,7 @@ export const DiffBlock: React.FC<DiffBlockProps> = ({
                 background: token.colorBgLayout,
               }}
             >
-              Show {diff.totalLines - TRUNCATE_SHOW_LINES} more lines
+              {uiText('Show')} {diff.totalLines - TRUNCATE_SHOW_LINES} {uiText('more lines')}
             </Button>
           )}
 
@@ -411,11 +418,11 @@ export const DiffBlock: React.FC<DiffBlockProps> = ({
                 background: token.colorBgLayout,
               }}
             >
-              <Tooltip title="Copy diff">
+              <Tooltip title={uiText('Copy diff')}>
                 <Button
                   type="text"
                   size="small"
-                  aria-label="Copy diff"
+                  aria-label={uiText('Copy diff')}
                   icon={<CopyOutlined />}
                   onClick={(e) => {
                     e.stopPropagation();

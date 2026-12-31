@@ -9,15 +9,19 @@ import type { AgenticToolName, AgorClient, AuthCheckResult } from '@agor-live/cl
 import { CheckCircleOutlined } from '@ant-design/icons';
 import { Button, Space, Spin, Typography, theme } from 'antd';
 import { useEffect, useState } from 'react';
+import { uiText } from '../../i18n';
 import { SystemMessage } from '../SystemMessage';
 
 const { Text, Link } = Typography;
 
 /** Tools where an existing subscription/CLI login is a real alternative to an API key. */
 const NATIVE_AUTH_HINT: Partial<Record<AgenticToolName, string>> = {
-  'claude-code': 'Already on a Claude Pro or Max plan? You can connect that instead of an API key.',
-  codex:
-    'Already signed in with ChatGPT on this machine? Codex can use that instead of an API key.',
+  'claude-code': uiText(
+    'Already on a Claude Pro or Max plan? You can connect that instead of an API key.'
+  ),
+  codex: uiText(
+    'Already signed in with ChatGPT on this machine? Codex can use that instead of an API key.'
+  ),
 };
 
 const pendingAuthChecks = new WeakMap<
@@ -91,7 +95,7 @@ export const MissingCredentialPanel: React.FC<MissingCredentialPanelProps> = ({
           <Space size="small">
             <Spin size="small" />
             <Text type="secondary" style={{ fontSize: 13 }}>
-              Checking your {displayName} connection…
+              {uiText('Checking your {0} connection…', displayName)}
             </Text>
           </Space>
         }
@@ -107,8 +111,10 @@ export const MissingCredentialPanel: React.FC<MissingCredentialPanelProps> = ({
           <Space size="small" align="start">
             <CheckCircleOutlined style={{ color: token.colorSuccess, marginTop: 2 }} />
             <Text type="secondary" style={{ fontSize: 13 }}>
-              This run needed a connected {displayName} account. Your account is already connected —
-              sending a new message should work.
+              {uiText(
+                'This run needed a connected {0} account. Your account is already connected — sending a new message should work.',
+                displayName
+              )}
             </Text>
           </Space>
         }
@@ -122,15 +128,17 @@ export const MissingCredentialPanel: React.FC<MissingCredentialPanelProps> = ({
         content={
           <Space orientation="vertical" size="small">
             <Text type="secondary" style={{ fontSize: 13 }}>
-              Agor couldn't verify your {displayName} connection. Try sending a new message. If it
-              still fails, check the connection in Settings.
+              {uiText(
+                "Agor couldn't verify your {0} connection. Try sending a new message. If it still fails, check the connection in Settings.",
+                displayName
+              )}
             </Text>
             <Button
               size="small"
               onClick={() => onOpenAgenticToolSettings?.(tool)}
               disabled={!onOpenAgenticToolSettings}
             >
-              Check {displayName} settings
+              {uiText('Check {0} settings', displayName)}
             </Button>
           </Space>
         }
@@ -143,8 +151,10 @@ export const MissingCredentialPanel: React.FC<MissingCredentialPanelProps> = ({
       content={
         <div style={{ maxWidth: 480 }}>
           <Text style={{ fontSize: 13 }}>
-            Agor doesn't have its own AI model — it drives {displayName} on your behalf, so it needs
-            a way to reach your account before this session can respond.
+            {uiText(
+              "Agor doesn't have its own AI model — it drives {0} on your behalf, so it needs a way to reach your account before this session can respond.",
+              displayName
+            )}
           </Text>
 
           <div style={{ marginTop: token.marginSM }}>
@@ -153,21 +163,21 @@ export const MissingCredentialPanel: React.FC<MissingCredentialPanelProps> = ({
               onClick={() => onOpenAgenticToolSettings?.(tool)}
               disabled={!onOpenAgenticToolSettings}
             >
-              Connect {displayName}
+              {uiText('Connect')} {displayName}
             </Button>
           </div>
 
           <Space orientation="vertical" size={4} style={{ marginTop: token.marginSM }}>
             {keyCreationUrl && (
               <Text type="secondary" style={{ fontSize: 12 }}>
-                Don't have a key yet?{' '}
+                {uiText("Don't have a key yet?")}{' '}
                 <Link
                   href={keyCreationUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   style={{ fontSize: 12 }}
                 >
-                  Get one from {displayName}'s console →
+                  {uiText("Get one from {0}'s console →", displayName)}
                 </Link>
               </Text>
             )}

@@ -13,6 +13,7 @@
 import type { DefaultAgenticToolConfig } from '@agor-live/client';
 import { Form, Select } from 'antd';
 import type React from 'react';
+import { uiText } from '../../i18n';
 import { getEffectiveCodexFormValues } from '../AgenticToolConfigForm/agenticConfigHelpers';
 import { CodexNetworkAccessToggle } from '../CodexNetworkAccessToggle';
 import { CODEX_APPROVAL_POLICIES, CODEX_SANDBOX_MODES } from '../PermissionModeSelector';
@@ -40,18 +41,18 @@ export const CodexSettingsForm: React.FC<CodexSettingsFormProps> = ({
     <>
       <Form.Item
         name="codexSandboxMode"
-        label="Sandbox Mode"
+        label={uiText('Sandbox Mode')}
         getValueProps={(value) => ({ value: value ?? defaults?.codexSandboxMode })}
         help={
           showHelpText
-            ? 'Controls where Codex can write files (workspace vs. full access)'
+            ? uiText('Controls where Codex can write files (workspace vs. full access)')
             : undefined
         }
       >
         <Select
           // onSelect also records choosing the already displayed derived value.
           onSelect={(value) => form.setFieldValue('codexSandboxMode', value)}
-          placeholder="Select sandbox mode"
+          placeholder={uiText('Select sandbox mode')}
           options={CODEX_SANDBOX_MODES.map(({ value, label, description }) => ({
             value,
             label: `${label} · ${description}`,
@@ -61,15 +62,17 @@ export const CodexSettingsForm: React.FC<CodexSettingsFormProps> = ({
 
       <Form.Item
         name="codexApprovalPolicy"
-        label="Approval Policy"
+        label={uiText('Approval Policy')}
         getValueProps={(value) => ({ value: value ?? defaults?.codexApprovalPolicy })}
         help={
-          showHelpText ? 'Controls whether Codex must ask before executing commands' : undefined
+          showHelpText
+            ? uiText('Controls whether Codex must ask before executing commands')
+            : undefined
         }
       >
         <Select
           onSelect={(value) => form.setFieldValue('codexApprovalPolicy', value)}
-          placeholder="Select approval policy"
+          placeholder={uiText('Select approval policy')}
           options={CODEX_APPROVAL_POLICIES.map(({ value, label, description }) => ({
             value,
             label: `${label} · ${description}`,
@@ -79,10 +82,10 @@ export const CodexSettingsForm: React.FC<CodexSettingsFormProps> = ({
 
       <Form.Item
         name="codexNetworkAccess"
-        label="Network Access"
+        label={uiText('Network Access')}
         help={
           showHelpText
-            ? 'Allow outbound HTTP/HTTPS requests (workspace-write sandbox only)'
+            ? uiText('Allow outbound HTTP/HTTPS requests (workspace-write sandbox only)')
             : undefined
         }
         valuePropName="checked"

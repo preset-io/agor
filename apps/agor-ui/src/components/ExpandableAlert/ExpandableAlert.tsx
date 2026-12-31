@@ -15,6 +15,7 @@ import { DownOutlined } from '@ant-design/icons';
 import { Alert, type AlertProps, Button, Typography, theme } from 'antd';
 import type { ReactNode } from 'react';
 import { useId, useState } from 'react';
+import { uiText } from '../../i18n';
 
 export interface ExpandableAlertProps {
   /** Short label shown next to the alert icon. Rendered at normal text size. */
@@ -42,8 +43,8 @@ export const ExpandableAlert = ({
   children,
   type = 'info',
   defaultExpanded = false,
-  expandLabel = 'See details',
-  collapseLabel = 'Hide details',
+  expandLabel = uiText('See details'),
+  collapseLabel = uiText('Hide details'),
   style,
   className,
 }: ExpandableAlertProps) => {

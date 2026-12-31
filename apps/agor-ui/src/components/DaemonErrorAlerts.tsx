@@ -1,4 +1,5 @@
 import { Alert, Button } from 'antd';
+import { uiText } from '../i18n';
 
 /** Messages come from useAgorClient's safe UI copy, never raw transport errors. */
 export function DaemonConnectionAlert({ message }: { message: string }) {
@@ -18,15 +19,15 @@ export function DaemonConfigurationAlert({
       type="warning"
       title={
         unsupportedIdentityContract
-          ? 'Incompatible daemon configuration contract'
-          : 'Could not fetch daemon configuration'
+          ? uiText('Incompatible daemon configuration contract')
+          : uiText('Could not fetch daemon configuration')
       }
       description={
         unsupportedIdentityContract
-          ? 'Deploy compatible Agor UI and daemon versions, then retry.'
-          : 'Please try again.'
+          ? uiText('Deploy compatible Agor UI and daemon versions, then retry.')
+          : uiText('Please try again.')
       }
-      action={<Button onClick={onRetry}>Retry</Button>}
+      action={<Button onClick={onRetry}>{uiText('Retry')}</Button>}
       showIcon
     />
   );

@@ -40,6 +40,7 @@ import {
 } from 'antd';
 import { useEffect, useState } from 'react';
 import { mapToArray } from '@/utils/mapHelpers';
+import { uiCount, uiText } from '../../i18n';
 import {
   INLINE_AGENTIC_CONFIGURATION,
   SAVE_AS_DEFAULT_FIELD,
@@ -103,11 +104,11 @@ export interface AgenticConfigChipRowProps {
 }
 
 const EFFORT_LABELS: Record<EffortLevel, string> = {
-  low: 'Low',
-  medium: 'Medium',
-  high: 'High',
-  xhigh: 'X-High',
-  max: 'Max',
+  low: uiText('Low'),
+  medium: uiText('Medium'),
+  high: uiText('High'),
+  xhigh: uiText('X-High'),
+  max: uiText('Max'),
 };
 
 const CLAUDE_TOOLS = new Set<AgenticToolName>(['claude-code']);
@@ -228,21 +229,28 @@ export const AgenticConfigChipRow: React.FC<AgenticConfigChipRowProps> = ({
   const modelLabel = requiresModelSelection
     ? resolvedModelConfig?.provider && resolvedModel
       ? `${resolvedModelConfig.provider}/${resolvedModel}`
-      : 'Select provider/model'
+      : uiText('Select provider/model')
     : shortModelName(tool, resolvedModel);
   const permissionLabel = getPermissionModeLabel(tool, resolvedPermission);
-  const effortLabel = `Effort: ${resolvedEffort ? EFFORT_LABELS[resolvedEffort] : 'Inherited'}`;
+  const effortLabel = uiText(
+    'Effort: {0}',
+    resolvedEffort ? EFFORT_LABELS[resolvedEffort] : uiText('Inherited')
+  );
   const mcpLabel = mcpLoadFailed
-    ? 'MCP servers unavailable'
+    ? uiText('MCP servers unavailable')
     : mcpLoading
-      ? 'Loading MCP servers…'
+      ? uiText('Loading MCP servers…')
       : mcpCount > 0
-        ? `${mcpCount} MCP server${mcpCount === 1 ? '' : 's'}`
-        : 'No MCP servers';
+        ? uiCount('MCP server', mcpCount)
+        : uiText('No MCP servers');
   const advisorInactive = Boolean(getClaudeAdvisorPairingIssue(resolvedModel, advisorModel));
   const advisorLabel = advisorModel
-    ? `Advisor: ${shortModelName(tool, advisorModel)}${advisorInactive ? ' (inactive)' : ''}`
-    : 'Advisor: Off';
+    ? uiText(
+        'Advisor: {0}{1}',
+        shortModelName(tool, advisorModel),
+        advisorInactive ? ' (inactive)' : ''
+      )
+    : uiText('Advisor: Off');
 
   const chipSummary = [
     showModelChip ? modelLabel : null,
@@ -307,15 +315,17 @@ export const AgenticConfigChipRow: React.FC<AgenticConfigChipRowProps> = ({
 
   const managedNote = (
     <Typography.Text type="secondary">
-      Managed by preset — switch presets to change.
+      {uiText('Managed by preset — switch presets to change.')}
     </Typography.Text>
   );
 
   const configField = (
     <Form.Item
       name={fieldName}
-      label="Configuration"
-      tooltip="Presets are admin-managed configs; “My default” is your personal setup. Edit any chip below to override just this session."
+      label={uiText('Configuration')}
+      tooltip={uiText(
+        'Presets are admin-managed configs; “My default” is your personal setup. Edit any chip below to override just this session.'
+      )}
       style={{ marginBottom: token.marginSM }}
       rules={[
         {
@@ -332,7 +342,7 @@ export const AgenticConfigChipRow: React.FC<AgenticConfigChipRowProps> = ({
           disabled: option.disabled,
           label:
             option.value === INLINE_AGENTIC_CONFIGURATION
-              ? 'Custom'
+              ? uiText('Custom')
               : option.summary
                 ? `${option.title} · ${option.summary}`
                 : option.title,
@@ -348,7 +358,7 @@ export const AgenticConfigChipRow: React.FC<AgenticConfigChipRowProps> = ({
         <EditableChip
           icon={<RobotOutlined />}
           label={modelLabel}
-          title="Model"
+          title={uiText('Model')}
           editable={inlineAllowed}
           managedNote={managedNote}
           width={440}
@@ -371,12 +381,12 @@ export const AgenticConfigChipRow: React.FC<AgenticConfigChipRowProps> = ({
       <EditableChip
         icon={permissionMeta?.icon}
         label={permissionLabel}
-        title="Permission mode"
+        title={uiText('Permission mode')}
         editable={inlineAllowed}
         managedNote={
           tool === 'gemini' && isGeminiManualMode(resolvedPermission) ? (
             <Typography.Text type="warning">
-              {GEMINI_MANUAL_MESSAGE} Ask a workspace admin to update the preset.
+              {GEMINI_MANUAL_MESSAGE} {uiText('Ask a workspace admin to update the preset.')}
             </Typography.Text>
           ) : (
             managedNote
@@ -402,7 +412,7 @@ export const AgenticConfigChipRow: React.FC<AgenticConfigChipRowProps> = ({
         <EditableChip
           icon={<ExperimentOutlined />}
           label={effortLabel}
-          title="Reasoning effort"
+          title={uiText('Reasoning effort')}
           editable={inlineAllowed}
           managedNote={managedNote}
           width={300}
@@ -427,18 +437,20 @@ export const AgenticConfigChipRow: React.FC<AgenticConfigChipRowProps> = ({
       <EditableChip
         icon={<ApiOutlined />}
         label={mcpLabel}
-        title="MCP servers"
+        title={uiText('MCP servers')}
         editable={!mcpLoading && !mcpLoadFailed}
         managedNote={
           mcpLoadFailed ? (
             <Space orientation="vertical">
               <Typography.Text type="secondary">
-                Could not load attached MCP servers.
+                {uiText('Could not load attached MCP servers.')}
               </Typography.Text>
-              <Button onClick={onMcpRetry}>Retry</Button>
+              <Button onClick={onMcpRetry}>{uiText('Retry')}</Button>
             </Space>
           ) : (
-            <Typography.Text type="secondary">Loading attached MCP servers…</Typography.Text>
+            <Typography.Text type="secondary">
+              {uiText('Loading attached MCP servers…')}
+            </Typography.Text>
           )
         }
         width={360}
@@ -449,13 +461,13 @@ export const AgenticConfigChipRow: React.FC<AgenticConfigChipRowProps> = ({
               mcpServers={mapToArray(mcpServerById)}
               value={formMcp}
               onChange={onMcpChange}
-              placeholder="No MCP servers attached"
+              placeholder={uiText('No MCP servers attached')}
               style={{ width: '100%' }}
             />
             <Typography.Text type="secondary">
               {selectedMcp === undefined && inheritedMcpServerIds !== undefined
-                ? 'Using defaults. Missing defaults will be skipped with a warning.'
-                : 'Custom selection. Remove unavailable servers before saving or creating.'}
+                ? uiText('Using defaults. Missing defaults will be skipped with a warning.')
+                : uiText('Custom selection. Remove unavailable servers before saving or creating.')}
             </Typography.Text>
           </Space>
         )}
@@ -466,7 +478,7 @@ export const AgenticConfigChipRow: React.FC<AgenticConfigChipRowProps> = ({
         <EditableChip
           icon={<InfoCircleOutlined />}
           label={advisorLabel}
-          title="Advisor model"
+          title={uiText('Advisor model')}
           editable={inlineAllowed}
           managedNote={managedNote}
           width={340}
@@ -509,10 +521,10 @@ export const AgenticConfigChipRow: React.FC<AgenticConfigChipRowProps> = ({
         <Alert
           type="error"
           showIcon
-          title="Unable to load configuration presets"
+          title={uiText('Unable to load configuration presets')}
           action={
             <Button size="small" onClick={retry}>
-              Retry
+              {uiText('Retry')}
             </Button>
           }
           style={{ marginBottom: token.marginSM }}
@@ -550,11 +562,13 @@ export const AgenticConfigChipRow: React.FC<AgenticConfigChipRowProps> = ({
               collapsible: modelSelectionError ? 'disabled' : 'header',
               label: (
                 <Typography.Text
-                  aria-label={`Session configuration: ${chipSummary}${
+                  aria-label={uiText(
+                    'Session configuration: {0}{1}',
+                    chipSummary,
                     modelSelectionError
-                      ? '. Complete the required model selection before collapsing.'
+                      ? uiText('. Complete the required model selection before collapsing.')
                       : ''
-                  }`}
+                  )}
                   type="secondary"
                   ellipsis={{ tooltip: chipSummary }}
                   style={{ display: 'block', fontSize: token.fontSizeSM, minWidth: 0 }}
@@ -573,7 +587,9 @@ export const AgenticConfigChipRow: React.FC<AgenticConfigChipRowProps> = ({
       {enableSaveAsDefault && isInline && currentUser && client && (
         <div style={{ marginTop: token.marginSM }}>
           <Form.Item name={SAVE_AS_DEFAULT_FIELD} valuePropName="checked" noStyle>
-            <Checkbox>Save as my default for {tool}</Checkbox>
+            <Checkbox>
+              {uiText('Save as my default for')} {tool}
+            </Checkbox>
           </Form.Item>
         </div>
       )}

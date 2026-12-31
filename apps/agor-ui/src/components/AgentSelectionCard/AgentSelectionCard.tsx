@@ -1,6 +1,7 @@
 import { ExperimentOutlined } from '@ant-design/icons';
 import { Card, Flex, Space, Tooltip, Typography, theme } from 'antd';
 import { useState } from 'react';
+import { uiText } from '../../i18n';
 import type { AgenticToolOption } from '../../types';
 import { Tag } from '../Tag';
 import { ToolIcon } from '../ToolIcon';
@@ -74,9 +75,9 @@ export const AgentSelectionCard: React.FC<AgentSelectionCardProps> = ({
                 onMouseLeave={() => setBetaHovered(false)}
                 style={{ display: 'inline-flex' }}
               >
-                <Tooltip title="In beta — this agent integration is still stabilizing">
+                <Tooltip title={uiText('In beta — this agent integration is still stabilizing')}>
                   <ExperimentOutlined
-                    aria-label="Beta"
+                    aria-label={uiText('Beta')}
                     style={{ color: token.colorWarning, fontSize: token.fontSizeSM }}
                   />
                 </Tooltip>
@@ -113,7 +114,7 @@ export const AgentSelectionCard: React.FC<AgentSelectionCardProps> = ({
 
         {agent.version && (
           <Typography.Text type="secondary" style={{ fontSize: '10px' }}>
-            Version: {agent.version}
+            {uiText('Version:')} {agent.version}
           </Typography.Text>
         )}
 

@@ -4,6 +4,7 @@ import { DownOutlined } from '@ant-design/icons';
 import { Button, Collapse, Flex, Form, Input, Modal, Tooltip, Typography, theme } from 'antd';
 import { useCallback, useEffect, useState } from 'react';
 import type { NewSessionConfig, SessionCreationResult } from '../../domain/sessionCreation';
+import { uiCount, uiText } from '../../i18n';
 
 import { useAgorStore } from '../../store/agorStore';
 import { selectMcpServerById, selectUserById } from '../../store/selectors';
@@ -93,7 +94,7 @@ export const NewSessionModal: React.FC<NewSessionModalProps> = ({
   // configuration is the one thing that can become unresolvable (admin edge).
   // Everything else defaults, so the happy path needs zero input.
   const missingReason = !selectedAgent
-    ? 'Select an agent to continue'
+    ? uiText('Select an agent to continue')
     : !configValidity.valid
       ? configValidity.reason
       : undefined;
@@ -167,7 +168,7 @@ export const NewSessionModal: React.FC<NewSessionModalProps> = ({
           currentUser,
           selectedAgent as AgenticToolName,
           formValues
-        ).catch(() => showError('Failed to save your default configuration'));
+        ).catch(() => showError(uiText('Failed to save your default configuration')));
       }
 
       // Shared builder: unmounted fields fall back to saved defaults; MCP respects branch > user
@@ -197,21 +198,24 @@ export const NewSessionModal: React.FC<NewSessionModalProps> = ({
 
   const advancedBits: string[] = [];
   if (envVarNames.length > 0) {
-    advancedBits.push(`${envVarNames.length} env var${envVarNames.length === 1 ? '' : 's'}`);
+    advancedBits.push(uiCount('env var', envVarNames.length));
   }
-  if (selectedAgent === 'codex' && isInlineConfig) advancedBits.push('Codex sandbox');
-  const advancedSummary = `Advanced${advancedBits.length > 0 ? ` · ${advancedBits.join(' · ')}` : ''}`;
+  if (selectedAgent === 'codex' && isInlineConfig) advancedBits.push(uiText('Codex sandbox'));
+  const advancedSummary = uiText(
+    'Advanced{0}',
+    advancedBits.length > 0 ? ` · ${advancedBits.join(' · ')}` : ''
+  );
 
   return (
     <Modal
-      title={branch ? `New Session · ${branch.name}` : 'Create New Session'}
+      title={branch ? uiText('New Session · {0}', branch.name) : uiText('Create New Session')}
       open={open}
       onCancel={handleCancel}
       width={700}
       maskClosable={false}
       footer={
         <Flex justify="flex-end" gap={token.marginXS}>
-          <Button onClick={handleCancel}>Cancel</Button>
+          <Button onClick={handleCancel}>{uiText('Cancel')}</Button>
           {/* Disabled buttons don't emit hover events, so the wrapper span carries
               the Tooltip that explains what's blocking creation. */}
           <Tooltip title={missingReason}>
@@ -223,7 +227,7 @@ export const NewSessionModal: React.FC<NewSessionModalProps> = ({
                 loading={isCreating}
                 style={canCreate ? undefined : { pointerEvents: 'none' }}
               >
-                Create Session
+                {uiText('Create Session')}
               </Button>
             </span>
           </Tooltip>
@@ -247,7 +251,7 @@ export const NewSessionModal: React.FC<NewSessionModalProps> = ({
         )}
       >
         {/* Agent Selection — dense tiles (pick who you're talking to first) */}
-        <Form.Item label="Coding Agent" required>
+        <Form.Item label={uiText('Coding Agent')} required>
           <AgentSelectionGrid
             agents={availableAgents}
             selectedAgentId={selectedAgent}
@@ -278,22 +282,25 @@ export const NewSessionModal: React.FC<NewSessionModalProps> = ({
         {/* Session Title */}
         <Form.Item
           name="title"
-          label="Title"
-          tooltip="Auto-generated from your first prompt when left blank."
+          label={uiText('Title')}
+          tooltip={uiText('Auto-generated from your first prompt when left blank.')}
         >
-          <Input placeholder="e.g., Add authentication system" />
+          <Input placeholder={uiText('e.g., Add authentication system')} />
         </Form.Item>
 
         {/* Initial Prompt */}
         <Form.Item
           name="initialPrompt"
-          label="Initial Prompt"
-          tooltip={`Optional — the first message sent when the session starts. Type @ to reference files or knowledge, or paste (${PASTE_SHORTCUT}) a screenshot. Sessions can also start idle and be prompted later.`}
+          label={uiText('Initial Prompt')}
+          tooltip={uiText(
+            'Optional — the first message sent when the session starts. Type @ to reference files or knowledge, or paste ({0}) a screenshot. Sessions can also start idle and be prompted later.',
+            PASTE_SHORTCUT
+          )}
         >
           <AutocompleteTextarea
             value={form.getFieldValue('initialPrompt') || ''}
             onChange={(value) => form.setFieldValue('initialPrompt', value)}
-            placeholder="e.g., Build a JWT authentication system"
+            placeholder={uiText('e.g., Build a JWT authentication system')}
             autoSize={{ minRows: 4, maxRows: 8 }}
             client={client}
             sessionId={null}
@@ -327,8 +334,8 @@ export const NewSessionModal: React.FC<NewSessionModalProps> = ({
                 <>
                   {currentUser && client && (
                     <Form.Item
-                      label="Environment Variables"
-                      tooltip="Exported into this session's executor process."
+                      label={uiText('Environment Variables')}
+                      tooltip={uiText("Exported into this session's executor process.")}
                     >
                       <SessionEnvVarsSelector
                         ownerUserId={currentUser.user_id}

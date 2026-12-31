@@ -18,6 +18,7 @@
 import type { AgenticToolName, TenantAgenticToolName } from '@agor-live/client';
 import { Alert, Select, Space, Spin, Typography, theme } from 'antd';
 import { useEffect, useMemo } from 'react';
+import { uiText } from '../../i18n';
 import { useAgorStore } from '../../store/agorStore';
 import type { AgenticToolOption } from '../../types';
 import { AgentSelectionCard } from '../AgentSelectionCard';
@@ -65,7 +66,7 @@ export const AgentSelectionGrid: React.FC<AgentSelectionGridProps> = ({
   variant = 'cards',
   columns = 3,
   showHelperText = false,
-  helperText = 'Click on an agent card to select it',
+  helperText = uiText('Click on an agent card to select it'),
   showComparisonLink = false,
   size = 'default',
   fallbackToFirstVisibleAgent = false,
@@ -103,7 +104,7 @@ export const AgentSelectionGrid: React.FC<AgentSelectionGridProps> = ({
     return (
       <div
         role="status"
-        aria-label="Loading agentic tool availability"
+        aria-label={uiText('Loading agentic tool availability')}
         style={{ display: 'flex', justifyContent: 'center', padding: token.paddingLG }}
       >
         <Spin size="small" />
@@ -117,8 +118,10 @@ export const AgentSelectionGrid: React.FC<AgentSelectionGridProps> = ({
           <Alert
             type="warning"
             showIcon
-            title="No agentic tools are enabled for this workspace"
-            description="Contact a workspace administrator. Deployment package changes require a separate deployment operator."
+            title={uiText('No agentic tools are enabled for this workspace')}
+            description={uiText(
+              'Contact a workspace administrator. Deployment package changes require a separate deployment operator.'
+            )}
             style={{ marginBottom: token.marginSM }}
           />
         )}
@@ -159,8 +162,10 @@ export const AgentSelectionGrid: React.FC<AgentSelectionGridProps> = ({
         <Alert
           type="warning"
           showIcon
-          title="No agentic tools are enabled for this workspace"
-          description="Contact a workspace administrator. Deployment package changes require a separate deployment operator."
+          title={uiText('No agentic tools are enabled for this workspace')}
+          description={uiText(
+            'Contact a workspace administrator. Deployment package changes require a separate deployment operator.'
+          )}
         />
       )}
       {showHelperText && !selectedAgentId && (
@@ -204,9 +209,9 @@ const ComparisonLink: React.FC = () => (
     type="secondary"
     style={{ fontSize: 11, marginTop: 8, display: 'block', textAlign: 'center' }}
   >
-    Compare features:{' '}
+    {uiText('Compare features:')}{' '}
     <a href="https://agor.live/guide/sdk-comparison" target="_blank" rel="noopener noreferrer">
-      SDK Comparison Guide
+      {uiText('SDK Comparison Guide')}
     </a>
   </Text>
 );

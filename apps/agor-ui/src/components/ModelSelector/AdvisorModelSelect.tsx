@@ -5,6 +5,7 @@ import {
 } from '@agor-live/client';
 import { Select, Typography } from 'antd';
 import { useEffect, useState } from 'react';
+import { uiText } from '../../i18n';
 import { type NormalizedModelOption, normalizeModelOption } from './modelDefaults';
 
 interface DynamicModelsResponse {
@@ -70,7 +71,7 @@ export const AdvisorModelSelect: React.FC<AdvisorModelSelectProps> = ({
       showSearch
       size={size}
       optionFilterProp="label"
-      placeholder="Off — uses your Claude settings"
+      placeholder={uiText('Off — uses your Claude settings')}
       value={value}
       onChange={onChange}
       status={pairingIssue ? 'warning' : undefined}

@@ -70,6 +70,7 @@ import { formatActionError, notConnectedMessage } from '@/utils/connectionErrors
 import { consumeMcpConnectIntent } from '@/utils/mcpConnectIntent';
 import { oauthAttemptFailureMessage, waitForMCPOAuthAttempt } from '@/utils/mcpOAuthAttempt';
 import { useThemedMessage } from '@/utils/message';
+import { uiText } from '../../i18n';
 import { CompactNotice } from '../CompactNotice';
 import { registerWidgetComponent, type WidgetComponentProps } from '../MessageBlock/WidgetBlock';
 import { useWidgetReplay, WIDGET_ALREADY_ANSWERED_MESSAGE } from './widgetReplay';
@@ -226,7 +227,7 @@ const PendingCard: React.FC<PendingCardProps> = ({ widgetId, params, client }) =
       };
       if (operationOwner.current !== owner) return;
       setState('connected');
-      if (resolved.status === 'submitted') showSuccess(`Connected ${params.serverName}`);
+      if (resolved.status === 'submitted') showSuccess(uiText('Connected {0}', params.serverName));
     } catch (err) {
       if (operationOwner.current !== owner) return;
       if (resolveFailure('submit', 'connected', err)) return;
@@ -237,21 +238,24 @@ const PendingCard: React.FC<PendingCardProps> = ({ widgetId, params, client }) =
       setState('idle');
       setFailure(
         catalogEntryName
-          ? formatActionError('finish connecting', err, { idempotent: true })
-          : `Agor could not finish connecting "${params.serverName}". Sign in again to continue.`
+          ? formatActionError(uiText('finish connecting'), err, { idempotent: true })
+          : uiText(
+              'Agor could not finish connecting "{0}". Sign in again to continue.',
+              params.serverName
+            )
       );
     }
   };
 
   const openCatalogDrawer = (entryName: string) => {
     if (!catalog) {
-      setFailure('Connect this server from the MCP Catalog in Agor.');
+      setFailure(uiText('Connect this server from the MCP Catalog in Agor.'));
       return;
     }
     setFailure(null);
     catalog.openCatalogEntry({
       entryName,
-      returnTo: 'the conversation',
+      returnTo: uiText('the conversation'),
       onConnected: (serverId) => void finish(serverId),
     });
   };
@@ -266,7 +270,7 @@ const PendingCard: React.FC<PendingCardProps> = ({ widgetId, params, client }) =
   const connect = async () => {
     if (state === 'starting' || state === 'pending' || state === 'connected') return;
     if (!client) {
-      setFailure(notConnectedMessage('connect'));
+      setFailure(notConnectedMessage(uiText('connect')));
       return;
     }
     if (catalogEntryName) {
@@ -278,7 +282,9 @@ const PendingCard: React.FC<PendingCardProps> = ({ widgetId, params, client }) =
     // activation. Opening it after the oauth-start await gets it blocked.
     const popup = openMarketplaceOAuthPopup();
     if (!popup) {
-      setFailure('Your browser blocked the sign-in window. Allow pop-ups for Agor and try again.');
+      setFailure(
+        uiText('Your browser blocked the sign-in window. Allow pop-ups for Agor and try again.')
+      );
       return;
     }
     const owner = ++operationOwner.current;
@@ -297,13 +303,13 @@ const PendingCard: React.FC<PendingCardProps> = ({ widgetId, params, client }) =
         setState('idle');
         setFailure(
           (result as MCPOAuthStartFailure).error ??
-            'Sign-in could not be started. Try again, or connect from the MCP Catalog.'
+            uiText('Sign-in could not be started. Try again, or connect from the MCP Catalog.')
         );
         return;
       }
       if (!popup.navigate(result.authorizationUrl, isCurrent)) {
         setState('idle');
-        setFailure('The sign-in window closed before it opened. Try Connect again.');
+        setFailure(uiText('The sign-in window closed before it opened. Try Connect again.'));
         return;
       }
       setState('pending');
@@ -328,14 +334,14 @@ const PendingCard: React.FC<PendingCardProps> = ({ widgetId, params, client }) =
         .create({ attempt_id: result.attempt_id })) as { status?: string };
       if (!isCurrent()) return;
       setState('connected');
-      if (resolved.status === 'submitted') showSuccess(`Connected ${params.serverName}`);
+      if (resolved.status === 'submitted') showSuccess(uiText('Connected {0}', params.serverName));
     } catch (err) {
       popup.close();
       if (!isCurrent()) return;
       if (err instanceof DOMException && err.name === 'AbortError') return;
       if (resolveFailure('submit', 'connected', err)) return;
       setState('idle');
-      setFailure(formatActionError('connect', err, { idempotent: true }));
+      setFailure(formatActionError(uiText('connect'), err, { idempotent: true }));
     }
   };
 
@@ -346,7 +352,7 @@ const PendingCard: React.FC<PendingCardProps> = ({ widgetId, params, client }) =
       setState('declined');
     } catch (err) {
       if (resolveFailure('dismiss', 'declined', err)) return;
-      setFailure(formatActionError('dismiss this request', err, { idempotent: true }));
+      setFailure(formatActionError(uiText('dismiss this request'), err, { idempotent: true }));
     }
   };
 
@@ -358,7 +364,12 @@ const PendingCard: React.FC<PendingCardProps> = ({ widgetId, params, client }) =
         // Transient: the durable row arrives over the socket a moment later and
         // `ResolvedSummary` renders the authoritative outcome, including
         // whether the attach was allowed.
-        text={<Text>Connected "{params.serverName}"</Text>}
+        text={
+          <Text>
+            {uiText('Connected "')}
+            {params.serverName}"
+          </Text>
+        }
       />
     );
   }
@@ -367,7 +378,12 @@ const PendingCard: React.FC<PendingCardProps> = ({ widgetId, params, client }) =
       <TerminalLine
         icon={<MinusCircleOutlined style={{ color: token.colorTextSecondary }} />}
         borderColor={token.colorBorder}
-        text={<Text type="secondary">Declined to connect "{params.serverName}"</Text>}
+        text={
+          <Text type="secondary">
+            {uiText('Declined to connect "')}
+            {params.serverName}"
+          </Text>
+        }
       />
     );
   }
@@ -385,11 +401,14 @@ const PendingCard: React.FC<PendingCardProps> = ({ widgetId, params, client }) =
   // whose visible states are the Alerts below.
   const progressAnnouncement =
     state === 'starting'
-      ? `Opening the sign-in window for ${params.serverName}.`
+      ? uiText('Opening the sign-in window for {0}.', params.serverName)
       : state === 'pending'
-        ? `Sign-in to ${params.serverName} is pending. Finish signing in in the provider window.`
+        ? uiText(
+            'Sign-in to {0} is pending. Finish signing in in the provider window.',
+            params.serverName
+          )
         : state === 'finishing'
-          ? `Finishing the connection to ${params.serverName}.`
+          ? uiText('Finishing the connection to {0}.', params.serverName)
           : '';
   return (
     <Card
@@ -402,13 +421,21 @@ const PendingCard: React.FC<PendingCardProps> = ({ widgetId, params, client }) =
       </span>
       <span role="alert" aria-atomic="true" style={VISUALLY_HIDDEN_STYLE}>
         {failure
-          ? `${catalogEntryName ? 'Connecting' : 'Sign-in to'} ${params.serverName} was not completed. ${failure}`
+          ? uiText(
+              '{0} {1} was not completed. {2}',
+              catalogEntryName ? uiText('Connecting') : uiText('Sign-in to'),
+              params.serverName,
+              failure
+            )
           : ''}
       </span>
       <Space orientation="vertical" size="small" style={{ width: '100%' }}>
         <Space size="small">
           <ApiOutlined style={{ color: token.colorPrimary }} />
-          <Text strong>Connect "{params.serverName}"</Text>
+          <Text strong>
+            {uiText('Connect "')}
+            {params.serverName}"
+          </Text>
         </Space>
 
         {params.reason ? (
@@ -437,8 +464,9 @@ const PendingCard: React.FC<PendingCardProps> = ({ widgetId, params, client }) =
               style={{ color: token.colorWarning, fontSize: token.fontSizeSM, marginTop: 3 }}
             />
             <Text type="warning" style={{ fontSize: token.fontSizeSM }}>
-              This is a workspace-wide connection: everyone in this Agor workspace will use the
-              account you sign in with.
+              {uiText(
+                'This is a workspace-wide connection: everyone in this Agor workspace will use the account you sign in with.'
+              )}
             </Text>
           </Space>
         ) : null}
@@ -452,8 +480,10 @@ const PendingCard: React.FC<PendingCardProps> = ({ widgetId, params, client }) =
             role="presentation"
             type="info"
             showIcon
-            title="Sign-in is pending"
-            description="Finish signing in in the provider window. This card confirms once Agor has the connection."
+            title={uiText('Sign-in is pending')}
+            description={uiText(
+              'Finish signing in in the provider window. This card confirms once Agor has the connection.'
+            )}
           />
         ) : null}
 
@@ -462,8 +492,11 @@ const PendingCard: React.FC<PendingCardProps> = ({ widgetId, params, client }) =
             role="presentation"
             type="info"
             showIcon
-            title="You are already signed in"
-            description={`Agor has your ${params.serverName} sign-in. It only has to attach it to this session and continue — no second sign-in.`}
+            title={uiText('You are already signed in')}
+            description={uiText(
+              'Agor has your {0} sign-in. It only has to attach it to this session and continue — no second sign-in.',
+              params.serverName
+            )}
           />
         ) : null}
 
@@ -474,14 +507,18 @@ const PendingCard: React.FC<PendingCardProps> = ({ widgetId, params, client }) =
             role="presentation"
             type="error"
             showIcon
-            title={catalogEntryName ? 'Connection was not completed' : 'Sign-in was not completed'}
+            title={
+              catalogEntryName
+                ? uiText('Connection was not completed')
+                : uiText('Sign-in was not completed')
+            }
             description={failure}
           />
         ) : null}
 
         <Space style={{ width: '100%', justifyContent: 'flex-end' }} size="small">
           <Button size="small" onClick={decline} disabled={busy || answeredElsewhere}>
-            Not now
+            {uiText('Not now')}
           </Button>
           {canFinish ? (
             <Button
@@ -491,7 +528,7 @@ const PendingCard: React.FC<PendingCardProps> = ({ widgetId, params, client }) =
               loading={busy}
               disabled={answeredElsewhere}
             >
-              Finish connecting
+              {uiText('Finish connecting')}
             </Button>
           ) : (
             <Button
@@ -501,7 +538,7 @@ const PendingCard: React.FC<PendingCardProps> = ({ widgetId, params, client }) =
               loading={busy}
               disabled={answeredElsewhere}
             >
-              {failure ? 'Try again' : 'Connect'}
+              {failure ? uiText('Try again') : uiText('Connect')}
             </Button>
           )}
         </Space>
@@ -526,10 +563,14 @@ const ResolvedSummary: React.FC<{ widget: WidgetMessageMetadata }> = ({ widget }
           borderColor={token.colorWarning}
           text={
             <Space orientation="vertical" size={0}>
-              <Text>"{name}" was already connected</Text>
+              <Text>
+                "{name}
+                {uiText('" was already connected')}
+              </Text>
               <Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
-                It could not be attached here — only the session owner or an admin can change this
-                session's MCP servers.
+                {uiText(
+                  "It could not be attached here — only the session owner or an admin can change this session's MCP servers."
+                )}
               </Text>
             </Space>
           }
@@ -541,7 +582,10 @@ const ResolvedSummary: React.FC<{ widget: WidgetMessageMetadata }> = ({ widget }
         icon={<CheckCircleOutlined style={{ color: token.colorSuccess }} />}
         borderColor={token.colorSuccess}
         text={
-          <Text type="secondary">"{name}" was already connected — attached to this session</Text>
+          <Text type="secondary">
+            "{name}
+            {uiText('" was already connected — attached to this session')}
+          </Text>
         }
       />
     );
@@ -551,7 +595,12 @@ const ResolvedSummary: React.FC<{ widget: WidgetMessageMetadata }> = ({ widget }
       <TerminalLine
         icon={<MinusCircleOutlined style={{ color: token.colorTextSecondary }} />}
         borderColor={token.colorBorder}
-        text={<Text type="secondary">Declined to connect "{name}"</Text>}
+        text={
+          <Text type="secondary">
+            {uiText('Declined to connect "')}
+            {name}"
+          </Text>
+        }
       />
     );
   }
@@ -562,10 +611,14 @@ const ResolvedSummary: React.FC<{ widget: WidgetMessageMetadata }> = ({ widget }
         borderColor={token.colorWarning}
         text={
           <Space orientation="vertical" size={0}>
-            <Text>Connected "{name}"</Text>
+            <Text>
+              {uiText('Connected "')}
+              {name}"
+            </Text>
             <Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
-              It could not be attached here — only the session owner or an admin can change this
-              session's MCP servers.
+              {uiText(
+                "It could not be attached here — only the session owner or an admin can change this session's MCP servers."
+              )}
             </Text>
           </Space>
         }
@@ -578,10 +631,14 @@ const ResolvedSummary: React.FC<{ widget: WidgetMessageMetadata }> = ({ widget }
       borderColor={token.colorSuccess}
       text={
         <Space orientation="vertical" size={0}>
-          <Text>Connected "{name}" — attached to this session</Text>
+          <Text>
+            {uiText('Connected "')}
+            {name}
+            {uiText('" — attached to this session')}
+          </Text>
           {rm?.account_label ? (
             <Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
-              Account: {rm.account_label}
+              {uiText('Account:')} {rm.account_label}
             </Text>
           ) : null}
         </Space>

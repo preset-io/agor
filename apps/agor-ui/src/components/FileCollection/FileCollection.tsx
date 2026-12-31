@@ -25,6 +25,7 @@ import type { GlobalToken } from 'antd';
 import { Button, Empty, Input, Spin, Tooltip, Tree, theme } from 'antd';
 import type React from 'react';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { uiFixed, uiText } from '../../i18n';
 import { copyToClipboard } from '../../utils/clipboard';
 import { useThemedMessage } from '../../utils/message';
 
@@ -49,14 +50,14 @@ interface GitStatusMeta {
  */
 function buildGitStatusMeta(token: GlobalToken): Record<GitFileStatus, GitStatusMeta> {
   return {
-    added: { color: token.colorSuccess, letter: 'A', label: 'Added' },
-    untracked: { color: token.colorSuccess, letter: 'U', label: 'Untracked' },
-    copied: { color: token.colorSuccess, letter: 'C', label: 'Copied' },
-    modified: { color: token.colorWarning, letter: 'M', label: 'Modified' },
-    renamed: { color: token.colorInfo, letter: 'R', label: 'Renamed' },
-    deleted: { color: token.colorError, letter: 'D', label: 'Deleted' },
-    conflicted: { color: token.colorError, letter: '!', label: 'Conflicted' },
-    ignored: { color: token.colorTextTertiary, letter: 'I', label: 'Ignored' },
+    added: { color: token.colorSuccess, letter: 'A', label: uiText('Added') },
+    untracked: { color: token.colorSuccess, letter: 'U', label: uiText('Untracked') },
+    copied: { color: token.colorSuccess, letter: 'C', label: uiText('Copied') },
+    modified: { color: token.colorWarning, letter: 'M', label: uiText('Modified') },
+    renamed: { color: token.colorInfo, letter: 'R', label: uiText('Renamed') },
+    deleted: { color: token.colorError, letter: 'D', label: uiText('Deleted') },
+    conflicted: { color: token.colorError, letter: '!', label: uiText('Conflicted') },
+    ignored: { color: token.colorTextTertiary, letter: 'I', label: uiText('Ignored') },
   };
 }
 
@@ -205,8 +206,8 @@ function buildTree(
     // Format file size for tooltip
     const formatSize = (bytes: number): string => {
       if (bytes < 1024) return `${bytes} B`;
-      if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-      return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+      if (bytes < 1024 * 1024) return `${uiFixed(bytes / 1024, 1)} KB`;
+      return `${uiFixed(bytes / (1024 * 1024), 1)} MB`;
     };
 
     const fileSize = formatSize(file.size);
@@ -269,12 +270,12 @@ function buildTree(
               )}
             </span>
             <span style={{ marginLeft: 8, whiteSpace: 'nowrap', display: 'inline-flex', gap: 4 }}>
-              <Tooltip title="Copy path">
+              <Tooltip title={uiText('Copy path')}>
                 <Button
                   size="small"
                   type="text"
                   icon={<CopyOutlined />}
-                  aria-label={`Copy path ${file.path}`}
+                  aria-label={uiText('Copy path {0}', file.path)}
                   onClick={(e) => {
                     e.stopPropagation();
                     if (onCopyPath) {
@@ -284,12 +285,12 @@ function buildTree(
                 />
               </Tooltip>
               {onDownload && (
-                <Tooltip title="Download file">
+                <Tooltip title={uiText('Download file')}>
                   <Button
                     size="small"
                     type="text"
                     icon={<DownloadOutlined />}
-                    aria-label={`Download ${file.path}`}
+                    aria-label={uiText('Download {0}', file.path)}
                     disabled={file.gitStatus === 'deleted'}
                     onClick={(e) => {
                       e.stopPropagation();
@@ -357,7 +358,7 @@ const FileCollectionInner: React.FC<FileCollectionProps> = ({
   onFileClick,
   onDownload,
   loading = false,
-  emptyMessage = 'No files found',
+  emptyMessage = uiText('No files found'),
   gitStatusSource = 'combined',
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
@@ -384,7 +385,7 @@ const FileCollectionInner: React.FC<FileCollectionProps> = ({
   const handleCopyPath = useCallback(
     async (file: FileItem) => {
       await copyToClipboard(file.path);
-      showSuccess('Path copied to clipboard!');
+      showSuccess(uiText('Path copied to clipboard!'));
     },
     [showSuccess]
   );
@@ -523,7 +524,7 @@ const FileCollectionInner: React.FC<FileCollectionProps> = ({
     <div style={{ padding: '0 24px' }}>
       <div style={{ marginBottom: 16 }}>
         <Search
-          placeholder="Search files..."
+          placeholder={uiText('Search files...')}
           allowClear
           value={searchInput}
           onSearch={handleSearch}

@@ -20,6 +20,7 @@ import type {
 } from '@agor-live/client';
 import { theme } from 'antd';
 import type React from 'react';
+import { uiText } from '../../i18n';
 import { shouldUseAnsiRendering } from '../../utils/ansi';
 import { toolResultToDisplayText } from '../../utils/toolResultToDisplayText';
 import { CollapsibleText } from '../CollapsibleText';
@@ -92,7 +93,7 @@ export const ToolUseRenderer: React.FC<ToolUseRendererProps> = ({ toolUse, toolR
           userSelect: 'none',
         }}
       >
-        Input parameters
+        {uiText('Input parameters')}
       </summary>
       <ThemedSyntaxHighlighter
         language="json"
@@ -170,7 +171,7 @@ export const ToolUseRenderer: React.FC<ToolUseRendererProps> = ({ toolUse, toolR
               }) as React.CSSProperties),
             }}
           >
-            {hasContent ? resultText : '(no output)'}
+            {hasContent ? resultText : uiText('(no output)')}
           </CollapsibleAnsiText>
         ) : (
           <CollapsibleText
@@ -185,7 +186,7 @@ export const ToolUseRenderer: React.FC<ToolUseRendererProps> = ({ toolUse, toolR
               }) as React.CSSProperties),
             }}
           >
-            {hasContent ? resultText : '(no output)'}
+            {hasContent ? resultText : uiText('(no output)')}
           </CollapsibleText>
         )}
       </div>

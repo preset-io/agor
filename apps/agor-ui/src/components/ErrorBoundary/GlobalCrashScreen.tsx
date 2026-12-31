@@ -2,6 +2,7 @@ import { CopyOutlined, FrownOutlined, GithubOutlined, ReloadOutlined } from '@an
 import { Button, Card, Collapse, Space, Typography, theme } from 'antd';
 import type { ErrorInfo } from 'react';
 import { useState } from 'react';
+import { uiText } from '../../i18n';
 import { copyToClipboard } from '../../utils/clipboard';
 import { buildGitHubIssueUrl, buildMarkdownReport, firstComponentFromStack } from './crashReport';
 
@@ -64,16 +65,17 @@ export function GlobalCrashScreen({ error, errorInfo }: GlobalCrashScreenProps) 
         />
 
         <Title level={2} style={{ marginTop: 0, marginBottom: token.marginXS }}>
-          Well, that wasn't supposed to happen.
+          {uiText("Well, that wasn't supposed to happen.")}
         </Title>
         <Paragraph style={{ color: token.colorTextSecondary, marginBottom: token.marginLG }}>
-          The UI hit an unexpected error and couldn't finish rendering. Reloading usually gets you
-          going again. If it keeps happening, the report below will help us fix it.
+          {uiText(
+            "The UI hit an unexpected error and couldn't finish rendering. Reloading usually gets you going again. If it keeps happening, the report below will help us fix it."
+          )}
         </Paragraph>
 
         <Space wrap style={{ justifyContent: 'center', marginBottom: token.marginLG }}>
           <Button icon={<CopyOutlined />} onClick={handleCopy}>
-            {copied ? 'Copied!' : 'Copy error details'}
+            {copied ? uiText('Copied!') : uiText('Copy error details')}
           </Button>
           <Button
             icon={<GithubOutlined />}
@@ -81,10 +83,10 @@ export function GlobalCrashScreen({ error, errorInfo }: GlobalCrashScreenProps) 
             target="_blank"
             rel="noopener noreferrer"
           >
-            Report on GitHub
+            {uiText('Report on GitHub')}
           </Button>
           <Button type="primary" icon={<ReloadOutlined />} onClick={handleReload}>
-            Reload page
+            {uiText('Reload page')}
           </Button>
         </Space>
 
@@ -93,13 +95,14 @@ export function GlobalCrashScreen({ error, errorInfo }: GlobalCrashScreenProps) 
           items={[
             {
               key: 'details',
-              label: <Text type="secondary">Show technical details</Text>,
+              label: <Text type="secondary">{uiText('Show technical details')}</Text>,
               children: (
                 <div style={{ textAlign: 'left' }}>
                   <Paragraph style={{ marginBottom: token.marginSM }}>
-                    <Text strong>Component:</Text> <Text code>{component}</Text>
+                    <Text strong>{uiText('Component:')}</Text> <Text code>{component}</Text>
                     <br />
-                    <Text strong>Error:</Text> <Text code>{error.message || String(error)}</Text>
+                    <Text strong>{uiText('Error:')}</Text>{' '}
+                    <Text code>{error.message || String(error)}</Text>
                   </Paragraph>
                   <pre
                     style={{

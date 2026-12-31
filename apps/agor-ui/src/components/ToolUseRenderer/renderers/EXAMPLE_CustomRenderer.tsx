@@ -13,6 +13,7 @@
 import { theme } from 'antd';
 import type React from 'react';
 import { TEXT_TRUNCATION } from '../../../constants/ui';
+import { uiText } from '../../../i18n';
 import { CollapsibleText } from '../../CollapsibleText';
 import type { ToolRendererProps } from './index';
 
@@ -56,7 +57,7 @@ export const ExampleCustomRenderer: React.FC<ToolRendererProps> = ({
     <div>
       {/* Your custom header/metadata here */}
       <div style={{ marginBottom: token.sizeUnit, color: token.colorTextSecondary, fontSize: 12 }}>
-        Custom tool output:
+        {uiText('Custom tool output:')}
       </div>
 
       {/* Tool output with CollapsibleText */}
@@ -81,7 +82,9 @@ export const ExampleCustomRenderer: React.FC<ToolRendererProps> = ({
             {resultText}
           </CollapsibleText>
         ) : (
-          <div style={{ fontStyle: 'italic', color: token.colorTextSecondary }}>(no output)</div>
+          <div style={{ fontStyle: 'italic', color: token.colorTextSecondary }}>
+            {uiText('(no output)')}
+          </div>
         )}
       </div>
 
@@ -89,7 +92,7 @@ export const ExampleCustomRenderer: React.FC<ToolRendererProps> = ({
       {input && Object.keys(input).length > 0 && (
         <details style={{ marginTop: token.sizeUnit }}>
           <summary style={{ cursor: 'pointer', fontSize: 11, color: token.colorTextSecondary }}>
-            Show input parameters
+            {uiText('Show input parameters')}
           </summary>
           <pre
             style={{

@@ -11,6 +11,7 @@
 import { CheckCircleFilled, QuestionCircleOutlined, StopOutlined } from '@ant-design/icons';
 import { Spin, theme } from 'antd';
 import type React from 'react';
+import { uiText } from '../../../i18n';
 
 export interface TodoItem {
   content: string;
@@ -77,7 +78,7 @@ const CircleIcon: React.FC<{ color: string }> = ({ color }) => (
     fill="none"
     xmlns="http://www.w3.org/2000/svg"
     role="img"
-    aria-label="Pending task"
+    aria-label={uiText('Pending task')}
   >
     <circle cx="7" cy="7" r="5.5" stroke={color} strokeWidth="1.5" />
   </svg>
@@ -114,7 +115,7 @@ const TodoItemRow: React.FC<{ todo: RenderableTodoItem; index: number }> = ({ to
       case 'stopped':
         return (
           <StopOutlined
-            aria-label="Stopped task"
+            aria-label={uiText('Stopped task')}
             style={{
               color: token.colorTextTertiary,
               fontSize: 14,
@@ -124,7 +125,7 @@ const TodoItemRow: React.FC<{ todo: RenderableTodoItem; index: number }> = ({ to
       case 'unknown':
         return (
           <QuestionCircleOutlined
-            aria-label="Unknown task state"
+            aria-label={uiText('Unknown task state')}
             style={{
               color: token.colorTextTertiary,
               fontSize: 14,
@@ -244,7 +245,7 @@ export const TodoListRenderer: React.FC<TodoListRendererProps> = ({ toolUseId, i
             letterSpacing: '0.5px',
           }}
         >
-          Task List
+          {uiText('Task List')}
         </span>
         <span
           style={{
@@ -252,8 +253,8 @@ export const TodoListRenderer: React.FC<TodoListRendererProps> = ({ toolUseId, i
             color: token.colorTextTertiary,
           }}
         >
-          {completedCount}/{totalCount} completed
-          {inProgressCount > 0 && ` • ${inProgressCount} in progress`}
+          {completedCount}/{totalCount} {uiText('completed')}
+          {inProgressCount > 0 && uiText(' • {0} in progress', inProgressCount)}
         </span>
       </div>
 

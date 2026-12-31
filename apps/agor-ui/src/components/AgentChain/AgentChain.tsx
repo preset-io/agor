@@ -24,6 +24,7 @@ import { BulbOutlined } from '@ant-design/icons';
 import { ConfigProvider, Typography, theme } from 'antd';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useRetainTaskDetailsWhile } from '../../hooks/useTaskDetailRetention';
+import { uiCount, uiText } from '../../i18n';
 import { getToolDisplayName } from '../../utils/toolDisplayName';
 import { toolResultToDisplayText } from '../../utils/toolResultToDisplayText';
 import { CollapsibleText } from '../CollapsibleText';
@@ -268,10 +269,10 @@ export const AgentChain = React.memo<AgentChainProps>(
           return null;
 
         case 'Grep':
-          return input.pattern ? `Search: ${input.pattern}` : null;
+          return input.pattern ? uiText('Search: {0}', input.pattern) : null;
 
         case 'Glob':
-          return input.pattern ? `Find files: ${input.pattern}` : null;
+          return input.pattern ? uiText('Find files: {0}', input.pattern) : null;
 
         case 'ToolSearch':
           return input.query ? String(input.query) : null;
@@ -304,7 +305,7 @@ export const AgentChain = React.memo<AgentChainProps>(
             (t: { status?: string }) => t.status === 'in_progress'
           ).length;
           const parts = [`${done}/${todos.length} done`];
-          if (inProg > 0) parts.push(`${inProg} in progress`);
+          if (inProg > 0) parts.push(uiText('{0} in progress', inProg));
           return parts.join(', ');
         }
 
@@ -320,7 +321,7 @@ export const AgentChain = React.memo<AgentChainProps>(
               : '';
             return `${c.kind || 'update'} ${shortPath}`;
           }
-          return `${changes.length} files`;
+          return uiCount('file', changes.length);
         }
 
         default:
@@ -457,12 +458,12 @@ export const AgentChain = React.memo<AgentChainProps>(
           count={toolCount}
           label={
             isTaskRunning && isLatest && latestActivity
-              ? `${latestActivity.status === 'executing' ? 'Running' : 'Latest'}: ${latestActivity.toolName}`
+              ? `${latestActivity.status === 'executing' ? uiText('Running') : uiText('Latest')}: ${latestActivity.toolName}`
               : isTaskRunning && isLatest && latestToolName
-                ? `${latestToolItem && typeof latestToolItem.content !== 'string' && !latestToolItem.content.toolResult ? 'Running' : 'Latest'}: ${latestToolName}`
+                ? `${latestToolItem && typeof latestToolItem.content !== 'string' && !latestToolItem.content.toolResult ? uiText('Running') : uiText('Latest')}: ${latestToolName}`
                 : toolCount
-                  ? 'Tool calls'
-                  : 'Reasoning'
+                  ? uiText('Tool calls')
+                  : uiText('Reasoning')
           }
           expanded={expanded}
           executing={

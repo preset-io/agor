@@ -13,6 +13,7 @@ import {
   formatOutOfSyncMessage,
   useConnectionState,
 } from '../../contexts/ConnectionContext';
+import { uiText } from '../../i18n';
 import { Tag, type TagProps } from '../Tag';
 
 export interface ConnectionStatusProps {
@@ -208,7 +209,7 @@ export const ConnectionStatus: React.FC<ConnectionStatusProps> = ({
         color="warning"
         onClick={() => window.location.reload()}
       >
-        <span>New version, reload</span>
+        <span>{uiText('New version, reload')}</span>
       </StatusTag>
     );
   }
@@ -223,12 +224,14 @@ export const ConnectionStatus: React.FC<ConnectionStatusProps> = ({
   if (stuckTooLong) {
     return (
       <StatusTag
-        tooltip="Agor hasn't answered for 20 seconds. Click to try again without losing unsaved work."
+        tooltip={uiText(
+          "Agor hasn't answered for 20 seconds. Click to try again without losing unsaved work."
+        )}
         icon={<ReloadOutlined />}
         color="warning"
         onClick={onRetry}
       >
-        <span>Still reconnecting</span>
+        <span>{uiText('Still reconnecting')}</span>
       </StatusTag>
     );
   }
@@ -239,12 +242,12 @@ export const ConnectionStatus: React.FC<ConnectionStatusProps> = ({
   if (!connected && !connecting) {
     return (
       <StatusTag
-        tooltip={`${CONNECTION_LOST_MESSAGE} Click to reconnect.`}
+        tooltip={uiText('{0} Click to reconnect.', CONNECTION_LOST_MESSAGE)}
         icon={<WarningOutlined />}
         color="error"
         onClick={onRetry}
       >
-        <span>Disconnected</span>
+        <span>{uiText('Disconnected')}</span>
       </StatusTag>
     );
   }
@@ -258,12 +261,12 @@ export const ConnectionStatus: React.FC<ConnectionStatusProps> = ({
     if (connected) return null;
     return (
       <StatusTag
-        tooltip="Reconnecting to Agor. Click to try now."
+        tooltip={uiText('Reconnecting to Agor. Click to try now.')}
         icon={<LoadingOutlined spin />}
         color="warning"
         onClick={onRetry}
       >
-        <span>Reconnecting…</span>
+        <span>{uiText('Reconnecting…')}</span>
       </StatusTag>
     );
   }
@@ -278,7 +281,9 @@ export const ConnectionStatus: React.FC<ConnectionStatusProps> = ({
   if (staleSince !== null) {
     return (
       <StatusTag
-        tooltip="You were disconnected for a while, so some data may be out of date. Click to sync without losing unsaved work."
+        tooltip={uiText(
+          'You were disconnected for a while, so some data may be out of date. Click to sync without losing unsaved work.'
+        )}
         icon={<ReloadOutlined />}
         color="warning"
         onClick={() => {
@@ -286,9 +291,9 @@ export const ConnectionStatus: React.FC<ConnectionStatusProps> = ({
           onRetry?.();
         }}
       >
-        <span>Reconnected, sync now</span>
+        <span>{uiText('Reconnected, sync now')}</span>
         <CloseOutlined
-          aria-label="Dismiss"
+          aria-label={uiText('Dismiss')}
           onClick={(e) => {
             e.stopPropagation();
             setStaleSince(null);
@@ -305,8 +310,12 @@ export const ConnectionStatus: React.FC<ConnectionStatusProps> = ({
   // two cues never compete.
   if (showConnected) {
     return (
-      <StatusTag tooltip="Connected to Agor." icon={<CheckCircleOutlined />} color="success">
-        <span>Connected</span>
+      <StatusTag
+        tooltip={uiText('Connected to Agor.')}
+        icon={<CheckCircleOutlined />}
+        color="success"
+      >
+        <span>{uiText('Connected')}</span>
       </StatusTag>
     );
   }

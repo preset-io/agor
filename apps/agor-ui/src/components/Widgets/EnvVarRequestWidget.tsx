@@ -31,6 +31,7 @@ import {
   describeActionError,
 } from '@/utils/connectionErrors';
 import { useThemedMessage } from '@/utils/message';
+import { uiCount, uiText } from '../../i18n';
 import { ActionErrorNotice, CompactNotice } from '../CompactNotice';
 import { registerWidgetComponent, type WidgetComponentProps } from '../MessageBlock/WidgetBlock';
 import { Tag } from '../Tag';
@@ -79,7 +80,7 @@ interface EnvVarExistingStatus {
 
 function describeNames(names: string[]): string {
   const ordered = orderedEnvVarNames(names);
-  return ordered.length === 1 ? ordered[0] : `${ordered.length} variables`;
+  return ordered.length === 1 ? ordered[0] : uiCount('variable', ordered.length);
 }
 
 function buildSubmittedSummaryText(input: {
@@ -90,8 +91,10 @@ function buildSubmittedSummaryText(input: {
   const submitted = orderedEnvVarNames(input.submitted ?? []);
   const usedExisting = orderedEnvVarNames(input.usedExisting ?? []);
   const parts = [
-    submitted.length > 0 ? `Saved ${describeNames(submitted)} (${input.scope})` : '',
-    usedExisting.length > 0 ? `Used existing ${describeNames(usedExisting)} (global)` : '',
+    submitted.length > 0 ? uiText('Saved {0} ({1})', describeNames(submitted), input.scope) : '',
+    usedExisting.length > 0
+      ? uiText('Used existing {0} (global)', describeNames(usedExisting))
+      : '',
   ].filter(Boolean);
   return parts.join('; ');
 }
@@ -131,7 +134,7 @@ const VarRow: React.FC<VarRowProps> = ({
 }) => {
   const { token } = theme.useToken();
   const inputType = metadata?.input_type ?? 'password';
-  const placeholder = metadata?.placeholder ?? `Enter value for ${name}`;
+  const placeholder = metadata?.placeholder ?? uiText('Enter value for {0}', name);
   const inputDisabled = disabled || useExisting;
   const inputProps = {
     value,
@@ -139,7 +142,7 @@ const VarRow: React.FC<VarRowProps> = ({
       onChange(e.target.value),
     placeholder,
     disabled: inputDisabled,
-    'aria-label': `Value for ${name}`,
+    'aria-label': uiText('Value for {0}', name),
     autoComplete: 'off',
     status: error ? ('error' as const) : undefined,
   };
@@ -159,7 +162,7 @@ const VarRow: React.FC<VarRowProps> = ({
             <LockOutlined style={{ color: token.colorTextSecondary, marginInlineEnd: 8 }} />
             {name}
           </Text>
-          {existing?.set ? <Tag color="success">Set (encrypted)</Tag> : null}
+          {existing?.set ? <Tag color="success">{uiText('Set (encrypted)')}</Tag> : null}
           {existing?.scope ? (
             <Tag color={existing.scope === 'global' ? 'blue' : 'purple'}>{existing.scope}</Tag>
           ) : null}
@@ -175,12 +178,13 @@ const VarRow: React.FC<VarRowProps> = ({
             onChange={(e) => onUseExistingChange(e.target.checked)}
             disabled={disabled}
           >
-            Use saved encrypted value
+            {uiText('Use saved encrypted value')}
           </Checkbox>
         ) : existing?.scope === 'session' ? (
           <Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
-            Session-scoped saved values must be selected in Session Settings; enter a value here to
-            use it now.
+            {uiText(
+              'Session-scoped saved values must be selected in Session Settings; enter a value here to use it now.'
+            )}
           </Text>
         ) : null}
         {inputType === 'textarea' ? (
@@ -322,9 +326,11 @@ const PendingForm: React.FC<PendingFormProps> = ({ widgetId, params, client, vie
   const handleSubmit = async () => {
     if (resolvingRef.current || localResolution) return;
     if (!allFilled) {
-      setValidationMessage('Enter all requested values before saving.');
+      setValidationMessage(uiText('Enter all requested values before saving.'));
       setFieldErrors(
-        Object.fromEntries(missingNames.map((name) => [name, 'Enter a value or use a saved one.']))
+        Object.fromEntries(
+          missingNames.map((name) => [name, uiText('Enter a value or use a saved one.')])
+        )
       );
       return;
     }
@@ -355,7 +361,9 @@ const PendingForm: React.FC<PendingFormProps> = ({ widgetId, params, client, vie
       resolvingRef.current = false;
       if (!resolveFailure('submit', resolution, err)) {
         setFieldErrors(extractFieldErrors(err));
-        setActionError(describeActionError('save the variables', err, { idempotent: true }));
+        setActionError(
+          describeActionError(uiText('save the variables'), err, { idempotent: true })
+        );
       }
     } finally {
       setSubmitting(false);
@@ -376,7 +384,9 @@ const PendingForm: React.FC<PendingFormProps> = ({ widgetId, params, client, vie
     } catch (err) {
       resolvingRef.current = false;
       if (!resolveFailure('dismiss', resolution, err)) {
-        setActionError(describeActionError('dismiss this request', err, { idempotent: true }));
+        setActionError(
+          describeActionError(uiText('dismiss this request'), err, { idempotent: true })
+        );
       }
     } finally {
       setDismissing(false);
@@ -385,8 +395,8 @@ const PendingForm: React.FC<PendingFormProps> = ({ widgetId, params, client, vie
 
   const title =
     orderedNames.length === 1
-      ? 'Securely provide environment variable'
-      : `Securely provide ${orderedNames.length} environment variables`;
+      ? uiText('Securely provide environment variable')
+      : uiText('Securely provide {0} environment variables', orderedNames.length);
 
   if (localResolution?.kind === 'submitted') {
     return (
@@ -397,7 +407,7 @@ const PendingForm: React.FC<PendingFormProps> = ({ widgetId, params, client, vie
           <Space orientation="vertical" size={0}>
             <Text>{buildSubmittedSummaryText(localResolution)}</Text>
             <Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
-              Need to correct one? Update it in User Settings → Env vars.
+              {uiText('Need to correct one? Update it in User Settings → Env vars.')}
             </Text>
           </Space>
         }
@@ -410,7 +420,11 @@ const PendingForm: React.FC<PendingFormProps> = ({ widgetId, params, client, vie
       <TerminalLine
         icon={<MinusCircleOutlined style={{ color: token.colorTextSecondary }} />}
         borderColor={token.colorBorder}
-        text={<Text type="secondary">{localResolution.names.join(', ')} dismissed</Text>}
+        text={
+          <Text type="secondary">
+            {localResolution.names.join(', ')} {uiText('dismissed')}
+          </Text>
+        }
       />
     );
   }
@@ -466,14 +480,16 @@ const PendingForm: React.FC<PendingFormProps> = ({ widgetId, params, client, vie
           </Text>
         ) : missingNames.length > 0 ? (
           <Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
-            Enter {missingNames.length === 1 ? missingNames[0] : 'all requested values'} to save.
+            {missingNames.length === 1
+              ? uiText('Enter {0} to save.', missingNames[0])
+              : uiText('Enter all requested values to save.')}
           </Text>
         ) : null}
 
         <Space style={{ width: '100%', justifyContent: 'space-between' }} size="small">
           <Space size="small">
             <Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
-              Scope for new values:
+              {uiText('Scope for new values:')}
             </Text>
             <Select
               size="small"
@@ -482,8 +498,8 @@ const PendingForm: React.FC<PendingFormProps> = ({ widgetId, params, client, vie
               disabled={submitting || dismissing}
               style={{ width: 110 }}
               options={[
-                { value: 'global', label: 'Global' },
-                { value: 'session', label: 'Session' },
+                { value: 'global', label: uiText('Global') },
+                { value: 'session', label: uiText('Session') },
               ]}
             />
           </Space>
@@ -494,7 +510,7 @@ const PendingForm: React.FC<PendingFormProps> = ({ widgetId, params, client, vie
               loading={dismissing}
               disabled={submitting || answeredElsewhere}
             >
-              Dismiss
+              {uiText('Dismiss')}
             </Button>
             <Button
               size="small"
@@ -503,7 +519,7 @@ const PendingForm: React.FC<PendingFormProps> = ({ widgetId, params, client, vie
               loading={submitting}
               disabled={!allFilled || dismissing || answeredElsewhere}
             >
-              Save
+              {uiText('Save')}
             </Button>
           </Space>
         </Space>
@@ -552,7 +568,7 @@ const SubmittedSummary: React.FC<{ widget: WidgetMessageMetadata }> = ({ widget 
         usedExisting: rm.names_used_existing,
         scope,
       })
-    : `Saved ${describeNames(displayNames)} (${scope})`;
+    : uiText('Saved {0} ({1})', describeNames(displayNames), scope);
   return (
     <TerminalLine
       icon={<CheckCircleOutlined style={{ color: token.colorSuccess }} />}
@@ -561,7 +577,7 @@ const SubmittedSummary: React.FC<{ widget: WidgetMessageMetadata }> = ({ widget 
         <Space orientation="vertical" size={0}>
           <Text>{summaryText}</Text>
           <Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
-            Need to correct one? Update it in User Settings → Env vars.
+            {uiText('Need to correct one? Update it in User Settings → Env vars.')}
           </Text>
         </Space>
       }
@@ -576,7 +592,11 @@ const DismissedSummary: React.FC<{ widget: WidgetMessageMetadata }> = ({ widget 
     <TerminalLine
       icon={<MinusCircleOutlined style={{ color: token.colorTextSecondary }} />}
       borderColor={token.colorBorder}
-      text={<Text type="secondary">{names.join(', ')} dismissed</Text>}
+      text={
+        <Text type="secondary">
+          {names.join(', ')} {uiText('dismissed')}
+        </Text>
+      }
     />
   );
 };
@@ -591,7 +611,7 @@ const AlreadyPresentSummary: React.FC<{ widget: WidgetMessageMetadata }> = ({ wi
       text={
         <Text>
           {names.length === 1 ? names[0] : names.join(', ')}{' '}
-          <Text type="secondary">already configured</Text>
+          <Text type="secondary">{uiText('already configured')}</Text>
         </Text>
       }
     />

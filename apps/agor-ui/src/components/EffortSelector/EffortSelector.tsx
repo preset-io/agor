@@ -16,6 +16,7 @@ import type { EffortLevel } from '@agor-live/client';
 import { BulbOutlined } from '@ant-design/icons';
 import { Select, Space, Tooltip, Typography, theme } from 'antd';
 import type React from 'react';
+import { uiText } from '../../i18n';
 
 interface EffortSelectorProps {
   value?: EffortLevel;
@@ -37,23 +38,33 @@ const EFFORT_OPTIONS: {
 }[] = [
   {
     value: 'low',
-    shortLabel: 'Lo',
-    label: 'Low',
-    description: 'Minimal thinking, fastest responses',
+    shortLabel: uiText('Lo'),
+    label: uiText('Low'),
+    description: uiText('Minimal thinking, fastest responses'),
   },
-  { value: 'medium', shortLabel: 'Md', label: 'Medium', description: 'Moderate thinking' },
-  { value: 'high', shortLabel: 'Hi', label: 'High', description: 'Deep reasoning' },
+  {
+    value: 'medium',
+    shortLabel: uiText('Md'),
+    label: uiText('Medium'),
+    description: uiText('Moderate thinking'),
+  },
+  {
+    value: 'high',
+    shortLabel: uiText('Hi'),
+    label: uiText('High'),
+    description: uiText('Deep reasoning'),
+  },
   {
     value: 'xhigh',
-    shortLabel: 'Xh',
-    label: 'X-High',
-    description: 'Extra reasoning depth, below maximum',
+    shortLabel: uiText('Xh'),
+    label: uiText('X-High'),
+    description: uiText('Extra reasoning depth, below maximum'),
   },
   {
     value: 'max',
-    shortLabel: 'Mx',
-    label: 'Max',
-    description: 'Highest effort level (model-dependent)',
+    shortLabel: uiText('Mx'),
+    label: uiText('Max'),
+    description: uiText('Highest effort level (model-dependent)'),
   },
 ];
 
@@ -78,12 +89,12 @@ export const EffortSelector: React.FC<EffortSelectorProps> = ({
   const resolvedValue = value ?? fallbackValue;
 
   return (
-    <Tooltip title="Reasoning effort level">
+    <Tooltip title={uiText('Reasoning effort level')}>
       <Select
         value={resolvedValue}
         onChange={onChange}
         allowClear={allowInherited}
-        placeholder={allowInherited ? 'Inherited' : undefined}
+        placeholder={allowInherited ? uiText('Inherited') : undefined}
         size={size}
         style={{
           width: fullWidth ? '100%' : compact ? undefined : 160,
@@ -103,7 +114,7 @@ export const EffortSelector: React.FC<EffortSelectorProps> = ({
           ) : (
             <span>
               <BulbOutlined style={{ fontSize: 12, marginRight: 6 }} />
-              {opt.label} effort
+              {opt.label} {uiText('effort')}
             </span>
           ),
         }))}

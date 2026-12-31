@@ -9,6 +9,7 @@
 
 import { theme } from 'antd';
 import type React from 'react';
+import { uiText } from '../../../i18n';
 import { shouldUseAnsiRendering } from '../../../utils/ansi';
 import { CollapsibleText } from '../../CollapsibleText';
 import { CollapsibleAnsiText } from '../../CollapsibleText/CollapsibleAnsiText';
@@ -115,7 +116,7 @@ export const BashRenderer: React.FC<ToolRendererProps> = ({ input, result }) => 
                 }),
               }}
             >
-              {hasContent ? resultText : '(no output)'}
+              {hasContent ? resultText : uiText('(no output)')}
             </CollapsibleAnsiText>
           ) : (
             <CollapsibleText
@@ -133,7 +134,7 @@ export const BashRenderer: React.FC<ToolRendererProps> = ({ input, result }) => 
                 }),
               }}
             >
-              {hasContent ? resultText : '(no output)'}
+              {hasContent ? resultText : uiText('(no output)')}
             </CollapsibleText>
           )}
         </div>
@@ -149,7 +150,7 @@ export const BashRenderer: React.FC<ToolRendererProps> = ({ input, result }) => 
               color: token.colorTextSecondary,
             }}
           >
-            Show input parameters
+            {uiText('Show input parameters')}
           </summary>
           <pre
             style={{

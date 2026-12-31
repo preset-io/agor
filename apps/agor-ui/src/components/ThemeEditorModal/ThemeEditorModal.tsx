@@ -4,6 +4,7 @@ import { Alert, Button, Form, Modal, Typography } from 'antd';
 import type React from 'react';
 import { useEffect } from 'react';
 import { useTheme } from '../../contexts/ThemeContext';
+import { uiText } from '../../i18n';
 import { JSONEditor, validateJSON } from '../JSONEditor';
 
 const { Text, Link } = Typography;
@@ -51,33 +52,33 @@ export const ThemeEditorModal: React.FC<ThemeEditorModalProps> = ({ open, onClos
 
   return (
     <Modal
-      title="Custom Theme Editor"
+      title={uiText('Custom Theme Editor')}
       open={open}
       onCancel={handleCancel}
       width={700}
       footer={
         <>
-          <Button onClick={handleReset}>Reset to Default</Button>
-          <Button onClick={handleCancel}>Cancel</Button>
+          <Button onClick={handleReset}>{uiText('Reset to Default')}</Button>
+          <Button onClick={handleCancel}>{uiText('Cancel')}</Button>
           <Button type="primary" onClick={handleSave}>
-            Save & Apply
+            {uiText('Save & Apply')}
           </Button>
         </>
       }
     >
       <Alert
-        title="Edit your custom theme configuration"
+        title={uiText('Edit your custom theme configuration')}
         description={
           <Text>
-            Modify the JSON below to customize your Ant Design theme. See the{' '}
+            {uiText('Modify the JSON below to customize your Ant Design theme. See the')}{' '}
             <Link
               href="https://ant.design/docs/react/customize-theme"
               target="_blank"
               rel="noopener noreferrer"
             >
-              Ant Design theme documentation
+              {uiText('Ant Design theme documentation')}
             </Link>{' '}
-            for available options.
+            {uiText('for available options.')}
           </Text>
         }
         type="info"
@@ -89,11 +90,14 @@ export const ThemeEditorModal: React.FC<ThemeEditorModalProps> = ({ open, onClos
         <Form.Item
           name="themeConfig"
           rules={[
-            { required: true, message: 'Please enter theme configuration' },
+            { required: true, message: uiText('Please enter theme configuration') },
             { validator: validateJSON },
           ]}
         >
-          <JSONEditor placeholder="Enter your custom theme JSON configuration..." rows={16} />
+          <JSONEditor
+            placeholder={uiText('Enter your custom theme JSON configuration...')}
+            rows={16}
+          />
         </Form.Item>
       </Form>
     </Modal>

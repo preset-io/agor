@@ -1,5 +1,6 @@
 import { Alert } from 'antd';
 import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { uiText } from '../../i18n';
 import { InitialLoadingScreen } from '../InitialLoadingScreen';
 import { GlobalCrashScreen } from './GlobalCrashScreen';
 import {
@@ -88,7 +89,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
 
     if (error) {
       if (variant === 'global') {
-        if (reloading) return <InitialLoadingScreen message="Reloading…" />;
+        if (reloading) return <InitialLoadingScreen message={uiText('Reloading…')} />;
         return <GlobalCrashScreen error={error} errorInfo={errorInfo} />;
       }
       if (fallback) return fallback(error);
@@ -96,7 +97,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
         <Alert
           type="error"
           showIcon
-          title={fallbackTitle ?? 'Something went wrong rendering this view.'}
+          title={fallbackTitle ?? uiText('Something went wrong rendering this view.')}
           description={error.message || String(error)}
         />
       );

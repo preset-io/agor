@@ -2,6 +2,7 @@ import { theme } from 'antd';
 import type React from 'react';
 import { useState } from 'react';
 import { TEXT_TRUNCATION } from '../../constants/ui';
+import { uiText } from '../../i18n';
 
 export interface CollapsibleTextProps {
   /**
@@ -116,7 +117,7 @@ export const CollapsibleText: React.FC<CollapsibleTextProps> = ({
               color: token.colorTextTertiary,
             }}
           >
-            ... ({lineCount - maxLines} more lines)
+            ... ({lineCount - maxLines} {uiText('more lines)')}
           </div>
         )}
         <button
@@ -132,7 +133,7 @@ export const CollapsibleText: React.FC<CollapsibleTextProps> = ({
             padding: 0,
           }}
         >
-          {expanded ? 'show less' : 'show more'}
+          {expanded ? uiText('show less') : uiText('show more')}
         </button>
       </div>
     </div>

@@ -11,6 +11,7 @@ import copilotLogo from '../../assets/tools/copilot.png';
 import cursorLogo from '../../assets/tools/cursor.png';
 import geminiLogo from '../../assets/tools/gemini.png';
 import opencodeLogo from '../../assets/tools/opencode.png';
+import { uiText } from '../../i18n';
 
 const { useToken } = theme;
 
@@ -101,7 +102,7 @@ export const ToolIcon: React.FC<ToolIconProps> = ({
     >
       <img
         src={logoSrc}
-        alt={`${tool} logo`}
+        alt={uiText('{0} logo', tool)}
         style={{
           width: '100%',
           height: '100%',

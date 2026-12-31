@@ -1,5 +1,6 @@
 import { GlobalOutlined, WarningOutlined } from '@ant-design/icons';
 import { Alert, Space, Switch, Typography } from 'antd';
+import { uiText } from '../../i18n';
 
 export interface CodexNetworkAccessToggleProps {
   /** Value passed by parent Form.Item (legacy `value` or Switch-friendly `checked`) */
@@ -28,34 +29,36 @@ export const CodexNetworkAccessToggle: React.FC<CodexNetworkAccessToggleProps> =
     <Space orientation="vertical" style={{ width: '100%' }}>
       <Space>
         <Switch
-          aria-label="Enable Network Access"
+          aria-label={uiText('Enable Network Access')}
           checked={isEnabled}
           onChange={onChange}
           checkedChildren={<GlobalOutlined />}
           unCheckedChildren={<GlobalOutlined />}
         />
-        <Typography.Text strong>Enable Network Access</Typography.Text>
-        <Typography.Text type="secondary">(workspace-write sandbox only)</Typography.Text>
+        <Typography.Text strong>{uiText('Enable Network Access')}</Typography.Text>
+        <Typography.Text type="secondary">
+          {uiText('(workspace-write sandbox only)')}
+        </Typography.Text>
       </Space>
 
       <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block' }}>
         {isEnabled
-          ? 'Allows outbound HTTP/HTTPS requests for package installation and API calls'
-          : 'Network access disabled (default, most secure)'}
+          ? uiText('Allows outbound HTTP/HTTPS requests for package installation and API calls')
+          : uiText('Network access disabled (default, most secure)')}
       </Typography.Text>
 
       {showWarning && isEnabled && (
         <Alert
-          title="Security Warning"
+          title={uiText('Security Warning')}
           description={
             <div>
-              Enabling network access exposes your environment to:
+              {uiText('Enabling network access exposes your environment to:')}
               <ul style={{ marginTop: 8, marginBottom: 0, paddingLeft: 20 }}>
-                <li>Prompt injection attacks</li>
-                <li>Data exfiltration of code/secrets</li>
-                <li>Inclusion of malware or vulnerable dependencies</li>
+                <li>{uiText('Prompt injection attacks')}</li>
+                <li>{uiText('Data exfiltration of code/secrets')}</li>
+                <li>{uiText('Inclusion of malware or vulnerable dependencies')}</li>
               </ul>
-              Only enable for trusted tasks.
+              {uiText('Only enable for trusted tasks.')}
             </div>
           }
           type="warning"

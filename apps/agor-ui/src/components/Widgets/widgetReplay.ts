@@ -1,5 +1,6 @@
 import { useCallback, useRef } from 'react';
 import { errorMessage, isInFlightConnectionLossError } from '@/utils/connectionErrors';
+import { uiText } from '../../i18n';
 
 export type WidgetAction = 'submit' | 'dismiss';
 
@@ -7,8 +8,9 @@ const ALREADY_ANSWERED = /^Widget \S+ is already (submitted|dismissed); cannot \
 // The earlier attempt is still being processed, so keep it as this browser's own lost attempt.
 const STILL_RESOLVING = /^Widget \S+ is already resolving; cannot \w+ again\.$/;
 
-export const WIDGET_ALREADY_ANSWERED_MESSAGE =
-  'This request was already answered. Refresh to see the result.';
+export const WIDGET_ALREADY_ANSWERED_MESSAGE = uiText(
+  'This request was already answered. Refresh to see the result.'
+);
 
 /** The action the server says already resolved this widget, if it was a submit or dismiss. */
 export function alreadyAnsweredBy(error: unknown): WidgetAction | null {

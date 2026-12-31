@@ -1,4 +1,5 @@
 import type React from 'react';
+import { uiText } from '../../i18n';
 import { CodeEditor } from '../CodeEditor';
 
 export interface JSONEditorProps {
@@ -55,6 +56,6 @@ export const validateJSON = (_: unknown, value: string) => {
     JSON.parse(value);
     return Promise.resolve();
   } catch (_error) {
-    return Promise.reject(new Error('Invalid JSON'));
+    return Promise.reject(new Error(uiText('Invalid JSON')));
   }
 };

@@ -6,6 +6,7 @@ import { ThemedSyntaxHighlighter } from '@/components/ThemedSyntaxHighlighter';
 import { copyToClipboard } from '@/utils/clipboard';
 import { getLanguageFromPath } from '@/utils/language';
 import { useThemedMessage } from '@/utils/message';
+import { uiText } from '../../i18n';
 import { MarkdownRenderer } from '../MarkdownRenderer';
 import { DiffBlock } from '../ToolUseRenderer/renderers/DiffBlock';
 
@@ -28,8 +29,8 @@ export const CodePreviewModal = ({ file, open, onClose, loading }: CodePreviewMo
 
   if (!file)
     return loading ? (
-      <Modal title="Loading file…" open={open} onCancel={onClose} footer={null}>
-        <Spin aria-label="Loading file" />
+      <Modal title={uiText('Loading file…')} open={open} onCancel={onClose} footer={null}>
+        <Spin aria-label={uiText('Loading file')} />
       </Modal>
     ) : null;
 
@@ -45,12 +46,12 @@ export const CodePreviewModal = ({ file, open, onClose, loading }: CodePreviewMo
 
   const handleCopyContent = async () => {
     await copyToClipboard(file.content);
-    showSuccess('Content copied to clipboard!');
+    showSuccess(uiText('Content copied to clipboard!'));
   };
 
   const handleCopyPath = async () => {
     await copyToClipboard(file.path);
-    showSuccess('Path copied to clipboard!');
+    showSuccess(uiText('Path copied to clipboard!'));
   };
 
   return (
@@ -67,7 +68,7 @@ export const CodePreviewModal = ({ file, open, onClose, loading }: CodePreviewMo
       }}
       footer={[
         <Button key="copy-path" icon={<CopyOutlined />} onClick={handleCopyPath}>
-          Copy Path
+          {uiText('Copy Path')}
         </Button>,
         <Button
           key="copy-content"
@@ -75,26 +76,26 @@ export const CodePreviewModal = ({ file, open, onClose, loading }: CodePreviewMo
           icon={<CopyOutlined />}
           onClick={handleCopyContent}
         >
-          Copy Content
+          {uiText('Copy Content')}
         </Button>,
         <Button key="close" onClick={onClose}>
-          Close
+          {uiText('Close')}
         </Button>,
       ]}
     >
       {loading ? (
-        <Spin style={{ display: 'block', padding: '2rem' }} description="Loading file…" />
+        <Spin style={{ display: 'block', padding: '2rem' }} description={uiText('Loading file…')} />
       ) : (
         <>
           {hasDiff && (
             <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 16 }}>
               <Segmented<'file' | 'changes'>
-                aria-label="File preview mode"
+                aria-label={uiText('File preview mode')}
                 value={mode}
                 onChange={setMode}
                 options={[
-                  { label: 'File', value: 'file', disabled: file.gitStatus === 'deleted' },
-                  { label: 'Changes', value: 'changes' },
+                  { label: uiText('File'), value: 'file', disabled: file.gitStatus === 'deleted' },
+                  { label: uiText('Changes'), value: 'changes' },
                 ]}
               />
             </div>
@@ -102,7 +103,10 @@ export const CodePreviewModal = ({ file, open, onClose, loading }: CodePreviewMo
 
           {hasDiff && mode === 'changes' ? (
             file.gitDiff?.baseContent === file.content ? (
-              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No content changes" />
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description={uiText('No content changes')}
+              />
             ) : (
               <DiffBlock
                 filePath={file.path}

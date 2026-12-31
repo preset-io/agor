@@ -9,6 +9,7 @@
 
 import { Form } from 'antd';
 import type React from 'react';
+import { uiText } from '../../i18n';
 import { JSONEditor, validateJSON } from '../JSONEditor';
 
 export interface AdvancedSettingsFormProps {
@@ -31,10 +32,12 @@ export const AdvancedSettingsForm: React.FC<AdvancedSettingsFormProps> = ({
   return (
     <Form.Item
       name="custom_context"
-      label="Custom Context (JSON)"
+      label={uiText('Custom Context (JSON)')}
       help={
         showHelpText
-          ? 'Add custom fields for use in zone trigger templates (e.g., {{ session.context.yourField }})'
+          ? uiText(
+              'Add custom fields for use in zone trigger templates (e.g., {{ session.context.yourField }})'
+            )
           : undefined
       }
       rules={[{ validator: validateJSON }]}

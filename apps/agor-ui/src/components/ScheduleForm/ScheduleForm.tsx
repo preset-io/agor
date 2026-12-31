@@ -59,6 +59,7 @@ import {
 } from 'antd';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Cron } from 'react-js-cron';
+import { uiText } from '../../i18n';
 import 'react-js-cron/dist/styles.css';
 import {
   type ActionErrorCopy,
@@ -134,7 +135,7 @@ export interface ScheduleFormProps {
 }
 
 const DEFAULT_CRON = '0 * * * *';
-const TIMEZONE_REQUIRED = 'Choose a timezone.';
+const TIMEZONE_REQUIRED = uiText('Choose a timezone.');
 
 // ScheduleForm carries schedule-specific fields (cron/tz/retention/etc.)
 // plus the shared `AgenticFormValues` shape that AgenticToolConfigForm and
@@ -283,7 +284,7 @@ export const ScheduleForm: React.FC<ScheduleFormProps> = ({
   const handleSave = async () => {
     setSaveError(null);
     if (!client) {
-      setSaveError({ message: notConnectedMessage('save the schedule'), raw: null });
+      setSaveError({ message: notConnectedMessage(uiText('save the schedule')), raw: null });
       return;
     }
     // Save is disabled here; the warning above the form says why.
@@ -368,11 +369,11 @@ export const ScheduleForm: React.FC<ScheduleFormProps> = ({
         saved = await client.service('schedules').create(payload);
       }
 
-      showSuccess(isEditing ? 'Schedule updated.' : 'Schedule created.');
+      showSuccess(isEditing ? uiText('Schedule updated.') : uiText('Schedule created.'));
       onSaved?.(saved);
       onClose();
     } catch (e: unknown) {
-      setSaveError(describeActionError('save the schedule', e, { idempotent: isEditing }));
+      setSaveError(describeActionError(uiText('save the schedule'), e, { idempotent: isEditing }));
       if (!isEditing) setCreateUnconfirmed(isInFlightConnectionLossError(e));
     } finally {
       setSaving(false);
@@ -383,17 +384,19 @@ export const ScheduleForm: React.FC<ScheduleFormProps> = ({
     <div>
       <div style={{ marginBottom: 16 }}>
         <DrillCrumbs
-          parent="Schedules"
+          parent={uiText('Schedules')}
           onParent={leave}
-          current={schedule ? schedule.name || 'Untitled schedule' : 'New schedule'}
+          current={schedule ? schedule.name || uiText('Untitled schedule') : uiText('New schedule')}
         />
       </div>
       {requiresSupportedToolSelection && (
         <Alert
           type="warning"
           showIcon
-          title="This schedule uses an agent that's no longer available"
-          description="Its saved settings are kept, but it can't run. Choose an agent that's still available before you save this schedule."
+          title={uiText("This schedule uses an agent that's no longer available")}
+          description={uiText(
+            "Its saved settings are kept, but it can't run. Choose an agent that's still available before you save this schedule."
+          )}
           style={{ marginTop: 16 }}
         />
       )}
@@ -403,42 +406,44 @@ export const ScheduleForm: React.FC<ScheduleFormProps> = ({
         style={{ marginTop: 16 }}
         onValuesChange={() => setCreateUnconfirmed(false)}
       >
-        <Form.Item name="enabled" label="Enabled" valuePropName="checked">
+        <Form.Item name="enabled" label={uiText('Enabled')} valuePropName="checked">
           <Switch />
         </Form.Item>
 
         <Form.Item
           name="name"
-          label="Name"
-          rules={[{ required: true, message: 'Name is required' }]}
+          label={uiText('Name')}
+          rules={[{ required: true, message: uiText('Name is required') }]}
         >
-          <Input placeholder="Hourly heartbeat" />
+          <Input placeholder={uiText('Hourly heartbeat')} />
         </Form.Item>
 
-        <Form.Item name="description" label="Description (optional)">
-          <Input placeholder="What this schedule does" />
+        <Form.Item name="description" label={uiText('Description (optional)')}>
+          <Input placeholder={uiText('What this schedule does')} />
         </Form.Item>
 
         <Form.Item
           name="prompt"
-          label="Prompt template"
-          rules={[{ required: true, message: 'Prompt is required' }]}
+          label={uiText('Prompt template')}
+          rules={[{ required: true, message: uiText('Prompt is required') }]}
           help={
             <Text type="secondary" style={{ fontSize: 12 }}>
-              Handlebars: <code>{'{{branch.*}}'}</code> <code>{'{{schedule.*}}'}</code>
+              {uiText('Handlebars:')} <code>{'{{branch.*}}'}</code> <code>{'{{schedule.*}}'}</code>
             </Text>
           }
         >
           <TextArea
-            placeholder="Review the current state of {{branch.name}} and post a status update."
+            placeholder={uiText(
+              'Review the current state of {{branch.name}} and post a status update.'
+            )}
             rows={6}
           />
         </Form.Item>
 
         <Form.Item
           name="cron_expression"
-          label="Cron expression"
-          rules={[{ required: true, message: 'Cron is required' }]}
+          label={uiText('Cron expression')}
+          rules={[{ required: true, message: uiText('Cron is required') }]}
           extra={
             <>
               {humanizedCron && (
@@ -465,14 +470,14 @@ export const ScheduleForm: React.FC<ScheduleFormProps> = ({
               placeholder="0 * * * *"
             />
             <Button onClick={() => setShowCronPicker((s) => !s)}>
-              {showCronPicker ? 'Hide picker' : 'Edit visually'}
+              {showCronPicker ? uiText('Hide picker') : uiText('Edit visually')}
             </Button>
           </Space.Compact>
         </Form.Item>
 
-        <Form.Item name="timezone_mode" label="Timezone mode">
+        <Form.Item name="timezone_mode" label={uiText('Timezone mode')}>
           <Radio.Group>
-            <Radio value="local">Local time</Radio>
+            <Radio value="local">{uiText('Local time')}</Radio>
             <Radio value="utc">UTC</Radio>
           </Radio.Group>
         </Form.Item>
@@ -480,7 +485,7 @@ export const ScheduleForm: React.FC<ScheduleFormProps> = ({
         {timezoneModeValue === 'local' && (
           <Form.Item
             name="timezone"
-            label="Timezone"
+            label={uiText('Timezone')}
             rules={[{ required: true, whitespace: true, message: TIMEZONE_REQUIRED }]}
           >
             <AutoComplete
@@ -492,12 +497,14 @@ export const ScheduleForm: React.FC<ScheduleFormProps> = ({
               filterOption={(input, option) =>
                 (option?.value ?? '').toLowerCase().includes(input.toLowerCase())
               }
-              placeholder="Type or pick an IANA zone (e.g. America/Los_Angeles, Asia/Bangkok)"
+              placeholder={uiText(
+                'Type or pick an IANA zone (e.g. America/Los_Angeles, Asia/Bangkok)'
+              )}
             />
           </Form.Item>
         )}
 
-        <Form.Item label="Agent">
+        <Form.Item label={uiText('Agent')}>
           <AgentSelectionGrid
             agents={AVAILABLE_AGENTS}
             selectedAgentId={requiresSupportedToolSelection ? null : agentTool}
@@ -530,22 +537,29 @@ export const ScheduleForm: React.FC<ScheduleFormProps> = ({
           items={[
             {
               key: 'schedule-settings',
-              label: <Typography.Text strong>Schedule Settings</Typography.Text>,
+              label: <Typography.Text strong>{uiText('Schedule Settings')}</Typography.Text>,
               children: (
                 <>
-                  <Form.Item name="retention" label="Retention (sessions to keep; 0 = keep all)">
+                  <Form.Item
+                    name="retention"
+                    label={uiText('Retention (sessions to keep; 0 = keep all)')}
+                  >
                     <InputNumber min={0} />
                   </Form.Item>
                   <Form.Item
                     name="allow_concurrent_runs"
-                    label="Concurrency"
-                    extra="Controls overlap for this schedule only; sibling schedules on the same branch are independent."
+                    label={uiText('Concurrency')}
+                    extra={uiText(
+                      'Controls overlap for this schedule only; sibling schedules on the same branch are independent.'
+                    )}
                   >
                     <Radio.Group>
                       <Radio value={false}>
-                        Block overlapping runs from this schedule (default)
+                        {uiText('Block overlapping runs from this schedule (default)')}
                       </Radio>
-                      <Radio value={true}>Allow overlapping runs from this schedule</Radio>
+                      <Radio value={true}>
+                        {uiText('Allow overlapping runs from this schedule')}
+                      </Radio>
                     </Radio.Group>
                   </Form.Item>
                 </>
@@ -560,8 +574,10 @@ export const ScheduleForm: React.FC<ScheduleFormProps> = ({
             style={{ marginTop: 16 }}
             type="info"
             showIcon
-            message="Catchup is disabled by default."
-            description="If Agor is offline when a run is due, only the most recent missed run within 2 minutes starts once it's back. Earlier missed runs are skipped."
+            message={uiText('Catchup is disabled by default.')}
+            description={uiText(
+              "If Agor is offline when a run is due, only the most recent missed run within 2 minutes starts once it's back. Earlier missed runs are skipped."
+            )}
           />
         )}
         {saveError && (
@@ -572,7 +588,7 @@ export const ScheduleForm: React.FC<ScheduleFormProps> = ({
       </Form>
       <Space style={{ width: '100%', justifyContent: 'flex-end', marginTop: 16 }}>
         <Button onClick={leave} disabled={saving}>
-          Cancel
+          {uiText('Cancel')}
         </Button>
         <Button
           type="primary"
@@ -580,7 +596,7 @@ export const ScheduleForm: React.FC<ScheduleFormProps> = ({
           disabled={requiresSupportedToolSelection || createUnconfirmed}
           onClick={handleSave}
         >
-          {isEditing ? 'Save' : 'Create'}
+          {isEditing ? uiText('Save') : uiText('Create')}
         </Button>
       </Space>
     </div>

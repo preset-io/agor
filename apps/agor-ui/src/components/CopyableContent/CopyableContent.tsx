@@ -9,6 +9,7 @@ import { CopyOutlined } from '@ant-design/icons';
 import { Tooltip, theme } from 'antd';
 import type React from 'react';
 import { useState } from 'react';
+import { uiText } from '../../i18n';
 import { useCopyToClipboard } from '../../utils/clipboard';
 
 export interface CopyableContentProps {
@@ -41,7 +42,7 @@ export const CopyableContent: React.FC<CopyableContentProps> = ({
   textContent,
   children,
   copyButtonOffset = {},
-  copyTooltip = 'Copy to clipboard',
+  copyTooltip = uiText('Copy to clipboard'),
   copiedTooltip = 'Copied!',
 }) => {
   const [isHovered, setIsHovered] = useState(false);
