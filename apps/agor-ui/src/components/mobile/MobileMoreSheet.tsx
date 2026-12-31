@@ -17,6 +17,7 @@ import { Fragment, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTheme } from '../../contexts/ThemeContext';
 import { reducedMotionSurface, usePrefersReducedMotion } from '../../hooks/usePrefersReducedMotion';
+import { uiText } from '../../i18n';
 import { MOBILE_TOUCH_TARGET } from '../../utils/deviceDetection';
 import { resolveExternalAppLink } from '../../utils/externalAppLink';
 import { type CreateModalKind, createMenuItems } from '../CreateMenu';
@@ -63,7 +64,7 @@ export const MobileMoreSheet: React.FC<MobileMoreSheetProps> = ({
   const navigate = useNavigate();
   const [createOpen, setCreateOpen] = useState(false);
   const externalApp = resolveExternalAppLink(externalAppLink, externalAppLabel);
-  const userName = user?.name || user?.email || 'Profile';
+  const userName = user?.name || user?.email || uiText('Profile');
 
   const close = () => {
     setCreateOpen(false);
@@ -88,7 +89,7 @@ export const MobileMoreSheet: React.FC<MobileMoreSheetProps> = ({
       destroyOnHidden
       placement="bottom"
       height="auto"
-      title="More"
+      title={uiText('More')}
       {...reducedMotionSurface(reduced)}
       styles={{
         // Auto height keeps the sheet compact. Bound both flex ancestors so an
@@ -111,15 +112,15 @@ export const MobileMoreSheet: React.FC<MobileMoreSheetProps> = ({
         <MobileListRow
           inset
           title={userName}
-          ariaLabel={`Profile: ${userName}`}
+          ariaLabel={uiText('Profile: {0}', userName)}
           avatar={<UserIdentityAvatar user={user} size={token.controlHeightSM} />}
           onPress={go(onOpenUserSettings)}
         />
         {onCreate && (
           <MobileListRow
             inset
-            title="Create new"
-            ariaLabel="Create new"
+            title={uiText('Create new')}
+            ariaLabel={uiText('Create new')}
             avatar={icon(<PlusOutlined />)}
             expanded={createOpen}
             onPress={() => setCreateOpen((value) => !value)}
@@ -140,29 +141,29 @@ export const MobileMoreSheet: React.FC<MobileMoreSheetProps> = ({
           </div>
         )}
         {row(
-          'Search',
+          uiText('Search'),
           <SearchOutlined />,
           go(() => navigate('/m/search'))
         )}
         <MobileListRow
           inset
-          title="Comments and mentions"
+          title={uiText('Comments and mentions')}
           ariaLabel={
             commentsBadge > 0
-              ? `Comments and mentions, ${commentsBadge} unread`
-              : 'Comments and mentions'
+              ? uiText('Comments and mentions, {0} unread', commentsBadge)
+              : uiText('Comments and mentions')
           }
           avatar={icon(<CommentOutlined />)}
           trailing={<Badge count={commentsBadge} />}
           onPress={go(onOpenComments)}
         />
         {row(
-          'Knowledge base',
+          uiText('Knowledge base'),
           <ReadOutlined />,
           go(() => navigate('/knowledge'))
         )}
         {row(
-          'Settings',
+          uiText('Settings'),
           <SettingOutlined />,
           go(() => onOpenWorkspaceSettings('boards'))
         )}
@@ -173,19 +174,19 @@ export const MobileMoreSheet: React.FC<MobileMoreSheetProps> = ({
             go(() => window.open(externalApp.href, '_blank', 'noopener,noreferrer'))
           )}
         <List.Item style={{ paddingInline: token.padding, minHeight: MOBILE_TOUCH_TARGET }}>
-          <Typography.Text>Appearance</Typography.Text>
+          <Typography.Text>{uiText('Appearance')}</Typography.Text>
           <Segmented
-            aria-label="Appearance"
+            aria-label={uiText('Appearance')}
             value={themeMode === 'light' ? 'light' : 'dark'}
             onChange={(value) => setThemeMode(value === 'light' ? 'light' : 'dark')}
             options={[
-              { value: 'light', label: 'Light', icon: <BulbOutlined /> },
-              { value: 'dark', label: 'Dark', icon: <MoonOutlined /> },
+              { value: 'light', label: uiText('Light'), icon: <BulbOutlined /> },
+              { value: 'dark', label: uiText('Dark'), icon: <MoonOutlined /> },
             ]}
           />
         </List.Item>
         {row(
-          'Documentation',
+          uiText('Documentation'),
           <InfoCircleOutlined />,
           go(() =>
             window.open('https://agor.live/guide/getting-started', '_blank', 'noopener,noreferrer')
@@ -195,8 +196,8 @@ export const MobileMoreSheet: React.FC<MobileMoreSheetProps> = ({
           <MobileListRow
             inset
             danger
-            title="Sign out"
-            ariaLabel="Sign out"
+            title={uiText('Sign out')}
+            ariaLabel={uiText('Sign out')}
             avatar={
               <LogoutOutlined style={{ color: token.colorError, fontSize: token.fontSizeLG }} />
             }

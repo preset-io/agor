@@ -37,6 +37,7 @@ import {
 } from 'antd';
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useBoardMutationGuard } from '../../hooks/useBoardMutationGuard';
+import { uiLocale, uiText } from '../../i18n';
 import { useAgorStore } from '../../store/agorStore';
 import type { BoardWriteTicket } from '../../store/boardMutationGuard';
 import { selectBranchById } from '../../store/selectors';
@@ -209,10 +210,10 @@ const CardModalComponent = ({
     ? undefined
     : (readOnlyReason ??
       (!hasEditAccess
-        ? "You don't have Board Editor or Manager access to change this card."
+        ? uiText("You don't have Board Editor or Manager access to change this card.")
         : !guard.canMutate
-          ? 'This board is unavailable for edits right now.'
-          : 'This board reloaded while the card was open. Reopen it to edit.'));
+          ? uiText('This board is unavailable for edits right now.')
+          : uiText('This board reloaded while the card was open. Reopen it to edit.')));
 
   const hasChanges = noteValue !== baseline.note || descValue !== baseline.description;
 
@@ -234,9 +235,9 @@ const CardModalComponent = ({
       setDescValue((current) => (current === descValue ? acked.description : current));
       setEditingNote(false);
       setEditingDesc(false);
-      showSuccess('Card saved.');
+      showSuccess(uiText('Card saved.'));
     } catch (err) {
-      showError(formatActionError('save the card', err, { idempotent: true }));
+      showError(formatActionError(uiText('save the card'), err, { idempotent: true }));
     } finally {
       setSaving(false);
     }
@@ -258,15 +259,17 @@ const CardModalComponent = ({
   const handleArchive = useCallback(async () => {
     if (!card || !client || !canEdit) return;
     openConfirm({
-      title: 'Archive card?',
-      content: `This will hide "${card.title}" from the board while preserving its data.`,
-      okText: 'Archive',
+      title: uiText('Archive card?'),
+      content: uiText('This will hide "{0}" from the board while preserving its data.', card.title),
+      okText: uiText('Archive'),
       onOk: async () => {
         // The board may have reloaded, or the connection dropped, while the
         // confirmation was open.
         if (!isOpenTicketCurrent(ticket)) {
           guard.warnDropped(
-            "Couldn't archive the card, because the board reloaded or the connection dropped."
+            uiText(
+              "Couldn't archive the card, because the board reloaded or the connection dropped."
+            )
           );
           return;
         }
@@ -277,9 +280,9 @@ const CardModalComponent = ({
           });
           onCardUpdated?.(updated as CardWithType);
           onClose();
-          showSuccess('Card archived.');
+          showSuccess(uiText('Card archived.'));
         } catch (err) {
-          showError(formatActionError('archive the card', err, { idempotent: true }));
+          showError(formatActionError(uiText('archive the card'), err, { idempotent: true }));
         }
       },
     });
@@ -300,14 +303,16 @@ const CardModalComponent = ({
   const handleDelete = useCallback(async () => {
     if (!card || !client || !canEdit) return;
     openConfirm({
-      title: 'Delete card?',
-      content: `This will permanently delete "${card.title}".`,
-      okText: 'Delete',
+      title: uiText('Delete card?'),
+      content: uiText('This will permanently delete "{0}".', card.title),
+      okText: uiText('Delete'),
       okType: 'danger',
       onOk: async () => {
         if (!isOpenTicketCurrent(ticket)) {
           guard.warnDropped(
-            "Couldn't delete the card, because the board reloaded or the connection dropped."
+            uiText(
+              "Couldn't delete the card, because the board reloaded or the connection dropped."
+            )
           );
           return;
         }
@@ -315,9 +320,9 @@ const CardModalComponent = ({
           await client.service('cards').remove(card.card_id);
           onCardDeleted?.(card.card_id);
           onClose();
-          showSuccess('Card deleted.');
+          showSuccess(uiText('Card deleted.'));
         } catch (err) {
-          showError(formatActionError('delete the card', err, { idempotent: true }));
+          showError(formatActionError(uiText('delete the card'), err, { idempotent: true }));
         }
       },
     });
@@ -349,13 +354,13 @@ const CardModalComponent = ({
           disabled={!canEdit}
           onClick={handleArchive}
         >
-          Archive
+          {uiText('Archive')}
         </ArchiveActionButton>
         {/* A disabled button can't host a tooltip of its own, hence the span. */}
         <Tooltip title={editBlockedReason}>
           <span>
             <Button danger icon={<DeleteOutlined />} disabled={!canEdit} onClick={handleDelete}>
-              Delete
+              {uiText('Delete')}
             </Button>
           </span>
         </Tooltip>
@@ -369,7 +374,7 @@ const CardModalComponent = ({
             disabled={!hasChanges || !canEdit}
             loading={saving}
           >
-            Save
+            {uiText('Save')}
           </Button>
         </span>
       </Tooltip>
@@ -400,7 +405,7 @@ const CardModalComponent = ({
             rel="noopener noreferrer"
             style={{ color: token.colorLink }}
           >
-            Open <LinkOutlined />
+            {uiText('Open')} <LinkOutlined />
           </a>
         )}
       </div>
@@ -447,7 +452,7 @@ const CardModalComponent = ({
           }}
         >
           <Typography.Text strong style={{ fontSize: 12, color: token.colorTextSecondary }}>
-            Note
+            {uiText('Note')}
           </Typography.Text>
           <Tooltip title={editBlockedReason}>
             <span>
@@ -458,7 +463,7 @@ const CardModalComponent = ({
                 disabled={!canEdit}
                 onClick={() => setEditingNote(!editingNote)}
               >
-                {editingNote ? 'Preview' : 'Edit'}
+                {editingNote ? uiText('Preview') : uiText('Edit')}
               </Button>
             </span>
           </Tooltip>
@@ -467,7 +472,7 @@ const CardModalComponent = ({
           <TextArea
             value={noteValue}
             onChange={(e) => setNoteValue(e.target.value)}
-            placeholder="Agent's live commentary..."
+            placeholder={uiText("Agent's live commentary...")}
             autoSize={{ minRows: 2, maxRows: 8 }}
             style={{ background: token.colorFillQuaternary }}
           />
@@ -483,7 +488,7 @@ const CardModalComponent = ({
           </div>
         ) : (
           <Typography.Text type="secondary" style={{ fontSize: 12, fontStyle: 'italic' }}>
-            No note
+            {uiText('No note')}
           </Typography.Text>
         )}
       </div>
@@ -501,7 +506,7 @@ const CardModalComponent = ({
           }}
         >
           <Typography.Text strong style={{ fontSize: 12, color: token.colorTextSecondary }}>
-            Description
+            {uiText('Description')}
           </Typography.Text>
           <Tooltip title={editBlockedReason}>
             <span>
@@ -512,7 +517,7 @@ const CardModalComponent = ({
                 disabled={!canEdit}
                 onClick={() => setEditingDesc(!editingDesc)}
               >
-                {editingDesc ? 'Preview' : 'Edit'}
+                {editingDesc ? uiText('Preview') : uiText('Edit')}
               </Button>
             </span>
           </Tooltip>
@@ -521,14 +526,14 @@ const CardModalComponent = ({
           <TextArea
             value={descValue}
             onChange={(e) => setDescValue(e.target.value)}
-            placeholder="Stable context about this entity..."
+            placeholder={uiText('Stable context about this entity...')}
             autoSize={{ minRows: 3, maxRows: 12 }}
           />
         ) : descValue ? (
           <MarkdownRenderer content={descValue} compact showControls={false} />
         ) : (
           <Typography.Text type="secondary" style={{ fontSize: 12, fontStyle: 'italic' }}>
-            No description
+            {uiText('No description')}
           </Typography.Text>
         )}
       </div>
@@ -543,7 +548,7 @@ const CardModalComponent = ({
                 key: 'data',
                 label: (
                   <Typography.Text strong style={{ fontSize: 12, color: token.colorTextSecondary }}>
-                    Data
+                    {uiText('Data')}
                   </Typography.Text>
                 ),
                 children: (
@@ -575,8 +580,8 @@ const CardModalComponent = ({
           fontSize: 11,
         }}
       >
-        {card.created_by && `Created by: ${card.created_by}`}
-        {card.created_at && ` • ${new Date(card.created_at).toLocaleString()}`}
+        {card.created_by && uiText('Created by: {0}', card.created_by)}
+        {card.created_at && ` • ${new Date(card.created_at).toLocaleString(uiLocale)}`}
       </div>
     </>
   );

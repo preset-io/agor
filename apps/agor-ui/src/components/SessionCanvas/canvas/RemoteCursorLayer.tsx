@@ -4,6 +4,7 @@ import { useMemo } from 'react';
 import { useViewport } from 'reactflow';
 import { useBoardPresenceRoom } from '../../../hooks/useBoardPresenceRoom';
 import { usePresence } from '../../../hooks/usePresence';
+import { uiText } from '../../../i18n';
 import { getContrastingTextColor } from '../../../utils/theme';
 import { UserIdentityAvatar } from '../../UserIdentityAvatar';
 
@@ -137,7 +138,7 @@ export const RemoteCursorLayer: React.FC<RemoteCursorLayerProps> = ({
                   filter: `drop-shadow(0 2px 4px ${token.colorBgMask})`,
                 }}
               >
-                <title>{`${user.name || user.email}'s cursor`}</title>
+                <title>{uiText("{0}'s cursor", user.name || user.email)}</title>
                 <path
                   d="M5.5 3.5L18.5 12L11 14L8 20.5L5.5 3.5Z"
                   fill="currentColor"

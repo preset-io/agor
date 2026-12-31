@@ -5,6 +5,7 @@ import { Button, Card, Tooltip, Typography, theme } from 'antd';
 import { useCallback, useRef, useState } from 'react';
 import { NodeResizer } from 'reactflow';
 import { useMutationGate } from '../../../contexts/ConnectionContext';
+import { uiText } from '../../../i18n';
 import { useStableSandpackProviderInputs } from './utils/sandpackDefaults';
 
 export interface AppNodeData {
@@ -111,7 +112,9 @@ export const AppNode = ({ data, selected }: { data: AppNodeData; selected?: bool
               {data.title}
             </Typography.Text>
             <div style={{ display: 'flex', gap: 2 }}>
-              <Tooltip title={interactMode ? 'Exit interact mode' : 'Interact with app'}>
+              <Tooltip
+                title={interactMode ? uiText('Exit interact mode') : uiText('Interact with app')}
+              >
                 <Button
                   type={interactMode ? 'primary' : 'text'}
                   size="small"
@@ -128,7 +131,7 @@ export const AppNode = ({ data, selected }: { data: AppNodeData; selected?: bool
                   size="small"
                   danger
                   icon={<DeleteOutlined />}
-                  aria-label="Delete app"
+                  aria-label={uiText('Delete app')}
                   disabled={layoutMutationDisabled}
                   onClick={(e) => {
                     e.stopPropagation();

@@ -2,6 +2,7 @@ import type { Board, Branch } from '@agor-live/client';
 import { getTeammateConfig, TEAMMATE_FRAMEWORK_REPO_SLUG } from '@agor-live/client';
 import { Avatar, Flex, Typography, theme } from 'antd';
 import { memo } from 'react';
+import { uiText } from '../../i18n';
 import { useAgorStore } from '../../store/agorStore';
 import { teammateEmoji, teammateLabel } from '../../utils/teammateLabels';
 import { getTemplateBySourceBranch } from '../../utils/teammateTemplates';
@@ -36,14 +37,14 @@ export const TeammateCard = memo(function TeammateCard({
   const board = useAgorStore((s) =>
     branch.board_id ? s.boardById.get(branch.board_id) : undefined
   );
-  const ownerName = owner?.name || owner?.email || 'its owner';
+  const ownerName = owner?.name || owner?.email || uiText('its owner');
   const purpose = teammatePurpose(branch, board);
   const small = { fontSize: token.fontSizeSM };
   return (
     <HomePressable
       onOpen={board && onOpenBoard ? () => onOpenBoard(board.board_id) : undefined}
-      ariaLabel={`${teammateLabel(branch)}, open ${board?.name}`}
-      tooltip={`Open ${board?.name}`}
+      ariaLabel={uiText('{0}, open {1}', teammateLabel(branch), board?.name)}
+      tooltip={uiText('Open {0}', board?.name)}
       vertical
       gap={token.marginXS}
       style={{ padding: token.paddingSM }}
@@ -61,7 +62,7 @@ export const TeammateCard = memo(function TeammateCard({
             {teammateLabel(branch)}
           </Typography.Text>
           <Typography.Text type="secondary" ellipsis style={small}>
-            by {ownerName}
+            {uiText('by')} {ownerName}
           </Typography.Text>
         </Flex>
       </Flex>
@@ -70,11 +71,11 @@ export const TeammateCard = memo(function TeammateCard({
         ellipsis={{ rows: 2, tooltip: purpose }}
         style={{ ...small, margin: 0, color: purpose ? undefined : token.colorTextTertiary }}
       >
-        {purpose ?? 'No description yet'}
+        {purpose ?? uiText('No description yet')}
       </Typography.Paragraph>
       {viewOnly && (
         <Typography.Text type="secondary" style={small}>
-          View only · ask {ownerName} for access
+          {uiText('View only · ask')} {ownerName} {uiText('for access')}
         </Typography.Text>
       )}
     </HomePressable>

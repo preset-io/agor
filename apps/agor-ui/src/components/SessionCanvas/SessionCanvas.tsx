@@ -64,6 +64,7 @@ import {
   type Viewport,
 } from 'reactflow';
 import { getSignedInUserRow } from '@/utils/currentUserAuthority';
+import { uiText } from '../../i18n';
 import {
   type EntityPlacementIntent,
   EntityPlacementWrites,
@@ -605,13 +606,13 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
     const canMutateBoard = boardGuard.canMutate;
     const canMutateComments = commentGuard.canMutate;
     const boardMutationMessage = !canEditBoard
-      ? 'You do not have permission to edit this board'
+      ? uiText('You do not have permission to edit this board')
       : !boardReady
-        ? 'This board is still loading'
+        ? uiText('This board is still loading')
         : mutationGate.message;
     const commentMutationMessage = canComment
       ? mutationGate.message
-      : 'You do not have permission to comment on this board';
+      : uiText('You do not have permission to comment on this board');
 
     const isDarkMode = isDarkTheme(token);
     const defaultBackground = DEFAULT_BACKGROUNDS[isDarkMode ? 'dark' : 'light'];
@@ -800,7 +801,10 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
           );
         if (!client) {
           // Nothing was sent; the modal stays open to run again.
-          keepOpenWith({ message: notConnectedMessage("run the zone's trigger"), raw: null });
+          keepOpenWith({
+            message: notConnectedMessage(uiText("run the zone's trigger")),
+            raw: null,
+          });
           return;
         }
         if (runningBranchTriggerRef.current === triggerModal.actionId) return;
@@ -810,7 +814,9 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
         // Rechecked before every dispatch, including after each await.
         const stale = () => {
           if (boardGuard.isCurrent(triggerModal.ticket)) return false;
-          boardGuard.warnDropped("Couldn't run the zone's trigger, because the board reloaded.");
+          boardGuard.warnDropped(
+            uiText("Couldn't run the zone's trigger, because the board reloaded.")
+          );
           return true;
         };
 
@@ -895,9 +901,13 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
           } else {
             close = false;
             keepOpenWith(
-              describeActionError(step === 'prompt' ? 'send your message' : step, error, {
-                idempotent: false,
-              })
+              describeActionError(
+                step === 'prompt' ? uiText('send your message') : uiText(step),
+                error,
+                {
+                  idempotent: false,
+                }
+              )
             );
           }
         } finally {
@@ -1221,7 +1231,7 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
             )
           );
           const height = occupied.height;
-          return writeZone(ticket, 'change the zone layout', () =>
+          return writeZone(ticket, uiText('change the zone layout'), () =>
             client.service('boards').patch(board.board_id, {
               _action: 'placeZoneEntities',
               objectId,
@@ -1233,7 +1243,7 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
 
         holdZoneOrder(objectId, order);
         // Only the layout and order change: the zone keeps the size people set.
-        const saved = await writeZone(ticket, 'change the zone layout', () =>
+        const saved = await writeZone(ticket, uiText('change the zone layout'), () =>
           client.service('boards').patch(board.board_id, {
             _action: 'mergeObjectFields',
             objects: { [objectId]: { layout, order } },
@@ -1282,7 +1292,7 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
           return;
         }
         holdZoneOrder(zoneId, next);
-        void writeZone(ticket, 'reorder the cards', () =>
+        void writeZone(ticket, uiText('reorder the cards'), () =>
           client.service('boards').patch(board.board_id, {
             _action: 'mergeObjectFields',
             objects: { [zoneId]: { order: next } },
@@ -1327,7 +1337,7 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
         const ids = others.map((node) => node.id);
         const next = [...ids.slice(0, index), nodeId, ...ids.slice(index)];
         holdZoneOrder(zoneId, next);
-        void writeZone(ticket, 'place the card', () =>
+        void writeZone(ticket, uiText('place the card'), () =>
           client.service('boards').patch(board.board_id, {
             _action: 'mergeObjectFields',
             objects: { [zoneId]: { order: next } },
@@ -1482,7 +1492,7 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
         const zoneId = boardObject?.zone_id; // Zone ID with 'zone-' prefix (for React Flow parentId)
 
         // Look up zone name using full zone ID (zoneLabels uses full IDs as keys)
-        const zoneName = zoneId ? zoneLabels[zoneId] || 'Unknown Zone' : undefined;
+        const zoneName = zoneId ? zoneLabels[zoneId] || uiText('Unknown Zone') : undefined;
         const validZoneParentId = getValidZoneParentId(zoneId, board?.objects, {
           entityId: branch.branch_id,
           onInvalid: (entityId, invalidZoneId, reason) =>
@@ -1639,7 +1649,7 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
 
         const position = { x: boardObject.position.x, y: boardObject.position.y };
         const zoneId = boardObject.zone_id;
-        const zoneName = zoneId ? zoneLabels[zoneId] || 'Unknown Zone' : undefined;
+        const zoneName = zoneId ? zoneLabels[zoneId] || uiText('Unknown Zone') : undefined;
         const validZoneParentId = getValidZoneParentId(zoneId, board?.objects, {
           entityId: cardId,
           onInvalid: (entityId, invalidZoneId, reason) =>
@@ -2557,7 +2567,7 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
                       } as unknown as Partial<Board>);
                     } catch (error) {
                       showError(
-                        formatActionError('save the zone size', error, { idempotent: true })
+                        formatActionError(uiText('save the zone size'), error, { idempotent: true })
                       );
                       resyncBoardNodes();
                     }
@@ -2565,7 +2575,7 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
                 }
                 if (dropped) {
                   boardGuard.warnDropped(
-                    "Couldn't save the zone size, because the board reloaded."
+                    uiText("Couldn't save the zone size, because the board reloaded.")
                   );
                   resyncBoardNodes();
                 }
@@ -2973,7 +2983,7 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
                           if (warning) showWarning(warning, { duration: 10 });
                         } catch (error) {
                           showError(
-                            formatActionError("run the zone's trigger", error, {
+                            formatActionError(uiText("run the zone's trigger"), error, {
                               idempotent: false,
                             })
                           );
@@ -3086,10 +3096,10 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
               );
             }
           } catch (error) {
-            showError(formatActionError('save the move', error, { idempotent: true }));
+            showError(formatActionError(uiText('save the move'), error, { idempotent: true }));
           }
           if (dropped) {
-            boardGuard.warnDropped("Couldn't save the move, because the board reloaded.");
+            boardGuard.warnDropped(uiText("Couldn't save the move, because the board reloaded."));
           }
         }, 500);
       },
@@ -3187,7 +3197,7 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
             y: position.y,
             width,
             height,
-            label: 'New Zone',
+            label: uiText('New Zone'),
             // biome-ignore lint/plugin/noHardcodedColorLiteral: persisted neutral default for user-editable zone palettes
             borderColor: '#d9d9d9',
             // biome-ignore lint/plugin/noHardcodedColorLiteral: persisted translucent default for user-editable zone palettes
@@ -3208,7 +3218,7 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
                 objectData,
               } as unknown as Partial<Board>)
               .catch((error: unknown) => {
-                showError(formatActionError('add the zone', error, { idempotent: false }));
+                showError(formatActionError(uiText('add the zone'), error, { idempotent: false }));
                 // A lost reply may still have created it: the redraw shows what the store has.
                 resyncBoardNodes();
               });
@@ -3284,7 +3294,7 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
       // Placed before a board reload: its anchor geometry may be gone.
       if (!commentGuard.isCurrent(commentPlacement.ticket)) {
         commentGuard.warnDropped(
-          "Couldn't post the comment, because the board reloaded. Place it again."
+          uiText("Couldn't post the comment, because the board reloaded. Place it again.")
         );
         setCommentPlacement(null);
         return;
@@ -3344,7 +3354,7 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
         setActiveTool('select');
       } catch (error) {
         // The draft stays in the composer.
-        showError(formatActionError('post the comment', error, { idempotent: false }));
+        showError(formatActionError(uiText('post the comment'), error, { idempotent: false }));
       }
     }, [
       commentPlacement,
@@ -3429,7 +3439,7 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
         } as unknown as Partial<Board>);
       } catch (error) {
         // The save is an upsert by this client id, so repeating it is safe.
-        const saveError = describeActionError('save the note', error, { idempotent: true });
+        const saveError = describeActionError(uiText('save the note'), error, { idempotent: true });
         // The note shows what the store has, or goes if it has nothing.
         resyncBoardNodes();
         if (isInFlightConnectionLossError(error)) {
@@ -3673,7 +3683,7 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
                 showInteractive={false}
               >
                 {/* Zoom controls */}
-                <Tooltip title="Zoom In" placement="right" mouseEnterDelay={0.3}>
+                <Tooltip title={uiText('Zoom In')} placement="right" mouseEnterDelay={0.3}>
                   <span>
                     <ControlButton
                       onClick={(e) => {
@@ -3685,7 +3695,7 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
                     </ControlButton>
                   </span>
                 </Tooltip>
-                <Tooltip title="Zoom Out" placement="right" mouseEnterDelay={0.3}>
+                <Tooltip title={uiText('Zoom Out')} placement="right" mouseEnterDelay={0.3}>
                   <span>
                     <ControlButton
                       onClick={(e) => {
@@ -3697,7 +3707,7 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
                     </ControlButton>
                   </span>
                 </Tooltip>
-                <Tooltip title="Fit View" placement="right" mouseEnterDelay={0.3}>
+                <Tooltip title={uiText('Fit View')} placement="right" mouseEnterDelay={0.3}>
                   <span>
                     <ControlButton
                       onClick={(e) => {
@@ -3710,7 +3720,7 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
                   </span>
                 </Tooltip>
                 {/* Custom toolbox buttons */}
-                <Tooltip title="Select" placement="right" mouseEnterDelay={0.3}>
+                <Tooltip title={uiText('Select')} placement="right" mouseEnterDelay={0.3}>
                   <span>
                     <ControlButton
                       onClick={(e) => {
@@ -3729,13 +3739,17 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
                   </span>
                 </Tooltip>
                 <Tooltip
-                  title={canMutateBoard ? 'Add Zone' : (boardMutationMessage ?? 'Add Zone')}
+                  title={
+                    canMutateBoard
+                      ? uiText('Add Zone')
+                      : (boardMutationMessage ?? uiText('Add Zone'))
+                  }
                   placement="right"
                   mouseEnterDelay={0.3}
                 >
                   <span>
                     <ControlButton
-                      aria-label="Add Zone"
+                      aria-label={uiText('Add Zone')}
                       disabled={!canMutateBoard}
                       onClick={(e) => {
                         e.stopPropagation();
@@ -3756,14 +3770,16 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
                 </Tooltip>
                 <Tooltip
                   title={
-                    canMutateComments ? 'Add Comment' : (commentMutationMessage ?? 'Add Comment')
+                    canMutateComments
+                      ? uiText('Add Comment')
+                      : (commentMutationMessage ?? uiText('Add Comment'))
                   }
                   placement="right"
                   mouseEnterDelay={0.3}
                 >
                   <span>
                     <ControlButton
-                      aria-label="Add Comment"
+                      aria-label={uiText('Add Comment')}
                       disabled={!canMutateComments}
                       onClick={(e) => {
                         e.stopPropagation();
@@ -3785,15 +3801,16 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
                 <Tooltip
                   title={
                     canMutateBoard
-                      ? 'Add Markdown Note — click canvas to place'
-                      : (boardMutationMessage ?? 'Add Markdown Note — click canvas to place')
+                      ? uiText('Add Markdown Note — click canvas to place')
+                      : (boardMutationMessage ??
+                        uiText('Add Markdown Note — click canvas to place'))
                   }
                   placement="right"
                   mouseEnterDelay={0.3}
                 >
                   <span>
                     <ControlButton
-                      aria-label="Add Markdown Note"
+                      aria-label={uiText('Add Markdown Note')}
                       disabled={!canMutateBoard}
                       onClick={(e) => {
                         e.stopPropagation();
@@ -3814,14 +3831,16 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
                 </Tooltip>
                 <Tooltip
                   title={
-                    canMutateBoard ? 'Eraser - Click to toggle' : (boardMutationMessage ?? 'Eraser')
+                    canMutateBoard
+                      ? uiText('Eraser - Click to toggle')
+                      : (boardMutationMessage ?? uiText('Eraser'))
                   }
                   placement="right"
                   mouseEnterDelay={0.3}
                 >
                   <span>
                     <ControlButton
-                      aria-label="Eraser"
+                      aria-label={uiText('Eraser')}
                       disabled={!canMutateBoard}
                       onClick={(e) => {
                         e.stopPropagation();
@@ -3877,7 +3896,7 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
               <div style={{ width: 300 }}>
                 <div style={{ marginBottom: 8 }}>
                   <AutocompleteTextarea
-                    placeholder="Add a comment... (type @ for users, : for emojis)"
+                    placeholder={uiText('Add a comment... (type @ for users, : for emojis)')}
                     value={commentInput}
                     onChange={setCommentInput}
                     onKeyPress={(e) => {
@@ -3902,14 +3921,14 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
                       setActiveTool('select');
                     }}
                   >
-                    Cancel
+                    {uiText('Cancel')}
                   </Button>
                   <Button
                     type="primary"
                     onClick={handleCreateSpatialComment}
                     disabled={!commentInput.trim()}
                   >
-                    Comment
+                    {uiText('Comment')}
                   </Button>
                 </div>
               </div>
@@ -3934,10 +3953,12 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
         {markdownModal && (
           <Modal
             open={true}
-            title={markdownModal.objectId ? 'Edit Markdown Note' : 'Add Markdown Note'}
+            title={
+              markdownModal.objectId ? uiText('Edit Markdown Note') : uiText('Add Markdown Note')
+            }
             onCancel={closeMarkdownModal}
             onOk={handleCreateMarkdownNote}
-            okText={markdownModal.objectId ? 'Save' : 'Create'}
+            okText={markdownModal.objectId ? uiText('Save') : uiText('Create')}
             okButtonProps={{
               disabled: markdownModal.stale || !markdownContent.trim() || !canMutateBoard,
             }}
@@ -3954,18 +3975,24 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
                 description={
                   !markdownModal.objectId ||
                   (markdownModal.createUnconfirmed && !board?.objects?.[markdownModal.objectId])
-                    ? 'This board reloaded while the note was open, so it was not created. Copy your draft to keep it, then add the note again.'
+                    ? uiText(
+                        'This board reloaded while the note was open, so it was not created. Copy your draft to keep it, then add the note again.'
+                      )
                     : !board?.objects?.[markdownModal.objectId]
-                      ? 'This note no longer exists on the reloaded board, so your draft was not saved. Copy your draft to keep it.'
-                      : 'This board reloaded while the note was open, so your draft was not saved over it. Copy your draft to keep it, then reopen the note to edit the reloaded one.'
+                      ? uiText(
+                          'This note no longer exists on the reloaded board, so your draft was not saved. Copy your draft to keep it.'
+                        )
+                      : uiText(
+                          'This board reloaded while the note was open, so your draft was not saved over it. Copy your draft to keep it, then reopen the note to edit the reloaded one.'
+                        )
                 }
                 action={
                   <Space orientation="vertical" size="small">
                     <Button size="small" onClick={() => void copyDraft(markdownContent)}>
-                      Copy draft
+                      {uiText('Copy draft')}
                     </Button>
                     <Button size="small" type="text" onClick={closeMarkdownModal}>
-                      Discard
+                      {uiText('Discard')}
                     </Button>
                   </Space>
                 }
@@ -3975,7 +4002,7 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
             <div style={{ display: 'flex', flexDirection: 'column', gap: 16, marginBottom: 16 }}>
               {/* Width selector */}
               <div>
-                <Typography.Text strong>Width:</Typography.Text>
+                <Typography.Text strong>{uiText('Width:')}</Typography.Text>
                 <Slider
                   min={200}
                   max={2000}
@@ -3998,11 +4025,13 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
             <div style={{ display: 'flex', gap: 16 }}>
               {/* Left: Markdown textarea */}
               <div style={{ flex: 1 }}>
-                <Typography.Text strong>Content (Markdown supported):</Typography.Text>
+                <Typography.Text strong>{uiText('Content (Markdown supported):')}</Typography.Text>
                 <Input.TextArea
                   value={markdownContent}
                   onChange={(e) => setMarkdownContent(e.target.value)}
-                  placeholder={`# Title\n\n- Bullet point\n- Another point\n\n**Bold** and *italic*\n\n\`\`\`javascript\nconst code = "example";\n\`\`\``}
+                  placeholder={uiText(
+                    '# Title\n\n- Bullet point\n- Another point\n\n**Bold** and *italic*\n\n```javascript\nconst code = "example";\n```'
+                  )}
                   autoFocus
                   rows={20}
                   style={{ fontFamily: 'monospace', marginTop: 8, height: '500px' }}
@@ -4011,7 +4040,7 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
 
               {/* Right: Preview */}
               <div style={{ flex: 1 }}>
-                <Typography.Text strong>Preview:</Typography.Text>
+                <Typography.Text strong>{uiText('Preview:')}</Typography.Text>
                 <div
                   style={{
                     marginTop: 8,
@@ -4026,7 +4055,9 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
                   {markdownContent.trim() ? (
                     <MarkdownRenderer content={markdownContent} />
                   ) : (
-                    <Typography.Text type="secondary">Preview will appear here...</Typography.Text>
+                    <Typography.Text type="secondary">
+                      {uiText('Preview will appear here...')}
+                    </Typography.Text>
                   )}
                 </div>
               </div>
@@ -4038,7 +4069,7 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
         {lostZoneDrafts.length > 0 && (
           <Modal
             open={true}
-            title="Zone changes not saved"
+            title={uiText('Zone changes not saved')}
             onCancel={() => setLostZoneDrafts([])}
             footer={[
               <Button
@@ -4047,10 +4078,10 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
                   void copyDraft(lostZoneDrafts.map((draft) => draft.text).join('\n\n'))
                 }
               >
-                Copy draft
+                {uiText('Copy draft')}
               </Button>,
               <Button key="discard" onClick={() => setLostZoneDrafts([])}>
-                Discard
+                {uiText('Discard')}
               </Button>,
             ]}
           >
@@ -4061,14 +4092,14 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
                   showIcon
                   title={
                     board?.objects?.[draft.objectId]
-                      ? `Zone "${draft.zoneName}" was reloaded while you were editing it.`
-                      : `Zone "${draft.zoneName}" no longer exists.`
+                      ? uiText('Zone "{0}" was reloaded while you were editing it.', draft.zoneName)
+                      : uiText('Zone "{0}" no longer exists.', draft.zoneName)
                   }
-                  description="Your changes were not saved. Copy your draft to keep it."
+                  description={uiText('Your changes were not saved. Copy your draft to keep it.')}
                   style={{ marginBottom: 8 }}
                 />
                 <Input.TextArea
-                  aria-label={`Unsaved draft for zone ${draft.zoneName}`}
+                  aria-label={uiText('Unsaved draft for zone {0}', draft.zoneName)}
                   value={draft.text}
                   readOnly
                   autoSize={{ minRows: 2, maxRows: 10 }}
@@ -4098,7 +4129,7 @@ const SessionCanvasInner = forwardRef<SessionCanvasRef, SessionCanvasProps>(
             open={cardModalOpen}
             card={selectedCard}
             board={board}
-            readOnlyReason={boardReady ? undefined : 'This board is still loading.'}
+            readOnlyReason={boardReady ? undefined : uiText('This board is still loading.')}
             requireLoadedBoard
             zoneName={
               selectedCard

@@ -7,6 +7,7 @@ import {
 import { Badge, theme } from 'antd';
 import type React from 'react';
 import { memo } from 'react';
+import { uiText } from '../../i18n';
 import type { BoardTeammatePanelTab } from './BoardTeammatePanel';
 
 interface RailItem {
@@ -16,10 +17,10 @@ interface RailItem {
 }
 
 const RAIL_ITEMS: RailItem[] = [
-  { key: 'teammate', label: 'Teammate', icon: <RobotOutlined /> },
-  { key: 'all-sessions', label: 'Sessions', icon: <UnorderedListOutlined /> },
-  { key: 'all-branches', label: 'Branches', icon: <BranchesOutlined /> },
-  { key: 'comments', label: 'Comments', icon: <CommentOutlined /> },
+  { key: 'teammate', label: uiText('Teammate'), icon: <RobotOutlined /> },
+  { key: 'all-sessions', label: uiText('Sessions'), icon: <UnorderedListOutlined /> },
+  { key: 'all-branches', label: uiText('Branches'), icon: <BranchesOutlined /> },
+  { key: 'comments', label: uiText('Comments'), icon: <CommentOutlined /> },
 ];
 
 export interface TeammatePanelRailProps {

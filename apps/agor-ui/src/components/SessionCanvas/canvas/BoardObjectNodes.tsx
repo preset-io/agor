@@ -48,6 +48,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import { NodeResizer, NodeToolbar, Position, useViewport } from 'reactflow';
 import { useConnectionState, useMutationGate } from '../../../contexts/ConnectionContext';
 import type { BoardWriteResult } from '../../../hooks/useBoardMutationGuard';
+import { uiLocale, uiText } from '../../../i18n';
 import { type BoardWriteTicket, hasBoardWriteTicketEnded } from '../../../store/boardMutationGuard';
 import { VISUALLY_HIDDEN_STYLE } from '../../../utils/accessibility';
 import { getContrastingTextColor } from '../../../utils/theme';
@@ -160,23 +161,28 @@ const ZONE_LAYOUT_OPTIONS: Array<{
   description: string;
   icon: React.ReactNode;
 }> = [
-  { layout: 'free', label: 'Free', description: 'Place cards anywhere', icon: <BorderOutlined /> },
+  {
+    layout: 'free',
+    label: uiText('Free'),
+    description: uiText('Place cards anywhere'),
+    icon: <BorderOutlined />,
+  },
   {
     layout: 'row',
-    label: 'Row',
-    description: 'Arrange cards side by side',
+    label: uiText('Row'),
+    description: uiText('Arrange cards side by side'),
     icon: <ColumnWidthOutlined />,
   },
   {
     layout: 'column',
-    label: 'Column',
-    description: 'Arrange cards in one column',
+    label: uiText('Column'),
+    description: uiText('Arrange cards in one column'),
     icon: <ColumnHeightOutlined />,
   },
   {
     layout: 'grid',
-    label: 'Grid',
-    description: 'Arrange cards in rows and columns',
+    label: uiText('Grid'),
+    description: uiText('Arrange cards in rows and columns'),
     icon: <AppstoreOutlined />,
   },
 ];
@@ -477,7 +483,7 @@ const ZoneNodeComponent = ({ data, selected }: { data: ZoneNodeData; selected?: 
             <div
               className="nodrag nopan"
               role="toolbar"
-              aria-label="Zone actions"
+              aria-label={uiText('Zone actions')}
               onPointerDown={(event) => event.stopPropagation()}
               onPointerUp={(event) => event.stopPropagation()}
               onClick={(event) => event.stopPropagation()}
@@ -498,8 +504,8 @@ const ZoneNodeComponent = ({ data, selected }: { data: ZoneNodeData; selected?: 
               <Button
                 type="text"
                 size="small"
-                aria-label="Rename zone"
-                title="Rename zone"
+                aria-label={uiText('Rename zone')}
+                title={uiText('Rename zone')}
                 icon={<EditOutlined />}
                 disabled={mutationDisabled}
                 onClick={() => {
@@ -514,11 +520,11 @@ const ZoneNodeComponent = ({ data, selected }: { data: ZoneNodeData; selected?: 
               <Popover
                 trigger="click"
                 placement="bottom"
-                title="Appearance"
+                title={uiText('Appearance')}
                 content={
                   <Space orientation="vertical" size="middle" style={{ width: 240 }}>
                     <Flex justify="space-between" align="center" gap="middle">
-                      <Typography.Text>Border</Typography.Text>
+                      <Typography.Text>{uiText('Border')}</Typography.Text>
                       <ColorPicker
                         value={borderColor}
                         onChangeComplete={handleBorderColorChange}
@@ -526,14 +532,14 @@ const ZoneNodeComponent = ({ data, selected }: { data: ZoneNodeData; selected?: 
                         showText
                         format="hex"
                         presets={[
-                          { label: 'Presets', colors },
+                          { label: uiText('Presets'), colors },
                           ...(recentColors.length > 0
-                            ? [{ label: 'Recent', colors: recentColors }]
+                            ? [{ label: uiText('Recent'), colors: recentColors }]
                             : []),
                         ]}
                       >
                         <Button
-                          aria-label="Zone border color"
+                          aria-label={uiText('Zone border color')}
                           icon={
                             <span
                               aria-hidden="true"
@@ -552,7 +558,7 @@ const ZoneNodeComponent = ({ data, selected }: { data: ZoneNodeData; selected?: 
                       </ColorPicker>
                     </Flex>
                     <Flex justify="space-between" align="center" gap="middle">
-                      <Typography.Text>Fill</Typography.Text>
+                      <Typography.Text>{uiText('Fill')}</Typography.Text>
                       <ColorPicker
                         value={backgroundColor}
                         onChangeComplete={handleBackgroundColorChange}
@@ -561,7 +567,7 @@ const ZoneNodeComponent = ({ data, selected }: { data: ZoneNodeData; selected?: 
                         format="hex"
                         presets={[
                           {
-                            label: 'Presets',
+                            label: uiText('Presets'),
                             colors: colors.map(
                               (color) =>
                                 `${color}${Math.round(ZONE_CONTENT_OPACITY * 255)
@@ -570,12 +576,12 @@ const ZoneNodeComponent = ({ data, selected }: { data: ZoneNodeData; selected?: 
                             ),
                           },
                           ...(recentColors.length > 0
-                            ? [{ label: 'Recent', colors: recentColors }]
+                            ? [{ label: uiText('Recent'), colors: recentColors }]
                             : []),
                         ]}
                       >
                         <Button
-                          aria-label="Zone fill color"
+                          aria-label={uiText('Zone fill color')}
                           icon={
                             <span
                               aria-hidden="true"
@@ -595,7 +601,7 @@ const ZoneNodeComponent = ({ data, selected }: { data: ZoneNodeData; selected?: 
                       </ColorPicker>
                     </Flex>
                     <Typography.Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
-                      Label size and theme defaults are in Zone settings.
+                      {uiText('Label size and theme defaults are in Zone settings.')}
                     </Typography.Text>
                   </Space>
                 }
@@ -603,8 +609,8 @@ const ZoneNodeComponent = ({ data, selected }: { data: ZoneNodeData; selected?: 
                 <Button
                   type="text"
                   size="small"
-                  aria-label="Zone appearance"
-                  title="Zone appearance"
+                  aria-label={uiText('Zone appearance')}
+                  title={uiText('Zone appearance')}
                   disabled={mutationDisabled}
                   icon={
                     <span
@@ -637,8 +643,16 @@ const ZoneNodeComponent = ({ data, selected }: { data: ZoneNodeData; selected?: 
               <Button
                 type={data.locked ? 'default' : 'text'}
                 size="small"
-                aria-label={data.locked ? 'Unlock position and size' : 'Lock position and size'}
-                title={data.locked ? 'Unlock position and size' : 'Lock position and size'}
+                aria-label={
+                  data.locked
+                    ? uiText('Unlock position and size')
+                    : uiText('Lock position and size')
+                }
+                title={
+                  data.locked
+                    ? uiText('Unlock position and size')
+                    : uiText('Lock position and size')
+                }
                 icon={data.locked ? <LockOutlined /> : <UnlockOutlined />}
                 disabled={mutationDisabled}
                 onClick={handleToggleLock}
@@ -656,8 +670,8 @@ const ZoneNodeComponent = ({ data, selected }: { data: ZoneNodeData; selected?: 
                   <Button
                     type="text"
                     size="small"
-                    aria-label={`Zone layout: ${layoutOption.label}`}
-                    title={`Zone layout: ${layoutOption.label}`}
+                    aria-label={uiText('Zone layout: {0}', layoutOption.label)}
+                    title={uiText('Zone layout: {0}', layoutOption.label)}
                     // One icon for every layout, so the control is easy to find; the menu marks the current one.
                     icon={<LayoutOutlined />}
                     disabled={mutationDisabled}
@@ -669,8 +683,8 @@ const ZoneNodeComponent = ({ data, selected }: { data: ZoneNodeData; selected?: 
               <Button
                 type="text"
                 size="small"
-                aria-label="Zone settings"
-                title="Zone settings"
+                aria-label={uiText('Zone settings')}
+                title={uiText('Zone settings')}
                 icon={<SettingOutlined />}
                 disabled={mutationDisabled}
                 onClick={() => {
@@ -690,38 +704,43 @@ const ZoneNodeComponent = ({ data, selected }: { data: ZoneNodeData; selected?: 
                       key: 'arrange',
                       label:
                         data.overlappingZoneCount && data.overlappingZoneCount > 0
-                          ? `Arrange (${data.overlappingZoneCount} overlapping)`
-                          : 'Arrange',
+                          ? uiText('Arrange ({0} overlapping)', data.overlappingZoneCount)
+                          : uiText('Arrange'),
                       icon: <VerticalAlignTopOutlined />,
                       children: [
                         {
                           key: 'front',
-                          label: 'Bring to front',
+                          label: uiText('Bring to front'),
                           icon: <VerticalAlignTopOutlined />,
                           disabled: data.layerAvailability?.front === false,
                         },
                         {
                           key: 'forward',
-                          label: 'Bring forward',
+                          label: uiText('Bring forward'),
                           icon: <CaretUpOutlined />,
                           disabled: data.layerAvailability?.forward === false,
                         },
                         {
                           key: 'backward',
-                          label: 'Send backward',
+                          label: uiText('Send backward'),
                           icon: <CaretDownOutlined />,
                           disabled: data.layerAvailability?.backward === false,
                         },
                         {
                           key: 'back',
-                          label: 'Send to back',
+                          label: uiText('Send to back'),
                           icon: <VerticalAlignBottomOutlined />,
                           disabled: data.layerAvailability?.back === false,
                         },
                       ],
                     },
                     { type: 'divider' },
-                    { key: 'delete', label: 'Delete zone', icon: <DeleteOutlined />, danger: true },
+                    {
+                      key: 'delete',
+                      label: uiText('Delete zone'),
+                      icon: <DeleteOutlined />,
+                      danger: true,
+                    },
                   ],
                   onClick: ({ key, domEvent }) => {
                     domEvent.stopPropagation();
@@ -746,8 +765,8 @@ const ZoneNodeComponent = ({ data, selected }: { data: ZoneNodeData; selected?: 
                 <Button
                   type="text"
                   size="small"
-                  aria-label="More zone actions"
-                  title="More zone actions"
+                  aria-label={uiText('More zone actions')}
+                  title={uiText('More zone actions')}
                   icon={<MoreOutlined />}
                   disabled={mutationDisabled}
                   style={{ width: 32, height: 32 }}
@@ -822,7 +841,9 @@ const ZoneNodeComponent = ({ data, selected }: { data: ZoneNodeData; selected?: 
               type="warning"
               showIcon
               title={STALE_DRAFT_TITLE}
-              description="Your label was not saved over the reloaded board. Copy it, then discard and rename the zone again."
+              description={uiText(
+                'Your label was not saved over the reloaded board. Copy it, then discard and rename the zone again.'
+              )}
               action={
                 <Space orientation="vertical" size={4}>
                   <Button
@@ -831,7 +852,7 @@ const ZoneNodeComponent = ({ data, selected }: { data: ZoneNodeData; selected?: 
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => void copyDraft(label)}
                   >
-                    Copy draft
+                    {uiText('Copy draft')}
                   </Button>
                   <Button
                     size="small"
@@ -839,7 +860,7 @@ const ZoneNodeComponent = ({ data, selected }: { data: ZoneNodeData; selected?: 
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={handleDiscardLabel}
                   >
-                    Discard
+                    {uiText('Discard')}
                   </Button>
                 </Space>
               }
@@ -855,7 +876,9 @@ const ZoneNodeComponent = ({ data, selected }: { data: ZoneNodeData; selected?: 
         </div>
         {isAutoZoneLayout(layout) && (
           // Not shown on the canvas: the toolbar is the visible control, but viewers never see it.
-          <span style={VISUALLY_HIDDEN_STYLE}>{layoutOption.label} layout</span>
+          <span style={VISUALLY_HIDDEN_STYLE}>
+            {layoutOption.label} {uiText('layout')}
+          </span>
         )}
         {data.status && (
           <div
@@ -1100,10 +1123,10 @@ const CommentNodeComponent = ({ data }: { data: CommentNodeData }) => {
                   textOverflow: 'ellipsis',
                 }}
               >
-                {user?.name || 'Anonymous'}
+                {user?.name || uiText('Anonymous')}
               </div>
               <div style={{ fontSize: 11, color: token.colorTextSecondary }}>
-                {new Date(comment.created_at).toLocaleString(undefined, {
+                {new Date(comment.created_at).toLocaleString(uiLocale, {
                   month: 'short',
                   day: 'numeric',
                   hour: 'numeric',

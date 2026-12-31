@@ -1,6 +1,7 @@
 import { Button, Card, Flex, Segmented, Typography, theme } from 'antd';
 import { useState } from 'react';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
+import { formatMessage, uiLanguage, uiText } from '../../i18n';
 import {
   BLANK_TEMPLATE_ID,
   type GalleryFilter,
@@ -101,7 +102,7 @@ const GalleryCard: React.FC<GalleryCardProps> = ({
       hoverable
       role="button"
       aria-pressed={selected}
-      aria-label={template.title}
+      aria-label={formatMessage(uiLanguage, template.title)}
       tabIndex={0}
       {...selectHandlers}
       style={{
@@ -122,16 +123,16 @@ const GalleryCard: React.FC<GalleryCardProps> = ({
             <TemplateIcon icon={template.icon} />
             <Flex vertical align="flex-start" gap={token.marginXXS} style={{ minWidth: 0 }}>
               <Text strong style={{ fontSize: token.fontSize }}>
-                {template.title}
+                {formatMessage(uiLanguage, template.title)}
               </Text>
             </Flex>
           </Flex>
           <Paragraph
             type="secondary"
-            ellipsis={{ rows: 2, tooltip: template.description }}
+            ellipsis={{ rows: 2, tooltip: formatMessage(uiLanguage, template.description) }}
             style={{ fontSize: token.fontSizeSM, marginBottom: 0 }}
           >
-            {template.description}
+            {formatMessage(uiLanguage, template.description)}
           </Paragraph>
         </Flex>
       ) : (
@@ -151,16 +152,16 @@ const GalleryCard: React.FC<GalleryCardProps> = ({
                 borderColor: selected ? accent : `${accent}55`,
               }}
             >
-              {category.label}
+              {formatMessage(uiLanguage, category.label)}
             </Tag>
           )}
           {/* Title + description flow at their natural height — no ellipsis/clamp, so
             the full copy is always shown. */}
           <Text strong style={{ fontSize: token.fontSize }}>
-            {template.title}
+            {formatMessage(uiLanguage, template.title)}
           </Text>
           <Paragraph type="secondary" style={{ fontSize: token.fontSizeSM, marginBottom: 0 }}>
-            {template.description}
+            {formatMessage(uiLanguage, template.description)}
           </Paragraph>
         </Flex>
       )}
@@ -194,7 +195,7 @@ const BlankCard: React.FC<{
       hoverable
       role="button"
       aria-pressed={selected}
-      aria-label={template.title}
+      aria-label={formatMessage(uiLanguage, template.title)}
       tabIndex={0}
       {...selectHandlers}
       style={{
@@ -214,10 +215,10 @@ const BlankCard: React.FC<{
         <TemplateIcon icon={template.icon} />
         <Flex vertical gap={token.marginXXS}>
           <Text strong style={{ fontSize: token.fontSize }}>
-            {template.title}
+            {formatMessage(uiLanguage, template.title)}
           </Text>
           <Paragraph type="secondary" style={{ fontSize: token.fontSizeSM, marginBottom: 0 }}>
-            {template.description}
+            {formatMessage(uiLanguage, template.description)}
           </Paragraph>
         </Flex>
       </Flex>
@@ -226,10 +227,10 @@ const BlankCard: React.FC<{
 };
 
 const FILTER_OPTIONS = [
-  { value: 'all', label: 'All' },
+  { value: 'all', label: uiText('All') },
   ...TEMPLATE_CATEGORIES.map((category) => ({
     value: category.id,
-    label: category.label,
+    label: formatMessage(uiLanguage, category.label),
   })),
 ] satisfies { value: GalleryFilter; label: string }[];
 
@@ -245,7 +246,7 @@ const TeammateGalleryFilters: React.FC<TeammateGalleryFiltersProps> = ({ value, 
   return (
     <Flex align="center" gap={token.marginXS} wrap="wrap">
       <Segmented<GalleryFilter>
-        aria-label="Filter templates by category"
+        aria-label={uiText('Filter templates by category')}
         options={FILTER_OPTIONS}
         value={value}
         onChange={onChange}
@@ -262,7 +263,7 @@ const TeammateGalleryFilters: React.FC<TeammateGalleryFiltersProps> = ({ value, 
           onClick={() => onChange('all')}
           style={{ marginInlineStart: 'auto', color: token.colorTextSecondary }}
         >
-          Clear filters
+          {uiText('Clear filters')}
         </Button>
       )}
     </Flex>
@@ -288,7 +289,7 @@ export const TeammateGalleryCards: React.FC<TeammateGalleryCardsProps> = ({
 
   return (
     <fieldset
-      aria-label="Teammate template"
+      aria-label={uiText('Teammate template')}
       style={{
         display: 'grid',
         gridTemplateColumns: compact

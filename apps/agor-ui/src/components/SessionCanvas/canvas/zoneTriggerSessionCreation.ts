@@ -5,6 +5,7 @@ import type {
   PermissionMode,
   Session,
 } from '@agor-live/client';
+import { uiText } from '../../../i18n';
 
 interface ZoneTriggerSessionCreationInput {
   branchId: string;
@@ -25,7 +26,7 @@ export function createZoneTriggerSession(
     branch_id: input.branchId,
     agentic_tool: (input.agent || 'claude-code') as AgenticToolName,
     agentic_tool_preset_id: input.agenticToolPresetId,
-    description: `Session from zone "${input.zoneName}"`,
+    description: uiText('Session from zone "{0}"', input.zoneName),
     status: 'idle',
     mcpServerIds: input.mcpServerIds,
     model_config: input.modelConfig

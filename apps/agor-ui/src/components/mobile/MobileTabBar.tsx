@@ -6,6 +6,7 @@ import {
   ShopOutlined,
 } from '@ant-design/icons';
 import { Badge, Button, Flex, theme } from 'antd';
+import { uiText } from '../../i18n';
 import { MOBILE_TOUCH_TARGET as TOUCH_TARGET } from '../../utils/deviceDetection';
 import { glassSurfaceStyle } from '../GlassSurface/glassStyles';
 
@@ -46,12 +47,12 @@ export const MobileTabBar: React.FC<MobileTabBarProps> = ({
   const { token } = theme.useToken();
 
   const leftTabs: TabDef[] = [
-    { key: 'home', label: 'Home', icon: <HomeOutlined />, badge: homeBadge },
-    { key: 'board', label: 'Board', icon: <AppstoreOutlined /> },
+    { key: 'home', label: uiText('Home'), icon: <HomeOutlined />, badge: homeBadge },
+    { key: 'board', label: uiText('Board'), icon: <AppstoreOutlined /> },
   ];
   const rightTabs: TabDef[] = [
-    { key: 'marketplace', label: 'Marketplace', icon: <ShopOutlined /> },
-    { key: 'more', label: 'More', icon: <MenuOutlined />, badge: moreBadge },
+    { key: 'marketplace', label: uiText('Marketplace'), icon: <ShopOutlined /> },
+    { key: 'more', label: uiText('More'), icon: <MenuOutlined />, badge: moreBadge },
   ];
 
   const renderTab = (tab: TabDef) => {
@@ -106,7 +107,7 @@ export const MobileTabBar: React.FC<MobileTabBarProps> = ({
 
   return (
     <nav
-      aria-label="Primary"
+      aria-label={uiText('Primary')}
       style={{
         flexShrink: 0,
         ...glassSurfaceStyle(token, 0.8),
@@ -133,7 +134,7 @@ export const MobileTabBar: React.FC<MobileTabBarProps> = ({
           <Button
             type="primary"
             shape="circle"
-            aria-label="Ask your primary assistant"
+            aria-label={uiText('Ask your primary assistant')}
             onClick={() => onSelect('ask')}
             loading={askPending}
             icon={<EditOutlined style={{ color: token.colorTextLightSolid }} />}

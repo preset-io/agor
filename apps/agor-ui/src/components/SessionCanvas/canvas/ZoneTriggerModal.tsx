@@ -26,6 +26,7 @@ import { DownOutlined } from '@ant-design/icons';
 import { Alert, Collapse, Form, Input, Modal, Radio, Select, Space, Spin, Typography } from 'antd';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useFullSessionDetails } from '../../../hooks/useFullSessionDetails';
+import { uiText } from '../../../i18n';
 import type { AgenticToolOption } from '../../../types';
 import { type ActionErrorCopy, errorMessage } from '../../../utils/connectionErrors';
 import { resolveSessionMcpServerIds } from '../../../utils/resolveQuickStartMcpServerIds';
@@ -395,15 +396,15 @@ const ZoneTriggerModalAction = ({
 
   return (
     <Modal
-      title={`Zone Trigger: ${initial.zoneName}`}
+      title={uiText('Zone Trigger: {0}', initial.zoneName)}
       open={open}
       onCancel={onCancel}
       onOk={handleExecute}
-      okText="Execute Trigger"
+      okText={uiText('Execute Trigger')}
       okButtonProps={{
         disabled: isRendering || requiresSupportedToolSelection || sessionDetailsPending,
       }}
-      cancelText="Cancel"
+      cancelText={uiText('Cancel')}
       width={700}
     >
       <Space orientation="vertical" size="large" style={{ width: '100%' }}>
@@ -416,15 +417,15 @@ const ZoneTriggerModalAction = ({
             style={{ width: '100%' }}
           >
             <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
-              <Radio value="create_new">Create a new session</Radio>
+              <Radio value="create_new">{uiText('Create a new session')}</Radio>
               <Radio value="reuse_existing" disabled={branchSessions.length === 0}>
-                Reuse a session
+                {uiText('Reuse a session')}
               </Radio>
             </Space>
           </Radio.Group>
           {branchSessions.length === 0 && (
             <Alert
-              title="No existing sessions in this branch"
+              title={uiText('No existing sessions in this branch')}
               type="info"
               showIcon
               style={{ marginTop: 12 }}
@@ -437,7 +438,7 @@ const ZoneTriggerModalAction = ({
           <Form form={form} layout="vertical">
             <div>
               <Typography.Text strong style={{ display: 'block', marginBottom: 8 }}>
-                Select Session
+                {uiText('Select Session')}
               </Typography.Text>
               <Select
                 value={selectedSessionId}
@@ -461,7 +462,7 @@ const ZoneTriggerModalAction = ({
 
             <div style={{ marginTop: 24 }}>
               <Typography.Text strong style={{ display: 'block', marginBottom: 8 }}>
-                Choose Action
+                {uiText('Choose Action')}
               </Typography.Text>
               <Radio.Group
                 value={selectedAction}
@@ -469,9 +470,15 @@ const ZoneTriggerModalAction = ({
                 style={{ width: '100%' }}
               >
                 <Space orientation="vertical" style={{ width: '100%' }}>
-                  <Radio value="prompt">Prompt - Send message to selected session</Radio>
-                  <Radio value="fork">Fork - Fork selected session and send message</Radio>
-                  <Radio value="spawn">Spawn - Spawn child session and send message</Radio>
+                  <Radio value="prompt">
+                    {uiText('Prompt - Send message to selected session')}
+                  </Radio>
+                  <Radio value="fork">
+                    {uiText('Fork - Fork selected session and send message')}
+                  </Radio>
+                  <Radio value="spawn">
+                    {uiText('Spawn - Spawn child session and send message')}
+                  </Radio>
                 </Space>
               </Radio.Group>
             </div>
@@ -493,14 +500,16 @@ const ZoneTriggerModalAction = ({
             <div>
               {requiresSupportedToolSelection && (
                 <Alert
-                  title="This zone's agent is no longer available. Choose another agent to start a new session."
+                  title={uiText(
+                    "This zone's agent is no longer available. Choose another agent to start a new session."
+                  )}
                   type="warning"
                   showIcon
                   style={{ marginBottom: 12 }}
                 />
               )}
               <Typography.Text strong style={{ display: 'block', marginBottom: 8 }}>
-                Select Agent
+                {uiText('Select Agent')}
               </Typography.Text>
               <AgentSelectionGrid
                 agents={availableAgents}
@@ -524,15 +533,20 @@ const ZoneTriggerModalAction = ({
                 label: (
                   <Typography.Text strong>
                     {mode === 'create_new'
-                      ? 'Agentic Tool Configuration (optional)'
-                      : `Session Configuration (${selectedSession?.agentic_tool || 'unknown'})`}
+                      ? uiText('Agentic Tool Configuration (optional)')
+                      : uiText(
+                          'Session Configuration ({0})',
+                          selectedSession?.agentic_tool || 'unknown'
+                        )}
                   </Typography.Text>
                 ),
                 children: (
                   <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
                     {mode === 'reuse_existing' && (
                       <Alert
-                        title="Showing current configuration. These settings are for reference."
+                        title={uiText(
+                          'Showing current configuration. These settings are for reference.'
+                        )}
                         type="info"
                         showIcon
                       />
@@ -565,23 +579,25 @@ const ZoneTriggerModalAction = ({
         {/* Editable Template */}
         <div>
           <Typography.Text strong style={{ display: 'block', marginBottom: 8 }}>
-            Prompt (editable)
+            {uiText('Prompt (editable)')}
           </Typography.Text>
           {sessionDetails.status === 'error' && sessionDetailsFailed && (
             <CompactNotice
               type="error"
               role="alert"
               style={{ marginBottom: 8 }}
-              message="Couldn't load this session's details."
-              detailsLead="The template needs the full session. You can run the zone's trigger once it loads."
+              message={uiText("Couldn't load this session's details.")}
+              detailsLead={uiText(
+                "The template needs the full session. You can run the zone's trigger once it loads."
+              )}
               details={[
                 {
-                  label: 'Error',
+                  label: uiText('Error'),
                   value: errorMessage(sessionDetails.error),
                   code: true,
                 },
               ]}
-              actions={[{ label: 'Try again', onClick: sessionDetails.retry }]}
+              actions={[{ label: uiText('Try again'), onClick: sessionDetails.retry }]}
             />
           )}
           {renderFailure?.target === templateTarget &&
@@ -591,16 +607,21 @@ const ZoneTriggerModalAction = ({
                 type="warning"
                 role="alert"
                 style={{ marginBottom: 8 }}
-                message="Couldn't fill in the template, so the prompt shows it as written."
+                message={uiText(
+                  "Couldn't fill in the template, so the prompt shows it as written."
+                )}
                 details={[
                   {
-                    label: 'Error',
+                    label: uiText('Error'),
                     value: errorMessage(renderFailure.failure.error),
                     code: true,
                   },
                 ]}
                 actions={[
-                  { label: 'Try again', onClick: () => setRenderAttempt((attempt) => attempt + 1) },
+                  {
+                    label: uiText('Try again'),
+                    onClick: () => setRenderAttempt((attempt) => attempt + 1),
+                  },
                 ]}
               />
             ) : (
@@ -608,13 +629,15 @@ const ZoneTriggerModalAction = ({
                 type="warning"
                 role="alert"
                 style={{ marginBottom: 8 }}
-                message="The template has a mistake, so the prompt shows it as written. Edit the prompt before you run it, or fix the template in the zone's settings."
+                message={uiText(
+                  "The template has a mistake, so the prompt shows it as written. Edit the prompt before you run it, or fix the template in the zone's settings."
+                )}
               />
             ))}
-          <Spin spinning={isRendering} delay={200} description="Rendering template…">
+          <Spin spinning={isRendering} delay={200} description={uiText('Rendering template…')}>
             <Input.TextArea
               value={editableTemplate}
-              aria-label="Prompt (editable)"
+              aria-label={uiText('Prompt (editable)')}
               onChange={(e) => {
                 templateEditRevisionRef.current += 1;
                 setTemplateState({
@@ -629,7 +652,7 @@ const ZoneTriggerModalAction = ({
                 fontSize: '13px',
                 lineHeight: '1.5',
               }}
-              placeholder="Edit the rendered prompt before executing..."
+              placeholder={uiText('Edit the rendered prompt before executing...')}
             />
           </Spin>
         </div>

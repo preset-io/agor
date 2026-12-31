@@ -19,6 +19,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useBranchCounts } from '../../hooks/useBranchCounts';
 import { useIsTouchInput } from '../../hooks/useCanHover';
 import { useCanManageBoard } from '../../hooks/useCanManageBoard';
+import { uiText } from '../../i18n';
 import { OPEN_BOARD_SWITCHER_EVENT, onShellPicker } from '../../utils/shellEvents';
 import { BoardEditModal } from '../BoardEditModal';
 import { BoardTile, getBoardEmoji } from '../BoardTile';
@@ -126,7 +127,9 @@ export const BoardSwitcher: React.FC<BoardSwitcherProps> = ({
           key: '__empty__',
           label: (
             <Text type="secondary" style={{ fontStyle: 'italic' }}>
-              {sortedBoards.length > 0 ? `No boards match “${filterText}”.` : 'No boards yet.'}
+              {sortedBoards.length > 0
+                ? uiText('No boards match “{0}”.', filterText)
+                : uiText('No boards yet.')}
             </Text>
           ),
           disabled: true,
@@ -209,18 +212,18 @@ export const BoardSwitcher: React.FC<BoardSwitcherProps> = ({
     >
       <Space size={8}>
         <HomeOutlined style={{ fontSize: 18 }} />
-        <Text strong={!currentBoardId}>Home</Text>
+        <Text strong={!currentBoardId}>{uiText('Home')}</Text>
       </Space>
     </Button>
   );
 
   const editButton = canManage && currentBoard && (
-    <Tooltip title="Edit current board">
+    <Tooltip title={uiText('Edit current board')}>
       <Button
         type="text"
         size="small"
         icon={<EditOutlined />}
-        aria-label={`Edit current board: ${currentBoard.name}`}
+        aria-label={uiText('Edit current board: {0}', currentBoard.name)}
         onClick={(event) => {
           event.preventDefault();
           event.stopPropagation();
@@ -303,7 +306,7 @@ export const BoardSwitcher: React.FC<BoardSwitcherProps> = ({
                 <>
                   <div style={{ padding: '8px 12px' }}>
                     <Input
-                      placeholder="Filter boards..."
+                      placeholder={uiText('Filter boards...')}
                       prefix={<SearchOutlined style={{ color: token.colorTextQuaternary }} />}
                       value={filterText}
                       onChange={(e) => setFilterText(e.target.value)}
@@ -311,7 +314,7 @@ export const BoardSwitcher: React.FC<BoardSwitcherProps> = ({
                       size={coarsePointer ? 'large' : 'small'}
                       allowClear
                       autoFocus={!coarsePointer}
-                      aria-label="Filter boards"
+                      aria-label={uiText('Filter boards')}
                     />
                   </div>
                   <Divider style={{ margin: 0 }} />
@@ -344,7 +347,7 @@ export const BoardSwitcher: React.FC<BoardSwitcherProps> = ({
                 <HomeOutlined style={{ fontSize: 18 }} />
               )}
               <Text strong ellipsis style={{ flex: 1, minWidth: 0 }} data-current-board-name>
-                {currentBoard?.name || 'Home'}
+                {currentBoard?.name || uiText('Home')}
               </Text>
             </Flex>
             <DownOutlined

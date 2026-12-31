@@ -5,6 +5,7 @@ import { Col, Empty, Flex, Input, Row, Segmented, Skeleton, Typography, theme } 
 import { memo, useEffect, useMemo, useState } from 'react';
 import { useSessionAccess } from '../../hooks/useSessionAccess';
 import { useSharedTeammates } from '../../hooks/useSharedTeammates';
+import { uiLocale, uiText } from '../../i18n';
 import { useAgorStore } from '../../store/agorStore';
 import { selectTeammatesLoaded, selectTeammatesTruncated } from '../../store/userScope';
 import { VISUALLY_HIDDEN_STYLE } from '../../utils/accessibility';
@@ -103,20 +104,20 @@ export const TeammatesDirectory = memo(function TeammatesDirectory({
   };
   const emptyText =
     teammates.length === 0
-      ? 'No teammates are shared with you yet.'
+      ? uiText('No teammates are shared with you yet.')
       : asking && !q
-        ? 'None you can ask yet.'
-        : 'No teammates match.';
+        ? uiText('None you can ask yet.')
+        : uiText('No teammates match.');
   const small = { fontSize: token.fontSizeSM };
   const more = visible.length > 0;
   const status = loading
     ? more
-      ? 'Loading more teammates…'
-      : 'Loading teammates…'
+      ? uiText('Loading more teammates…')
+      : uiText('Loading teammates…')
     : checking
       ? more
-        ? `Checking access for ${pending} more…`
-        : 'Checking access…'
+        ? uiText('Checking access for {0} more…', pending)
+        : uiText('Checking access…')
       : '';
 
   return (
@@ -127,18 +128,18 @@ export const TeammatesDirectory = memo(function TeammatesDirectory({
           onClick={onBack}
           style={{ alignSelf: 'flex-start', paddingInline: 0 }}
         >
-          Home
+          {uiText('Home')}
         </HomeLink>
       )}
       <div>
         {/* On phones the shell header carries the page title. */}
         {onBack && (
           <Typography.Title level={HOME_PAGE_TITLE_LEVEL} style={{ margin: 0 }}>
-            AI teammates
+            {uiText('AI teammates')}
           </Typography.Title>
         )}
         <Typography.Text type="secondary">
-          Teammates your team shared with you. Private teammates stay private.
+          {uiText('Teammates your team shared with you. Private teammates stay private.')}
         </Typography.Text>
       </div>
       <HomeCard padded>
@@ -149,18 +150,18 @@ export const TeammatesDirectory = memo(function TeammatesDirectory({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               prefix={<SearchOutlined style={{ color: token.colorTextTertiary }} />}
-              placeholder="Search by name, purpose, board or owner"
-              aria-label="Search teammates"
+              placeholder={uiText('Search by name, purpose, board or owner')}
+              aria-label={uiText('Search teammates')}
               style={{ flex: '1 1 220px', minWidth: 0 }}
             />
             {checkAccess && (
               <Segmented
-                aria-label="Filter teammates"
+                aria-label={uiText('Filter teammates')}
                 value={filter}
                 onChange={setFilter}
                 options={[
-                  { value: 'all', label: 'All' },
-                  { value: 'ask', label: 'You can ask' },
+                  { value: 'all', label: uiText('All') },
+                  { value: 'ask', label: uiText('You can ask') },
                 ]}
               />
             )}
@@ -189,18 +190,20 @@ export const TeammatesDirectory = memo(function TeammatesDirectory({
           )}
           {hydrated && truncated && (
             <Typography.Text type="secondary" style={small}>
-              Showing the first {PAGINATION.MAX_TEAMMATE_BRANCHES.toLocaleString()} teammates shared
-              with you.
+              {uiText('Showing the first')}{' '}
+              {PAGINATION.MAX_TEAMMATE_BRANCHES.toLocaleString(uiLocale)}{' '}
+              {uiText('teammates shared with you.')}
             </Typography.Text>
           )}
           {failed > 0 && (
             <Flex align="center" gap={token.marginXXS} wrap>
               <Typography.Text type="secondary" style={small}>
-                Couldn’t check access for {failed} {failed === 1 ? 'teammate' : 'teammates'} ·
+                {uiText('Couldn’t check access for')} {failed}{' '}
+                {failed === 1 ? uiText('teammate') : uiText('teammates')} ·
               </Typography.Text>
               {/* Loading, not hidden, while retried reads are out, so focus stays on it. */}
               <HomeLink onClick={retry} loading={sharingRetrying || accessRetrying}>
-                Retry
+                {uiText('Retry')}
               </HomeLink>
             </Flex>
           )}

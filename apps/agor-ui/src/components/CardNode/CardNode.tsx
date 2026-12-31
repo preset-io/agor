@@ -14,6 +14,7 @@ import type { CardWithType } from '@agor-live/client';
 import { DragOutlined, LinkOutlined, PushpinFilled } from '@ant-design/icons';
 import { Button, Tooltip, Typography, theme } from 'antd';
 import React, { useMemo } from 'react';
+import { uiText } from '../../i18n';
 import {
   REACT_FLOW_DRAG_HANDLE_CLASS,
   REACT_FLOW_NO_DRAG_CLASS,
@@ -111,7 +112,9 @@ const CardNodeComponent = ({ data }: { data: CardNodeData }) => {
         {isPinned && (
           <Tooltip
             title={
-              zoneName ? `Pinned to [${zoneName}] zone (click to unpin)` : 'Pinned (click to unpin)'
+              zoneName
+                ? uiText('Pinned to [{0}] zone (click to unpin)', zoneName)
+                : uiText('Pinned (click to unpin)')
             }
           >
             <Button

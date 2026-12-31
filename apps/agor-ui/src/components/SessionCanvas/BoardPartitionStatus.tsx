@@ -1,5 +1,6 @@
 import { Spin, Typography, theme } from 'antd';
 import { memo, useMemo } from 'react';
+import { uiText } from '../../i18n';
 import { useAgorStore } from '../../store/agorStore';
 import {
   makeBoardPartitionSelector,
@@ -23,9 +24,9 @@ export function BoardPartitionError({
       <CompactNotice
         type="error"
         role="alert"
-        message="Couldn't load this board."
-        details={raw ? [{ label: 'Error', value: raw, code: true }] : undefined}
-        actions={[{ label: 'Try again', onClick: () => retryBoardPartition(boardId) }]}
+        message={uiText("Couldn't load this board.")}
+        details={raw ? [{ label: uiText('Error'), value: raw, code: true }] : undefined}
+        actions={[{ label: uiText('Try again'), onClick: () => retryBoardPartition(boardId) }]}
       />
     </div>
   );
@@ -99,7 +100,7 @@ export const BoardPartitionStatus = memo(function BoardPartitionStatus({
         }}
       >
         <Spin />
-        <Typography.Text type="secondary">Loading board…</Typography.Text>
+        <Typography.Text type="secondary">{uiText('Loading board…')}</Typography.Text>
       </div>
     );
   }
@@ -108,7 +109,7 @@ export const BoardPartitionStatus = memo(function BoardPartitionStatus({
     <div style={pillStyle} data-testid="board-syncing-pill" aria-live="polite">
       <Spin size="small" />
       <Typography.Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
-        Syncing · read-only
+        {uiText('Syncing · read-only')}
       </Typography.Text>
     </div>
   );

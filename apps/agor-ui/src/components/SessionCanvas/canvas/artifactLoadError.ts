@@ -1,6 +1,7 @@
 import type { ArtifactPayload } from '@agor-live/client';
 import { getDaemonUrl } from '@/config/daemon';
 import { getAuthHeaders } from '@/utils/authHeaders';
+import { uiText } from '../../../i18n';
 import type { CompactNoticeDetail } from '../../CompactNotice';
 
 /** A failed artifact payload load; `status` is absent when no response came back. */
@@ -26,7 +27,10 @@ export async function readArtifactLoadFailure(res: Response): Promise<ArtifactLo
   } catch {
     // Not JSON (e.g. a proxy error page): fall back to the status line.
   }
-  return { status: res.status, message: message || res.statusText || `HTTP ${res.status}` };
+  return {
+    status: res.status,
+    message: message || res.statusText || uiText('HTTP {0}', res.status),
+  };
 }
 
 export type ArtifactPayloadResult =
@@ -50,18 +54,21 @@ export async function fetchArtifactPayload(artifactId: string): Promise<Artifact
 const ARTIFACT_NOT_FOUND = /^Artifact \S+ not found$/;
 const ARTIFACT_HAS_NO_FILES = 'has no files in DB';
 
-const ARTIFACT_UNAVAILABLE =
-  "This artifact isn't available. It may have been deleted, or you may not have access.";
+const ARTIFACT_UNAVAILABLE = uiText(
+  "This artifact isn't available. It may have been deleted, or you may not have access."
+);
 
 export function describeArtifactLoadFailure(failure: ArtifactLoadFailure): ArtifactLoadNotice {
   const details: CompactNoticeDetail[] = [
-    ...(failure.status ? [{ label: 'Status', value: String(failure.status), code: true }] : []),
-    { label: 'Error', value: failure.message, code: true },
+    ...(failure.status
+      ? [{ label: uiText('Status'), value: String(failure.status), code: true }]
+      : []),
+    { label: uiText('Error'), value: failure.message, code: true },
   ];
   // getPayload answers both of these as plain 500s, and retrying can't change either.
   if (failure.status === 404 || ARTIFACT_NOT_FOUND.test(failure.message)) {
     return { message: ARTIFACT_UNAVAILABLE, canRetry: false, details };
   }
   const canRetry = !failure.message.includes(ARTIFACT_HAS_NO_FILES);
-  return { message: "Couldn't load this artifact.", canRetry, details };
+  return { message: uiText("Couldn't load this artifact."), canRetry, details };
 }

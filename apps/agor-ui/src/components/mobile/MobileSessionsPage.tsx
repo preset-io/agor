@@ -11,6 +11,7 @@ import { Button, Empty, List, Segmented, Spin, theme } from 'antd';
 import { useMemo } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useBoardPartition } from '../../hooks/useBoardPartition';
+import { uiText } from '../../i18n';
 import { useAgorStore } from '../../store/agorStore';
 import { selectMySessionsLoaded } from '../../store/userScope';
 import { MOBILE_TOUCH_TARGET } from '../../utils/deviceDetection';
@@ -73,7 +74,7 @@ export const MobileSessionsPage: React.FC<MobileSessionsPageProps> = ({
     resolvedPrimaryBranch &&
     (branchById.get(resolvedPrimaryBranch.branch_id) ?? resolvedPrimaryBranch);
 
-  const assistantName = primaryTeammateName ?? 'Assistant';
+  const assistantName = primaryTeammateName ?? uiText('Assistant');
   const canScopeAssistant = !!primaryBranch;
   const scope: SessionScope =
     canScopeAssistant && searchParams.get('scope') === 'assistant' ? 'assistant' : 'yours';
@@ -113,7 +114,7 @@ export const MobileSessionsPage: React.FC<MobileSessionsPageProps> = ({
 
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
-      <MobileHeader title="Sessions" onBack={onBack} />
+      <MobileHeader title={uiText('Sessions')} onBack={onBack} />
       {canScopeAssistant && (
         <div style={{ paddingInline: token.padding, paddingBottom: token.paddingSM }}>
           <Segmented<SessionScope>
@@ -121,7 +122,7 @@ export const MobileSessionsPage: React.FC<MobileSessionsPageProps> = ({
             value={scope}
             onChange={setScope}
             options={[
-              { label: 'Yours', value: 'yours' },
+              { label: uiText('Yours'), value: 'yours' },
               { label: assistantName, value: 'assistant' },
             ]}
           />
@@ -162,17 +163,21 @@ export const MobileSessionsPage: React.FC<MobileSessionsPageProps> = ({
             }}
           >
             {onAskPrimary ? (
-              <Empty description="No sessions yet. Ask your primary assistant to get started.">
+              <Empty
+                description={uiText('No sessions yet. Ask your primary assistant to get started.')}
+              >
                 <Button
                   type="primary"
                   style={{ minHeight: MOBILE_TOUCH_TARGET }}
                   onClick={onAskPrimary}
                 >
-                  {primaryBranch ? `Ask ${assistantName}` : 'Ask your primary assistant'}
+                  {primaryBranch
+                    ? uiText('Ask {0}', assistantName)
+                    : uiText('Ask your primary assistant')}
                 </Button>
               </Empty>
             ) : (
-              <Empty description="No sessions yet." />
+              <Empty description={uiText('No sessions yet.')} />
             )}
           </div>
         ) : (

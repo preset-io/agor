@@ -4,6 +4,7 @@ import { ArrowLeftOutlined, SearchOutlined } from '@ant-design/icons';
 import { Button, Empty, Input, List, Typography, theme } from 'antd';
 import { useCallback, useDeferredValue, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { uiText } from '../../i18n';
 import { useAgorStore } from '../../store/agorStore';
 import {
   selectArtifactById,
@@ -132,7 +133,7 @@ export const MobileSearchPage: React.FC<MobileSearchPageProps> = ({
     return [
       ...entitySections,
       {
-        title: 'Comments',
+        title: uiText('Comments'),
         rows: commentResults.map((comment) => ({
           key: comment.comment_id,
           title: comment.content,
@@ -162,7 +163,7 @@ export const MobileSearchPage: React.FC<MobileSearchPageProps> = ({
       >
         <Button
           type="text"
-          aria-label="Back"
+          aria-label={uiText('Back')}
           icon={<ArrowLeftOutlined />}
           onClick={goBack}
           style={{
@@ -176,9 +177,9 @@ export const MobileSearchPage: React.FC<MobileSearchPageProps> = ({
           allowClear
           size="large"
           inputMode="search"
-          aria-label="Search"
+          aria-label={uiText('Search')}
           prefix={<SearchOutlined style={{ color: token.colorTextTertiary }} />}
-          placeholder="Search sessions, branches, boards, comments"
+          placeholder={uiText('Search sessions, branches, boards, comments')}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           style={{ flex: 1, fontSize: NO_AUTOZOOM_FONT_SIZE }}
@@ -189,7 +190,7 @@ export const MobileSearchPage: React.FC<MobileSearchPageProps> = ({
         {query.trim().length < MIN_QUERY_LENGTH ? (
           <div style={{ padding: token.paddingXL, textAlign: 'center' }}>
             <Typography.Text type="secondary">
-              Find sessions, branches, boards, and comments across your workspace.
+              {uiText('Find sessions, branches, boards, and comments across your workspace.')}
             </Typography.Text>
           </div>
         ) : showEmpty ? (
@@ -201,7 +202,7 @@ export const MobileSearchPage: React.FC<MobileSearchPageProps> = ({
               justifyContent: 'center',
             }}
           >
-            <Empty description={`No results for “${query.trim()}”.`} />
+            <Empty description={uiText('No results for “{0}”.', query.trim())} />
           </div>
         ) : (
           sections.map((section) => (

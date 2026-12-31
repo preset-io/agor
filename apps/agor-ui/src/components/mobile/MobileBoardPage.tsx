@@ -5,6 +5,7 @@ import { useLocation, useNavigate, useParams, useSearchParams } from 'react-rout
 import { resolveBoardFromUrlPure } from '@/utils/urlResolution';
 import { useTrackBoardVisit } from '../../hooks/useRecentBoards';
 import { useStableCallback } from '../../hooks/useStableCallback';
+import { uiText } from '../../i18n';
 import { agorStore, shallow, useAgorStore, useStoreWithEqualityFn } from '../../store/agorStore';
 import { makeBranchesForBoardSelector } from '../../store/selectors';
 import { OPEN_BOARD_SWITCHER_EVENT, requestShellPicker } from '../../utils/shellEvents';
@@ -18,8 +19,9 @@ import { mobilePageStyle } from './constants';
 // React Flow stays out of the shell bundle until a board is opened.
 const SessionCanvas = lazy(() => import('../SessionCanvas/SessionCanvas'));
 
-export const BOARD_UNAVAILABLE =
-  "This board isn't available. It may have been deleted, or you may not have access.";
+export const BOARD_UNAVAILABLE = uiText(
+  "This board isn't available. It may have been deleted, or you may not have access."
+);
 
 // Teammate leads (and is the default), like the desktop panel; the view-only canvas is second.
 const BOARD_TABS: BoardTeammatePanelTab[] = ['teammate', 'board', 'all-sessions', 'comments'];
@@ -185,7 +187,7 @@ export const MobileBoardPage: React.FC<MobileBoardPageProps> = ({
           type="secondary"
           style={{ padding: token.paddingSM, flexShrink: 0 }}
         >
-          Loading agentic tool availability
+          {uiText('Loading agentic tool availability')}
         </Typography.Text>
       )}
       {board ? (
@@ -220,12 +222,12 @@ export const MobileBoardPage: React.FC<MobileBoardPageProps> = ({
       ) : (
         <div style={{ padding: token.padding }}>
           {loading ? (
-            <Typography.Text type="secondary">Loading board…</Typography.Text>
+            <Typography.Text type="secondary">{uiText('Loading board…')}</Typography.Text>
           ) : (
             <CompactNotice
               type="neutral"
               message={BOARD_UNAVAILABLE}
-              actions={[{ label: 'Back to home', onClick: () => navigate('/m') }]}
+              actions={[{ label: uiText('Back to home'), onClick: () => navigate('/m') }]}
             />
           )}
         </div>
