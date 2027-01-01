@@ -96,7 +96,7 @@
     "handlebars": "^4.7.10",
     "inquirer": "^12.10.0",
     "ioredis": "^5.11.1",
-    "js-yaml": "^4.3.2",
+    "js-yaml": "^4.3.3",
     "jsonwebtoken": "^9.0.3",
     "mdast-util-from-markdown": "^2.1.0",
     "multer": "^2.5.0",
