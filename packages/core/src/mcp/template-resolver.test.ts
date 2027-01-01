@@ -494,3 +494,20 @@ describe('resolveMcpServerTemplates', () => {
     expect(result.errorMessage).not.toContain('super-secret');
   });
 });
+
+describe('raw MCP template values', () => {
+  it('preserves punctuation in headers tokens and process env', () => {
+    const value = `a&b+/9=="'<>`;
+    const result = resolveMcpServerTemplates(
+      createTestServer({
+        env: { SECRET: '{{ user.env.SECRET }}' },
+        headers: { Authorization: 'Bearer {{ user.env.SECRET }}' },
+        auth: { type: 'bearer', token: '{{ user.env.SECRET }}' },
+      }),
+      { user: { env: { SECRET: value } } }
+    );
+    expect(result.server.env?.SECRET).toBe(value);
+    expect(result.server.headers?.Authorization).toBe(`Bearer ${value}`);
+    expect(result.server.auth?.token).toBe(value);
+  });
+});

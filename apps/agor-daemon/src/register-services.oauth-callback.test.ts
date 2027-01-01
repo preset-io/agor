@@ -97,7 +97,12 @@ describe('register-services OAuth callback URL regression', () => {
       codeOnly.indexOf('const tenantIdFromParams')
     );
     expect(flowHelper).toMatch(/resolveMCPOAuthCompatibilityPolicy\s*\(\s*server\s*\)/);
-    expect(flowHelper).toMatch(/effectiveClientId\s*=\s*server\.auth\.oauth_client_id/);
+    // The reloaded row's client fields bind the flow, rendered for the
+    // initiating user (`{{ user.env.X }}`) rather than sent as template text.
+    expect(flowHelper).toMatch(
+      /resolveMCPOAuthClientAuthForUser\(\s*server\.auth,\s*opts\.userId,/
+    );
+    expect(flowHelper).toMatch(/effectiveClientId\s*=\s*clientAuth\.oauth_client_id/);
     expect(flowHelper).toMatch(/effectiveCompatibilityMode\s*=\s*compatibilityPolicy\.mode/);
     expect(flowHelper).toMatch(/compatibilityMode:\s*context\.compatibilityMode/);
 
@@ -123,7 +128,8 @@ describe('register-services OAuth callback URL regression', () => {
     );
     expect(testOauth).toMatch(/effectiveMcpUrl\s*=\s*authoritativeServer\?\.url/);
     expect(testOauth).toMatch(/compatibilityPolicy\?\.mode\s*\?\?/);
-    expect(testOauth).toMatch(/effectiveClientId\s*=\s*authoritativeServer/);
+    expect(testOauth).toMatch(/effectiveAuth: MCPAuth\s*=\s*authoritativeServer\?\.auth\s*\?\?/);
+    expect(testOauth).toMatch(/effectiveClientId\s*=\s*effectiveAuth\?\.oauth_client_id/);
   });
 
   it('enumerates an authority owner for every public MCP capability-issuing socket service', () => {

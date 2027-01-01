@@ -268,6 +268,7 @@ function resolveStringValue(
     // Cast to satisfy renderTemplate's signature - MCPTemplateContext is compatible at runtime
     let renderFailed = false;
     const resolved = renderTemplate(templateValue, context as unknown as Record<string, unknown>, {
+      noEscape: true,
       onFailure: () => {
         renderFailed = true;
       },

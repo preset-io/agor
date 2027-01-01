@@ -112,7 +112,7 @@ export function resolveProbeServerTemplates(
   if (unresolvedAuth.length > 0) {
     return {
       ok: false,
-      error: `Unresolved env var template(s): ${unresolvedAuth.join(', ')}. Define the matching variables in Settings → Environment Variables.`,
+      error: `Unresolved env var template(s): ${unresolvedAuth.join(', ')}. Define the matching variables with Global scope in Settings → Environment Variables. Session-scoped variables are not available during Test Connection.`,
     };
   }
 
